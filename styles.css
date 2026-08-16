@@ -127,3 +127,24 @@ input:focus, select:focus, textarea:focus { border-color: var(--blue); box-shado
 .tiny { color: var(--subtle); font-size: 12px; }
 .toast { position: fixed; right: 20px; bottom: 20px; transform: translateY(18px); opacity: 0; pointer-events: none; background: #102033; color: white; border-radius: 8px; padding: 12px 14px; box-shadow: 0 16px 34px rgba(15, 23, 42, .24); transition: .2s ease; }
 .toast.show { opacity: 1; transform: translateY(0); }
+
+.lock-banner {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--amber);
+  background: var(--amber-soft);
+  color: var(--amber);
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.canvas.is-locked input,
+.canvas.is-locked select,
+.canvas.is-locked textarea {
+  background: var(--panel-soft);
+  color: var(--muted);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

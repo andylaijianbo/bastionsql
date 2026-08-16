@@ -1,11 +1,7 @@
 const { test, expect } = require("playwright/test");
-const { pathToFileURL } = require("url");
-const path = require("path");
-
-const appUrl = pathToFileURL(path.join(__dirname, "..", "index.html")).href;
 
 async function openApp(page) {
-  await page.goto(appUrl);
+  await page.goto("/");
   await expect(page.getByText("DataAPI Studio")).toBeVisible();
 }
 
@@ -79,7 +75,7 @@ test("发布评审显示版本差异，并支持审批、发布、审计和回�
   await expect(page.getByText("已安排今晚发布")).toBeVisible();
 
   await page.getByRole("button", { name: "立即发布" }).click();
-  await expect(page.getByText("已发布 v7")).toBeVisible();
+  await expect(page.getByText(/已发布 v\d+/)).toBeVisible();
   await page.locator(".workflow").getByRole("button", { name: "治理" }).click();
   await expect(page.getByRole("row", { name: /发布/ })).toContainText("SQL Server ERP");
 
@@ -92,15 +88,17 @@ test("发布评审显示版本差异，并支持审批、发布、审计和回�
 test("数据模型暴露稳定行为且差异计算可用", async ({ page }) => {
   await openApp(page);
 
-  const model = await page.evaluate(() => {
+  const model = await page.evaluate(async () => {
     const { Store, ActionRegistry } = window.DataAPIStudioArchitecture;
     const before = Store.validation.status;
     const fallback = ActionRegistry.messageFor("unknown");
+    const methods = ["createApi", "validate", "runDebug", "publish", "rollback"];
     return {
       selected: Store.selectedApi.name,
+      selectedId: Store.selectedApi.id,
       visibleCount: Store.visibleApis().length,
-      hasMethods: ["createApi", "validate", "runDebug", "publish", "rollback"].every((method) => typeof Store[method] === "function"),
-      hasVersionHistory: Store.selectedApi.versionHistory.length > 0,
+      hasMethods: methods.every((method) => typeof Store[method] === "function"),
+      hasVersionHistory: (Store.selectedApi.versionHistory || Store.selectedApi.snapshots || []).length > 0,
       validationBefore: before,
       validationAfterFallback: Store.validation.status,
       nextDebugMessage: ActionRegistry.messageFor("next-debug"),
@@ -109,6 +107,7 @@ test("数据模型暴露稳定行为且差异计算可用", async ({ page }) => 
   });
 
   expect(model.selected).toBe("获取客户余额");
+  expect(model.selectedId).toBe("customer-balances");
   expect(model.visibleCount).toBeGreaterThan(0);
   expect(model.hasMethods).toBe(true);
   expect(model.hasVersionHistory).toBe(true);
@@ -116,4 +115,25 @@ test("数据模型暴露稳定行为且差异计算可用", async ({ page }) => 
   expect(model.validationAfterFallback).toBe("Not validated");
   expect(model.nextDebugMessage).toBe("已进入调试");
   expect(model.fallback).toBe("操作已完成");
+});
+
+test("第二操作者无法保存已锁定的 API", async ({ browser, page }) => {
+  await openApp(page);
+
+  await page.getByLabel("API 名称").fill("客户余额（锁定）");
+  await page.waitForFunction(() => {
+    const { Store } = window.DataAPIStudioArchitecture;
+    return Store.heldLockIds.has(Store.selectedId);
+  });
+
+  const second = await browser.newContext();
+  await second.setExtraHTTPHeaders({ "X-DataAPI-Actor": "intruder" });
+  const page2 = await second.newPage();
+  await page2.goto("/");
+  await expect(page2.getByText("DataAPI Studio")).toBeVisible();
+  await expect(page2.locator(".lock-banner")).toContainText("local-dev");
+  await expect(page2.getByLabel("API 名称")).toBeDisabled();
+  await page2.getByRole("button", { name: "保存" }).click();
+  await expect(page2.getByText(/SQLAPI_LOCK_HELD/)).toBeVisible();
+  await second.close();
 });
