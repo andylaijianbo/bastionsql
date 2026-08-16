@@ -235,6 +235,21 @@ function startServer({ workspace, port = 0, actor } = {}) {
       }
 
       const result = dispatch(kernel, route, requestActor(req, defaultActorId), body, url.searchParams);
+      if (route.op === "validate" && result && result.status === "Failed") {
+        sendJson(res, 400, {
+          code: CODES.SQLAPI_VALIDATION_FAILED,
+          message: (result.messages || []).join(" "),
+          messages: result.messages
+        });
+        return;
+      }
+      if (route.op === "debug" && result && result.status === "Blocked") {
+        sendJson(res, 400, {
+          code: result.code || CODES.SQLAPI_VALIDATION_FAILED,
+          message: "Debug run blocked"
+        });
+        return;
+      }
       sendJson(res, 200, result ?? null);
     } catch (err) {
       sendError(res, err);

@@ -76,6 +76,40 @@ test("POST /api/apis/missing/validate is 404", async () => {
   });
 });
 
+test("POST /api/apis/:id/validate with empty SQL is 400 SQLAPI_VALIDATION_FAILED", async () => {
+  await withServer(async ({ workspace, url }) => {
+    const created = await jsonFetch(`${url}/api/apis`, {
+      method: "POST",
+      body: { name: "客户余额", path: "/bal" }
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    const id = created.body.id;
+
+    fs.writeFileSync(path.join(workspace, "apis", id, "query.sql"), "");
+
+    const result = await jsonFetch(`${url}/api/apis/${id}/validate`, { method: "POST" });
+    assert.equal(result.status, 400);
+    assert.equal(result.body.code, "SQLAPI_VALIDATION_FAILED");
+  });
+});
+
+test("POST /api/apis/:id/debug with empty SQL is 400 SQLAPI_VALIDATION_FAILED", async () => {
+  await withServer(async ({ workspace, url }) => {
+    const created = await jsonFetch(`${url}/api/apis`, {
+      method: "POST",
+      body: { name: "客户余额", path: "/bal" }
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    const id = created.body.id;
+
+    fs.writeFileSync(path.join(workspace, "apis", id, "query.sql"), "");
+
+    const result = await jsonFetch(`${url}/api/apis/${id}/debug`, { method: "POST" });
+    assert.equal(result.status, 400);
+    assert.equal(result.body.code, "SQLAPI_VALIDATION_FAILED");
+  });
+});
+
 test("POST /api/apis/:id/debug with Denied field is 400 SQLAPI_FIELD_DENIED", async () => {
   await withServer(async ({ workspace, url }) => {
     const created = await jsonFetch(`${url}/api/apis`, {
