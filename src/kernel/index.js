@@ -157,14 +157,59 @@ function createKernel(workspacePath, options = {}) {
     bundle.writeDefinition(workspacePath, id, next);
   }
 
+  function writeHeadFromDisk(id) {
+    const hash = definitionHash(bundle.bundleDir(workspacePath, id));
+    bundle.writeHead(workspacePath, id, { definitionHash: hash });
+    return hash;
+  }
+
   function saveDefinition(id, actor, patch) {
     const { lock, t, review } = assertMutable(id, actor);
     if (patch) applyDefinitionPatch(id, patch);
-    const hash = definitionHash(bundle.bundleDir(workspacePath, id));
-    bundle.writeHead(workspacePath, id, { definitionHash: hash });
+    writeHeadFromDisk(id);
     const nextReview = { ...(review || {}) };
     if (nextReview.status !== "Published") nextReview.status = "Draft";
     bundle.writeReview(workspacePath, id, nextReview);
+    extendLock(id, lock, t);
+    return { id };
+  }
+
+  function submitReview(id, actor) {
+    const { lock, t, review } = assertMutable(id, actor);
+    bundle.writeReview(workspacePath, id, { ...(review || {}), status: "Review" });
+    writeHeadFromDisk(id);
+    extendLock(id, lock, t);
+    return { id };
+  }
+
+  function approve(id, actor) {
+    bundle.requireExists(workspacePath, id);
+    const review = bundle.readReview(workspacePath, id) || {};
+    bundle.writeReview(workspacePath, id, {
+      ...review,
+      approved: true,
+      changesRequested: false,
+      status: "Review"
+    });
+    return { id };
+  }
+
+  function requestChanges(id, actor) {
+    bundle.requireExists(workspacePath, id);
+    const review = bundle.readReview(workspacePath, id) || {};
+    bundle.writeReview(workspacePath, id, {
+      ...review,
+      changesRequested: true,
+      approved: false,
+      status: "Draft"
+    });
+    return { id };
+  }
+
+  function schedule(id, actor) {
+    const { lock, t, review } = assertMutable(id, actor);
+    bundle.writeReview(workspacePath, id, { ...(review || {}), scheduled: true, status: "Review" });
+    writeHeadFromDisk(id);
     extendLock(id, lock, t);
     return { id };
   }
@@ -225,8 +270,7 @@ function createKernel(workspacePath, options = {}) {
     const lock = bundle.readLock(workspacePath, id);
     const t = now();
     if (status === "Passed" && holdsValidLock(lock, caller, t)) {
-      const hash = definitionHash(bundle.bundleDir(workspacePath, id));
-      bundle.writeHead(workspacePath, id, { definitionHash: hash });
+      writeHeadFromDisk(id);
       extendLock(id, lock, t);
       return { status, messages };
     }
@@ -274,7 +318,22 @@ function createKernel(workspacePath, options = {}) {
     return result;
   }
 
-  return { createApi, listApis, loadApi, validate, debug, saveDefinition, acquireLock, renewLock, releaseLock, breakLock };
+  return {
+    createApi,
+    listApis,
+    loadApi,
+    validate,
+    debug,
+    saveDefinition,
+    submitReview,
+    approve,
+    requestChanges,
+    schedule,
+    acquireLock,
+    renewLock,
+    releaseLock,
+    breakLock
+  };
 }
 
 function computeRisk(api) {
