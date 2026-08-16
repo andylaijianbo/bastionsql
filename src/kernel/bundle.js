@@ -122,6 +122,15 @@ function writeLock(workspacePath, id, lock) {
   writeJson(path.join(stateDir(workspacePath, id), "lock.json"), lock);
 }
 
+function deleteLock(workspacePath, id) {
+  requireExists(workspacePath, id);
+  try {
+    fs.unlinkSync(path.join(stateDir(workspacePath, id), "lock.json"));
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+  }
+}
+
 function readReview(workspacePath, id) {
   requireExists(workspacePath, id);
   return readJsonFile(path.join(stateDir(workspacePath, id), "review.json"), {
@@ -171,6 +180,7 @@ function readBundle(workspacePath, id) {
 module.exports = {
   appendAudit,
   bundleDir,
+  deleteLock,
   exists,
   listIds,
   listSnapshots,

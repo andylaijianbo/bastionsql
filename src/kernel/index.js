@@ -55,9 +55,8 @@ function createKernel(workspacePath, options = {}) {
     const params = input.params ?? DEFAULT_PARAMS;
     const fields = input.fields ?? DEFAULT_FIELDS;
     bundle.writeDefinition(workspacePath, id, { api, sql, params, fields });
-    const hash = definitionHash(bundle.bundleDir(workspacePath, id));
     const t = now();
-    bundle.writeHead(workspacePath, id, { definitionHash: hash });
+    bundle.writeHead(workspacePath, id, { definitionHash: definitionHash(bundle.bundleDir(workspacePath, id)) });
     bundle.writeReview(workspacePath, id, {
       status: "Draft",
       version: 1,
@@ -66,13 +65,7 @@ function createKernel(workspacePath, options = {}) {
       scheduled: false,
       publishedAt: null
     });
-    bundle.writeLock(workspacePath, id, {
-      holder: holder.id,
-      source: holder.source,
-      acquiredAt: t.toISOString(),
-      expiresAt: new Date(t.getTime() + lockTtlMinutes * 60 * 1000).toISOString(),
-      definitionHash: hash
-    });
+    issueLock(id, holder, t);
     return { id };
   }
 
@@ -103,8 +96,79 @@ function createKernel(workspacePath, options = {}) {
     return { id, ...loaded, risk: computeRisk({ ...loaded.api, fields: loaded.fields }) };
   }
 
+  function isUnexpiredLock(lock, t) {
+    return Boolean(lock && Date.parse(lock.expiresAt) > t.getTime());
+  }
+
   function holdsValidLock(lock, actor, t) {
-    return Boolean(lock && actor && lock.holder === actor.id && Date.parse(lock.expiresAt) > t.getTime());
+    return Boolean(lock && actor && lock.holder === actor.id && isUnexpiredLock(lock, t));
+  }
+
+  function throwLockHeld(lock) {
+    throw new KernelError(CODES.SQLAPI_LOCK_HELD, `Edit lock held by '${lock.holder}'`, {
+      holder: lock.holder,
+      expiresAt: lock.expiresAt,
+      retry: true
+    });
+  }
+
+  function requireHolder(id, actor) {
+    const caller = normalizeActor(actor) || defaultActor;
+    const lock = bundle.readLock(workspacePath, id);
+    const t = now();
+    if (!holdsValidLock(lock, caller, t)) {
+      if (isUnexpiredLock(lock, t)) throwLockHeld(lock);
+      throw new KernelError(CODES.SQLAPI_LOCK_HELD, "Edit lock is not held by the caller", { retry: true });
+    }
+    return { caller, lock, t };
+  }
+
+  function issueLock(id, holder, t, previous) {
+    const lock = {
+      holder: holder.id,
+      source: holder.source,
+      acquiredAt: previous?.acquiredAt ?? t.toISOString(),
+      expiresAt: new Date(t.getTime() + lockTtlMinutes * 60 * 1000).toISOString(),
+      definitionHash: definitionHash(bundle.bundleDir(workspacePath, id))
+    };
+    bundle.writeLock(workspacePath, id, lock);
+    return lock;
+  }
+
+  function extendLock(id, lock, t) {
+    const next = {
+      ...lock,
+      expiresAt: new Date(t.getTime() + lockTtlMinutes * 60 * 1000).toISOString()
+    };
+    bundle.writeLock(workspacePath, id, next);
+    return next;
+  }
+
+  function acquireLock(id, actor) {
+    const caller = normalizeActor(actor) || defaultActor;
+    const lock = bundle.readLock(workspacePath, id);
+    const t = now();
+    if (isUnexpiredLock(lock, t) && lock.holder !== caller.id) {
+      throwLockHeld(lock);
+    }
+    const previous = holdsValidLock(lock, caller, t) ? lock : null;
+    return issueLock(id, caller, t, previous);
+  }
+
+  function renewLock(id, actor) {
+    const { lock, t } = requireHolder(id, actor);
+    return extendLock(id, lock, t);
+  }
+
+  function releaseLock(id, actor) {
+    requireHolder(id, actor);
+    bundle.deleteLock(workspacePath, id);
+  }
+
+  function breakLock(id, actor) {
+    const caller = normalizeActor(actor) || defaultActor;
+    bundle.deleteLock(workspacePath, id);
+    bundle.appendAudit(workspacePath, id, { action: "BREAK", actor: caller.id });
   }
 
   function validate(id, actor) {
@@ -117,10 +181,7 @@ function createKernel(workspacePath, options = {}) {
     if (status === "Passed" && holdsValidLock(lock, caller, t)) {
       const hash = definitionHash(bundle.bundleDir(workspacePath, id));
       bundle.writeHead(workspacePath, id, { definitionHash: hash });
-      bundle.writeLock(workspacePath, id, {
-        ...lock,
-        expiresAt: new Date(t.getTime() + lockTtlMinutes * 60 * 1000).toISOString()
-      });
+      extendLock(id, lock, t);
       return { status, messages };
     }
     const result = { status, messages };
@@ -152,10 +213,7 @@ function createKernel(workspacePath, options = {}) {
     }
     const resultRows = buildResultRows(definition, requested);
     if (holdsValidLock(lock, caller, t)) {
-      bundle.writeLock(workspacePath, id, {
-        ...lock,
-        expiresAt: new Date(t.getTime() + lockTtlMinutes * 60 * 1000).toISOString()
-      });
+      extendLock(id, lock, t);
     }
     const result = {
       status: "200 OK",
@@ -170,7 +228,7 @@ function createKernel(workspacePath, options = {}) {
     return result;
   }
 
-  return { createApi, listApis, loadApi, validate, debug };
+  return { createApi, listApis, loadApi, validate, debug, acquireLock, renewLock, releaseLock, breakLock };
 }
 
 function computeRisk(api) {
