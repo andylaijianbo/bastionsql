@@ -1,0 +1,187 @@
+const fs = require("node:fs");
+const path = require("node:path");
+const yaml = require("yaml");
+const { CODES, KernelError } = require("./errors");
+
+function bundleDir(workspacePath, id) {
+  return path.join(workspacePath, "apis", id);
+}
+
+function stateDir(workspacePath, id) {
+  return path.join(bundleDir(workspacePath, id), ".state");
+}
+
+function exists(workspacePath, id) {
+  try {
+    return fs.statSync(bundleDir(workspacePath, id)).isDirectory();
+  } catch (err) {
+    if (err.code === "ENOENT") return false;
+    throw err;
+  }
+}
+
+function requireExists(workspacePath, id) {
+  if (!exists(workspacePath, id)) {
+    throw new KernelError(CODES.SQLAPI_NOT_FOUND, `SQL API '${id}' not found`);
+  }
+}
+
+function listIds(workspacePath) {
+  const apisDir = path.join(workspacePath, "apis");
+  let entries;
+  try {
+    entries = fs.readdirSync(apisDir, { withFileTypes: true });
+  } catch (err) {
+    if (err.code === "ENOENT") return [];
+    throw err;
+  }
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+}
+
+function readText(filePath) {
+  try {
+    return fs.readFileSync(filePath, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return "";
+    throw err;
+  }
+}
+
+function parseYaml(text) {
+  return yaml.parse(text) ?? null;
+}
+
+function writeYaml(filePath, value) {
+  fs.writeFileSync(filePath, yaml.stringify(value, { lineWidth: 0 }));
+}
+
+function writeJson(filePath, value) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function readJsonFile(filePath, { missing = "throw", id, name } = {}) {
+  let raw;
+  try {
+    raw = fs.readFileSync(filePath, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") {
+      if (missing === "null") return null;
+      throw new KernelError(CODES.SQLAPI_STATE_CORRUPT, `Missing ${name} for '${id}'`);
+    }
+    throw err;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new KernelError(CODES.SQLAPI_STATE_CORRUPT, `Unreadable ${name} for '${id}'`);
+  }
+}
+
+function readDefinition(workspacePath, id) {
+  requireExists(workspacePath, id);
+  const dir = bundleDir(workspacePath, id);
+  const api = parseYaml(readText(path.join(dir, "api.yaml"))) || {};
+  const sql = readText(path.join(dir, "query.sql"));
+  const params = parseYaml(readText(path.join(dir, "params.yaml"))) || [];
+  const fields = parseYaml(readText(path.join(dir, "fields.yaml"))) || [];
+  return { api, sql, params, fields };
+}
+
+function writeDefinition(workspacePath, id, { api, sql, params, fields }) {
+  const dir = bundleDir(workspacePath, id);
+  fs.mkdirSync(dir, { recursive: true });
+  writeYaml(path.join(dir, "api.yaml"), api);
+  fs.writeFileSync(path.join(dir, "query.sql"), sql ?? "");
+  writeYaml(path.join(dir, "params.yaml"), params ?? []);
+  writeYaml(path.join(dir, "fields.yaml"), fields ?? []);
+}
+
+function readHead(workspacePath, id) {
+  requireExists(workspacePath, id);
+  return readJsonFile(path.join(stateDir(workspacePath, id), "head.json"), {
+    id,
+    name: "head.json"
+  });
+}
+
+function writeHead(workspacePath, id, head) {
+  writeJson(path.join(stateDir(workspacePath, id), "head.json"), head);
+}
+
+function readLock(workspacePath, id) {
+  requireExists(workspacePath, id);
+  return readJsonFile(path.join(stateDir(workspacePath, id), "lock.json"), {
+    missing: "null",
+    id,
+    name: "lock.json"
+  });
+}
+
+function writeLock(workspacePath, id, lock) {
+  writeJson(path.join(stateDir(workspacePath, id), "lock.json"), lock);
+}
+
+function readReview(workspacePath, id) {
+  requireExists(workspacePath, id);
+  return readJsonFile(path.join(stateDir(workspacePath, id), "review.json"), {
+    missing: "null",
+    id,
+    name: "review.json"
+  });
+}
+
+function writeReview(workspacePath, id, review) {
+  writeJson(path.join(stateDir(workspacePath, id), "review.json"), review);
+}
+
+function appendAudit(workspacePath, id, event) {
+  const filePath = path.join(stateDir(workspacePath, id), "audit.jsonl");
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.appendFileSync(filePath, `${JSON.stringify(event)}\n`);
+}
+
+function listSnapshots(workspacePath, id) {
+  const dir = path.join(stateDir(workspacePath, id), "versions");
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch (err) {
+    if (err.code === "ENOENT") return [];
+    throw err;
+  }
+  const numbers = new Set();
+  for (const name of names) {
+    const match = /^v(\d+)\.(yaml|sql)$/.exec(name);
+    if (match) numbers.add(Number(match[1]));
+  }
+  return [...numbers].sort((a, b) => a - b);
+}
+
+function readBundle(workspacePath, id) {
+  const definition = readDefinition(workspacePath, id);
+  return {
+    ...definition,
+    head: readHead(workspacePath, id),
+    lock: readLock(workspacePath, id),
+    review: readReview(workspacePath, id)
+  };
+}
+
+module.exports = {
+  appendAudit,
+  bundleDir,
+  exists,
+  listIds,
+  listSnapshots,
+  readBundle,
+  readDefinition,
+  readHead,
+  readLock,
+  readReview,
+  requireExists,
+  writeDefinition,
+  writeHead,
+  writeLock,
+  writeReview
+};
