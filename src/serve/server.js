@@ -1,3 +1,4 @@
+const crypto = require("node:crypto");
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -57,6 +58,10 @@ function webActor(id) {
   return { id: id || "local-dev", source: "web" };
 }
 
+function newTraceId() {
+  return crypto.randomBytes(4).toString("hex");
+}
+
 function statusFor(code) {
   if (LOCK_CODES.has(code)) return 409;
   if (code === CODES.SQLAPI_NOT_FOUND) return 404;
@@ -78,7 +83,7 @@ function sendError(res, err) {
     return;
   }
   const message = err && err.message ? err.message : String(err);
-  sendJson(res, 400, { message });
+  sendJson(res, 400, { message, traceId: newTraceId() });
 }
 
 function serveStatic(res, pathname) {
@@ -220,7 +225,7 @@ function startServer({ workspace, port = 0, actor } = {}) {
 
       const route = matchRoute(method, url.pathname);
       if (!route) {
-        sendJson(res, 404, { code: CODES.SQLAPI_NOT_FOUND, message: "Not found" });
+        sendJson(res, 404, { code: CODES.SQLAPI_NOT_FOUND, message: "Not found", traceId: newTraceId() });
         return;
       }
 
@@ -229,7 +234,7 @@ function startServer({ workspace, port = 0, actor } = {}) {
         try {
           body = parseJsonBody(await readBody(req));
         } catch {
-          sendJson(res, 400, { message: "Invalid JSON body" });
+          sendJson(res, 400, { message: "Invalid JSON body", traceId: newTraceId() });
           return;
         }
       }
@@ -239,14 +244,16 @@ function startServer({ workspace, port = 0, actor } = {}) {
         sendJson(res, 400, {
           code: CODES.SQLAPI_VALIDATION_FAILED,
           message: (result.messages || []).join(" "),
-          messages: result.messages
+          messages: result.messages,
+          traceId: newTraceId()
         });
         return;
       }
       if (route.op === "debug" && result && result.status === "Blocked") {
         sendJson(res, 400, {
           code: result.code || CODES.SQLAPI_VALIDATION_FAILED,
-          message: "Debug run blocked"
+          message: "Debug run blocked",
+          traceId: newTraceId()
         });
         return;
       }
