@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const yaml = require("yaml");
 const bundle = require("./bundle");
+const { CODES, KernelError } = require("./errors");
 const { definitionHash } = require("./hash");
 const { allocateId } = require("./slug");
 
@@ -129,7 +130,43 @@ function createKernel(workspacePath, options = {}) {
     return result;
   }
 
-  return { createApi, listApis, loadApi, validate };
+  function debug(id, actor, { params, fields } = {}) {
+    const caller = normalizeActor(actor) || defaultActor;
+    const definition = bundle.readDefinition(workspacePath, id);
+    const messages = collectMessages(definition);
+    const lock = bundle.readLock(workspacePath, id);
+    const t = now();
+    if (messages.length) {
+      return { status: "Blocked", code: CODES.SQLAPI_VALIDATION_FAILED, resultRows: [] };
+    }
+    const requested = Array.isArray(fields) ? fields : [];
+    const denied = requested.filter((name) =>
+      (definition.fields || []).some((field) => field.name === name && field.permission === "Denied")
+    );
+    if (denied.length) {
+      throw new KernelError(CODES.SQLAPI_FIELD_DENIED, `Field '${denied[0]}' is denied`, { fields: denied });
+    }
+    const resultRows = buildResultRows(definition, requested);
+    if (holdsValidLock(lock, caller, t)) {
+      bundle.writeLock(workspacePath, id, {
+        ...lock,
+        expiresAt: new Date(t.getTime() + lockTtlMinutes * 60 * 1000).toISOString()
+      });
+    }
+    const result = {
+      status: "200 OK",
+      time: "74 ms",
+      rows: String(resultRows.length),
+      cache: definition.api.cache === "No cache" ? "绕过" : "命中",
+      resultRows
+    };
+    if (!holdsValidLock(lock, caller, t) && lock) {
+      result.details = { lock: { holder: lock.holder, expiresAt: lock.expiresAt } };
+    }
+    return result;
+  }
+
+  return { createApi, listApis, loadApi, validate, debug };
 }
 
 function computeRisk(api) {
@@ -154,6 +191,35 @@ function collectMessages({ api, sql, params, fields }) {
     messages.push("所有回传字段都需要名称。");
   }
   return messages;
+}
+
+function buildResultRows(definition, requestedNames) {
+  let visibleFields = (definition.fields || []).filter((field) => field.permission === "Allowed");
+  if (requestedNames && requestedNames.length) {
+    const requested = new Set(requestedNames);
+    visibleFields = visibleFields.filter((field) => requested.has(field.name));
+  } else {
+    visibleFields = visibleFields.slice(0, 5);
+  }
+  return [0, 1, 2].map((rowIndex) => {
+    const row = {};
+    visibleFields.forEach((field) => {
+      row[field.name] = sampleValue(field, rowIndex);
+    });
+    return row;
+  });
+}
+
+function sampleValue(field, index) {
+  const values = {
+    UUID: [`a8f3c2b${index}...`, `b7e1d2c${index}...`, `c1d2e3f${index}...`],
+    TEXT: ["CHECKING", "SAVINGS", "CREDIT_CARD"],
+    NUMERIC: ["1250.75", "5320.10", "-320.45"],
+    INTEGER: ["42", "128", "1000"],
+    TIMESTAMP: ["2026-05-14T10:15:30Z", "2026-05-14T09:42:11Z", "2026-05-13T16:22:05Z"],
+    DATE: ["2026-05-01", "2026-04-01", "2026-03-01"]
+  };
+  return (values[field.type] || [`${field.name}_${index + 1}`])[index] || `${field.name}_${index + 1}`;
 }
 
 module.exports = { createKernel };
