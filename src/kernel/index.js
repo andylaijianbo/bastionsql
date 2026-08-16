@@ -137,7 +137,11 @@ function createKernel(workspacePath, options = {}) {
     const lock = bundle.readLock(workspacePath, id);
     const t = now();
     if (messages.length) {
-      return { status: "Blocked", code: CODES.SQLAPI_VALIDATION_FAILED, resultRows: [] };
+      const blocked = { status: "Blocked", code: CODES.SQLAPI_VALIDATION_FAILED, resultRows: [] };
+      if (!holdsValidLock(lock, caller, t) && lock) {
+        blocked.details = { lock: { holder: lock.holder, expiresAt: lock.expiresAt } };
+      }
+      return blocked;
     }
     const requested = Array.isArray(fields) ? fields : [];
     const denied = requested.filter((name) =>

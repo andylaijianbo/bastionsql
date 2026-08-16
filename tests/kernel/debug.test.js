@@ -141,3 +141,16 @@ test("non-holder debug still returns results and does not renew lock", () => {
   assert.equal(after.lock.expiresAt, before.lock.expiresAt);
   assert.equal(after.head.definitionHash, before.head.definitionHash);
 });
+
+test("non-holder blocked debug includes details.lock and leaves head.json unchanged", () => {
+  const { workspace, kernel, id } = createSample();
+  const before = kernel.loadApi(id);
+  fs.writeFileSync(defFile(workspace, id, "query.sql"), "   ");
+  const result = kernel.debug(id, bob);
+  assert.equal(result.status, "Blocked");
+  assert.equal(result.code, CODES.SQLAPI_VALIDATION_FAILED);
+  assert.deepEqual(result.resultRows, []);
+  assert.equal(result.details.lock.holder, "alice");
+  assert.equal(result.details.lock.expiresAt, before.lock.expiresAt);
+  assert.equal(kernel.loadApi(id).head.definitionHash, before.head.definitionHash);
+});
