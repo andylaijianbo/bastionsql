@@ -150,11 +150,14 @@ function appendAudit(workspacePath, id, event) {
   fs.appendFileSync(filePath, `${JSON.stringify(event)}\n`);
 }
 
+function versionsDir(workspacePath, id) {
+  return path.join(stateDir(workspacePath, id), "versions");
+}
+
 function listSnapshots(workspacePath, id) {
-  const dir = path.join(stateDir(workspacePath, id), "versions");
   let names;
   try {
-    names = fs.readdirSync(dir);
+    names = fs.readdirSync(versionsDir(workspacePath, id));
   } catch (err) {
     if (err.code === "ENOENT") return [];
     throw err;
@@ -165,6 +168,33 @@ function listSnapshots(workspacePath, id) {
     if (match) numbers.add(Number(match[1]));
   }
   return [...numbers].sort((a, b) => a - b);
+}
+
+function snapshotPaths(workspacePath, id, n) {
+  const dir = versionsDir(workspacePath, id);
+  return {
+    yaml: path.join(dir, `v${n}.yaml`),
+    sql: path.join(dir, `v${n}.sql`)
+  };
+}
+
+function writeSnapshot(workspacePath, id, n, { api, sql, params, fields }) {
+  const files = snapshotPaths(workspacePath, id, n);
+  fs.mkdirSync(path.dirname(files.yaml), { recursive: true });
+  writeYaml(files.yaml, { api, params, fields });
+  fs.writeFileSync(files.sql, sql ?? "");
+}
+
+function readSnapshot(workspacePath, id, n) {
+  const files = snapshotPaths(workspacePath, id, n);
+  if (!fs.existsSync(files.yaml) && !fs.existsSync(files.sql)) return null;
+  const parsed = parseYaml(readText(files.yaml)) || {};
+  return {
+    api: parsed.api || {},
+    params: parsed.params || [],
+    fields: parsed.fields || [],
+    sql: readText(files.sql)
+  };
 }
 
 function readBundle(workspacePath, id) {
@@ -189,9 +219,11 @@ module.exports = {
   readHead,
   readLock,
   readReview,
+  readSnapshot,
   requireExists,
   writeDefinition,
   writeHead,
   writeLock,
-  writeReview
+  writeReview,
+  writeSnapshot
 };

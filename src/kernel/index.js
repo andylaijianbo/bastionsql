@@ -214,6 +214,78 @@ function createKernel(workspacePath, options = {}) {
     return { id };
   }
 
+  function nextSnapshotNumber(id) {
+    const numbers = bundle.listSnapshots(workspacePath, id);
+    return numbers.length ? numbers[numbers.length - 1] + 1 : 1;
+  }
+
+  function emptySnapshot() {
+    return { api: {}, sql: "", params: [], fields: [] };
+  }
+
+  function resolveToVersion(review, snapshots, requested) {
+    if (requested !== undefined && requested !== null && requested !== "") {
+      return Number(requested);
+    }
+    const current = Number(review?.version);
+    const previous = snapshots.filter((n) => n < current);
+    return previous.length ? previous[previous.length - 1] : null;
+  }
+
+  function publish(id, actor) {
+    const { caller, lock, t, review } = assertMutable(id, actor);
+    const definition = bundle.readDefinition(workspacePath, id);
+    const risk = computeRisk({ ...definition.api, fields: definition.fields });
+    if (risk === "High" && !review?.approved) {
+      throw new KernelError(CODES.SQLAPI_PUBLISH_NEEDS_APPROVAL, "High-risk API requires approval before publish");
+    }
+    const n = nextSnapshotNumber(id);
+    bundle.writeSnapshot(workspacePath, id, n, definition);
+    bundle.writeReview(workspacePath, id, {
+      ...(review || {}),
+      version: n,
+      status: "Published",
+      publishedAt: t.toISOString()
+    });
+    writeHeadFromDisk(id);
+    bundle.appendAudit(workspacePath, id, { action: "PUBLISH", actor: caller.id, version: n });
+    extendLock(id, lock, t);
+    return { id, version: n };
+  }
+
+  function rollback(id, actor, toVersion) {
+    const { caller, lock, t, review } = assertMutable(id, actor);
+    const requested = toVersion && typeof toVersion === "object" ? toVersion.toVersion : toVersion;
+    const snapshots = bundle.listSnapshots(workspacePath, id);
+    const target = resolveToVersion(review, snapshots, requested);
+    const snapshot = target == null || Number.isNaN(target) ? null : bundle.readSnapshot(workspacePath, id, target);
+    if (!snapshot) {
+      throw new KernelError(CODES.SQLAPI_NO_SNAPSHOT, `No snapshot available for rollback of '${id}'`);
+    }
+    bundle.writeDefinition(workspacePath, id, snapshot);
+    bundle.writeReview(workspacePath, id, {
+      ...(review || {}),
+      version: target,
+      status: "Published",
+      publishedAt: t.toISOString()
+    });
+    writeHeadFromDisk(id);
+    bundle.appendAudit(workspacePath, id, { action: "ROLLBACK", actor: caller.id, version: target });
+    extendLock(id, lock, t);
+    return { id, version: target };
+  }
+
+  function diff(id) {
+    bundle.requireExists(workspacePath, id);
+    const current = bundle.readDefinition(workspacePath, id);
+    const numbers = bundle.listSnapshots(workspacePath, id);
+    if (!numbers.length) {
+      return { previous: emptySnapshot(), current };
+    }
+    const previous = bundle.readSnapshot(workspacePath, id, numbers[numbers.length - 1]) || emptySnapshot();
+    return { previous, current };
+  }
+
   function issueLock(id, holder, t, previous) {
     const lock = {
       holder: holder.id,
@@ -332,7 +404,10 @@ function createKernel(workspacePath, options = {}) {
     acquireLock,
     renewLock,
     releaseLock,
-    breakLock
+    breakLock,
+    publish,
+    rollback,
+    diff
   };
 }
 
