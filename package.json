@@ -5,12 +5,15 @@
   "main": "app.js",
   "scripts": {
     "test": "npm run test:unit && playwright test",
-    "test:unit": "node --test \"tests/kernel/**/*.test.js\""
+    "test:unit": "node --test \"tests/kernel/**/*.test.js\" \"tests/cli/**/*.test.js\""
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
+  "bin": {
+    "dataapi": "src/cli/bin.js"
+  },
   "devDependencies": {
     "playwright": "^1.61.0"
   },
