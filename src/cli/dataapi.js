@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createKernel } = require("../kernel");
 const { CODES, KernelError } = require("../kernel/errors");
+const { startServer } = require("../serve/server");
 
 const VALUE_FLAGS = new Set([
   "workspace",
@@ -127,10 +128,6 @@ function failValidation(result) {
 function dispatch(kernel, positionals, flags) {
   const [group, action, target] = positionals;
 
-  if (group === "serve") {
-    throw new Error("not implemented");
-  }
-
   if (group === "api") {
     switch (action) {
       case "list":
@@ -212,6 +209,19 @@ function main(argv = []) {
     const { flags, positionals } = parseArgs(argv);
     const workspace = path.resolve(flags.workspace || process.cwd());
     const actor = resolveActor(flags);
+
+    if (positionals[0] === "serve") {
+      const port = flags.port === undefined ? 4173 : Number(flags.port);
+      return startServer({ workspace, port, actor }).then(({ url }) => {
+        writeStdout(`Listening on ${url}`);
+      }).catch((err) => {
+        const message = err && err.message ? err.message : String(err);
+        if (json) writeStdout(JSON.stringify({ message }));
+        else writeStderr(message);
+        process.exit(1);
+      });
+    }
+
     const kernel = createKernel(workspace, actor ? { actor } : {});
     const result = dispatch(kernel, positionals, flags);
     writeStdout(json ? JSON.stringify(result ?? null) : formatHuman(result));

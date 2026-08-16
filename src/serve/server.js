@@ -1,0 +1,264 @@
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+const yaml = require("yaml");
+const { createKernel } = require("../kernel");
+const { CODES, KernelError } = require("../kernel/errors");
+
+const STATIC_ROOT = path.join(__dirname, "../..");
+const STATIC_FILES = new Map([
+  ["/", { file: "index.html", type: "text/html; charset=utf-8" }],
+  ["/index.html", { file: "index.html", type: "text/html; charset=utf-8" }],
+  ["/styles.css", { file: "styles.css", type: "text/css; charset=utf-8" }],
+  ["/app.js", { file: "app.js", type: "text/javascript; charset=utf-8" }]
+]);
+
+const LOCK_CODES = new Set([
+  CODES.SQLAPI_LOCK_HELD,
+  CODES.SQLAPI_LOCK_REQUIRED,
+  CODES.SQLAPI_LOCK_STALE
+]);
+
+const API_POST_ACTIONS = {
+  validate: "validate",
+  debug: "debug",
+  submit: "submitReview",
+  approve: "approve",
+  "request-changes": "requestChanges",
+  schedule: "schedule",
+  publish: "publish",
+  rollback: "rollback"
+};
+
+const LOCK_POST_ACTIONS = {
+  acquire: "acquireLock",
+  renew: "renewLock",
+  release: "releaseLock",
+  break: "breakLock"
+};
+
+function loadStudioActor(workspace) {
+  try {
+    const studio = yaml.parse(fs.readFileSync(path.join(workspace, "studio.yaml"), "utf8")) || {};
+    return studio.actor || null;
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+function actorId(value) {
+  if (!value) return null;
+  if (typeof value === "string") return value;
+  return value.id || null;
+}
+
+function webActor(id) {
+  return { id: id || "local-dev", source: "web" };
+}
+
+function statusFor(code) {
+  if (LOCK_CODES.has(code)) return 409;
+  if (code === CODES.SQLAPI_NOT_FOUND) return 404;
+  return 400;
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload ?? null);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body)
+  });
+  res.end(body);
+}
+
+function sendError(res, err) {
+  if (err instanceof KernelError) {
+    sendJson(res, statusFor(err.code), err.toJSON());
+    return;
+  }
+  const message = err && err.message ? err.message : String(err);
+  sendJson(res, 400, { message });
+}
+
+function serveStatic(res, pathname) {
+  const asset = STATIC_FILES.get(pathname);
+  if (!asset) return false;
+  const filePath = path.join(STATIC_ROOT, asset.file);
+  let content;
+  try {
+    content = fs.readFileSync(filePath);
+  } catch {
+    return false;
+  }
+  res.writeHead(200, {
+    "Content-Type": asset.type,
+    "Content-Length": content.length
+  });
+  res.end(content);
+  return true;
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+function parseJsonBody(raw) {
+  const text = raw.trim();
+  if (!text) return {};
+  return JSON.parse(text);
+}
+
+function matchRoute(method, pathname) {
+  const parts = pathname.split("/").filter(Boolean);
+  if (parts[0] !== "api") return null;
+
+  if (parts[1] === "apis") {
+    if (parts.length === 2) {
+      if (method === "GET") return { op: "listApis" };
+      if (method === "POST") return { op: "createApi" };
+      return null;
+    }
+    const id = decodeURIComponent(parts[2]);
+    if (parts.length === 3) {
+      if (method === "GET") return { op: "loadApi", id };
+      if (method === "PUT") return { op: "saveDefinition", id };
+      return null;
+    }
+    if (parts.length === 4) {
+      if (method === "GET" && parts[3] === "diff") return { op: "diff", id };
+      if (method === "POST" && API_POST_ACTIONS[parts[3]]) {
+        return { op: API_POST_ACTIONS[parts[3]], id };
+      }
+    }
+    return null;
+  }
+
+  if (parts[1] === "locks" && parts.length >= 3) {
+    const id = decodeURIComponent(parts[2]);
+    if (parts.length === 3 && method === "GET") return { op: "lockStatus", id };
+    if (parts.length === 4 && method === "POST" && LOCK_POST_ACTIONS[parts[3]]) {
+      return { op: LOCK_POST_ACTIONS[parts[3]], id };
+    }
+  }
+
+  return null;
+}
+
+function dispatch(kernel, route, actor, body, query) {
+  const { op, id } = route;
+  switch (op) {
+    case "listApis":
+      return kernel.listApis({
+        query: query.get("query") || undefined,
+        status: query.get("status") || undefined
+      });
+    case "createApi":
+      return kernel.createApi(body, actor);
+    case "loadApi":
+      return kernel.loadApi(id);
+    case "saveDefinition":
+      return kernel.saveDefinition(id, actor, body);
+    case "diff":
+      return kernel.diff(id);
+    case "validate":
+      return kernel.validate(id, actor);
+    case "debug":
+      return kernel.debug(id, actor, { params: body.params, fields: body.fields });
+    case "submitReview":
+      return kernel.submitReview(id, actor);
+    case "approve":
+      return kernel.approve(id, actor);
+    case "requestChanges":
+      return kernel.requestChanges(id, actor);
+    case "schedule":
+      return kernel.schedule(id, actor);
+    case "publish":
+      return kernel.publish(id, actor);
+    case "rollback":
+      return kernel.rollback(id, actor, body);
+    case "lockStatus":
+      return kernel.loadApi(id).lock;
+    case "acquireLock":
+      return kernel.acquireLock(id, actor);
+    case "renewLock":
+      return kernel.renewLock(id, actor);
+    case "releaseLock":
+      kernel.releaseLock(id, actor);
+      return { id };
+    case "breakLock":
+      kernel.breakLock(id, actor);
+      return { id };
+    default:
+      return undefined;
+  }
+}
+
+function requestActor(req, fallbackId) {
+  const header = req.headers["x-dataapi-actor"];
+  const raw = Array.isArray(header) ? header[0] : header;
+  const id = (typeof raw === "string" && raw.trim()) || fallbackId;
+  return webActor(id);
+}
+
+function startServer({ workspace, port = 0, actor } = {}) {
+  const workspacePath = path.resolve(workspace || process.cwd());
+  const defaultActorId = actorId(actor) || loadStudioActor(workspacePath) || "local-dev";
+  const kernel = createKernel(workspacePath, { actor: webActor(defaultActorId) });
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    const method = req.method || "GET";
+
+    try {
+      if (method === "GET" && serveStatic(res, url.pathname)) return;
+
+      const route = matchRoute(method, url.pathname);
+      if (!route) {
+        sendJson(res, 404, { code: CODES.SQLAPI_NOT_FOUND, message: "Not found" });
+        return;
+      }
+
+      let body = {};
+      if (method === "POST" || method === "PUT") {
+        try {
+          body = parseJsonBody(await readBody(req));
+        } catch {
+          sendJson(res, 400, { message: "Invalid JSON body" });
+          return;
+        }
+      }
+
+      const result = dispatch(kernel, route, requestActor(req, defaultActorId), body, url.searchParams);
+      sendJson(res, 200, result ?? null);
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+
+  return new Promise((resolve, reject) => {
+    const onError = (err) => {
+      server.off("error", onError);
+      reject(err);
+    };
+    server.once("error", onError);
+    server.listen(port, "127.0.0.1", () => {
+      server.off("error", onError);
+      const address = server.address();
+      resolve({
+        url: `http://127.0.0.1:${address.port}`,
+        close: () =>
+          new Promise((closeResolve, closeReject) => {
+            server.close((err) => (err ? closeReject(err) : closeResolve()));
+          })
+      });
+    });
+  });
+}
+
+module.exports = { startServer };
