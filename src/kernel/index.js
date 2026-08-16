@@ -99,10 +99,61 @@ function createKernel(workspacePath, options = {}) {
 
   function loadApi(id) {
     const loaded = bundle.readBundle(workspacePath, id);
-    return { id, ...loaded };
+    return { id, ...loaded, risk: computeRisk({ ...loaded.api, fields: loaded.fields }) };
   }
 
-  return { createApi, listApis, loadApi };
+  function holdsValidLock(lock, actor, t) {
+    return Boolean(lock && actor && lock.holder === actor.id && Date.parse(lock.expiresAt) > t.getTime());
+  }
+
+  function validate(id, actor) {
+    const caller = normalizeActor(actor) || defaultActor;
+    const definition = bundle.readDefinition(workspacePath, id);
+    const messages = collectMessages(definition);
+    const status = messages.length ? "Failed" : "Passed";
+    const lock = bundle.readLock(workspacePath, id);
+    const t = now();
+    if (status === "Passed" && holdsValidLock(lock, caller, t)) {
+      const hash = definitionHash(bundle.bundleDir(workspacePath, id));
+      bundle.writeHead(workspacePath, id, { definitionHash: hash });
+      bundle.writeLock(workspacePath, id, {
+        ...lock,
+        expiresAt: new Date(t.getTime() + lockTtlMinutes * 60 * 1000).toISOString()
+      });
+      return { status, messages };
+    }
+    const result = { status, messages };
+    if (!holdsValidLock(lock, caller, t) && lock) {
+      result.details = { lock: { holder: lock.holder, expiresAt: lock.expiresAt } };
+    }
+    return result;
+  }
+
+  return { createApi, listApis, loadApi, validate };
+}
+
+function computeRisk(api) {
+  if (api.operation === "DELETE") return "High";
+  if (api.operation === "UPDATE") return "High";
+  if ((api.fields || []).some((field) => field.permission === "Denied")) return "Medium";
+  return "Low";
+}
+
+function collectMessages({ api, sql, params, fields }) {
+  const messages = [];
+  if (!String(api.name ?? "").trim()) messages.push("名称必填。");
+  if (!String(api.path ?? "").startsWith("/")) messages.push("路由必须以 / 开头。");
+  if (!String(sql ?? "").trim()) messages.push("SQL 必填。");
+  if (["UPDATE", "DELETE"].includes(api.operation) && !/\bwhere\b/i.test(String(sql ?? ""))) {
+    messages.push(`${api.operation} 必须带 WHERE 条件。`);
+  }
+  if ((params || []).some((param) => !String(param?.name ?? "").trim())) {
+    messages.push("所有参数都需要名称。");
+  }
+  if ((fields || []).some((field) => !String(field?.name ?? "").trim())) {
+    messages.push("所有回传字段都需要名称。");
+  }
+  return messages;
 }
 
 module.exports = { createKernel };
