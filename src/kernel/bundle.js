@@ -91,10 +91,10 @@ function readDefinition(workspacePath, id) {
 function writeDefinition(workspacePath, id, { api, sql, params, fields }) {
   const dir = bundleDir(workspacePath, id);
   fs.mkdirSync(dir, { recursive: true });
-  writeYaml(path.join(dir, "api.yaml"), api);
-  fs.writeFileSync(path.join(dir, "query.sql"), sql ?? "");
-  writeYaml(path.join(dir, "params.yaml"), params ?? []);
-  writeYaml(path.join(dir, "fields.yaml"), fields ?? []);
+  if (api !== undefined) writeYaml(path.join(dir, "api.yaml"), api);
+  if (sql !== undefined) fs.writeFileSync(path.join(dir, "query.sql"), sql ?? "");
+  if (params !== undefined) writeYaml(path.join(dir, "params.yaml"), params ?? []);
+  if (fields !== undefined) writeYaml(path.join(dir, "fields.yaml"), fields ?? []);
 }
 
 function readHead(workspacePath, id) {

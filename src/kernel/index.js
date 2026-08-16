@@ -123,6 +123,52 @@ function createKernel(workspacePath, options = {}) {
     return { caller, lock, t };
   }
 
+  function lockDetails(lock) {
+    return lock ? { holder: lock.holder, expiresAt: lock.expiresAt } : {};
+  }
+
+  function assertMutable(id, actor) {
+    bundle.requireExists(workspacePath, id);
+    const head = bundle.readHead(workspacePath, id);
+    const lock = bundle.readLock(workspacePath, id);
+    const review = bundle.readReview(workspacePath, id);
+    const caller = normalizeActor(actor) || defaultActor;
+    const t = now();
+    if (isUnexpiredLock(lock, t) && lock.holder !== caller.id) {
+      throwLockHeld(lock);
+    }
+    if (!holdsValidLock(lock, caller, t)) {
+      const diskHash = definitionHash(bundle.bundleDir(workspacePath, id));
+      if (diskHash !== head.definitionHash) {
+        throw new KernelError(CODES.SQLAPI_LOCK_STALE, "Definition files drifted while unlocked", lockDetails(lock));
+      }
+      throw new KernelError(CODES.SQLAPI_LOCK_REQUIRED, "Edit lock is required", lockDetails(lock));
+    }
+    return { caller, lock, t, head, review };
+  }
+
+  function applyDefinitionPatch(id, patch) {
+    const current = bundle.readDefinition(workspacePath, id);
+    const next = {};
+    if (patch.api !== undefined) next.api = { ...current.api, ...patch.api };
+    if (patch.sql !== undefined) next.sql = patch.sql;
+    if (patch.params !== undefined) next.params = patch.params;
+    if (patch.fields !== undefined) next.fields = patch.fields;
+    bundle.writeDefinition(workspacePath, id, next);
+  }
+
+  function saveDefinition(id, actor, patch) {
+    const { lock, t, review } = assertMutable(id, actor);
+    if (patch) applyDefinitionPatch(id, patch);
+    const hash = definitionHash(bundle.bundleDir(workspacePath, id));
+    bundle.writeHead(workspacePath, id, { definitionHash: hash });
+    const nextReview = { ...(review || {}) };
+    if (nextReview.status !== "Published") nextReview.status = "Draft";
+    bundle.writeReview(workspacePath, id, nextReview);
+    extendLock(id, lock, t);
+    return { id };
+  }
+
   function issueLock(id, holder, t, previous) {
     const lock = {
       holder: holder.id,
@@ -228,7 +274,7 @@ function createKernel(workspacePath, options = {}) {
     return result;
   }
 
-  return { createApi, listApis, loadApi, validate, debug, acquireLock, renewLock, releaseLock, breakLock };
+  return { createApi, listApis, loadApi, validate, debug, saveDefinition, acquireLock, renewLock, releaseLock, breakLock };
 }
 
 function computeRisk(api) {
