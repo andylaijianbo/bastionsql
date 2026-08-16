@@ -1,0 +1,11 @@
+id: monthly-revenue
+name: 月度收入
+method: GET
+operation: SELECT
+path: /sales/monthly-revenue
+owner: 数据平台
+group: 销售
+source: ClickHouse Analytics
+schema: sales
+security: OAuth 2.0
+cache: 60 sec

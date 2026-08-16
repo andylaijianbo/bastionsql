@@ -1,0 +1,11 @@
+id: stock-adjustment
+name: 库存调整
+method: PATCH
+operation: UPDATE
+path: /inventory/stock-adjust
+owner: 供应链
+group: 库存
+source: SQL Server ERP
+schema: dbo
+security: Service token
+cache: No cache

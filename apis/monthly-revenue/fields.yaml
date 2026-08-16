@@ -1,0 +1,12 @@
+- name: month
+  type: DATE
+  permission: Allowed
+- name: region
+  type: TEXT
+  permission: Allowed
+- name: revenue
+  type: NUMERIC
+  permission: Allowed
+- name: order_count
+  type: INTEGER
+  permission: Allowed

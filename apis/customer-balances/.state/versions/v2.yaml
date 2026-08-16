@@ -1,0 +1,34 @@
+api:
+  id: customer-balances
+  name: 获取客户余额
+  method: GET
+  operation: SELECT
+  path: /v1/customers/{customerId}/balances
+  owner: 支付平台
+  group: 客户
+  source: PostgreSQL Payments
+  schema: public
+  security: OAuth 2.0
+  cache: 60 sec
+params:
+  - name: customerId
+    type: UUID
+    source: Path
+    example: 550e8400-e29b-41d4-a716-446655440000
+    required: true
+fields:
+  - name: account_id
+    type: UUID
+    permission: Allowed
+  - name: account_type
+    type: TEXT
+    permission: Allowed
+  - name: currency
+    type: TEXT
+    permission: Allowed
+  - name: balance
+    type: NUMERIC
+    permission: Allowed
+  - name: last_transaction_at
+    type: TIMESTAMP
+    permission: Allowed

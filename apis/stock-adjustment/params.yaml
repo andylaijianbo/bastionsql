@@ -1,0 +1,10 @@
+- name: sku
+  type: TEXT
+  source: Body
+  example: SKU-1024
+  required: true
+- name: qty
+  type: INTEGER
+  source: Body
+  example: "42"
+  required: true

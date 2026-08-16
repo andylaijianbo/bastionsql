@@ -1,0 +1,33 @@
+api:
+  id: stock-adjustment
+  name: 库存调整
+  method: PATCH
+  operation: UPDATE
+  path: /inventory/stock-adjust
+  owner: 供应链
+  group: 库存
+  source: SQL Server ERP
+  schema: dbo
+  security: Service token
+  cache: No cache
+params:
+  - name: sku
+    type: TEXT
+    source: Body
+    example: SKU-1024
+    required: true
+  - name: qty
+    type: INTEGER
+    source: Body
+    example: "42"
+    required: true
+fields:
+  - name: sku
+    type: TEXT
+    permission: Allowed
+  - name: qty
+    type: INTEGER
+    permission: Allowed
+  - name: updated_at
+    type: TIMESTAMP
+    permission: Allowed

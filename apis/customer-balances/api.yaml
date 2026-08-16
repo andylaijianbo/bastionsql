@@ -1,0 +1,11 @@
+id: customer-balances
+name: 获取客户余额
+method: GET
+operation: SELECT
+path: /v1/customers/{customerId}/balances
+owner: 支付平台
+group: 客户
+source: PostgreSQL Payments
+schema: public
+security: OAuth 2.0
+cache: 60 sec
