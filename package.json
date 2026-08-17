@@ -5,7 +5,8 @@
   "main": "app.js",
   "scripts": {
     "test": "npm run test:unit && playwright test",
-    "test:unit": "node --test \"tests/kernel/**/*.test.js\" \"tests/cli/**/*.test.js\""
+    "test:unit": "node --test \"tests/kernel/**/*.test.js\" \"tests/cli/**/*.test.js\"",
+    "serve": "node src/cli/bin.js serve --port 4173"
   },
   "keywords": [],
   "author": "",
