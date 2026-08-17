@@ -138,6 +138,19 @@ const Store = {
       throw error;
     }
   },
+  async persistDefinition() {
+    await this.ensureLock();
+    const api = this.selectedApi;
+    await this.api(`/apis/${encodeURIComponent(api.id)}`, {
+      method: "PUT",
+      body: definitionBody(api)
+    });
+    this.dirty = false;
+  },
+  async flushIfDirty() {
+    if (!this.dirty) return;
+    await this.persistDefinition();
+  },
   async selectApi(id) {
     if (id === this.selectedId && this.selected) {
       this.stage = "author";
@@ -147,9 +160,9 @@ const Store = {
     }
     this.busy = true;
     try {
+      await this.flushIfDirty();
       this.selectedId = id;
       this.stage = "author";
-      this.dirty = false;
       this.validation = resetValidation();
       this.debugState = resetDebug();
       await this.loadSelected();
@@ -170,6 +183,7 @@ const Store = {
   async createApi() {
     this.busy = true;
     try {
+      await this.flushIfDirty();
       const created = await this.api("/apis", {
         method: "POST",
         body: defaultCreateInput(this.apis.length + 1)
@@ -189,13 +203,7 @@ const Store = {
   },
   async save() {
     try {
-      await this.ensureLock();
-      const api = this.selectedApi;
-      await this.api(`/apis/${encodeURIComponent(api.id)}`, {
-        method: "PUT",
-        body: definitionBody(api)
-      });
-      this.dirty = false;
+      await this.persistDefinition();
       await this.refresh();
       return "草稿已保存";
     } catch (error) {
@@ -204,6 +212,7 @@ const Store = {
   },
   async validate() {
     try {
+      await this.flushIfDirty();
       const result = await this.api(`/apis/${encodeURIComponent(this.selectedId)}/validate`, { method: "POST" });
       this.validation = { status: result.status, messages: result.messages || [] };
       return result.status === "Passed" ? "验证通过" : "验证未通过";
@@ -221,6 +230,7 @@ const Store = {
   async runDebug() {
     this.stage = "debug";
     try {
+      await this.flushIfDirty();
       const params = Object.fromEntries((this.selectedApi.params || []).map((param) => [param.name, param.example]));
       const result = await this.api(`/apis/${encodeURIComponent(this.selectedId)}/debug`, {
         method: "POST",
@@ -268,6 +278,7 @@ const Store = {
   },
   async publish() {
     try {
+      await this.flushIfDirty();
       await this.ensureLock();
       const result = await this.api(`/apis/${encodeURIComponent(this.selectedId)}/publish`, { method: "POST" });
       const row = makeAuditRow(this.selectedApi, "PUBLISH");
@@ -280,6 +291,7 @@ const Store = {
   },
   async schedule() {
     try {
+      await this.flushIfDirty();
       await this.ensureLock();
       await this.api(`/apis/${encodeURIComponent(this.selectedId)}/schedule`, { method: "POST" });
       await this.refresh();
@@ -290,6 +302,7 @@ const Store = {
   },
   async rollback() {
     try {
+      await this.flushIfDirty();
       await this.ensureLock();
       const result = await this.api(`/apis/${encodeURIComponent(this.selectedId)}/rollback`, {
         method: "POST",
@@ -907,7 +920,11 @@ function bindStaticActions() {
     const id = button.dataset.selectApi;
     Store.busy = true;
     render();
-    await Store.selectApi(id);
+    try {
+      await Store.selectApi(id);
+    } catch (error) {
+      showToast(Store.fail(error));
+    }
     render();
   }));
   $$("[data-filter]").forEach((button) => button.addEventListener("click", () => {
@@ -926,15 +943,23 @@ function bindStaticActions() {
   $("#newApiBtn")?.addEventListener("click", async () => {
     Store.busy = true;
     render();
-    await Store.createApi();
-    showToast("新建 SQL API 已创建");
+    try {
+      await Store.createApi();
+      showToast("新建 SQL API 已创建");
+    } catch (error) {
+      showToast(Store.fail(error));
+    }
     render();
   });
   $("#duplicateApiBtn")?.addEventListener("click", async () => {
     Store.busy = true;
     render();
-    await Store.createApi();
-    showToast("草稿已复制");
+    try {
+      await Store.createApi();
+      showToast("草稿已复制");
+    } catch (error) {
+      showToast(Store.fail(error));
+    }
     render();
   });
   $("#apiSearch")?.addEventListener("input", (event) => {

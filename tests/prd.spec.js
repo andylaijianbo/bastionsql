@@ -28,6 +28,19 @@ test("中文界面支持 API 新建、编辑、搜索和筛选", async ({ page }
   await expect(page.getByRole("button", { name: /订单写入 API/ })).toBeVisible();
 });
 
+test("验证会把未保存修改写入磁盘", async ({ page }) => {
+  await openApp(page);
+
+  await page.getByLabel("路由").fill("/v1/flushed-by-validate");
+  await page.getByRole("button", { name: "验证", exact: true }).click();
+  await expect(page.locator(".validation-row")).toContainText("验证通过");
+  expect(await page.evaluate(() => window.DataAPIStudioArchitecture.Store.dirty)).toBe(false);
+
+  await page.getByRole("button", { name: /月度收入/ }).click();
+  await page.getByRole("button", { name: /获取客户余额/ }).click();
+  await expect(page.getByLabel("路由")).toHaveValue("/v1/flushed-by-validate");
+});
+
 test("参数、回传字段、权限和 SQL 预览会更新", async ({ page }) => {
   await openApp(page);
 
