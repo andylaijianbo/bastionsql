@@ -133,6 +133,20 @@ test("POST /api/apis/:id/debug with Denied field is 400 SQLAPI_FIELD_DENIED", as
   });
 });
 
+test("GET /api/gov catalogs are read-only", async () => {
+  await withServer(async ({ url }) => {
+    const packages = await jsonFetch(`${url}/api/gov/packages`);
+    assert.equal(packages.status, 200);
+    assert.ok(packages.body.some((row) => row.name === "pandas"));
+    const policies = await jsonFetch(`${url}/api/gov/policies`);
+    assert.equal(policies.status, 200);
+    assert.ok(policies.body.some((row) => row.operation === "UPDATE"));
+    const errors = await jsonFetch(`${url}/api/gov/errors`);
+    assert.equal(errors.status, 200);
+    assert.ok(errors.body.some((row) => row.code === "SQLAPI_FIELD_DENIED"));
+  });
+});
+
 test("GET / serves index.html containing DataAPI Studio", async () => {
   await withServer(async ({ url }) => {
     const result = await jsonFetch(`${url}/`);

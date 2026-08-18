@@ -104,7 +104,14 @@ function formatHuman(result) {
   if (result == null) return "ok";
   if (Array.isArray(result)) {
     return result
-      .map((row) => [row.id, row.name, row.status].filter((part) => part != null).join("\t"))
+      .map((row) => {
+        if (row.registry) return [row.name, row.version, row.registry, row.lock].join("\t");
+        if (row.operation && row.defaultAction) {
+          return [row.operation, row.defaultAction, row.warning, row.approval].join("\t");
+        }
+        if (row.code && row.when) return [row.code, row.when].join("\t");
+        return [row.id, row.name, row.status].filter((part) => part != null).join("\t");
+      })
       .join("\n") || "(none)";
   }
   if (result.holder) return [result.holder, result.expiresAt].filter(Boolean).join("\t");
@@ -177,6 +184,19 @@ function dispatch(kernel, positionals, flags) {
         return kernel.rollback(requireId(target), undefined, flags.to);
       default:
         throw new Error(action ? `Unknown command: api ${action}` : "Unknown command: api");
+    }
+  }
+
+  if (group === "gov") {
+    switch (action) {
+      case "packages":
+        return kernel.listPackages();
+      case "policies":
+        return kernel.listPolicies();
+      case "errors":
+        return kernel.listErrorCodes();
+      default:
+        throw new Error(action ? `Unknown command: gov ${action}` : "Unknown command: gov");
     }
   }
 

@@ -96,6 +96,9 @@ test("发布评审显示版本差异，并支持审批、发布、审计和回�
   await page.getByRole("button", { name: "回滚" }).click();
   await page.locator(".workflow").getByRole("button", { name: "治理" }).click();
   await expect(page.getByRole("row", { name: /回滚/ })).toContainText("SQL Server ERP");
+  await expect(page.getByRole("heading", { name: "Python 包注册" })).toBeVisible();
+  await expect(page.getByRole("row", { name: /pandas/ })).toContainText("Nexus");
+  await expect(page.getByRole("row", { name: /SQLAPI_FIELD_DENIED/ })).toBeVisible();
 });
 
 test("数据模型暴露稳定行为且差异计算可用", async ({ page }) => {

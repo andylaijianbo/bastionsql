@@ -4,6 +4,7 @@ const yaml = require("yaml");
 const bundle = require("./bundle");
 const { CODES, KernelError } = require("./errors");
 const { definitionHash } = require("./hash");
+const governance = require("./governance");
 const { allocateId } = require("./slug");
 
 const DEFAULT_SQL = "SELECT id, name FROM example_table WHERE id = :id";
@@ -407,7 +408,10 @@ function createKernel(workspacePath, options = {}) {
     breakLock,
     publish,
     rollback,
-    diff
+    diff,
+    listPackages: () => governance.listPackages(),
+    listPolicies: () => governance.listPolicies(),
+    listErrorCodes: () => governance.listErrorCodes()
   };
 }
 

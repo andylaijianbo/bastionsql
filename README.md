@@ -39,8 +39,11 @@ Default Workspace is the current directory. Actor comes from `studio.yaml`, or `
 | `dataapi lock release <id>` | Holder only |
 | `dataapi lock break <id>` | Break (audited, not the daily path) |
 | `dataapi lock status <id>` | No |
+| `dataapi gov packages` | No (read-only) |
+| `dataapi gov policies` | No (read-only) |
+| `dataapi gov errors` | No (read-only) |
 
-Authoring writes and author-side lifecycle (`save`, `submit`, `schedule`, `publish`, `rollback`) require the caller's Edit Lock. Reviewer `approve` / `request-changes` and Debug Run do not. Keep the lock until the whole authoring-and-publish session ends.
+Authoring writes and author-side lifecycle (`save`, `submit`, `schedule`, `publish`, `rollback`) require the caller's Edit Lock. Reviewer `approve` / `request-changes` and Debug Run do not. Keep the lock until the whole authoring-and-publish session ends. Governance catalogs are read-only.
 
 ## Agent skills
 

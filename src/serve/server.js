@@ -144,6 +144,12 @@ function matchRoute(method, pathname) {
     return null;
   }
 
+  if (parts[1] === "gov" && parts.length === 3 && method === "GET") {
+    if (parts[2] === "packages") return { op: "listPackages" };
+    if (parts[2] === "policies") return { op: "listPolicies" };
+    if (parts[2] === "errors") return { op: "listErrorCodes" };
+  }
+
   if (parts[1] === "locks" && parts.length >= 3) {
     const id = decodeURIComponent(parts[2]);
     if (parts.length === 3 && method === "GET") return { op: "lockStatus", id };
@@ -158,6 +164,12 @@ function matchRoute(method, pathname) {
 function dispatch(kernel, route, actor, body, query) {
   const { op, id } = route;
   switch (op) {
+    case "listPackages":
+      return kernel.listPackages();
+    case "listPolicies":
+      return kernel.listPolicies();
+    case "listErrorCodes":
+      return kernel.listErrorCodes();
     case "listApis":
       return kernel.listApis({
         query: query.get("query") || undefined,

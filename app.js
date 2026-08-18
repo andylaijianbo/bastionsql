@@ -14,6 +14,9 @@ const Store = {
   foreignLock: null,
   lockError: null,
   heartbeat: null,
+  packages: [],
+  policies: [],
+  errorCodes: [],
   get selectedApi() {
     return this.selected || emptySelected();
   },
@@ -70,6 +73,15 @@ const Store = {
   },
   async refresh() {
     this.apis = (await this.api("/apis")) || [];
+    try {
+      this.packages = (await this.api("/gov/packages")) || [];
+      this.policies = (await this.api("/gov/policies")) || [];
+      this.errorCodes = (await this.api("/gov/errors")) || [];
+    } catch {
+      this.packages = this.packages || [];
+      this.policies = this.policies || [];
+      this.errorCodes = this.errorCodes || [];
+    }
     if (!this.selectedId || !this.apis.some((api) => api.id === this.selectedId)) {
       this.selectedId = this.apis.some((api) => api.id === "customer-balances")
         ? "customer-balances"
@@ -654,10 +666,18 @@ function renderVersionDiff(api) {
 }
 
 function renderApprovalPolicy() {
+  const rows = Store.policies.length
+    ? Store.policies
+    : [
+      { operation: "SELECT", defaultAction: "无需审批", warning: "敏感字段、缺少分页", approval: "按规则指定复核人" },
+      { operation: "INSERT", defaultAction: "无需审批", warning: "缺少审计键", approval: "高风险数据源需要审批" },
+      { operation: "UPDATE", defaultAction: "单行主键写入无需审批", warning: "批量 1,000 行以内提醒", approval: "超过 1,000 行必须审批" },
+      { operation: "DELETE", defaultAction: "单行主键删除无需审批", warning: "批量 1,000 行以内提醒", approval: "超过 1,000 行必须审批" }
+    ];
   return `
     <div class="panel"><div class="panel-head"><h2>审批策略</h2><span class="tiny">默认不需要审批，命中风险规则时才需要</span></div>
       <table class="table"><thead><tr><th>操作</th><th>默认</th><th>提醒</th><th>审批</th></tr></thead><tbody>
-        ${["SELECT|无需审批|敏感字段、缺少分页|按规则指定复核人", "INSERT|无需审批|缺少审计键|高风险数据源需要审批", "UPDATE|单行主键写入无需审批|批量 1,000 行以内提醒|超过 1,000 行必须审批", "DELETE|单行主键删除无需审批|批量 1,000 行以内提醒|超过 1,000 行必须审批"].map((row) => `<tr>${row.split("|").map((cell) => `<td>${cell}</td>`).join("")}</tr>`).join("")}
+        ${rows.map((row) => `<tr><td>${escapeHtml(row.operation)}</td><td>${escapeHtml(row.defaultAction)}</td><td>${escapeHtml(row.warning)}</td><td>${escapeHtml(row.approval)}</td></tr>`).join("")}
       </tbody></table>
     </div>
   `;
@@ -871,9 +891,21 @@ function renderReview(api) {
 function renderGovernance(api) {
   return `
     <section class="canvas">
-      <div class="api-title"><h1>治理</h1><span class="subtle">审批策略、风险规则、字段权限、批量审计</span></div>
+      <div class="api-title"><h1>治理</h1><span class="subtle">包注册、审批策略、统一错误码、批量审计</span></div>
       <div class="stack">
+        <div class="panel">
+          <div class="panel-head"><h2>Python 包注册</h2><span class="tiny">Nexus，版本锁定</span></div>
+          <table class="table"><thead><tr><th>包</th><th>版本</th><th>来源</th><th>扫描</th></tr></thead><tbody>
+            ${(Store.packages || []).map((row) => `<tr><td>${escapeHtml(row.name)}</td><td>${escapeHtml(row.version)}</td><td>${escapeHtml(row.registry)}</td><td>${escapeHtml(row.scan)}</td></tr>`).join("") || `<tr><td colspan="4" class="subtle">暂无包目录。</td></tr>`}
+          </tbody></table>
+        </div>
         ${renderApprovalPolicy()}
+        <div class="panel">
+          <div class="panel-head"><h2>统一错误码</h2><span class="tiny">失败必须返回明确代码</span></div>
+          <table class="table"><thead><tr><th>代码</th><th>何时</th></tr></thead><tbody>
+            ${(Store.errorCodes || []).map((row) => `<tr><td>${escapeHtml(row.code)}</td><td>${escapeHtml(row.when)}</td></tr>`).join("") || `<tr><td colspan="2" class="subtle">暂无错误码。</td></tr>`}
+          </tbody></table>
+        </div>
         <div class="panel">
           <div class="panel-head"><h2>批量写入审计</h2><span class="tiny">只记录摘要，不复制完整行</span></div>
           <table class="table"><thead><tr><th>操作</th><th>执行人</th><th>来源</th><th>行数</th><th>追踪</th></tr></thead><tbody>
