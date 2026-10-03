@@ -6,3 +6,5 @@ Thumbs.db
 *.log
 .worktrees/
 apis/*/.state/lock.json
+*.sqlite
+*.sqlite-*
