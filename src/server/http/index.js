@@ -166,7 +166,9 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           inputParams = await readBody(req);
         }
 
-        const requestedFields = query.fields ? String(query.fields).split(",") : null;
+        const requestedFields = query.fields ? String(query.fields).split(",").map((s) => s.trim()) : null;
+        delete inputParams.fields;
+
         const execResult = await execution.execute({
           credentialToken: token,
           apiId: matchedRelease.apiId,
@@ -234,20 +236,21 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           const result = await publication.propose({
             apiId: resourceId,
             definition: body.definition || body,
-            proposedBy: actor,
+            proposedBy: body.proposedBy || actor,
             proposedVia: "manage_api"
           });
           sendJson(res, 200, result);
           return;
         }
 
-        // POST /manage/apis/:id/activate (rollback)
-        if (resource === "apis" && resourceId && subAction === "activate" && req.method === "POST") {
+        // POST /manage/apis/:id/activate or rollback
+        if (resource === "apis" && resourceId && (subAction === "activate" || subAction === "rollback") && req.method === "POST") {
           const body = await readBody(req);
+          const target = body.toReleaseNo !== undefined ? body.toReleaseNo : (body.releaseNo !== undefined ? body.releaseNo : body.targetReleaseNo);
           const result = await publication.rollback({
             apiId: resourceId,
-            toReleaseNo: body.releaseNo,
-            actor
+            toReleaseNo: target,
+            actor: body.actor || actor
           });
           sendJson(res, 200, result);
           return;
@@ -275,7 +278,7 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           const body = await readBody(req);
           const result = await publication.approve({
             candidateId: resourceId,
-            reviewer: actor,
+            reviewer: body.reviewer || actor,
             decision: "approve",
             comment: body.comment || ""
           });

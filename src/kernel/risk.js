@@ -19,6 +19,12 @@ function evaluateRisk(candidate, activeRelease, { bindings = [] } = {}) {
   const candFields = candidate.fields || [];
   const candParams = candidate.params || [];
 
+  const activeDef = (activeRelease && activeRelease.definition) || activeRelease || {};
+  const activeFields = activeDef.fields || (activeRelease && activeRelease.fields) || [];
+  const activeApi = activeDef.api || (activeRelease && activeRelease.api) || {};
+  const activeParams = activeDef.params || (activeRelease && activeRelease.params) || [];
+  const activeAnalysis = (activeRelease && activeRelease.analysis) || {};
+
   // R1: Write statement
   if (analysis.isReadOnly === false) {
     matchedRules.push({
@@ -29,7 +35,6 @@ function evaluateRisk(candidate, activeRelease, { bindings = [] } = {}) {
 
   // R2: Sensitive exposure
   // A field with sensitive: true is Allowed and was not exposed in the Active Release
-  const activeFields = (activeRelease && activeRelease.fields) || [];
   const activeExposedSensitive = new Set(
     activeFields
       .filter((f) => f.sensitive === true && f.permission === "Allowed")
@@ -50,8 +55,6 @@ function evaluateRisk(candidate, activeRelease, { bindings = [] } = {}) {
   // Active bindings exist and the candidate removes a field, changes a field or param type,
   // adds a required param, or changes method/path
   if (activeRelease && Array.isArray(bindings) && bindings.length > 0) {
-    const activeApi = activeRelease.api || {};
-    const activeParams = activeRelease.params || [];
 
     let isBreaking = false;
     let breakReason = "";
@@ -105,8 +108,8 @@ function evaluateRisk(candidate, activeRelease, { bindings = [] } = {}) {
   }
 
   // R4: Data source change
-  if (activeRelease && activeRelease.api && candApi.dataSource) {
-    const activeDs = activeRelease.api.dataSource || activeRelease.api.source;
+  if (activeRelease && activeApi && candApi.dataSource) {
+    const activeDs = activeApi.dataSource || activeApi.source;
     const candDs = candApi.dataSource || candApi.source;
     if (activeDs && candDs && activeDs !== candDs) {
       matchedRules.push({
@@ -128,8 +131,8 @@ function evaluateRisk(candidate, activeRelease, { bindings = [] } = {}) {
   }
 
   // R6: New tables
-  if (activeRelease && activeRelease.analysis && Array.isArray(activeRelease.analysis.tables)) {
-    const activeTables = new Set(activeRelease.analysis.tables);
+  if (activeRelease && Array.isArray(activeAnalysis.tables)) {
+    const activeTables = new Set(activeAnalysis.tables);
     const candTables = analysis.tables || [];
     const newTables = candTables.filter((t) => !activeTables.has(t));
     if (newTables.length > 0) {
