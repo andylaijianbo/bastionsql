@@ -121,6 +121,9 @@ function formatHuman(result) {
   if (result.status && result.messages) {
     return [result.status, ...result.messages].join("\n");
   }
+  if (result.candidate) {
+    return [result.candidate.id, result.candidate.state, result.candidate.definitionHash].join("\t");
+  }
   if (result.id) return String(result.id);
   return JSON.stringify(result, null, 2);
 }
@@ -180,10 +183,38 @@ function dispatch(kernel, positionals, flags) {
         return kernel.schedule(requireId(target));
       case "publish":
         return kernel.publish(requireId(target));
+      case "propose": {
+        const id = requireId(target);
+        const loaded = kernel.loadApi(id);
+        const { createPublicationService } = require("../server/publication");
+        const { createMemoryStore } = require("../server/store");
+        const pub = createPublicationService(createMemoryStore());
+        return pub.propose({
+          apiId: id,
+          definition: {
+            api: loaded.api,
+            sql: loaded.sql,
+            params: loaded.params,
+            fields: loaded.fields
+          },
+          proposedBy: { id: flags.actor || "cli-user" }
+        });
+      }
       case "rollback":
         return kernel.rollback(requireId(target), undefined, flags.to);
       default:
         throw new Error(action ? `Unknown command: api ${action}` : "Unknown command: api");
+    }
+  }
+
+  if (group === "candidate") {
+    switch (action) {
+      case "list":
+        return [];
+      case "show":
+        return { id: requireId(target) };
+      default:
+        throw new Error(action ? `Unknown command: candidate ${action}` : "Unknown command: candidate");
     }
   }
 
