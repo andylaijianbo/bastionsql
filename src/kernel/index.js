@@ -73,7 +73,7 @@ function createKernel(workspacePath, options = {}) {
   function listApis({ query, status } = {}) {
     const needle = (query || "").trim().toLowerCase();
     return bundle.listIds(workspacePath).flatMap((id) => {
-      const { api } = bundle.readDefinition(workspacePath, id);
+      const { api, fields } = bundle.readDefinition(workspacePath, id);
       const review = bundle.readReview(workspacePath, id) || {};
       if (status && review.status !== status) return [];
       const haystack = `${api.name ?? ""} ${api.path ?? ""} ${api.group ?? ""} ${api.owner ?? ""}`.toLowerCase();
@@ -86,15 +86,47 @@ function createKernel(workspacePath, options = {}) {
         operation: api.operation,
         owner: api.owner,
         group: api.group,
+        source: api.source,
         status: review.status,
-        version: review.version
+        version: review.version,
+        approved: Boolean(review.approved),
+        changesRequested: Boolean(review.changesRequested),
+        publishedAt: review.publishedAt ?? null,
+        risk: computeRisk({ ...api, fields }),
+        lock: bundle.readLock(workspacePath, id)
       }];
     });
   }
 
   function loadApi(id) {
     const loaded = bundle.readBundle(workspacePath, id);
-    return { id, ...loaded, risk: computeRisk({ ...loaded.api, fields: loaded.fields }) };
+    return {
+      id,
+      ...loaded,
+      risk: computeRisk({ ...loaded.api, fields: loaded.fields }),
+      audit: bundle.readAudit(workspacePath, id)
+    };
+  }
+
+  function listRecentAudit({ limit = 20 } = {}) {
+    const rows = bundle.listIds(workspacePath).flatMap((id) => {
+      const { api } = bundle.readDefinition(workspacePath, id);
+      return bundle.readAudit(workspacePath, id).map((event, index) => ({
+        apiId: id,
+        name: api.name,
+        action: event.action,
+        actor: event.actor,
+        version: event.version,
+        at: event.at,
+        order: index
+      }));
+    });
+    rows.sort((a, b) => {
+      const ta = a.at ? Date.parse(a.at) : 0;
+      const tb = b.at ? Date.parse(b.at) : 0;
+      return tb - ta || b.order - a.order;
+    });
+    return rows.slice(0, Math.max(0, Number(limit) || 20)).map(({ order, ...row }) => row);
   }
 
   function isUnexpiredLock(lock, t) {
@@ -249,7 +281,7 @@ function createKernel(workspacePath, options = {}) {
       publishedAt: t.toISOString()
     });
     writeHeadFromDisk(id);
-    bundle.appendAudit(workspacePath, id, { action: "PUBLISH", actor: caller.id, version: n });
+    bundle.appendAudit(workspacePath, id, { action: "PUBLISH", actor: caller.id, version: n, at: t.toISOString() });
     extendLock(id, lock, t);
     return { id, version: n };
   }
@@ -271,7 +303,7 @@ function createKernel(workspacePath, options = {}) {
       publishedAt: t.toISOString()
     });
     writeHeadFromDisk(id);
-    bundle.appendAudit(workspacePath, id, { action: "ROLLBACK", actor: caller.id, version: target });
+    bundle.appendAudit(workspacePath, id, { action: "ROLLBACK", actor: caller.id, version: target, at: t.toISOString() });
     extendLock(id, lock, t);
     return { id, version: target };
   }
@@ -332,7 +364,7 @@ function createKernel(workspacePath, options = {}) {
   function breakLock(id, actor) {
     const caller = normalizeActor(actor) || defaultActor;
     bundle.deleteLock(workspacePath, id);
-    bundle.appendAudit(workspacePath, id, { action: "BREAK", actor: caller.id });
+    bundle.appendAudit(workspacePath, id, { action: "BREAK", actor: caller.id, at: now().toISOString() });
   }
 
   function validate(id, actor) {
@@ -395,6 +427,7 @@ function createKernel(workspacePath, options = {}) {
     createApi,
     listApis,
     loadApi,
+    listRecentAudit,
     validate,
     debug,
     saveDefinition,

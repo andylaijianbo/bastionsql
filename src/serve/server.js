@@ -150,6 +150,11 @@ function matchRoute(method, pathname) {
     if (parts[2] === "errors") return { op: "listErrorCodes" };
   }
 
+  if (parts.length === 2 && method === "GET") {
+    if (parts[1] === "audit") return { op: "listRecentAudit" };
+    if (parts[1] === "session") return { op: "session" };
+  }
+
   if (parts[1] === "locks" && parts.length >= 3) {
     const id = decodeURIComponent(parts[2]);
     if (parts.length === 3 && method === "GET") return { op: "lockStatus", id };
@@ -170,6 +175,10 @@ function dispatch(kernel, route, actor, body, query) {
       return kernel.listPolicies();
     case "listErrorCodes":
       return kernel.listErrorCodes();
+    case "listRecentAudit":
+      return kernel.listRecentAudit({ limit: Number(query.get("limit")) || 20 });
+    case "session":
+      return { actor: actor.id, mode: "local", verified: false };
     case "listApis":
       return kernel.listApis({
         query: query.get("query") || undefined,

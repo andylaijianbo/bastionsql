@@ -150,6 +150,18 @@ function appendAudit(workspacePath, id, event) {
   fs.appendFileSync(filePath, `${JSON.stringify(event)}\n`);
 }
 
+function readAudit(workspacePath, id) {
+  const text = readText(path.join(stateDir(workspacePath, id), "audit.jsonl"));
+  return text.split(/\r?\n/).flatMap((line) => {
+    if (!line.trim()) return [];
+    try {
+      return [JSON.parse(line)];
+    } catch {
+      return [];
+    }
+  });
+}
+
 function versionsDir(workspacePath, id) {
   return path.join(stateDir(workspacePath, id), "versions");
 }
@@ -215,6 +227,7 @@ module.exports = {
   listIds,
   listSnapshots,
   readBundle,
+  readAudit,
   readDefinition,
   readHead,
   readLock,
