@@ -6,6 +6,8 @@ const { CODES, KernelError } = require("./errors");
 const { definitionHash } = require("./hash");
 const governance = require("./governance");
 const { allocateId } = require("./slug");
+const sql = require("./sql");
+const risk = require("./risk");
 
 const DEFAULT_SQL = "SELECT id, name FROM example_table WHERE id = :id";
 const DEFAULT_PARAMS = [{ name: "id", type: "UUID", source: "Query", example: "example-id", required: true }];
@@ -100,9 +102,14 @@ function createKernel(workspacePath, options = {}) {
 
   function loadApi(id) {
     const loaded = bundle.readBundle(workspacePath, id);
+    const sqlAnalysis = sql.analyzeSql(loaded.sql, {
+      dialect: loaded.api.dataSource || loaded.api.source || "postgresql",
+      operation: loaded.api.operation
+    });
     return {
       id,
       ...loaded,
+      analysis: sqlAnalysis,
       risk: computeRisk({ ...loaded.api, fields: loaded.fields }),
       audit: bundle.readAudit(workspacePath, id)
     };
@@ -512,4 +519,4 @@ function sampleValue(field, index) {
   return (values[field.type] || [`${field.name}_${index + 1}`])[index] || `${field.name}_${index + 1}`;
 }
 
-module.exports = { createKernel };
+module.exports = { createKernel, sql, risk };

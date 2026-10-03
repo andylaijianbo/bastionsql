@@ -19,6 +19,7 @@
     "playwright": "^1.61.0"
   },
   "dependencies": {
+    "node-sql-parser": "^5.4.0",
     "yaml": "^2.9.0"
   }
 }
