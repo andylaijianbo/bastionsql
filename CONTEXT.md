@@ -48,6 +48,14 @@ _Avoid_: database config, connection string
 A person or system that discovers, requests access to, and calls a published SQL API.
 _Avoid_: caller, downstream user
 
+**Authoring Agent**:
+An external AI agent that creates or changes SQL API definitions on behalf of a Developer Owner. Authoring access does not itself grant approval or data access rights.
+_Avoid_: data agent, autonomous administrator
+
+**Consumer Agent**:
+An AI agent that acts as an API Consumer and uses published SQL APIs within its granted access. Consumption access does not itself grant authoring or approval rights.
+_Avoid_: data agent, database agent
+
 **API Administrator**:
 The role responsible for approving API access requests for both people and systems.
 _Avoid_: business owner, platform admin
@@ -151,3 +159,39 @@ _Avoid_: mutex, file lock, checkout, pessimistic lock
 **Lock Holder**:
 The actor currently allowed to mutate that SQL API's definition.
 _Avoid_: owner, editor, current user
+
+**Studio Server**:
+The single centrally managed instance that owns candidates, approvals, releases, consumer access, execution, and invocation records. Workspaces are drafts; the Studio Server is the publication authority.
+_Avoid_: backend, cloud, production workspace
+
+**Candidate**:
+A proposed, hash-identified copy of a SQL API's Definition Files submitted to the Studio Server for validation, risk evaluation, and optional approval.
+_Avoid_: pull request, submission, draft
+
+**Approval Record**:
+An immutable record that an authorized reviewer, who is not the proposer, approved one specific definition hash for named risk rules.
+_Avoid_: approved flag, sign-off
+
+**Release**:
+An immutable, numbered copy of an approved-or-approval-free Candidate. Consumers only ever execute a Release.
+_Avoid_: version file, snapshot, deployment
+
+**Active Release**:
+The one Release of a SQL API that consumers currently execute. Rollback changes which Release is active; it does not rewrite files or data.
+_Avoid_: current version, live draft
+
+**Access Binding**:
+The API Administrator-approved grant that lets one consumer execute one SQL API, with allowed fields, environment, rate limit, and optional expiry.
+_Avoid_: subscription, API key, whitelist
+
+**Consumer Credential**:
+A platform-issued secret that authenticates a consumer to the Studio Server. Stored hashed, shown once, revocable.
+_Avoid_: password, shared token
+
+**Execution Service**:
+The single path that authenticates, authorizes, binds parameters, executes the Active Release read-only, applies field permission, and records the call, for every consumption channel.
+_Avoid_: query engine, gateway
+
+**Invocation Record**:
+The audit entry for one consumption or server Debug Run call: consumer, binding, API, release, channel, outcome, duration, row count, returned fields, parameter hash, and trace ID. It never stores result contents or credentials by default.
+_Avoid_: access log, request log

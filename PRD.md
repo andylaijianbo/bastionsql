@@ -1,5 +1,7 @@
 # DataAPI Studio PRD
 
+Scope update (2026-10-03): The first delivery is the read-only [Governed consumption MVP](docs/superpowers/specs/2026-10-03-governed-consumption-mvp-design.md) — central Studio Server, real execution, HTTP and MCP consumption, per-consumer Access Bindings. Write execution, Python runtime, and package governance in this PRD remain product scope and are deferred (ADR-0017, ADR-0024).
+
 ## 1. Product Positioning
 
 DataAPI Studio is an internal developer platform for building, governing, and operating SQL-backed HTTP APIs.

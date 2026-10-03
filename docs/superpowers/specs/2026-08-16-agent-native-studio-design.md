@@ -1,5 +1,7 @@
 # Agent-native DataAPI Studio
 
+Scope update (2026-10-03): [ADR-0016](../../adr/0016-ai-authoring-and-consumption.md) adds Consumer Agents alongside Authoring Agents. This document remains the authoring design; its exclusion of an agent-facing interface does not prohibit a separately designed consumption interface. Consumption protocol and operating scope remain undecided.
+
 DataAPI Studio stays a governed SQL API workbench. It stops being a single-page memory demo. A Workspace on disk is the source of truth. One Studio Kernel applies every governance rule. People keep the existing workbench. External coding agents create and change SQL APIs by editing Definition Files and running a CLI. Skills teach that path. Each SQL API has an Edit Lock so two actors cannot mutate the same definition at once.
 
 This spec is the approved design for that change. Implementation planning should follow this document, not the in-memory `Store` in `app.js`.
