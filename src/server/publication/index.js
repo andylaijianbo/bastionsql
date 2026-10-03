@@ -1,21 +1,52 @@
-const crypto = require("node:crypto");
-const yaml = require("yaml");
 const { CODES, KernelError } = require("../../kernel/errors");
 const { validateConsumptionSql, analyzeSql } = require("../../kernel/sql");
 const { evaluateRisk } = require("../../kernel/risk");
+const { computeDefinitionHash } = require("../../kernel/hash");
 
-function computeDefinitionHash(definition) {
-  const apiStr = typeof definition.api === "string" ? definition.api : yaml.stringify(definition.api || {}, { lineWidth: 0 });
-  const sqlStr = String(definition.sql || "");
-  const paramsStr = typeof definition.params === "string" ? definition.params : yaml.stringify(definition.params || [], { lineWidth: 0 });
-  const fieldsStr = typeof definition.fields === "string" ? definition.fields : yaml.stringify(definition.fields || [], { lineWidth: 0 });
+function validateConsumable(definition, { store } = {}) {
+  const missing = [];
+  if (!definition || typeof definition !== "object") {
+    throw new KernelError(CODES.SQLAPI_DEFINITION_INVALID, "Definition must be an object", { missingFields: ["definition"] });
+  }
 
-  return "sha256:" + crypto.createHash("sha256")
-    .update(apiStr)
-    .update(sqlStr)
-    .update(paramsStr)
-    .update(fieldsStr)
-    .digest("hex");
+  const api = definition.api;
+  if (!api || typeof api !== "object") {
+    throw new KernelError(CODES.SQLAPI_DEFINITION_INVALID, "api metadata is required", { missingFields: ["api"] });
+  }
+
+  if (!api.description || typeof api.description !== "string" || !api.description.trim()) {
+    missing.push("api.description");
+  }
+  if (!api.name || typeof api.name !== "string" || !api.name.trim()) {
+    missing.push("api.name");
+  }
+  if (!api.method || typeof api.method !== "string" || !api.method.trim()) {
+    missing.push("api.method");
+  }
+  if (!api.path || typeof api.path !== "string" || !api.path.startsWith("/")) {
+    missing.push("api.path");
+  }
+  if (!api.dataSource || typeof api.dataSource !== "string" || !api.dataSource.trim()) {
+    missing.push("api.dataSource");
+  }
+  if (!api.limits || typeof api.limits !== "object") {
+    missing.push("api.limits");
+  } else {
+    if (typeof api.limits.timeoutMs !== "number" || api.limits.timeoutMs <= 0 || api.limits.timeoutMs > 30000) {
+      missing.push("api.limits.timeoutMs (must be 1..30000)");
+    }
+    if (typeof api.limits.maxRows !== "number" || api.limits.maxRows <= 0 || api.limits.maxRows > 5000) {
+      missing.push("api.limits.maxRows (must be 1..5000)");
+    }
+  }
+
+  if (missing.length > 0) {
+    throw new KernelError(
+      CODES.SQLAPI_DEFINITION_INVALID,
+      `Definition missing or invalid required consumption fields: ${missing.join(", ")}`,
+      { missingFields: missing }
+    );
+  }
 }
 
 function createPublicationService(store) {
@@ -27,6 +58,9 @@ function createPublicationService(store) {
       if (!definition) {
         throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "definition is required");
       }
+
+      // Validate required consumption fields (P1-5)
+      validateConsumable(definition, { store });
 
       const hash = computeDefinitionHash(definition);
 
@@ -47,8 +81,21 @@ function createPublicationService(store) {
         ownerTeam: definition.api.owner || "default"
       });
 
+      // Check if data source is registered in store and retrieve its dialect (S2)
+      let dsRegistered = true;
+      let dsError = null;
+      let dialect = "postgresql";
+      if (store && store.datasources) {
+        const ds = await store.datasources.get(definition.api.dataSource);
+        if (ds) {
+          dialect = ds.dialect || "postgresql";
+        } else {
+          dsRegistered = false;
+          dsError = `Data source '${definition.api.dataSource}' is not registered in data sources`;
+        }
+      }
+
       // SQL analysis and consumption validation
-      const dialect = definition.api.dataSource || definition.api.source || "postgresql";
       const validation = validateConsumptionSql(definition.sql, {
         dialect,
         operation: definition.api.operation || "SELECT",
@@ -61,6 +108,12 @@ function createPublicationService(store) {
         analysis = analyzeSql(definition.sql, { dialect, operation: definition.api.operation });
       }
 
+      if (!dsRegistered) {
+        validation.valid = false;
+        validation.errors = validation.errors || [];
+        validation.errors.push(dsError);
+      }
+
       // Risk evaluation against active release
       const bindings = await store.bindings.list({ apiId });
       const candidateObj = {
@@ -69,7 +122,7 @@ function createPublicationService(store) {
         params: definition.params,
         analysis
       };
-      const risk = evaluateRisk(candidateObj, activeRelease, { bindings });
+      const risk = evaluateRisk(candidateObj, activeRelease ? activeRelease.definition : null, { bindings });
 
       // State determination
       let state = "Ready";
@@ -113,17 +166,40 @@ function createPublicationService(store) {
         throw new KernelError(CODES.SQLAPI_SELF_APPROVAL, "Candidate proposer cannot approve their own candidate");
       }
 
-      // Check required roles if decision is approve
-      if (decision === "approve" && candidate.risk && candidate.risk.approverRoles) {
-        const isPlatformAdmin = reviewerRoles.includes("platform-admin") || reviewerRoles.includes("platform admin");
-        if (!isPlatformAdmin) {
-          for (const requiredRole of candidate.risk.approverRoles) {
-            const hasRole = reviewerRoles.some((r) => r.toLowerCase().replace(/[-_ ]/g, "") === requiredRole.toLowerCase().replace(/[-_ ]/g, ""));
-            if (!hasRole) {
-              throw new KernelError(CODES.SQLAPI_FORBIDDEN, `Reviewer lacks required approver role: '${requiredRole}'`);
-            }
-          }
+      if (decision === "request-changes") {
+        const record = await store.approvals.create({
+          candidateId,
+          definitionHash: candidate.definitionHash,
+          reviewer: reviewerId,
+          role: reviewerRoles[0] || "reviewer",
+          decision,
+          comment,
+          at: new Date().toISOString()
+        });
+        await store.candidates.update(candidateId, { state: "ChangesRequested" });
+        return { approval: record, candidateState: "ChangesRequested" };
+      }
+
+      // For approval: determine which required rules this reviewer satisfies (P1-1)
+      const matchedApprovalRules = (candidate.risk?.matchedRules || []).filter((r) => r.outcome === "Approval");
+      const isPlatformAdmin = reviewerRoles.includes("platform-admin") || reviewerRoles.includes("platform admin");
+
+      const satisfiedRules = [];
+      for (const rule of matchedApprovalRules) {
+        const reqRole = rule.approverRole;
+        const hasRole =
+          isPlatformAdmin ||
+          reviewerRoles.some(
+            (r) => r.toLowerCase().replace(/[-_ ]/g, "") === String(reqRole).toLowerCase().replace(/[-_ ]/g, "")
+          );
+        if (hasRole) {
+          satisfiedRules.push(rule.id);
         }
+      }
+
+      if (matchedApprovalRules.length > 0 && satisfiedRules.length === 0) {
+        const needed = matchedApprovalRules.map((r) => r.approverRole).join(", ");
+        throw new KernelError(CODES.SQLAPI_FORBIDDEN, `Reviewer lacks required approver role; needed one of: ${needed}`);
       }
 
       const record = await store.approvals.create({
@@ -131,18 +207,29 @@ function createPublicationService(store) {
         definitionHash: candidate.definitionHash,
         reviewer: reviewerId,
         role: reviewerRoles[0] || "reviewer",
-        rules: candidate.risk?.matchedRules ? candidate.risk.matchedRules.map((r) => r.id) : [],
-        decision,
+        satisfiedRules,
+        decision: "approve",
         comment,
         at: new Date().toISOString()
       });
 
-      let nextState = candidate.state;
-      if (decision === "approve") {
-        nextState = "Ready";
-      } else if (decision === "request-changes") {
-        nextState = "ChangesRequested";
+      // Check whether ALL required approval rules are now satisfied across approvals for this hash
+      const allCandidateApprovals = await store.approvals.listForCandidate(candidateId);
+      const validApprovals = allCandidateApprovals.filter(
+        (a) => a.decision === "approve" && a.definitionHash === candidate.definitionHash && a.reviewer !== candidate.proposedBy
+      );
+
+      const allSatisfiedRuleIds = new Set();
+      for (const app of validApprovals) {
+        if (Array.isArray(app.satisfiedRules)) {
+          for (const ruleId of app.satisfiedRules) {
+            allSatisfiedRuleIds.add(ruleId);
+          }
+        }
       }
+
+      const allRulesSatisfied = matchedApprovalRules.every((r) => allSatisfiedRuleIds.has(r.id));
+      const nextState = allRulesSatisfied ? "Ready" : "AwaitingApproval";
 
       await store.candidates.update(candidateId, { state: nextState });
       return { approval: record, candidateState: nextState };
@@ -154,11 +241,51 @@ function createPublicationService(store) {
         throw new KernelError(CODES.SQLAPI_NOT_FOUND, `Candidate '${candidateId}' not found`);
       }
 
+      if (candidate.state === "Stale") {
+        throw new KernelError(
+          CODES.SQLAPI_RELEASE_BASE_STALE,
+          `Candidate base release ${candidate.baseReleaseNo} is stale`
+        );
+      }
       if (candidate.state === "AwaitingApproval") {
         throw new KernelError(CODES.SQLAPI_PUBLISH_NEEDS_APPROVAL, "Candidate requires approval before activation");
       }
       if (candidate.state !== "Ready") {
         throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, `Candidate cannot be activated from state '${candidate.state}'`);
+      }
+
+      // Recompute definition hash and ensure it matches (P1-1)
+      const currentHash = computeDefinitionHash(candidate.definition);
+      if (currentHash !== candidate.definitionHash) {
+        throw new KernelError(CODES.SQLAPI_APPROVAL_STALE, "Approved definition hash no longer matches current candidate content");
+      }
+
+      // Check approvals hash consistency
+      const approvals = await store.approvals.listForCandidate(candidateId);
+      const matchedApprovalRules = (candidate.risk?.matchedRules || []).filter((r) => r.outcome === "Approval");
+
+      if (matchedApprovalRules.length > 0) {
+        for (const appr of approvals) {
+          if (appr.decision === "approve" && appr.definitionHash !== currentHash) {
+            throw new KernelError(CODES.SQLAPI_APPROVAL_STALE, "Recorded approval hash does not match candidate hash");
+          }
+        }
+
+        const validApprovals = approvals.filter(
+          (a) => a.decision === "approve" && a.definitionHash === currentHash && a.reviewer !== candidate.proposedBy
+        );
+        const allSatisfiedRuleIds = new Set();
+        for (const app of validApprovals) {
+          if (Array.isArray(app.satisfiedRules)) {
+            for (const ruleId of app.satisfiedRules) {
+              allSatisfiedRuleIds.add(ruleId);
+            }
+          }
+        }
+        const allRulesSatisfied = matchedApprovalRules.every((r) => allSatisfiedRuleIds.has(r.id));
+        if (!allRulesSatisfied) {
+          throw new KernelError(CODES.SQLAPI_PUBLISH_NEEDS_APPROVAL, "Pending rule approvals remain unsatisfied");
+        }
       }
 
       // Stale base check: ADR-0020
@@ -172,11 +299,21 @@ function createPublicationService(store) {
         );
       }
 
-      // Hash consistency check with approvals
-      const approvals = await store.approvals.listForCandidate(candidateId);
-      for (const appr of approvals) {
-        if (appr.decision === "approve" && appr.definitionHash !== candidate.definitionHash) {
-          throw new KernelError(CODES.SQLAPI_APPROVAL_STALE, "Recorded approval hash does not match candidate hash");
+      // Route conflict check (P1-6)
+      const allApis = await store.apis.list();
+      for (const otherApi of allApis) {
+        if (otherApi.id !== candidate.apiId) {
+          const otherActive = await store.releases.getActive(otherApi.id);
+          if (otherActive && otherActive.definition && otherActive.definition.api) {
+            const sameMethod = otherActive.definition.api.method === candidate.definition.api.method;
+            const samePath = otherActive.definition.api.path === candidate.definition.api.path;
+            if (sameMethod && samePath) {
+              throw new KernelError(
+                CODES.SQLAPI_ROUTE_CONFLICT,
+                `Route conflict: ${candidate.definition.api.method} ${candidate.definition.api.path} is already active in API '${otherApi.id}'`
+              );
+            }
+          }
         }
       }
 
@@ -199,8 +336,16 @@ function createPublicationService(store) {
         activeReleaseNo: nextReleaseNo
       });
 
-      // Update candidate state
+      // Update current candidate state
       await store.candidates.update(candidateId, { state: "Released" });
+
+      // Mark other open candidates for the same API as Stale (P1-6)
+      const otherCandidates = await store.candidates.list({ apiId: candidate.apiId });
+      for (const other of otherCandidates) {
+        if (other.id !== candidateId && ["Proposed", "Ready", "AwaitingApproval"].includes(other.state)) {
+          await store.candidates.update(other.id, { state: "Stale" });
+        }
+      }
 
       // Record activation event
       await store.activations.create({
@@ -225,11 +370,30 @@ function createPublicationService(store) {
       const activeRelease = await store.releases.getActive(apiId);
       const fromReleaseNo = activeRelease ? activeRelease.releaseNo : null;
 
-      // Re-evaluate against current policy
+      // Disallow rollback to currently active release (P1-3)
+      if (fromReleaseNo === targetNo) {
+        throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, `Cannot rollback to the currently active release ${targetNo}`);
+      }
+
+      // Re-evaluate risk with actual release definition (P1-3)
       const bindings = await store.bindings.list({ apiId });
-      const risk = evaluateRisk(release, activeRelease, { bindings });
+      const candidateObj = {
+        api: release.definition.api,
+        fields: release.definition.fields,
+        params: release.definition.params,
+        analysis: release.analysis
+      };
+      const risk = evaluateRisk(candidateObj, activeRelease ? activeRelease.definition : null, { bindings });
+
       if (risk.outcome === "Block") {
         throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Rollback target violates current safety policy");
+      }
+      if (risk.outcome === "Approval") {
+        const rules = (risk.matchedRules || []).map((r) => r.id).join(", ");
+        throw new KernelError(
+          CODES.SQLAPI_PUBLISH_NEEDS_APPROVAL,
+          `Rollback target introduces new risks requiring approval: ${rules}`
+        );
       }
 
       // Update active release pointer
@@ -255,5 +419,6 @@ function createPublicationService(store) {
 
 module.exports = {
   createPublicationService,
-  computeDefinitionHash
+  computeDefinitionHash,
+  validateConsumable
 };

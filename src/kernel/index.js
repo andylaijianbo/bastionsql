@@ -102,10 +102,19 @@ function createKernel(workspacePath, options = {}) {
 
   function loadApi(id) {
     const loaded = bundle.readBundle(workspacePath, id);
-    const sqlAnalysis = sql.analyzeSql(loaded.sql, {
-      dialect: loaded.api.dataSource || loaded.api.source || "postgresql",
-      operation: loaded.api.operation
-    });
+    let sqlAnalysis = null;
+    try {
+      sqlAnalysis = sql.analyzeSql(loaded.sql, {
+        dialect: loaded.api.dataSource || loaded.api.source || "postgresql",
+        operation: loaded.api.operation
+      });
+    } catch (err) {
+      sqlAnalysis = {
+        isValid: false,
+        error: `SQL analysis error: ${err.message}`,
+        diagnostics: [{ level: "error", message: err.message }]
+      };
+    }
     return {
       id,
       ...loaded,
@@ -210,6 +219,9 @@ function createKernel(workspacePath, options = {}) {
     const nextReview = { ...(review || {}) };
     if (nextReview.status !== "Published") nextReview.status = "Draft";
     nextReview.approved = false;
+    delete nextReview.changesRequested;
+    delete nextReview.approvedBy;
+    delete nextReview.approvedAt;
     bundle.writeReview(workspacePath, id, nextReview);
     extendLock(id, lock, t);
     return { id };
@@ -292,12 +304,15 @@ function createKernel(workspacePath, options = {}) {
     }
     const n = nextSnapshotNumber(id);
     bundle.writeSnapshot(workspacePath, id, n, definition);
-    bundle.writeReview(workspacePath, id, {
+    const nextReview = {
       ...(review || {}),
       version: n,
       status: "Published",
-      publishedAt: t.toISOString()
-    });
+      publishedAt: t.toISOString(),
+      approved: false
+    };
+    delete nextReview.approvedHash;
+    bundle.writeReview(workspacePath, id, nextReview);
     writeHeadFromDisk(id);
     bundle.appendAudit(workspacePath, id, { action: "PUBLISH", actor: caller.id, version: n, at: t.toISOString() });
     extendLock(id, lock, t);
@@ -306,14 +321,22 @@ function createKernel(workspacePath, options = {}) {
 
   function rollback(id, actor, toVersion) {
     const { caller, lock, t, review } = assertMutable(id, actor);
-    const requested = toVersion && typeof toVersion === "object" ? toVersion.toVersion : toVersion;
+    let requested = toVersion;
+    let restoreDraft = false;
+    if (toVersion && typeof toVersion === "object") {
+      requested = toVersion.toVersion;
+      restoreDraft = Boolean(toVersion.restoreDraft);
+    }
     const snapshots = bundle.listSnapshots(workspacePath, id);
     const target = resolveToVersion(review, snapshots, requested);
     const snapshot = target == null || Number.isNaN(target) ? null : bundle.readSnapshot(workspacePath, id, target);
     if (!snapshot) {
       throw new KernelError(CODES.SQLAPI_NO_SNAPSHOT, `No snapshot available for rollback of '${id}'`);
     }
-    // Rollback re-points active release without overwriting workspace definition files (ADR-0020)
+    if (restoreDraft) {
+      bundle.writeDefinition(workspacePath, id, snapshot);
+    }
+    // Rollback re-points active release without overwriting workspace definition files (ADR-0020) unless restoreDraft is requested
     bundle.writeReview(workspacePath, id, {
       ...(review || {}),
       version: target,
@@ -321,9 +344,15 @@ function createKernel(workspacePath, options = {}) {
       publishedAt: t.toISOString()
     });
     writeHeadFromDisk(id);
-    bundle.appendAudit(workspacePath, id, { action: "ROLLBACK", actor: caller.id, version: target, at: t.toISOString() });
+    bundle.appendAudit(workspacePath, id, {
+      action: "ROLLBACK",
+      actor: caller.id,
+      version: target,
+      at: t.toISOString(),
+      ...(restoreDraft ? { restoredDraft: true } : {})
+    });
     extendLock(id, lock, t);
-    return { id, version: target };
+    return { id, version: target, restoredDraft: restoreDraft };
   }
 
   function diff(id) {

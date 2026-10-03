@@ -44,7 +44,7 @@ test("R3: Breaking contract with active bindings triggers Approval with API Admi
 
   const res = evaluateRisk(candidate, activeRelease, { bindings });
   assert.equal(res.outcome, "Approval");
-  assert.ok(res.approverRoles.includes("API Administrator"));
+  assert.ok(res.approverRoles.includes("api-admin"));
   assert.ok(res.matchedRules.some((r) => r.id === "R3"));
 });
 
@@ -59,7 +59,7 @@ test("R4: Data source change triggers Approval with platform admin", () => {
 
   const res = evaluateRisk(candidate, activeRelease);
   assert.equal(res.outcome, "Approval");
-  assert.ok(res.approverRoles.includes("platform admin"));
+  assert.ok(res.approverRoles.includes("platform-admin"));
   assert.ok(res.matchedRules.some((r) => r.id === "R4"));
 });
 
@@ -71,8 +71,18 @@ test("R5: Elevated limits trigger Approval with platform admin", () => {
 
   const res = evaluateRisk(candidate, null);
   assert.equal(res.outcome, "Approval");
-  assert.ok(res.approverRoles.includes("platform admin"));
+  assert.ok(res.approverRoles.includes("platform-admin"));
   assert.ok(res.matchedRules.some((r) => r.id === "R5"));
+});
+
+test("P1-2: Every risk rule requiredRoles must be in VALID_ROLES", () => {
+  const { VALID_ROLES } = require("../../src/kernel/roles");
+  for (const rule of Object.values(RULES)) {
+    const roles = rule.requiredRoles || (rule.approverRole ? [rule.approverRole] : []);
+    for (const role of roles) {
+      assert.ok(VALID_ROLES.includes(role), `Rule ${rule.id} role ${role} must be in VALID_ROLES`);
+    }
+  }
 });
 
 test("R6: Query referencing new tables triggers Warning", () => {

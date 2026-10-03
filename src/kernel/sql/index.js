@@ -2,13 +2,171 @@ const { Parser } = require("node-sql-parser");
 
 const WRITE_TYPES = new Set(["insert", "update", "delete", "replace", "drop", "alter", "create", "truncate"]);
 
+const SIDE_EFFECT_FN_REGEX = /\b(pg_sleep|pg_terminate_backend|pg_cancel_backend|set_config|nextval|setval|dblink|dblink_exec|lo_import|lo_export|lo_unlink|lo_[a-zA-Z0-9_]+|dblink_[a-zA-Z0-9_]+)\s*\(/i;
+const LOCKING_READ_REGEX = /\bFOR\s+(UPDATE|SHARE|KEY\s+SHARE|NO\s+KEY\s+UPDATE)\b/i;
+const SELECT_INTO_REGEX = /\bSELECT\b[\s\S]+?\bINTO\b\s+(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?([a-zA-Z0-9_".]+)/i;
+
 function normalizeDialect(dialect) {
   if (!dialect) return "postgresql";
-  const d = String(dialect).toLowerCase();
-  if (d.includes("pg") || d.includes("postgres")) return "postgresql";
-  if (d.includes("my")) return "mysql";
-  if (d.includes("transact") || d.includes("mssql") || d.includes("tsql")) return "transactsql";
-  return "postgresql";
+  const d = String(dialect).toLowerCase().trim();
+  if (d === "postgresql" || d === "postgres" || d === "pg") return "postgresql";
+  if (d === "mysql") return "mysql";
+  if (d === "transactsql" || d === "mssql" || d === "tsql") return "transactsql";
+  return d;
+}
+
+function isSupportedDialect(normDialect) {
+  return normDialect === "postgresql" || normDialect === "mysql" || normDialect === "transactsql";
+}
+
+function scanSql(sql) {
+  if (!sql) return [];
+  const segments = [];
+  let i = 0;
+  const len = sql.length;
+
+  while (i < len) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+
+    // 1. Line comment: --
+    if (ch === "-" && next === "-") {
+      let j = i + 2;
+      while (j < len && sql[j] !== "\n") {
+        j++;
+      }
+      if (j < len && sql[j] === "\n") j++;
+      segments.push({ type: "comment", value: sql.slice(i, j) });
+      i = j;
+      continue;
+    }
+
+    // 2. Block comment: /* ... */
+    if (ch === "/" && next === "*") {
+      let j = i + 2;
+      while (j < len - 1 && !(sql[j] === "*" && sql[j + 1] === "/")) {
+        j++;
+      }
+      j = Math.min(len, j + 2);
+      segments.push({ type: "comment", value: sql.slice(i, j) });
+      i = j;
+      continue;
+    }
+
+    // 3. Single quote string: '...'
+    if (ch === "'") {
+      let j = i + 1;
+      while (j < len) {
+        if (sql[j] === "'") {
+          if (sql[j + 1] === "'") {
+            j += 2;
+          } else {
+            j++;
+            break;
+          }
+        } else if (sql[j] === "\\" && j + 1 < len) {
+          j += 2;
+        } else {
+          j++;
+        }
+      }
+      segments.push({ type: "string", value: sql.slice(i, j) });
+      i = j;
+      continue;
+    }
+
+    // 4. Double quote identifier: "..."
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < len) {
+        if (sql[j] === '"') {
+          if (sql[j + 1] === '"') {
+            j += 2;
+          } else {
+            j++;
+            break;
+          }
+        } else {
+          j++;
+        }
+      }
+      segments.push({ type: "identifier", value: sql.slice(i, j) });
+      i = j;
+      continue;
+    }
+
+    // 5. Backtick identifier: `...`
+    if (ch === "`") {
+      let j = i + 1;
+      while (j < len && sql[j] !== "`") {
+        j++;
+      }
+      if (j < len) j++;
+      segments.push({ type: "identifier", value: sql.slice(i, j) });
+      i = j;
+      continue;
+    }
+
+    // 6. Dollar quote: $tag$...$tag$
+    if (ch === "$") {
+      const match = sql.slice(i).match(/^\$([a-zA-Z0-9_]*)\$/);
+      if (match) {
+        const tag = match[0];
+        const closeIdx = sql.indexOf(tag, i + tag.length);
+        if (closeIdx !== -1) {
+          const end = closeIdx + tag.length;
+          segments.push({ type: "dollar", value: sql.slice(i, end) });
+          i = end;
+          continue;
+        }
+      }
+    }
+
+    // 7. Double colon cast: ::type
+    if (ch === ":" && next === ":") {
+      let j = i + 2;
+      while (j < len && /[a-zA-Z0-9_]/.test(sql[j])) {
+        j++;
+      }
+      segments.push({ type: "cast", value: sql.slice(i, j) });
+      i = j;
+      continue;
+    }
+
+    // 8. Placeholder: :param
+    if (ch === ":" && /[a-zA-Z_]/.test(next || "")) {
+      let j = i + 1;
+      while (j < len && /[a-zA-Z0-9_]/.test(sql[j])) {
+        j++;
+      }
+      const name = sql.slice(i + 1, j);
+      segments.push({ type: "placeholder", name, value: sql.slice(i, j) });
+      i = j;
+      continue;
+    }
+
+    // 9. Accumulate code
+    let j = i + 1;
+    while (j < len) {
+      const c = sql[j];
+      const n = sql[j + 1];
+      if (
+        (c === "-" && n === "-") ||
+        (c === "/" && n === "*") ||
+        c === "'" ||
+        c === '"' ||
+        c === "`" ||
+        c === "$" ||
+        c === ":"
+      ) {
+        break;
+      }
+      j++;
+    }
+    segments.push({ type: "code", value: sql.slice(i, j) });
+    i = j;
+  }
+  return segments;
 }
 
 function extractColumnName(col) {
@@ -22,9 +180,8 @@ function extractColumnName(col) {
         return String(col.expr.column.expr.value);
       }
     }
-    if (col.expr.type === "aggr_func" || col.expr.type === "function") {
-      return col.expr.name ? String(col.expr.name).toLowerCase() : null;
-    }
+    // Functions or aggregations without an AS alias cannot reliably resolve column name statically
+    return null;
   }
   return null;
 }
@@ -40,14 +197,15 @@ function hasWildcardColumn(columns) {
 
 function extractPlaceholders(sql) {
   if (!sql) return [];
-  const matches = sql.matchAll(/(?<!:):([a-zA-Z_][a-zA-Z0-9_]*)/g);
+  const segments = scanSql(sql);
   const seen = new Set();
   const result = [];
-  for (const match of matches) {
-    const name = match[1];
-    if (!seen.has(name)) {
-      seen.add(name);
-      result.push(name);
+  for (const seg of segments) {
+    if (seg.type === "placeholder") {
+      if (!seen.has(seg.name)) {
+        seen.add(seg.name);
+        result.push(seg.name);
+      }
     }
   }
   return result;
@@ -75,13 +233,63 @@ function parseTableList(rawTables) {
 
 function analyzeSql(sql, { dialect = "postgresql", operation = "SELECT" } = {}) {
   const normDialect = normalizeDialect(dialect);
+  if (!isSupportedDialect(normDialect)) {
+    return {
+      dialect: normDialect,
+      error: `Unsupported or unregistered SQL dialect: ${normDialect}`,
+      isValid: false
+    };
+  }
+
+  // Scan segments to detect non-read-only constructs
+  const segments = scanSql(sql);
+  const codeText = segments
+    .filter((s) => s.type === "code")
+    .map((s) => s.value)
+    .join(" ");
+
+  // Check FOR UPDATE / FOR SHARE
+  const hasLockingRead = LOCKING_READ_REGEX.test(codeText);
+
+  // Check SELECT ... INTO
+  const hasSelectIntoRegex = SELECT_INTO_REGEX.test(codeText);
+
+  // Check side-effect functions
+  const sideEffectMatches = [];
+  for (const seg of segments) {
+    if (seg.type === "code") {
+      const match = seg.value.match(SIDE_EFFECT_FN_REGEX);
+      if (match) {
+        sideEffectMatches.push(match[1]);
+      }
+    }
+  }
+  const hasSideEffectFunctions = sideEffectMatches.length > 0;
+
+  const placeholders = extractPlaceholders(sql);
+
   const parser = new Parser();
   let ast;
   try {
     ast = parser.astify(sql, { database: normDialect });
   } catch (err) {
+    // If AST parsing failed due to FOR UPDATE or other constructs we recognize
     return {
       dialect: normDialect,
+      statementType: (operation || "SELECT").toUpperCase(),
+      isReadOnly: false,
+      isMultiple: false,
+      hasDataModifyingCte: false,
+      hasSelectInto: hasSelectIntoRegex,
+      hasLockingRead,
+      hasSideEffectFunctions,
+      sideEffectFunctions: sideEffectMatches,
+      hasWildcard: false,
+      tables: [],
+      placeholders,
+      hasWhere: false,
+      outputColumns: [],
+      outputColumnsResolved: false,
       error: `SQL parse error: ${err.message}`,
       isValid: false
     };
@@ -108,8 +316,18 @@ function analyzeSql(sql, { dialect = "postgresql", operation = "SELECT" } = {}) 
     }
   }
 
+  const hasSelectInto =
+    statementType === "SELECT" &&
+    (hasSelectIntoRegex || Boolean(root.into && (root.into.table || (root.into.position !== null && root.into.position !== undefined))));
+
   const isWriteStatement = WRITE_TYPES.has((root.type || "").toLowerCase());
-  const isReadOnly = !isWriteStatement && !hasDataModifyingCte && statementType === "SELECT";
+  const isReadOnly =
+    !isWriteStatement &&
+    !hasDataModifyingCte &&
+    !hasSelectInto &&
+    !hasLockingRead &&
+    !hasSideEffectFunctions &&
+    statementType === "SELECT";
 
   let tables = [];
   try {
@@ -119,13 +337,25 @@ function analyzeSql(sql, { dialect = "postgresql", operation = "SELECT" } = {}) 
     tables = [];
   }
 
-  const placeholders = extractPlaceholders(sql);
   const hasWhere = Boolean(root.where);
   const hasWildcard = hasWildcardColumn(root.columns);
 
   let outputColumns = [];
+  let outputColumnsResolved = true;
   if (Array.isArray(root.columns) && !hasWildcard) {
-    outputColumns = root.columns.map(extractColumnName).filter(Boolean);
+    for (const col of root.columns) {
+      const colName = extractColumnName(col);
+      if (colName) {
+        outputColumns.push(colName);
+      } else {
+        outputColumnsResolved = false;
+      }
+    }
+    if (!outputColumnsResolved) {
+      outputColumns = [];
+    }
+  } else if (hasWildcard) {
+    outputColumnsResolved = false;
   }
 
   return {
@@ -134,11 +364,16 @@ function analyzeSql(sql, { dialect = "postgresql", operation = "SELECT" } = {}) 
     isReadOnly,
     isMultiple,
     hasDataModifyingCte,
+    hasSelectInto,
+    hasLockingRead,
+    hasSideEffectFunctions,
+    sideEffectFunctions: sideEffectMatches,
     hasWildcard,
     tables,
     placeholders,
     hasWhere,
     outputColumns,
+    outputColumnsResolved,
     isValid: true
   };
 }
@@ -150,9 +385,38 @@ function validateConsumptionSql(sql, { dialect = "postgresql", operation = "SELE
     return { valid: false, errors, analysis: null };
   }
 
+  const segments = scanSql(sql);
+  const codeText = segments
+    .filter((s) => s.type === "code")
+    .map((s) => s.value)
+    .join(" ");
+  const hasLockingRead = LOCKING_READ_REGEX.test(codeText);
+  const hasSelectInto = SELECT_INTO_REGEX.test(codeText);
+  const sideEffectMatches = [];
+  for (const seg of segments) {
+    if (seg.type === "code") {
+      const match = seg.value.match(SIDE_EFFECT_FN_REGEX);
+      if (match) sideEffectMatches.push(match[1]);
+    }
+  }
+
+  if (hasSelectInto) {
+    errors.push("SELECT ... INTO 写入新表，消费服务中禁止使用。");
+  }
+
+  if (hasLockingRead) {
+    errors.push("FOR UPDATE/SHARE 加锁读语句可能导致锁等待，只读消费服务中禁止使用。");
+  }
+
+  if (sideEffectMatches.length > 0) {
+    errors.push(`SQL 包含具有副作用的数据库函数 (${sideEffectMatches.join(", ")})，只读消费服务中禁止使用。`);
+  }
+
   const analysis = analyzeSql(sql, { dialect, operation });
   if (!analysis.isValid) {
-    errors.push(analysis.error || "SQL 解析失败。");
+    if (!hasLockingRead && !hasSelectInto && sideEffectMatches.length === 0) {
+      errors.push(analysis.error || "SQL 解析失败。");
+    }
     return { valid: false, errors, analysis };
   }
 
@@ -169,8 +433,20 @@ function validateConsumptionSql(sql, { dialect = "postgresql", operation = "SELE
     errors.push("SQL 包含数据修改 CTE，不允许在只读消费服务中使用。");
   }
 
+  if (analysis.hasSelectInto && !hasSelectInto) {
+    errors.push("SELECT ... INTO 写入新表，消费服务中禁止使用。");
+  }
+
+  if (analysis.hasLockingRead && !hasLockingRead) {
+    errors.push("FOR UPDATE/SHARE 加锁读语句可能导致锁等待，只读消费服务中禁止使用。");
+  }
+
+  if (analysis.hasSideEffectFunctions && sideEffectMatches.length === 0) {
+    errors.push(`SQL 包含具有副作用的数据库函数 (${analysis.sideEffectFunctions.join(", ")})，只读消费服务中禁止使用。`);
+  }
+
   if (opUpper === "SELECT" && !analysis.isReadOnly) {
-    errors.push("声明为 SELECT 的 SQL 语句不允许包含写操作。");
+    errors.push("声明为 SELECT 的 SQL 语句不允许包含写操作或副作用。");
   }
 
   // Placeholder validation
@@ -194,8 +470,8 @@ function validateConsumptionSql(sql, { dialect = "postgresql", operation = "SELE
     errors.push("生产消费禁止使用 SELECT *，必须明确指定返回字段。");
   }
 
-  // Output columns contract check
-  if (fields && fields.length > 0 && analysis.outputColumns && analysis.outputColumns.length > 0) {
+  // Output columns contract check: only perform if statically resolved
+  if (analysis.outputColumnsResolved && fields && fields.length > 0 && analysis.outputColumns && analysis.outputColumns.length > 0) {
     const declaredFields = fields.map((f) => f.name);
     const sortedDeclared = [...declaredFields].sort();
     const sortedOutput = [...analysis.outputColumns].sort();
@@ -213,18 +489,24 @@ function validateConsumptionSql(sql, { dialect = "postgresql", operation = "SELE
 
 function rewritePlaceholders(sql, dialect = "postgresql") {
   const normDialect = normalizeDialect(dialect);
+  const segments = scanSql(sql);
   let index = 1;
   const paramMap = [];
-  const rewritten = sql.replace(/(?<!:):([a-zA-Z_][a-zA-Z0-9_]*)/g, (_, name) => {
-    paramMap.push({ name, position: index });
-    if (normDialect === "postgresql") {
-      const placeholder = `$${index}`;
+  let rewritten = "";
+
+  for (const seg of segments) {
+    if (seg.type === "placeholder") {
+      paramMap.push({ name: seg.name, position: index });
+      if (normDialect === "postgresql") {
+        rewritten += `$${index}`;
+      } else {
+        rewritten += "?";
+      }
       index++;
-      return placeholder;
+    } else {
+      rewritten += seg.value;
     }
-    index++;
-    return "?";
-  });
+  }
   return { sql: rewritten, paramMap };
 }
 
@@ -232,5 +514,7 @@ module.exports = {
   analyzeSql,
   validateConsumptionSql,
   rewritePlaceholders,
-  extractPlaceholders
+  extractPlaceholders,
+  normalizeDialect,
+  scanSql
 };

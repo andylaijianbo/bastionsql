@@ -1,9 +1,9 @@
 const http = require("node:http");
-const url = require("node:url");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { CODES, KernelError } = require("../../kernel/errors");
+const { ROLES } = require("../../kernel/roles");
 
 const STATIC_ROOT = path.resolve(__dirname, "../../..");
 const STATIC_FILES = new Map([
@@ -14,11 +14,21 @@ const STATIC_FILES = new Map([
 ]);
 
 function statusFor(code) {
-  if (code === CODES.SQLAPI_APPROVAL_STALE || code === CODES.SQLAPI_PUBLISH_NEEDS_APPROVAL || code === CODES.SQLAPI_RELEASE_BASE_STALE) return 409;
-  if (code === CODES.SQLAPI_NOT_FOUND || code === CODES.SQLAPI_NO_ACTIVE_RELEASE) return 404;
+  if (
+    code === CODES.SQLAPI_APPROVAL_STALE ||
+    code === CODES.SQLAPI_PUBLISH_NEEDS_APPROVAL ||
+    code === CODES.SQLAPI_RELEASE_BASE_STALE ||
+    code === CODES.SQLAPI_ROUTE_CONFLICT
+  ) {
+    return 409;
+  }
+  if (code === CODES.SQLAPI_NOT_FOUND || code === CODES.SQLAPI_NO_ACTIVE_RELEASE || code === CODES.SQLAPI_NO_SNAPSHOT) {
+    return 404;
+  }
   if (code === CODES.SQLAPI_UNAUTHENTICATED) return 401;
-  if (code === CODES.SQLAPI_FORBIDDEN || code === CODES.SQLAPI_SELF_APPROVAL) return 403;
-  if (code === CODES.SQLAPI_FIELD_DENIED) return 403;
+  if (code === CODES.SQLAPI_FORBIDDEN || code === CODES.SQLAPI_SELF_APPROVAL || code === CODES.SQLAPI_FIELD_DENIED) {
+    return 403;
+  }
   if (code === CODES.SQLAPI_RATE_LIMITED) return 429;
   if (code === CODES.SQLAPI_TIMEOUT) return 504;
   if (code === CODES.SQLAPI_DATASOURCE_UNAVAILABLE) return 503;
@@ -26,14 +36,18 @@ function statusFor(code) {
   return 400;
 }
 
-function sendJson(res, status, payload) {
+function sendJson(res, status, payload, { allowCors = false } = {}) {
   const body = JSON.stringify(payload ?? null);
-  res.writeHead(status, {
+  const headers = {
     "Content-Type": "application/json; charset=utf-8",
-    "Content-Length": Buffer.byteLength(body),
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Request-Id, X-DataAPI-Actor"
-  });
+    "Content-Length": Buffer.byteLength(body)
+  };
+  if (allowCors) {
+    headers["Access-Control-Allow-Origin"] = "*";
+    headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Request-Id";
+    headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS";
+  }
+  res.writeHead(status, headers);
   res.end(body);
 }
 
@@ -42,18 +56,27 @@ function sendError(res, err) {
     sendJson(res, statusFor(err.code), err.toJSON());
     return;
   }
-  const message = err && err.message ? err.message : String(err);
-  sendJson(res, 400, {
-    code: "SQLAPI_BAD_REQUEST",
-    message,
-    traceId: crypto.randomBytes(4).toString("hex")
+  const traceId = crypto.randomBytes(4).toString("hex");
+  sendJson(res, 500, {
+    code: CODES.SQLAPI_EXECUTION_FAILED,
+    message: "An internal server error occurred",
+    traceId
   });
 }
 
-function readBody(req) {
+function readBody(req, maxBytes = 1048576) {
   return new Promise((resolve, reject) => {
     let raw = "";
-    req.on("data", (chunk) => (raw += chunk));
+    let byteCount = 0;
+    req.on("data", (chunk) => {
+      byteCount += chunk.length;
+      if (byteCount > maxBytes) {
+        req.destroy();
+        reject(new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Request body exceeds maximum allowed size of 1MB"));
+        return;
+      }
+      raw += chunk;
+    });
     req.on("end", () => {
       if (!raw) return resolve({});
       try {
@@ -74,22 +97,72 @@ function extractBearer(req) {
   return null;
 }
 
-function createStudioServerApp({ store, identity, publication, execution, mcp, datasources }) {
+function matchRouteTemplate(pattern, pathname) {
+  if (!pattern || !pathname) return { matched: false, params: {} };
+  const paramNames = [];
+  const regexStr =
+    "^" +
+    pattern
+      .replace(/\{([a-zA-Z0-9_]+)\}/g, (_, name) => {
+        paramNames.push(name);
+        return "([^/]+)";
+      })
+      .replace(/\/+/g, "\\/") +
+    "$";
+
+  const match = pathname.match(new RegExp(regexStr));
+  if (!match) return { matched: false, params: {} };
+  const params = {};
+  for (let i = 0; i < paramNames.length; i++) {
+    params[paramNames[i]] = decodeURIComponent(match[i + 1]);
+  }
+  return { matched: true, params };
+}
+
+function checkRole(actor, allowedRoles, operationName = "operation") {
+  const actorRoles = actor.roles || [];
+  const isAllowed = allowedRoles.some((role) =>
+    actorRoles.some((ar) => ar.toLowerCase().replace(/[-_ ]/g, "") === role.toLowerCase().replace(/[-_ ]/g, ""))
+  );
+  if (!isAllowed) {
+    throw new KernelError(
+      CODES.SQLAPI_FORBIDDEN,
+      `Actor '${actor.id}' lacks required role to perform ${operationName}; requires one of: ${allowedRoles.join(", ")}`
+    );
+  }
+}
+
+function createStudioServerApp({ store, identity, publication, execution, mcp, datasources, options = {} }) {
   const server = http.createServer(async (req, res) => {
-    // Handle CORS preflight
+    const reqUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+    const pathname = reqUrl.pathname || "/";
+
+    // Extract query parameters, strictly checking for duplicates (H2)
+    const query = {};
+    for (const [key, value] of reqUrl.searchParams.entries()) {
+      if (key in query) {
+        sendError(res, new KernelError(CODES.SQLAPI_PARAM_INVALID, `Duplicate query parameter: ${key}`));
+        return;
+      }
+      query[key] = value;
+    }
+
+    // CORS preflight handling (P0-4)
     if (req.method === "OPTIONS") {
+      if (pathname.startsWith("/manage")) {
+        // Management API never exposes open CORS
+        res.writeHead(204);
+        res.end();
+        return;
+      }
       res.writeHead(204, {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Request-Id, X-DataAPI-Actor"
+        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Request-Id"
       });
       res.end();
       return;
     }
-
-    const parsedUrl = url.parse(req.url, true);
-    const pathname = parsedUrl.pathname || "/";
-    const query = parsedUrl.query || {};
 
     try {
       // 1. MCP Endpoint
@@ -132,25 +205,30 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
               });
             }
           }
-          sendJson(res, 200, { catalog });
+          sendJson(res, 200, { catalog }, { allowCors: true });
           return;
         }
 
-        // Match published route path to active API release
+        // Match published route path to active API release with URL template matching (H1)
         const targetPath = pathname.slice(4); // remove /svc
         const allApis = await store.apis.list();
         let matchedApi = null;
         let matchedRelease = null;
+        let pathParams = {};
 
         for (const a of allApis) {
           const rel = await store.releases.getActive(a.id);
           if (rel && rel.definition && rel.definition.api) {
             const apiPath = rel.definition.api.path;
             const apiMethod = (rel.definition.api.method || "GET").toUpperCase();
-            if (req.method === apiMethod && (targetPath === apiPath || targetPath === apiPath.replace(/\{[^}]+\}/g, ":id"))) {
-              matchedApi = a;
-              matchedRelease = rel;
-              break;
+            if (req.method === apiMethod) {
+              const routeMatch = matchRouteTemplate(apiPath, targetPath);
+              if (routeMatch.matched) {
+                matchedApi = a;
+                matchedRelease = rel;
+                pathParams = routeMatch.params;
+                break;
+              }
             }
           }
         }
@@ -166,7 +244,15 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           inputParams = await readBody(req);
         }
 
-        const requestedFields = query.fields ? String(query.fields).split(",").map((s) => s.trim()) : null;
+        // Merge path parameters (H1)
+        inputParams = { ...inputParams, ...pathParams };
+
+        let requestedFields = null;
+        if (query.fields) {
+          requestedFields = String(query.fields).split(",").map((s) => s.trim());
+        } else if (inputParams.fields && Array.isArray(inputParams.fields)) {
+          requestedFields = inputParams.fields;
+        }
         delete inputParams.fields;
 
         const execResult = await execution.execute({
@@ -179,41 +265,42 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           requestId
         });
 
-        sendJson(res, 200, execResult);
+        sendJson(res, 200, execResult, { allowCors: true });
         return;
       }
 
-      // 3. Management API: /manage/...
+      // 3. Management API: /manage/... (Strict Security: P0-1, P0-2, P0-3, P0-4)
       if (pathname.startsWith("/manage")) {
-        const parts = pathname.split("/").filter(Boolean); // e.g. ["manage", "apis"]
+        const parts = pathname.split("/").filter(Boolean); // e.g. ["manage", "apis", "cand_1", "approve"]
         const resource = parts[1];
         const resourceId = parts[2];
         const subAction = parts[3];
 
-        // Actor authentication (session or author token or header fallback in dev)
+        // Actor authentication via Bearer token (P0-1)
         const token = extractBearer(req);
         let actor = null;
         if (token) {
           actor = await identity.authenticateAuthor(token);
         }
+
+        // Insecure local dev bypass ONLY when explicitly enabled
         if (!actor) {
-          actor = { id: req.headers["x-dataapi-actor"] || "admin", roles: ["platform-admin", "reviewer", "developer-owner"] };
+          const clientIp = req.socket.remoteAddress;
+          const isLoopback = clientIp === "127.0.0.1" || clientIp === "::1" || clientIp === "::ffff:127.0.0.1";
+          if (process.env.DATAAPI_DEV_INSECURE === "1" && isLoopback) {
+            actor = {
+              id: "dev-admin",
+              roles: [ROLES.PLATFORM_ADMIN, ROLES.API_ADMIN, ROLES.REVIEWER, ROLES.DEVELOPER_OWNER],
+              team: "default"
+            };
+          } else {
+            throw new KernelError(CODES.SQLAPI_UNAUTHENTICATED, "Management API requires a valid author Bearer token");
+          }
         }
 
         // GET /manage/apis
         if (resource === "apis" && !resourceId && req.method === "GET") {
-          const apis = await store.apis.list();
-          const list = await Promise.all(
-            apis.map(async (a) => {
-              const active = await store.releases.getActive(a.id);
-              const openCands = await store.candidates.list({ apiId: a.id });
-              return {
-                ...a,
-                activeRelease: active,
-                candidateCount: openCands.length
-              };
-            })
-          );
+          const list = await store.apis.list();
           sendJson(res, 200, list);
           return;
         }
@@ -222,35 +309,59 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
         if (resource === "apis" && resourceId && !subAction && req.method === "GET") {
           const api = await store.apis.get(resourceId);
           if (!api) throw new KernelError(CODES.SQLAPI_NOT_FOUND, `API '${resourceId}' not found`);
-          const active = await store.releases.getActive(resourceId);
-          const releases = await store.releases.list(resourceId);
+          const activeRelease = await store.releases.getActive(resourceId);
           const candidates = await store.candidates.list({ apiId: resourceId });
-          const bindings = await store.bindings.list({ apiId: resourceId });
-          sendJson(res, 200, { api, activeRelease: active, releases, candidates, bindings });
+          sendJson(res, 200, { api, activeRelease, candidates });
           return;
         }
 
-        // POST /manage/apis/:id/candidates (propose)
+        // POST /manage/apis/:id/candidates (propose) - P0-2: identity from token only
         if (resource === "apis" && resourceId && subAction === "candidates" && req.method === "POST") {
+          checkRole(actor, [ROLES.DEVELOPER_OWNER, ROLES.PLATFORM_ADMIN], "proposing candidates");
           const body = await readBody(req);
           const result = await publication.propose({
             apiId: resourceId,
             definition: body.definition || body,
-            proposedBy: body.proposedBy || actor,
+            proposedBy: { id: actor.id, roles: actor.roles },
             proposedVia: "manage_api"
           });
           sendJson(res, 200, result);
           return;
         }
 
-        // POST /manage/apis/:id/activate or rollback
-        if (resource === "apis" && resourceId && (subAction === "activate" || subAction === "rollback") && req.method === "POST") {
+        // POST /manage/apis/:id/debug (H3: debug run)
+        if (resource === "apis" && resourceId && subAction === "debug" && req.method === "POST") {
+          checkRole(actor, [ROLES.DEVELOPER_OWNER, ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN], "debug query execution");
           const body = await readBody(req);
-          const target = body.toReleaseNo !== undefined ? body.toReleaseNo : (body.releaseNo !== undefined ? body.releaseNo : body.targetReleaseNo);
+          const activeRelease = await store.releases.getActive(resourceId);
+          const sql = body.sql || (activeRelease ? activeRelease.definition.sql : null);
+          const dsId = body.dataSource || (activeRelease ? activeRelease.definition.api.dataSource : "default");
+          if (!sql) throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "SQL query is required for debug");
+
+          const result = await datasources.executeQuery(dsId, {
+            sql,
+            params: body.params || {},
+            timeoutMs: body.timeoutMs || 3000,
+            maxRows: body.maxRows || 100
+          });
+          sendJson(res, 200, result);
+          return;
+        }
+
+        // POST /manage/apis/:id/rollback - P0-2, P0-3
+        if (resource === "apis" && resourceId && subAction === "rollback" && req.method === "POST") {
+          checkRole(actor, [ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN, ROLES.DEVELOPER_OWNER], "rollback release");
+          const body = await readBody(req);
+          const target =
+            body.toReleaseNo !== undefined
+              ? body.toReleaseNo
+              : body.releaseNo !== undefined
+              ? body.releaseNo
+              : body.targetReleaseNo;
           const result = await publication.rollback({
             apiId: resourceId,
             toReleaseNo: target,
-            actor: body.actor || actor
+            actor: { id: actor.id, roles: actor.roles }
           });
           sendJson(res, 200, result);
           return;
@@ -273,12 +384,13 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           return;
         }
 
-        // POST /manage/candidates/:cid/approve
+        // POST /manage/candidates/:cid/approve - P0-2: identity from token only
         if (resource === "candidates" && resourceId && subAction === "approve" && req.method === "POST") {
+          checkRole(actor, [ROLES.REVIEWER, ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN], "approving candidates");
           const body = await readBody(req);
           const result = await publication.approve({
             candidateId: resourceId,
-            reviewer: body.reviewer || actor,
+            reviewer: { id: actor.id, roles: actor.roles },
             decision: "approve",
             comment: body.comment || ""
           });
@@ -286,12 +398,13 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           return;
         }
 
-        // POST /manage/candidates/:cid/request-changes
+        // POST /manage/candidates/:cid/request-changes - P0-2: identity from token only
         if (resource === "candidates" && resourceId && subAction === "request-changes" && req.method === "POST") {
+          checkRole(actor, [ROLES.REVIEWER, ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN], "requesting changes");
           const body = await readBody(req);
           const result = await publication.approve({
             candidateId: resourceId,
-            reviewer: actor,
+            reviewer: { id: actor.id, roles: actor.roles },
             decision: "request-changes",
             comment: body.comment || ""
           });
@@ -299,18 +412,20 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           return;
         }
 
-        // POST /manage/candidates/:cid/activate
+        // POST /manage/candidates/:cid/activate - P0-2, P0-3
         if (resource === "candidates" && resourceId && subAction === "activate" && req.method === "POST") {
+          checkRole(actor, [ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN, ROLES.DEVELOPER_OWNER], "activating candidate");
           const result = await publication.activate({
             candidateId: resourceId,
-            actor
+            actor: { id: actor.id, roles: actor.roles }
           });
           sendJson(res, 200, result);
           return;
         }
 
-        // GET/POST /manage/consumers
+        // GET/POST /manage/consumers - P0-3
         if (resource === "consumers" && !resourceId) {
+          checkRole(actor, [ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN], "managing consumers");
           if (req.method === "GET") {
             const list = await store.consumers.list();
             sendJson(res, 200, list);
@@ -324,16 +439,34 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           }
         }
 
-        // POST /manage/consumers/:id/credentials
+        // POST /manage/consumers/:id/credentials - P0-3
         if (resource === "consumers" && resourceId && subAction === "credentials" && req.method === "POST") {
+          checkRole(actor, [ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN], "issuing consumer credentials");
           const body = await readBody(req);
           const cred = await identity.issueConsumerCredential(resourceId, body);
           sendJson(res, 200, cred);
           return;
         }
 
-        // GET/POST /manage/bindings
-        if (resource === "bindings") {
+        // POST /manage/consumers/:id/revoke (H3)
+        if (resource === "consumers" && resourceId && subAction === "revoke" && req.method === "POST") {
+          checkRole(actor, [ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN], "revoking consumer");
+          await store.consumers.update(resourceId, { revokedAt: new Date().toISOString() });
+          sendJson(res, 200, { revoked: true, consumerId: resourceId });
+          return;
+        }
+
+        // POST /manage/credentials/:id/revoke (H3)
+        if (resource === "credentials" && resourceId && subAction === "revoke" && req.method === "POST") {
+          checkRole(actor, [ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN], "revoking credential");
+          await store.credentials.revoke(resourceId);
+          sendJson(res, 200, { revoked: true, credentialId: resourceId });
+          return;
+        }
+
+        // GET/POST /manage/bindings - P0-3, H4
+        if (resource === "bindings" && !resourceId) {
+          checkRole(actor, [ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN], "managing bindings");
           if (req.method === "GET") {
             const list = await store.bindings.list(query);
             sendJson(res, 200, list);
@@ -341,21 +474,70 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           }
           if (req.method === "POST") {
             const body = await readBody(req);
-            const created = await store.bindings.create(body);
+            // H4 Binding validation
+            const consumer = await store.consumers.get(body.consumerId);
+            if (!consumer) {
+              throw new KernelError(CODES.SQLAPI_NOT_FOUND, `Consumer '${body.consumerId}' not found`);
+            }
+            const api = await store.apis.get(body.apiId);
+            if (!api) {
+              throw new KernelError(CODES.SQLAPI_NOT_FOUND, `API '${body.apiId}' not found`);
+            }
+            const activeRelease = await store.releases.getActive(body.apiId);
+            if (activeRelease && activeRelease.definition && Array.isArray(activeRelease.definition.fields)) {
+              const allowedSet = new Set(
+                activeRelease.definition.fields.filter((f) => f.permission !== "Denied").map((f) => f.name)
+              );
+              for (const f of body.allowedFields || []) {
+                if (!allowedSet.has(f)) {
+                  throw new KernelError(
+                    CODES.SQLAPI_FIELD_DENIED,
+                    `Field '${f}' is not allowed in active release of API '${body.apiId}'`
+                  );
+                }
+              }
+            }
+
+            const created = await store.bindings.create({
+              ...body,
+              approvedBy: actor.id
+            });
             sendJson(res, 200, created);
             return;
           }
         }
 
-        // GET /manage/invocations
+        // POST /manage/bindings/:id/revoke (H3)
+        if (resource === "bindings" && resourceId && subAction === "revoke" && req.method === "POST") {
+          checkRole(actor, [ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN], "revoking binding");
+          await store.bindings.update(resourceId, { revokedAt: new Date().toISOString() });
+          sendJson(res, 200, { revoked: true, bindingId: resourceId });
+          return;
+        }
+
+        // GET /manage/invocations - P0-3, H5
         if (resource === "invocations" && req.method === "GET") {
-          const list = await store.invocations.list(query);
+          checkRole(actor, [ROLES.PLATFORM_ADMIN, ROLES.API_ADMIN, ROLES.DEVELOPER_OWNER], "listing invocations");
+          const isPlatformAdmin = (actor.roles || []).some((r) => r.toLowerCase().includes("platform"));
+          let filter = { ...query };
+          if (!isPlatformAdmin) {
+            // Limited to APIs managed/owned by this actor/team (H5)
+            const apis = await store.apis.list();
+            const ownedApiIds = apis
+              .filter((a) => a.ownerTeam === actor.team || a.owner === actor.id)
+              .map((a) => a.id);
+            if (filter.apiId && !ownedApiIds.includes(filter.apiId)) {
+              throw new KernelError(CODES.SQLAPI_FORBIDDEN, `Actor '${actor.id}' is not authorized to view invocations for '${filter.apiId}'`);
+            }
+          }
+          const list = await store.invocations.list(filter);
           sendJson(res, 200, list);
           return;
         }
 
-        // GET/POST /manage/datasources
+        // GET/POST /manage/datasources - P0-3
         if (resource === "datasources") {
+          checkRole(actor, [ROLES.PLATFORM_ADMIN], "managing data sources");
           if (req.method === "GET") {
             const list = await datasources.list();
             sendJson(res, 200, list);
@@ -394,4 +576,4 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
   return server;
 }
 
-module.exports = { createStudioServerApp, statusFor };
+module.exports = { createStudioServerApp, statusFor, matchRouteTemplate, checkRole };

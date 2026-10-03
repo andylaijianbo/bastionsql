@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const yaml = require("yaml");
 const { createKernel } = require("../kernel");
 const { CODES, KernelError } = require("../kernel/errors");
 const { startServer } = require("../serve/server");
@@ -17,7 +18,12 @@ const VALUE_FLAGS = new Set([
   "operation",
   "id",
   "status",
-  "query"
+  "query",
+  "server",
+  "token",
+  "comment",
+  "state",
+  "db"
 ]);
 
 function wantsJson(argv) {
@@ -55,12 +61,20 @@ function parseArgs(argv) {
       flags.json = true;
       continue;
     }
+    if (name === "restore-draft") {
+      flags.restoreDraft = true;
+      continue;
+    }
     if (!VALUE_FLAGS.has(name)) {
       throw new Error(`Unknown option --${name}`);
     }
     if (value === undefined) {
       value = argv[i + 1];
       if (value === undefined || value.startsWith("--")) {
+        if (name === "server") {
+          flags.server = true;
+          continue;
+        }
         throw new Error(`Option --${name} requires a value`);
       }
       i += 1;
@@ -92,6 +106,70 @@ function resolveActor(flags) {
   return flags.actor || process.env.DATAAPI_ACTOR || undefined;
 }
 
+function resolveServerAndToken(workspace, flags) {
+  let server = typeof flags.server === "string" ? flags.server : undefined;
+  if (!server) {
+    const studioFile = path.join(workspace, "studio.yaml");
+    if (fs.existsSync(studioFile)) {
+      try {
+        const parsed = yaml.parse(fs.readFileSync(studioFile, "utf8"));
+        if (parsed && parsed.server) {
+          server = parsed.server;
+        }
+      } catch (_) {}
+    }
+    if (!server) {
+      server = process.env.DATAAPI_SERVER;
+    }
+  }
+
+  const token = flags.token || process.env.DATAAPI_TOKEN;
+
+  if (!server) {
+    throw new KernelError(
+      CODES.SQLAPI_CONFIG_INVALID || "SQLAPI_CONFIG_INVALID",
+      "Server address required (use --server, DATAAPI_SERVER, or studio.yaml server:)"
+    );
+  }
+  if (!token) {
+    throw new KernelError(
+      CODES.SQLAPI_UNAUTHENTICATED,
+      "Author token required (use --token or DATAAPI_TOKEN)"
+    );
+  }
+
+  return { server: server.replace(/\/+$/, ""), token };
+}
+
+async function manageRequest({ server, token, method = "GET", path, body = null }) {
+  const url = `${server}${path}`;
+  const headers = {
+    Authorization: `Bearer ${token}`
+  };
+  if (body != null) {
+    headers["Content-Type"] = "application/json";
+  }
+  const res = await fetch(url, {
+    method,
+    headers,
+    body: body != null ? JSON.stringify(body) : undefined
+  });
+  const text = await res.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = { message: text };
+  }
+  if (!res.ok) {
+    const code = data?.code || (res.status === 401 ? CODES.SQLAPI_UNAUTHENTICATED : CODES.SQLAPI_VALIDATION_FAILED);
+    const err = new KernelError(code, data?.message || `HTTP ${res.status}: ${res.statusText}`, data?.details);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
 function writeStdout(text) {
   fs.writeSync(process.stdout.fd, `${text}\n`);
 }
@@ -102,6 +180,12 @@ function writeStderr(text) {
 
 function formatHuman(result) {
   if (result == null) return "ok";
+  if (result.localUnverified) {
+    if (result.version) {
+      return `${result.id} published as version ${result.version} (local, unverified)`;
+    }
+    return `${result.id} approved (local, unverified)`;
+  }
   if (Array.isArray(result)) {
     return result
       .map((row) => {
@@ -110,6 +194,9 @@ function formatHuman(result) {
           return [row.operation, row.defaultAction, row.warning, row.approval].join("\t");
         }
         if (row.code && row.when) return [row.code, row.when].join("\t");
+        if (row.id && row.state && row.definitionHash) {
+          return [row.id, row.apiId || "", row.state, row.definitionHash].filter(Boolean).join("\t");
+        }
         return [row.id, row.name, row.status].filter((part) => part != null).join("\t");
       })
       .join("\n") || "(none)";
@@ -124,6 +211,9 @@ function formatHuman(result) {
   if (result.candidate) {
     return [result.candidate.id, result.candidate.state, result.candidate.definitionHash].join("\t");
   }
+  if (result.id && result.state) {
+    return [result.id, result.state, result.definitionHash].filter(Boolean).join("\t");
+  }
   if (result.id) return String(result.id);
   return JSON.stringify(result, null, 2);
 }
@@ -135,7 +225,7 @@ function failValidation(result) {
   });
 }
 
-function dispatch(kernel, positionals, flags) {
+function dispatch(kernel, positionals, flags, workspace) {
   const [group, action, target] = positionals;
 
   if (group === "api") {
@@ -160,7 +250,21 @@ function dispatch(kernel, positionals, flags) {
         return result;
       }
       case "debug": {
-        const result = kernel.debug(requireId(target), undefined, {
+        const id = requireId(target);
+        if (flags.server) {
+          const { server, token } = resolveServerAndToken(workspace, flags);
+          return manageRequest({
+            server,
+            token,
+            method: "POST",
+            path: `/manage/apis/${id}/debug`,
+            body: {
+              params: parseParams(flags.params),
+              fields: flags.fields
+            }
+          });
+        }
+        const result = kernel.debug(id, undefined, {
           params: parseParams(flags.params),
           fields: flags.fields
         });
@@ -175,33 +279,78 @@ function dispatch(kernel, positionals, flags) {
         return kernel.diff(requireId(target));
       case "submit":
         return kernel.submitReview(requireId(target));
-      case "approve":
-        return kernel.approve(requireId(target));
+      case "approve": {
+        const id = requireId(target);
+        if (flags.server) {
+          const { server, token } = resolveServerAndToken(workspace, flags);
+          return manageRequest({
+            server,
+            token,
+            method: "POST",
+            path: `/manage/candidates/${id}/approve`,
+            body: { comment: flags.comment || "" }
+          });
+        }
+        const res = kernel.approve(id);
+        return { ...res, localUnverified: true };
+      }
       case "request-changes":
         return kernel.requestChanges(requireId(target));
       case "schedule":
         return kernel.schedule(requireId(target));
-      case "publish":
-        return kernel.publish(requireId(target));
+      case "publish": {
+        const id = requireId(target);
+        const res = kernel.publish(id);
+        return { ...res, localUnverified: true };
+      }
       case "propose": {
         const id = requireId(target);
         const loaded = kernel.loadApi(id);
-        const { createPublicationService } = require("../server/publication");
-        const { createMemoryStore } = require("../server/store");
-        const pub = createPublicationService(createMemoryStore());
-        return pub.propose({
-          apiId: id,
-          definition: {
-            api: loaded.api,
-            sql: loaded.sql,
-            params: loaded.params,
-            fields: loaded.fields
-          },
-          proposedBy: { id: flags.actor || "cli-user" }
+        const { server, token } = resolveServerAndToken(workspace, flags);
+        return manageRequest({
+          server,
+          token,
+          method: "POST",
+          path: `/manage/apis/${id}/candidates`,
+          body: {
+            definition: {
+              api: loaded.api,
+              sql: loaded.sql,
+              params: loaded.params,
+              fields: loaded.fields
+            }
+          }
         });
       }
-      case "rollback":
-        return kernel.rollback(requireId(target), undefined, flags.to);
+      case "activate": {
+        const id = requireId(target);
+        const { server, token } = resolveServerAndToken(workspace, flags);
+        return manageRequest({
+          server,
+          token,
+          method: "POST",
+          path: `/manage/candidates/${id}/activate`
+        });
+      }
+      case "rollback": {
+        const id = requireId(target);
+        if (flags.server || process.env.DATAAPI_SERVER) {
+          const { server, token } = resolveServerAndToken(workspace, flags);
+          return manageRequest({
+            server,
+            token,
+            method: "POST",
+            path: `/manage/apis/${id}/rollback`,
+            body: {
+              toReleaseNo: flags.to !== undefined ? Number(flags.to) : undefined
+            }
+          });
+        }
+        return kernel.rollback(id, undefined, {
+          toVersion: flags.to !== undefined ? Number(flags.to) : undefined,
+          restoreDraft: Boolean(flags.restoreDraft)
+        });
+      }
       default:
         throw new Error(action ? `Unknown command: api ${action}` : "Unknown command: api");
     }
@@ -209,10 +358,47 @@ function dispatch(kernel, positionals, flags) {
 
   if (group === "candidate") {
     switch (action) {
-      case "list":
-        return [];
-      case "show":
-        return { id: requireId(target) };
+      case "list": {
+        const { server, token } = resolveServerAndToken(workspace, flags);
+        const q = flags.state ? `?state=${encodeURIComponent(flags.state)}` : "";
+        return manageRequest({
+          server,
+          token,
+          method: "GET",
+          path: `/manage/candidates${q}`
+        });
+      }
+      case "show": {
+        const id = requireId(target);
+        const { server, token } = resolveServerAndToken(workspace, flags);
+        return manageRequest({
+          server,
+          token,
+          method: "GET",
+          path: `/manage/candidates/${id}`
+        });
+      }
+      case "approve": {
+        const id = requireId(target);
+        const { server, token } = resolveServerAndToken(workspace, flags);
+        return manageRequest({
+          server,
+          token,
+          method: "POST",
+          path: `/manage/candidates/${id}/approve`,
+          body: { comment: flags.comment || "" }
+        });
+      }
+      case "activate": {
+        const id = requireId(target);
+        const { server, token } = resolveServerAndToken(workspace, flags);
+        return manageRequest({
+          server,
+          token,
+          method: "POST",
+          path: `/manage/candidates/${id}/activate`
+        });
+      }
       default:
         throw new Error(action ? `Unknown command: candidate ${action}` : "Unknown command: candidate");
     }
@@ -273,6 +459,22 @@ function main(argv = []) {
       });
     }
 
+    if (positionals[0] === "server" && positionals[1] === "start") {
+      const port = flags.port === undefined ? 4174 : Number(flags.port);
+      const { createStudioServer } = require("../server");
+      const { createSqliteStore } = require("../server/store/sqlite");
+      const store = flags.db ? createSqliteStore(flags.db) : undefined;
+      const serverInstance = createStudioServer(store ? { store } : {});
+      return serverInstance.listen(port).then(({ url }) => {
+        writeStdout(`Studio Server listening on ${url}`);
+      }).catch((err) => {
+        const message = err && err.message ? err.message : String(err);
+        if (json) writeStdout(JSON.stringify({ message }));
+        else writeStderr(message);
+        process.exit(1);
+      });
+    }
+
     const kernel = createKernel(workspace, actor ? { actor } : {});
     const handleResult = (result) => {
       writeStdout(json ? JSON.stringify(result ?? null) : formatHuman(result));
@@ -289,7 +491,7 @@ function main(argv = []) {
       process.exit(1);
     };
 
-    const result = dispatch(kernel, positionals, flags);
+    const result = dispatch(kernel, positionals, flags, workspace);
     if (result && typeof result.then === "function") {
       return result.then(handleResult).catch(handleError);
     }

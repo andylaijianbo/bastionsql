@@ -73,7 +73,9 @@ const ERROR_CATALOG = [
   { code: CODES.SQLAPI_TIMEOUT, when: "Query execution exceeded configured timeout" },
   { code: CODES.SQLAPI_DATASOURCE_UNAVAILABLE, when: "Cannot connect to the requested data source" },
   { code: CODES.SQLAPI_EXECUTION_FAILED, when: "Query execution encountered an unexpected database failure" },
-  { code: CODES.SQLAPI_CONTRACT_MISMATCH, when: "Query result columns do not match declared fields contract" }
+  { code: CODES.SQLAPI_CONTRACT_MISMATCH, when: "Query result columns do not match declared fields contract" },
+  { code: CODES.SQLAPI_DEFINITION_INVALID, when: "Definition is missing required consumption fields" },
+  { code: CODES.SQLAPI_ROUTE_CONFLICT, when: "Activation conflicts with existing active route path and method" }
 ];
 
 function listPackages() {

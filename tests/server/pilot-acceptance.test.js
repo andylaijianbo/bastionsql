@@ -78,21 +78,30 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
     // -------------------------------------------------------------------------
     // 2. Candidate Proposal & Governance Approval (Non-self-approval)
     // -------------------------------------------------------------------------
-    const authorActor = { id: "dev-chen", name: "Sarah Chen", roles: ["author"] };
-    const reviewerActor = { id: "sec-marcus", name: "Marcus Brody", roles: ["reviewer", "platform-admin"] };
+    const { ROLES } = require("../../src/kernel/roles");
+    await server.identity.createAccount({ id: "dev-chen", name: "Sarah Chen", roles: [ROLES.DEVELOPER_OWNER, ROLES.REVIEWER] });
+    await server.identity.createAccount({ id: "sec-marcus", name: "Marcus Brody", roles: [ROLES.REVIEWER, ROLES.PLATFORM_ADMIN] });
+
+    const authorToken = await server.identity.issueAuthorToken({ accountId: "dev-chen" });
+    const reviewerToken = await server.identity.issueAuthorToken({ accountId: "sec-marcus" });
+    const authorHeaders = { Authorization: `Bearer ${authorToken.rawToken}` };
+    const reviewerHeaders = { Authorization: `Bearer ${reviewerToken.rawToken}` };
 
     const propRes = await jsonFetch(`${baseUrl}/manage/apis/customer-balances/candidates`, {
       method: "POST",
-      body: { definition: pilotDefV1, proposedBy: authorActor }
+      headers: authorHeaders,
+      body: { definition: pilotDefV1 }
     });
     assert.equal(propRes.status, 200);
     const candV1 = propRes.body.candidate;
     assert.equal(candV1.state, "AwaitingApproval"); // Due to R2 sensitive field definition
 
     // Proposer self-approval must be blocked by the platform (ADR-0019)
+    // Even if body tries to spoof reviewer identity as Marcus Brody (P0-2)
     const selfApproveRes = await jsonFetch(`${baseUrl}/manage/candidates/${candV1.id}/approve`, {
       method: "POST",
-      body: { reviewer: authorActor, decision: "Approved" }
+      headers: authorHeaders,
+      body: { reviewer: { id: "sec-marcus", roles: ["reviewer", "platform-admin"] }, decision: "approve" }
     });
     assert.equal(selfApproveRes.status, 403);
     assert.equal(selfApproveRes.body.code, CODES.SQLAPI_SELF_APPROVAL);
@@ -100,7 +109,8 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
     // Authorized independent reviewer approves
     const validApproveRes = await jsonFetch(`${baseUrl}/manage/candidates/${candV1.id}/approve`, {
       method: "POST",
-      body: { reviewer: reviewerActor, decision: "approve" }
+      headers: reviewerHeaders,
+      body: { decision: "approve" }
     });
     assert.equal(validApproveRes.status, 200);
     assert.equal(validApproveRes.body.candidateState, "Ready");
@@ -108,7 +118,7 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
     // Activate candidate -> Active Release 1
     const actRes = await jsonFetch(`${baseUrl}/manage/candidates/${candV1.id}/activate`, {
       method: "POST",
-      body: { actor: authorActor }
+      headers: authorHeaders
     });
     assert.equal(actRes.status, 200);
     assert.equal(actRes.body.releaseNo, 1);
@@ -119,6 +129,7 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
     // Consumer A: Billing Settlement Service (business system)
     const sysConsumerRes = await jsonFetch(`${baseUrl}/manage/consumers`, {
       method: "POST",
+      headers: reviewerHeaders,
       body: { name: "Billing Settlement Service", kind: "system", team: "settlement-core" }
     });
     assert.equal(sysConsumerRes.status, 200);
@@ -126,6 +137,7 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
 
     const sysCredRes = await jsonFetch(`${baseUrl}/manage/consumers/${sysConsumerId}/credentials`, {
       method: "POST",
+      headers: reviewerHeaders,
       body: { name: "Settlement Prod API Key" }
     });
     const sysSecret = sysCredRes.body.rawSecret;
@@ -134,6 +146,7 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
     // Consumer B: Customer Support Agent (AI Agent)
     const agentConsumerRes = await jsonFetch(`${baseUrl}/manage/consumers`, {
       method: "POST",
+      headers: reviewerHeaders,
       body: { name: "Tier-1 Customer Support Agent", kind: "agent", team: "support-ai" }
     });
     assert.equal(agentConsumerRes.status, 200);
@@ -141,6 +154,7 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
 
     const agentCredRes = await jsonFetch(`${baseUrl}/manage/consumers/${agentConsumerId}/credentials`, {
       method: "POST",
+      headers: reviewerHeaders,
       body: { name: "Support Agent Token" }
     });
     const agentSecret = agentCredRes.body.rawSecret;
@@ -149,6 +163,7 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
     // Enforce individual Access Bindings: only ["account_id", "balance"] allowed; customer_tax_id is omitted/denied
     await jsonFetch(`${baseUrl}/manage/bindings`, {
       method: "POST",
+      headers: reviewerHeaders,
       body: {
         consumerId: sysConsumerId,
         apiId: "customer-balances",
@@ -159,6 +174,7 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
 
     await jsonFetch(`${baseUrl}/manage/bindings`, {
       method: "POST",
+      headers: reviewerHeaders,
       body: {
         consumerId: agentConsumerId,
         apiId: "customer-balances",
@@ -178,10 +194,12 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
     // Unauthorized consumer (no binding)
     const rogueConsumerRes = await jsonFetch(`${baseUrl}/manage/consumers`, {
       method: "POST",
+      headers: reviewerHeaders,
       body: { name: "Rogue Internal Script", kind: "system", team: "unknown" }
     });
     const rogueCredRes = await jsonFetch(`${baseUrl}/manage/consumers/${rogueConsumerRes.body.id}/credentials`, {
       method: "POST",
+      headers: reviewerHeaders,
       body: { name: "Rogue Token" }
     });
     const rogueRes = await jsonFetch(`${baseUrl}/svc/customers/balances?cust_id=CUST-001`, {
@@ -269,7 +287,8 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
 
     const candV2Res = await jsonFetch(`${baseUrl}/manage/apis/customer-balances/candidates`, {
       method: "POST",
-      body: { definition: pilotDefV2, proposedBy: authorActor }
+      headers: authorHeaders,
+      body: { definition: pilotDefV2 }
     });
     const candV2 = candV2Res.body.candidate;
     assert.equal(candV2.state, "AwaitingApproval");
@@ -277,7 +296,8 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
     // Approve candV2 cleanly first
     const appV2Res = await jsonFetch(`${baseUrl}/manage/candidates/${candV2.id}/approve`, {
       method: "POST",
-      body: { reviewer: reviewerActor, decision: "approve" }
+      headers: reviewerHeaders,
+      body: { decision: "approve" }
     });
     assert.equal(appV2Res.status, 200);
     assert.equal(appV2Res.body.candidateState, "Ready");
@@ -290,7 +310,7 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
 
     const staleActRes = await jsonFetch(`${baseUrl}/manage/candidates/${candV2.id}/activate`, {
       method: "POST",
-      body: { actor: authorActor }
+      headers: authorHeaders
     });
     assert.equal(staleActRes.status, 409);
     assert.equal(staleActRes.body.code, CODES.SQLAPI_APPROVAL_STALE);
@@ -302,7 +322,7 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
     await server.store.candidates.update(candV2.id, { definitionHash: genuineHash });
     const actV2Res = await jsonFetch(`${baseUrl}/manage/candidates/${candV2.id}/activate`, {
       method: "POST",
-      body: { actor: authorActor }
+      headers: authorHeaders
     });
     assert.equal(actV2Res.status, 200);
     assert.equal(actV2Res.body.releaseNo, 2);
@@ -316,7 +336,8 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
     // Perform Rollback to Release 1
     const rollbackRes = await jsonFetch(`${baseUrl}/manage/apis/customer-balances/rollback`, {
       method: "POST",
-      body: { targetReleaseNo: 1, actor: authorActor }
+      headers: authorHeaders,
+      body: { targetReleaseNo: 1 }
     });
     assert.equal(rollbackRes.status, 200);
     assert.equal(rollbackRes.body.activeReleaseNo, 1);

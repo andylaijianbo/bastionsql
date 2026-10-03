@@ -32,7 +32,8 @@ async function setupMcp() {
         method: "GET",
         path: "/customers/balances",
         dataSource: "pg-main",
-        freshness: "5m"
+        freshness: "5m",
+        limits: { timeoutMs: 3000, maxRows: 1000 }
       },
       sql: "SELECT account_id, balance FROM accounts WHERE customer_id = :cust_id",
       params: [{ name: "cust_id", type: "STRING", required: true, description: "Customer unique ID" }],
@@ -48,10 +49,18 @@ async function setupMcp() {
   await pub.propose({
     apiId: "stock-adjustment",
     definition: {
-      api: { name: "Stock Adjustment", operation: "SELECT", path: "/stock", dataSource: "pg-main" },
+      api: {
+        name: "Stock Adjustment",
+        description: "Stock adjustment lookup",
+        method: "GET",
+        operation: "SELECT",
+        path: "/stock",
+        dataSource: "pg-main",
+        limits: { timeoutMs: 3000, maxRows: 1000 }
+      },
       sql: "SELECT id FROM accounts",
       params: [],
-      fields: [{ name: "id", type: "STRING", permission: "Allowed" }]
+      fields: [{ name: "id", type: "STRING", permission: "Allowed", description: "ID" }]
     },
     proposedBy: { id: "alice" }
   }).then((res) => pub.activate({ candidateId: res.candidate.id, actor: { id: "alice" } }));

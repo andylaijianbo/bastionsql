@@ -1,6 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createStudioServer } = require("../../src/server");
+const { ROLES } = require("../../src/kernel/roles");
 
 async function jsonFetch(url, options = {}) {
   const headers = { ...(options.headers || {}) };
@@ -24,6 +25,26 @@ test("E2E Studio Server: manage lifecycle -> HTTP consumption -> MCP consumption
   const baseUrl = running.url;
 
   try {
+    // 0. Issue genuine Author Token for management
+    await server.identity.createAccount({
+      id: "admin-user",
+      name: "Admin User",
+      roles: [ROLES.PLATFORM_ADMIN, ROLES.DEVELOPER_OWNER, ROLES.API_ADMIN]
+    });
+    const authorTokenInfo = await server.identity.issueAuthorToken({ accountId: "admin-user" });
+    const authorHeaders = { Authorization: `Bearer ${authorTokenInfo.rawToken}` };
+
+    // Verify 401 on unauthenticated /manage access (P0-1)
+    const unauthRes = await jsonFetch(`${baseUrl}/manage/candidates`);
+    assert.equal(unauthRes.status, 401);
+
+    // Verify CORS: OPTIONS on /manage does not return Access-Control-Allow-Origin (P0-4)
+    const corsRes = await fetch(`${baseUrl}/manage/candidates`, {
+      method: "OPTIONS",
+      headers: { Origin: "https://evil.example" }
+    });
+    assert.equal(corsRes.headers.get("access-control-allow-origin"), null);
+
     // 1. Seed datasource
     await server.datasources.register({ id: "pg-e2e", name: "E2E DB" });
     server.datasources.seedMockTable("pg-e2e", "accounts", [
@@ -34,22 +55,25 @@ test("E2E Studio Server: manage lifecycle -> HTTP consumption -> MCP consumption
     const def = {
       api: {
         name: "Customer Balances",
+        description: "Customer balance enquiry endpoint",
         operation: "SELECT",
         method: "GET",
         path: "/customers/balances",
         dataSource: "pg-e2e",
-        freshness: "5m"
+        freshness: "5m",
+        limits: { timeoutMs: 3000, maxRows: 1000 }
       },
       sql: "SELECT account_id, balance FROM accounts WHERE customer_id = :cust_id",
-      params: [{ name: "cust_id", type: "STRING", required: true }],
+      params: [{ name: "cust_id", type: "STRING", required: true, description: "Customer ID" }],
       fields: [
-        { name: "account_id", type: "STRING", permission: "Allowed" },
-        { name: "balance", type: "NUMERIC", permission: "Allowed" }
+        { name: "account_id", type: "STRING", permission: "Allowed", description: "Account ID" },
+        { name: "balance", type: "NUMERIC", permission: "Allowed", description: "Balance" }
       ]
     };
 
     const propRes = await jsonFetch(`${baseUrl}/manage/apis/customer-balances/candidates`, {
       method: "POST",
+      headers: authorHeaders,
       body: { definition: def }
     });
     assert.equal(propRes.status, 200);
@@ -59,7 +83,8 @@ test("E2E Studio Server: manage lifecycle -> HTTP consumption -> MCP consumption
 
     // 3. Activate candidate to create Release 1
     const actRes = await jsonFetch(`${baseUrl}/manage/candidates/${candidateId}/activate`, {
-      method: "POST"
+      method: "POST",
+      headers: authorHeaders
     });
     assert.equal(actRes.status, 200);
     assert.equal(actRes.body.releaseNo, 1);
@@ -67,6 +92,7 @@ test("E2E Studio Server: manage lifecycle -> HTTP consumption -> MCP consumption
     // 4. Create Consumer and issue credential
     const consRes = await jsonFetch(`${baseUrl}/manage/consumers`, {
       method: "POST",
+      headers: authorHeaders,
       body: { name: "Billing System", kind: "system", team: "billing" }
     });
     assert.equal(consRes.status, 200);
@@ -74,6 +100,7 @@ test("E2E Studio Server: manage lifecycle -> HTTP consumption -> MCP consumption
 
     const credRes = await jsonFetch(`${baseUrl}/manage/consumers/${consumerId}/credentials`, {
       method: "POST",
+      headers: authorHeaders,
       body: { name: "Prod Key" }
     });
     assert.equal(credRes.status, 200);
@@ -83,6 +110,7 @@ test("E2E Studio Server: manage lifecycle -> HTTP consumption -> MCP consumption
     // 5. Create Access Binding
     const bindRes = await jsonFetch(`${baseUrl}/manage/bindings`, {
       method: "POST",
+      headers: authorHeaders,
       body: {
         consumerId,
         apiId: "customer-balances",
@@ -134,7 +162,9 @@ test("E2E Studio Server: manage lifecycle -> HTTP consumption -> MCP consumption
     });
 
     // 9. Verify Invocation Records in management API
-    const invRes = await jsonFetch(`${baseUrl}/manage/invocations?apiId=customer-balances`);
+    const invRes = await jsonFetch(`${baseUrl}/manage/invocations?apiId=customer-balances`, {
+      headers: authorHeaders
+    });
     assert.equal(invRes.status, 200);
     assert.equal(invRes.body.length, 2); // 1 HTTP + 1 MCP
     assert.ok(invRes.body.some((i) => i.channel === "http"));

@@ -110,3 +110,71 @@ test("rewritePlaceholders converts :param to driver positional placeholders", ()
   const mysql = rewritePlaceholders(sql, "mysql");
   assert.equal(mysql.sql, "SELECT id FROM users WHERE id = ? AND org = ?");
 });
+
+test("S1: tokenizer skips strings, comments, casts, dollar quotes and quoted identifiers", () => {
+  const sql = "SELECT id, col::text FROM users WHERE a = 'x:y' AND b = :id -- :c\n AND d = \"col:z\" AND e = $$:raw$$ /* :block */";
+  const { extractPlaceholders } = require("../../src/kernel/sql");
+  const placeholders = extractPlaceholders(sql);
+  assert.deepEqual(placeholders, ["id"]);
+
+  const pg = rewritePlaceholders(sql, "postgresql");
+  assert.equal(
+    pg.sql,
+    "SELECT id, col::text FROM users WHERE a = 'x:y' AND b = $1 -- :c\n AND d = \"col:z\" AND e = $$:raw$$ /* :block */"
+  );
+  assert.deepEqual(pg.paramMap, [{ name: "id", position: 1 }]);
+});
+
+test("S2: unsupported dialect returns invalid analysis", () => {
+  const sql = "SELECT id FROM users WHERE id = :id";
+  const analysis = analyzeSql(sql, { dialect: "ClickHouse" });
+  assert.equal(analysis.isValid, false);
+  assert.ok(analysis.error.includes("Unsupported or unregistered SQL dialect"));
+});
+
+test("S3: unresolved outputColumns sets outputColumnsResolved false without false contract error", () => {
+  const sql = "SELECT count(*) FROM users WHERE id = :id";
+  const analysis = analyzeSql(sql, { dialect: "postgresql" });
+  assert.equal(analysis.isValid, true);
+  assert.equal(analysis.outputColumnsResolved, false);
+
+  const res = validateConsumptionSql(sql, {
+    dialect: "postgresql",
+    operation: "SELECT",
+    params: [{ name: "id" }],
+    fields: [{ name: "count" }]
+  });
+  assert.equal(res.valid, true);
+});
+
+test("S4: blocks SELECT ... INTO, FOR UPDATE, and side-effect functions", () => {
+  const intoSql = "SELECT id INTO new_users FROM users WHERE id = :id";
+  const intoRes = validateConsumptionSql(intoSql, {
+    dialect: "postgresql",
+    operation: "SELECT",
+    params: [{ name: "id" }],
+    fields: [{ name: "id" }]
+  });
+  assert.equal(intoRes.valid, false);
+  assert.ok(intoRes.errors.some((e) => e.includes("INTO")));
+
+  const lockSql = "SELECT id FROM users WHERE id = :id FOR UPDATE";
+  const lockRes = validateConsumptionSql(lockSql, {
+    dialect: "postgresql",
+    operation: "SELECT",
+    params: [{ name: "id" }],
+    fields: [{ name: "id" }]
+  });
+  assert.equal(lockRes.valid, false);
+  assert.ok(lockRes.errors.some((e) => e.includes("FOR UPDATE/SHARE")));
+
+  const sleepSql = "SELECT id, pg_sleep(1) FROM users WHERE id = :id";
+  const sleepRes = validateConsumptionSql(sleepSql, {
+    dialect: "postgresql",
+    operation: "SELECT",
+    params: [{ name: "id" }],
+    fields: [{ name: "id" }]
+  });
+  assert.equal(sleepRes.valid, false);
+  assert.ok(sleepRes.errors.some((e) => e.includes("副作用")));
+});

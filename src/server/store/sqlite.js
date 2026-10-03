@@ -1,0 +1,773 @@
+const crypto = require("node:crypto");
+const { DatabaseSync } = require("node:sqlite");
+const { encryptSecret, decryptSecret } = require("./crypto");
+
+function createSqliteStore(dbPath = ":memory:") {
+  const db = new DatabaseSync(dbPath);
+
+  // Initialize schema
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS apis (
+      id TEXT PRIMARY KEY,
+      name TEXT,
+      owner_team TEXT,
+      active_release_no INTEGER,
+      updated_at TEXT,
+      data TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS candidates (
+      id TEXT PRIMARY KEY,
+      api_id TEXT,
+      definition_hash TEXT,
+      state TEXT,
+      base_release_no INTEGER,
+      proposed_by TEXT,
+      created_at TEXT,
+      data TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS approvals (
+      id TEXT PRIMARY KEY,
+      candidate_id TEXT,
+      definition_hash TEXT,
+      reviewer TEXT,
+      role TEXT,
+      decision TEXT,
+      comment TEXT,
+      at TEXT,
+      data TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS releases (
+      api_id TEXT,
+      release_no INTEGER,
+      candidate_id TEXT,
+      definition_hash TEXT,
+      activated_by TEXT,
+      activated_at TEXT,
+      data TEXT,
+      PRIMARY KEY (api_id, release_no)
+    );
+
+    CREATE TABLE IF NOT EXISTS activations (
+      id TEXT PRIMARY KEY,
+      api_id TEXT,
+      from_release_no INTEGER,
+      to_release_no INTEGER,
+      kind TEXT,
+      actor TEXT,
+      at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS consumers (
+      id TEXT PRIMARY KEY,
+      name TEXT,
+      kind TEXT,
+      team TEXT,
+      responsible_person TEXT,
+      revoked_at TEXT,
+      created_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS credentials (
+      id TEXT PRIMARY KEY,
+      consumer_id TEXT,
+      name TEXT,
+      token_hash TEXT,
+      token_prefix TEXT,
+      expires_at TEXT,
+      last_used_at TEXT,
+      revoked_at TEXT,
+      created_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS bindings (
+      id TEXT PRIMARY KEY,
+      consumer_id TEXT,
+      api_id TEXT,
+      environment TEXT,
+      allowed_fields TEXT,
+      rate_limit_per_min INTEGER,
+      expires_at TEXT,
+      approved_by TEXT,
+      revoked_at TEXT,
+      created_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS invocations (
+      id TEXT PRIMARY KEY,
+      trace_id TEXT,
+      consumer_id TEXT,
+      binding_id TEXT,
+      api_id TEXT,
+      release_no INTEGER,
+      channel TEXT,
+      param_hash TEXT,
+      fields_returned TEXT,
+      row_count INTEGER,
+      truncated INTEGER,
+      outcome TEXT,
+      duration_ms INTEGER,
+      request_id TEXT,
+      at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS datasources (
+      id TEXT PRIMARY KEY,
+      name TEXT,
+      dialect TEXT,
+      status TEXT,
+      connection_enc TEXT,
+      created_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS accounts (
+      id TEXT PRIMARY KEY,
+      name TEXT,
+      roles TEXT,
+      team TEXT,
+      created_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS author_tokens (
+      token_hash TEXT PRIMARY KEY,
+      account_id TEXT,
+      roles TEXT,
+      team TEXT,
+      scope TEXT,
+      name TEXT,
+      expires_at TEXT,
+      revoked_at TEXT,
+      created_at TEXT
+    );
+  `);
+
+  return {
+    db,
+
+    close() {
+      db.close();
+    },
+
+    apis: {
+      async get(id) {
+        const row = db.prepare("SELECT * FROM apis WHERE id = ?").get(id);
+        if (!row) return null;
+        const data = row.data ? JSON.parse(row.data) : {};
+        return {
+          id: row.id,
+          name: row.name,
+          ownerTeam: row.owner_team,
+          activeReleaseNo: row.active_release_no,
+          updatedAt: row.updated_at,
+          ...data
+        };
+      },
+      async upsert(api) {
+        const existing = await this.get(api.id);
+        const merged = { ...(existing || {}), ...api, updatedAt: new Date().toISOString() };
+        const { id, name, ownerTeam, activeReleaseNo, updatedAt, ...rest } = merged;
+        db.prepare(
+          `INSERT INTO apis (id, name, owner_team, active_release_no, updated_at, data)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             owner_team = excluded.owner_team,
+             active_release_no = excluded.active_release_no,
+             updated_at = excluded.updated_at,
+             data = excluded.data`
+        ).run(
+          id,
+          name || id,
+          ownerTeam || "default",
+          activeReleaseNo !== undefined ? activeReleaseNo : (existing?.activeReleaseNo ?? null),
+          updatedAt,
+          JSON.stringify(rest)
+        );
+        return merged;
+      },
+      async list() {
+        const rows = db.prepare("SELECT * FROM apis").all();
+        return rows.map((row) => {
+          const data = row.data ? JSON.parse(row.data) : {};
+          return {
+            id: row.id,
+            name: row.name,
+            ownerTeam: row.owner_team,
+            activeReleaseNo: row.active_release_no,
+            updatedAt: row.updated_at,
+            ...data
+          };
+        });
+      }
+    },
+
+    candidates: {
+      async create(candidate) {
+        const id = candidate.id || `cand_${crypto.randomBytes(6).toString("hex")}`;
+        const item = { ...candidate, id, createdAt: candidate.createdAt || new Date().toISOString() };
+        db.prepare(
+          `INSERT INTO candidates (id, api_id, definition_hash, state, base_release_no, proposed_by, created_at, data)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          id,
+          item.apiId,
+          item.definitionHash,
+          item.state,
+          item.baseReleaseNo !== undefined ? item.baseReleaseNo : null,
+          item.proposedBy || null,
+          item.createdAt,
+          JSON.stringify(item)
+        );
+        return item;
+      },
+      async get(id) {
+        const row = db.prepare("SELECT data FROM candidates WHERE id = ?").get(id);
+        return row ? JSON.parse(row.data) : null;
+      },
+      async update(id, patch) {
+        const item = await this.get(id);
+        if (!item) return null;
+        const updated = { ...item, ...patch };
+        db.prepare(
+          `UPDATE candidates SET
+             definition_hash = ?,
+             state = ?,
+             base_release_no = ?,
+             data = ?
+           WHERE id = ?`
+        ).run(
+          updated.definitionHash,
+          updated.state,
+          updated.baseReleaseNo !== undefined ? updated.baseReleaseNo : null,
+          JSON.stringify(updated),
+          id
+        );
+        return updated;
+      },
+      async list(filter = {}) {
+        let query = "SELECT data FROM candidates WHERE 1=1";
+        const params = [];
+        if (filter.apiId) {
+          query += " AND api_id = ?";
+          params.push(filter.apiId);
+        }
+        if (filter.state) {
+          query += " AND state = ?";
+          params.push(filter.state);
+        }
+        const rows = db.prepare(query).all(...params);
+        return rows.map((r) => JSON.parse(r.data));
+      },
+      async findOpenByHash(apiId, hash) {
+        const rows = db
+          .prepare(
+            `SELECT data FROM candidates
+             WHERE api_id = ? AND definition_hash = ? AND state IN ('Proposed', 'Ready', 'AwaitingApproval')`
+          )
+          .all(apiId, hash);
+        return rows.length > 0 ? JSON.parse(rows[0].data) : null;
+      }
+    },
+
+    approvals: {
+      async create(app) {
+        const id = app.id || `appr_${crypto.randomBytes(6).toString("hex")}`;
+        const item = { ...app, id, at: app.at || new Date().toISOString() };
+        db.prepare(
+          `INSERT INTO approvals (id, candidate_id, definition_hash, reviewer, role, decision, comment, at, data)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          id,
+          item.candidateId,
+          item.definitionHash,
+          item.reviewer,
+          item.role,
+          item.decision,
+          item.comment || "",
+          item.at,
+          JSON.stringify(item)
+        );
+        return item;
+      },
+      async listForCandidate(candidateId) {
+        const rows = db.prepare("SELECT data FROM approvals WHERE candidate_id = ?").all(candidateId);
+        return rows.map((r) => JSON.parse(r.data));
+      }
+    },
+
+    releases: {
+      async create(rel) {
+        const existing = await this.get(rel.apiId, rel.releaseNo);
+        if (existing) {
+          throw new Error(`Release ${rel.releaseNo} already exists for '${rel.apiId}' - releases are append-only`);
+        }
+        db.prepare(
+          `INSERT INTO releases (api_id, release_no, candidate_id, definition_hash, activated_by, activated_at, data)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          rel.apiId,
+          rel.releaseNo,
+          rel.candidateId || null,
+          rel.definitionHash || null,
+          rel.activatedBy || "unknown",
+          rel.activatedAt || new Date().toISOString(),
+          JSON.stringify(rel)
+        );
+        return rel;
+      },
+      async get(apiId, releaseNo) {
+        const row = db.prepare("SELECT data FROM releases WHERE api_id = ? AND release_no = ?").get(apiId, releaseNo);
+        return row ? JSON.parse(row.data) : null;
+      },
+      async getActive(apiId) {
+        const api = db.prepare("SELECT active_release_no FROM apis WHERE id = ?").get(apiId);
+        if (!api || api.active_release_no === null) return null;
+        return this.get(apiId, api.active_release_no);
+      },
+      async list(apiId) {
+        const rows = db.prepare("SELECT data FROM releases WHERE api_id = ? ORDER BY release_no ASC").all(apiId);
+        return rows.map((r) => JSON.parse(r.data));
+      }
+    },
+
+    activations: {
+      async create(act) {
+        const id = act.id || `act_${crypto.randomBytes(6).toString("hex")}`;
+        const item = { ...act, id, at: act.at || new Date().toISOString() };
+        db.prepare(
+          `INSERT INTO activations (id, api_id, from_release_no, to_release_no, kind, actor, at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          id,
+          item.apiId,
+          item.fromReleaseNo !== undefined ? item.fromReleaseNo : null,
+          item.toReleaseNo !== undefined ? item.toReleaseNo : null,
+          item.kind || "publish",
+          item.actor || "unknown",
+          item.at
+        );
+        return item;
+      },
+      async list(apiId) {
+        const rows = db.prepare("SELECT * FROM activations WHERE api_id = ? ORDER BY at ASC").all(apiId);
+        return rows.map((r) => ({
+          id: r.id,
+          apiId: r.api_id,
+          fromReleaseNo: r.from_release_no,
+          toReleaseNo: r.to_release_no,
+          kind: r.kind,
+          actor: r.actor,
+          at: r.at
+        }));
+      }
+    },
+
+    consumers: {
+      async create(consumer) {
+        const id = consumer.id || `cons_${crypto.randomBytes(6).toString("hex")}`;
+        const item = { ...consumer, id, createdAt: new Date().toISOString() };
+        db.prepare(
+          `INSERT INTO consumers (id, name, kind, team, responsible_person, revoked_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          id,
+          item.name,
+          item.kind || "system",
+          item.team || null,
+          item.responsiblePerson || null,
+          item.revokedAt || null,
+          item.createdAt
+        );
+        return item;
+      },
+      async get(id) {
+        const row = db.prepare("SELECT * FROM consumers WHERE id = ?").get(id);
+        if (!row) return null;
+        return {
+          id: row.id,
+          name: row.name,
+          kind: row.kind,
+          team: row.team,
+          responsiblePerson: row.responsible_person,
+          revokedAt: row.revoked_at,
+          createdAt: row.created_at
+        };
+      },
+      async list() {
+        const rows = db.prepare("SELECT * FROM consumers").all();
+        return rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          kind: r.kind,
+          team: r.team,
+          responsiblePerson: r.responsible_person,
+          revokedAt: r.revoked_at,
+          createdAt: r.created_at
+        }));
+      },
+      async update(id, patch) {
+        const item = await this.get(id);
+        if (!item) return null;
+        const updated = { ...item, ...patch };
+        db.prepare(
+          `UPDATE consumers SET
+             name = ?,
+             kind = ?,
+             team = ?,
+             responsible_person = ?,
+             revoked_at = ?
+           WHERE id = ?`
+        ).run(
+          updated.name,
+          updated.kind,
+          updated.team,
+          updated.responsiblePerson,
+          updated.revokedAt,
+          id
+        );
+        return updated;
+      }
+    },
+
+    credentials: {
+      async create(cred) {
+        const id = cred.id || `cred_${crypto.randomBytes(6).toString("hex")}`;
+        const item = { ...cred, id, createdAt: new Date().toISOString() };
+        db.prepare(
+          `INSERT INTO credentials (id, consumer_id, name, token_hash, token_prefix, expires_at, last_used_at, revoked_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          id,
+          item.consumerId || null,
+          item.name || null,
+          item.tokenHash || null,
+          item.tokenPrefix || null,
+          item.expiresAt || null,
+          item.lastUsedAt || null,
+          item.revokedAt || null,
+          item.createdAt
+        );
+        return item;
+      },
+      async getByHash(tokenHash) {
+        const row = db.prepare("SELECT * FROM credentials WHERE token_hash = ? AND revoked_at IS NULL").get(tokenHash);
+        if (!row) return null;
+        return {
+          id: row.id,
+          consumerId: row.consumer_id,
+          name: row.name,
+          tokenHash: row.token_hash,
+          tokenPrefix: row.token_prefix,
+          expiresAt: row.expires_at,
+          lastUsedAt: row.last_used_at,
+          revokedAt: row.revoked_at,
+          createdAt: row.created_at
+        };
+      },
+      async listForConsumer(consumerId) {
+        const rows = db.prepare("SELECT * FROM credentials WHERE consumer_id = ?").all(consumerId);
+        return rows.map((r) => ({
+          id: r.id,
+          consumerId: r.consumer_id,
+          name: r.name,
+          tokenHash: r.token_hash,
+          tokenPrefix: r.token_prefix,
+          expiresAt: r.expires_at,
+          lastUsedAt: r.last_used_at,
+          revokedAt: r.revoked_at,
+          createdAt: r.created_at
+        }));
+      },
+      async revoke(id) {
+        const res = db.prepare("UPDATE credentials SET revoked_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+        return res.changes > 0;
+      },
+      async update(id, patch) {
+        const row = db.prepare("SELECT * FROM credentials WHERE id = ?").get(id);
+        if (!row) return null;
+        const lastUsedAt = patch.lastUsedAt !== undefined ? patch.lastUsedAt : row.last_used_at;
+        const revokedAt = patch.revokedAt !== undefined ? patch.revokedAt : row.revoked_at;
+        db.prepare("UPDATE credentials SET last_used_at = ?, revoked_at = ? WHERE id = ?").run(lastUsedAt, revokedAt, id);
+        return {
+          id: row.id,
+          consumerId: row.consumer_id,
+          name: row.name,
+          tokenHash: row.token_hash,
+          tokenPrefix: row.token_prefix,
+          expiresAt: row.expires_at,
+          lastUsedAt,
+          revokedAt,
+          createdAt: row.created_at
+        };
+      }
+    },
+
+    bindings: {
+      async create(binding) {
+        const id = binding.id || `bind_${crypto.randomBytes(6).toString("hex")}`;
+        const item = { ...binding, id, createdAt: new Date().toISOString() };
+        db.prepare(
+          `INSERT INTO bindings (id, consumer_id, api_id, environment, allowed_fields, rate_limit_per_min, expires_at, approved_by, revoked_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          id,
+          item.consumerId,
+          item.apiId,
+          item.environment || "prod",
+          JSON.stringify(item.allowedFields || []),
+          item.rateLimitPerMin || 100,
+          item.expiresAt || null,
+          item.approvedBy || null,
+          item.revokedAt || null,
+          item.createdAt
+        );
+        return item;
+      },
+      async get(id) {
+        const row = db.prepare("SELECT * FROM bindings WHERE id = ?").get(id);
+        if (!row) return null;
+        return {
+          id: row.id,
+          consumerId: row.consumer_id,
+          apiId: row.api_id,
+          environment: row.environment,
+          allowedFields: row.allowed_fields ? JSON.parse(row.allowed_fields) : [],
+          rateLimitPerMin: row.rate_limit_per_min,
+          expiresAt: row.expires_at,
+          approvedBy: row.approved_by,
+          revokedAt: row.revoked_at,
+          createdAt: row.created_at
+        };
+      },
+      async list(filter = {}) {
+        let query = "SELECT * FROM bindings WHERE 1=1";
+        const params = [];
+        if (filter.consumerId) {
+          query += " AND consumer_id = ?";
+          params.push(filter.consumerId);
+        }
+        if (filter.apiId) {
+          query += " AND api_id = ?";
+          params.push(filter.apiId);
+        }
+        if (filter.environment) {
+          query += " AND environment = ?";
+          params.push(filter.environment);
+        }
+        const rows = db.prepare(query).all(...params);
+        return rows.map((row) => ({
+          id: row.id,
+          consumerId: row.consumer_id,
+          apiId: row.api_id,
+          environment: row.environment,
+          allowedFields: row.allowed_fields ? JSON.parse(row.allowed_fields) : [],
+          rateLimitPerMin: row.rate_limit_per_min,
+          expiresAt: row.expires_at,
+          approvedBy: row.approved_by,
+          revokedAt: row.revoked_at,
+          createdAt: row.created_at
+        }));
+      },
+      async update(id, patch) {
+        const item = await this.get(id);
+        if (!item) return null;
+        const updated = { ...item, ...patch };
+        db.prepare(
+          `UPDATE bindings SET
+             allowed_fields = ?,
+             rate_limit_per_min = ?,
+             expires_at = ?,
+             revoked_at = ?
+           WHERE id = ?`
+        ).run(
+          JSON.stringify(updated.allowedFields || []),
+          updated.rateLimitPerMin,
+          updated.expiresAt,
+          updated.revokedAt,
+          id
+        );
+        return updated;
+      },
+      async delete(id) {
+        const res = db.prepare("DELETE FROM bindings WHERE id = ?").run(id);
+        return res.changes > 0;
+      }
+    },
+
+    invocations: {
+      async create(rec) {
+        const id = rec.id || `inv_${crypto.randomBytes(8).toString("hex")}`;
+        const item = { ...rec, id, at: rec.at || new Date().toISOString() };
+        db.prepare(
+          `INSERT INTO invocations (id, trace_id, consumer_id, binding_id, api_id, release_no, channel, param_hash, fields_returned, row_count, truncated, outcome, duration_ms, request_id, at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          id,
+          item.traceId || null,
+          item.consumerId || null,
+          item.bindingId || null,
+          item.apiId || null,
+          item.releaseNo !== undefined ? item.releaseNo : null,
+          item.channel || "http",
+          item.paramHash || "none",
+          JSON.stringify(item.fieldsReturned || []),
+          item.rowCount || 0,
+          item.truncated ? 1 : 0,
+          item.outcome || "OK",
+          item.durationMs || 0,
+          item.requestId || null,
+          item.at
+        );
+        return item;
+      },
+      async list(filter = {}) {
+        let query = "SELECT * FROM invocations WHERE 1=1";
+        const params = [];
+        if (filter.apiId) {
+          query += " AND api_id = ?";
+          params.push(filter.apiId);
+        }
+        if (filter.consumerId) {
+          query += " AND consumer_id = ?";
+          params.push(filter.consumerId);
+        }
+        if (filter.outcome) {
+          query += " AND outcome = ?";
+          params.push(filter.outcome);
+        }
+        const rows = db.prepare(query + " ORDER BY at DESC").all(...params);
+        return rows.map((r) => ({
+          id: r.id,
+          traceId: r.trace_id,
+          consumerId: r.consumer_id,
+          bindingId: r.binding_id,
+          apiId: r.api_id,
+          releaseNo: r.release_no,
+          channel: r.channel,
+          paramHash: r.param_hash,
+          fieldsReturned: r.fields_returned ? JSON.parse(r.fields_returned) : [],
+          rowCount: r.row_count,
+          truncated: Boolean(r.truncated),
+          outcome: r.outcome,
+          durationMs: r.duration_ms,
+          requestId: r.request_id,
+          at: r.at
+        }));
+      }
+    },
+
+    datasources: {
+      async create(ds) {
+        const id = ds.id || `ds_${crypto.randomBytes(6).toString("hex")}`;
+        const encConn = ds.connection ? encryptSecret(JSON.stringify(ds.connection)) : null;
+        const item = { ...ds, id, createdAt: new Date().toISOString() };
+        db.prepare(
+          `INSERT INTO datasources (id, name, dialect, status, connection_enc, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        ).run(id, item.name || id, item.dialect || "postgresql", item.status || "connected", encConn, item.createdAt);
+        return { id: item.id, name: item.name, dialect: item.dialect, status: item.status };
+      },
+      async get(id) {
+        const row = db.prepare("SELECT * FROM datasources WHERE id = ?").get(id);
+        if (!row) return null;
+        let connection = {};
+        if (row.connection_enc) {
+          try {
+            connection = JSON.parse(decryptSecret(row.connection_enc));
+          } catch {}
+        }
+        return {
+          id: row.id,
+          name: row.name,
+          dialect: row.dialect,
+          status: row.status,
+          connection,
+          createdAt: row.created_at
+        };
+      },
+      async list() {
+        const rows = db.prepare("SELECT id, name, dialect, status, created_at FROM datasources").all();
+        return rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          dialect: r.dialect,
+          status: r.status,
+          createdAt: r.created_at
+        }));
+      },
+      async delete(id) {
+        const res = db.prepare("DELETE FROM datasources WHERE id = ?").run(id);
+        return res.changes > 0;
+      }
+    },
+
+    accounts: {
+      async create(acc) {
+        db.prepare(
+          `INSERT INTO accounts (id, name, roles, team, created_at)
+           VALUES (?, ?, ?, ?, ?)`
+        ).run(acc.id, acc.name || acc.id, JSON.stringify(acc.roles || []), acc.team || "default", new Date().toISOString());
+        return { ...acc };
+      },
+      async get(id) {
+        const row = db.prepare("SELECT * FROM accounts WHERE id = ?").get(id);
+        if (!row) return null;
+        return {
+          id: row.id,
+          name: row.name,
+          roles: row.roles ? JSON.parse(row.roles) : [],
+          team: row.team
+        };
+      }
+    },
+
+    authorTokens: {
+      async create(tok) {
+        db.prepare(
+          `INSERT INTO author_tokens (token_hash, account_id, roles, team, scope, name, expires_at, revoked_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          tok.tokenHash,
+          tok.accountId,
+          JSON.stringify(tok.roles || []),
+          tok.team || "default",
+          tok.scope || "author",
+          tok.name || "author-token",
+          tok.expiresAt || null,
+          tok.revokedAt || null,
+          tok.createdAt || new Date().toISOString()
+        );
+        return { ...tok };
+      },
+      async getByHash(tokenHash) {
+        const row = db.prepare("SELECT * FROM author_tokens WHERE token_hash = ?").get(tokenHash);
+        if (!row) return null;
+        return {
+          tokenHash: row.token_hash,
+          accountId: row.account_id,
+          roles: row.roles ? JSON.parse(row.roles) : [],
+          team: row.team,
+          scope: row.scope,
+          name: row.name,
+          expiresAt: row.expires_at,
+          revokedAt: row.revoked_at,
+          createdAt: row.created_at
+        };
+      },
+      async update(tokenHash, patch) {
+        const item = await this.getByHash(tokenHash);
+        if (!item) return null;
+        const updated = { ...item, ...patch };
+        db.prepare("UPDATE author_tokens SET revoked_at = ? WHERE token_hash = ?").run(updated.revokedAt, tokenHash);
+        return updated;
+      }
+    },
+    close() {
+      db.close();
+    }
+  };
+}
+
+module.exports = { createSqliteStore };

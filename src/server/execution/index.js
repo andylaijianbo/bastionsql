@@ -1,13 +1,30 @@
 const crypto = require("node:crypto");
 const { CODES, KernelError } = require("../../kernel/errors");
 
-function hmacParamHash(params, secret = "dataapi_kernel_secret") {
+const STRICT_UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+function getHmacKey() {
+  const key = process.env.DATAAPI_PARAM_HASH_KEY;
+  if (key) return key;
+  if (process.env.DATAAPI_DEV_INSECURE === "1" || process.env.NODE_ENV === "test" || !process.env.NODE_ENV) {
+    return "dev_param_hash_key_default_32bytes_value";
+  }
+  throw new KernelError(
+    CODES.SQLAPI_VALIDATION_FAILED,
+    "DATAAPI_PARAM_HASH_KEY environment variable is required for execution service"
+  );
+}
+
+function hmacParamHash(params, secret = null) {
+  const key = secret || getHmacKey();
   if (!params || Object.keys(params).length === 0) return "none";
-  const sorted = Object.keys(params).sort().reduce((acc, k) => {
-    acc[k] = params[k];
-    return acc;
-  }, {});
-  return "hmac-sha256:" + crypto.createHmac("sha256", secret).update(JSON.stringify(sorted)).digest("hex");
+  const sorted = Object.keys(params)
+    .sort()
+    .reduce((acc, k) => {
+      acc[k] = params[k];
+      return acc;
+    }, {});
+  return "hmac-sha256:" + crypto.createHmac("sha256", key).update(JSON.stringify(sorted)).digest("hex");
 }
 
 function validateParamValue(paramDef, val) {
@@ -19,7 +36,8 @@ function validateParamValue(paramDef, val) {
   // Type checks
   const type = (paramDef.type || "STRING").toUpperCase();
   if (type === "INTEGER") {
-    if (!Number.isInteger(Number(val)) || String(val).includes(".")) {
+    const num = Number(val);
+    if (!Number.isInteger(num) || String(val).includes(".")) {
       return `Parameter '${paramDef.name}' must be an integer.`;
     }
   } else if (type === "NUMERIC" || type === "FLOAT") {
@@ -27,10 +45,8 @@ function validateParamValue(paramDef, val) {
       return `Parameter '${paramDef.name}' must be numeric.`;
     }
   } else if (type === "UUID") {
-    const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
-    if (!uuidRegex.test(String(val)) && !String(val).includes("-")) {
-      // Relaxed UUID or test check
-      if (String(val).length < 5) return `Parameter '${paramDef.name}' must be a valid UUID.`;
+    if (!STRICT_UUID_REGEX.test(String(val))) {
+      return `Parameter '${paramDef.name}' must be a valid UUID.`;
     }
   }
 
@@ -44,37 +60,53 @@ function validateParamValue(paramDef, val) {
   if (paramDef.maxLength !== undefined && String(val).length > Number(paramDef.maxLength)) {
     return `Parameter '${paramDef.name}' exceeds maxLength of ${paramDef.maxLength}.`;
   }
-  if (paramDef.pattern && !new RegExp(paramDef.pattern).test(String(val))) {
-    return `Parameter '${paramDef.name}' does not match pattern '${paramDef.pattern}'.`;
+  if (paramDef.pattern) {
+    if (paramDef.pattern.length > 200 || /(\+|\*)\s*(\+|\*)/.test(paramDef.pattern)) {
+      return `Parameter '${paramDef.name}' has an unsafe pattern constraint.`;
+    }
+    try {
+      if (!new RegExp(paramDef.pattern).test(String(val))) {
+        return `Parameter '${paramDef.name}' does not match pattern '${paramDef.pattern}'.`;
+      }
+    } catch {
+      return `Parameter '${paramDef.name}' has invalid pattern regex.`;
+    }
   }
-  if (Array.isArray(paramDef.enum) && !paramDef.enum.includes(val)) {
-    return `Parameter '${paramDef.name}' must be one of [${paramDef.enum.join(", ")}].`;
+  if (Array.isArray(paramDef.enum)) {
+    let compareVal = val;
+    if (type === "INTEGER" || type === "NUMERIC" || type === "FLOAT") {
+      compareVal = Number(val);
+    }
+    const match = paramDef.enum.includes(compareVal) || paramDef.enum.map(String).includes(String(val));
+    if (!match) {
+      return `Parameter '${paramDef.name}' must be one of [${paramDef.enum.join(", ")}].`;
+    }
   }
 
   return null;
 }
 
 function createRateLimiter() {
-  // Simple in-memory token bucket per binding
-  const buckets = new Map(); // bindingId -> { tokens, lastRefill }
+  // Fixed window rate limiter per minute per binding
+  const windows = new Map(); // bindingId -> { count, windowStart }
 
   return {
     check(bindingId, limitPerMin = 100) {
       const now = Date.now();
-      let b = buckets.get(bindingId);
+      let b = windows.get(bindingId);
       if (!b) {
-        b = { tokens: limitPerMin, lastRefill: now };
-        buckets.set(bindingId, b);
+        b = { count: 0, windowStart: now };
+        windows.set(bindingId, b);
       }
-      const elapsedMs = now - b.lastRefill;
+      const elapsedMs = now - b.windowStart;
       if (elapsedMs >= 60000) {
-        b.tokens = limitPerMin;
-        b.lastRefill = now;
+        b.count = 0;
+        b.windowStart = now;
       }
-      if (b.tokens <= 0) {
+      if (b.count >= limitPerMin) {
         return false;
       }
-      b.tokens--;
+      b.count++;
       return true;
     }
   };
@@ -112,13 +144,21 @@ function createExecutionService({ store, identity, datasources }) {
           throw new KernelError(CODES.SQLAPI_NO_ACTIVE_RELEASE, `No active release found for SQL API '${apiId}'`, { retry: false });
         }
 
-        // Step 3: Authorize active Access Binding
+        // Step 3: Authorize active Access Binding (and verify not expired - E3)
         const allBindings = await store.bindings.list({ consumerId: consumer.consumerId, apiId });
         binding = allBindings.find((b) => b.environment === environment && !b.revokedAt);
         if (!binding) {
           throw new KernelError(
             CODES.SQLAPI_FORBIDDEN,
             `Consumer '${consumer.consumerName}' has no active access binding for API '${apiId}' in '${environment}'`,
+            { retry: false }
+          );
+        }
+
+        if (binding.expiresAt && Date.parse(binding.expiresAt) < Date.now()) {
+          throw new KernelError(
+            CODES.SQLAPI_FORBIDDEN,
+            `Access binding for API '${apiId}' has expired`,
             { retry: false }
           );
         }
@@ -143,7 +183,15 @@ function createExecutionService({ store, identity, datasources }) {
           if (err) {
             paramErrors.push(err);
           } else if (val !== undefined) {
-            cleanParams[p.name] = val;
+            // Type-cast for clean parameter object
+            const type = (p.type || "STRING").toUpperCase();
+            if (type === "INTEGER") {
+              cleanParams[p.name] = parseInt(val, 10);
+            } else if (type === "NUMERIC" || type === "FLOAT") {
+              cleanParams[p.name] = Number(val);
+            } else {
+              cleanParams[p.name] = val;
+            }
           }
         }
 
@@ -159,28 +207,28 @@ function createExecutionService({ store, identity, datasources }) {
           throw new KernelError(CODES.SQLAPI_PARAM_INVALID, paramErrors.join(" "), { details: paramErrors, retry: false });
         }
 
-        // Step 6: Resolve fields permission
+        // Step 6: Resolve fields permission (with deduplication - E5)
         const releaseFields = (activeRelease.definition && activeRelease.definition.fields) || [];
         const releaseAllowedNames = new Set(
-          releaseFields.filter((f) => f.permission === "Allowed").map((f) => f.name)
+          releaseFields.filter((f) => f.permission !== "Denied").map((f) => f.name)
         );
         const bindingAllowedNames = new Set(binding.allowedFields || []);
 
-        // Effective allowed is intersection
         const effectiveAllowed = new Set(
           [...releaseAllowedNames].filter((name) => bindingAllowedNames.has(name))
         );
 
         let fieldsToReturn = [];
         if (Array.isArray(requestedFields) && requestedFields.length > 0) {
-          const denied = requestedFields.filter((f) => !effectiveAllowed.has(f));
+          const uniqueRequested = [...new Set(requestedFields)];
+          const denied = uniqueRequested.filter((f) => !effectiveAllowed.has(f));
           if (denied.length > 0) {
             throw new KernelError(CODES.SQLAPI_FIELD_DENIED, `Field '${denied[0]}' is denied by policy or access binding`, {
               fields: denied,
               retry: false
             });
           }
-          fieldsToReturn = requestedFields;
+          fieldsToReturn = uniqueRequested;
         } else {
           fieldsToReturn = Array.from(effectiveAllowed);
         }
@@ -194,14 +242,33 @@ function createExecutionService({ store, identity, datasources }) {
         const timeoutMs = Number(activeRelease.definition.api.limits?.timeoutMs) || 3000;
         const maxRows = Number(activeRelease.definition.api.limits?.maxRows) || 1000;
 
-        const queryResult = await datasources.executeQuery(dsId, {
-          sql: activeRelease.definition.sql,
-          params: cleanParams,
-          timeoutMs,
-          maxRows
-        });
+        let queryResult;
+        try {
+          queryResult = await datasources.executeQuery(dsId, {
+            sql: activeRelease.definition.sql,
+            params: cleanParams,
+            timeoutMs,
+            maxRows
+          });
+        } catch (dsErr) {
+          if (dsErr instanceof KernelError) throw dsErr;
+          throw new KernelError(CODES.SQLAPI_EXECUTION_FAILED, "Database query execution failed");
+        }
 
-        // Step 8 & 9: Project fields
+        // Step 8: Contract check: verify result columns against contract (E1)
+        if (queryResult.rows && queryResult.rows.length > 0) {
+          const firstRow = queryResult.rows[0];
+          for (const f of fieldsToReturn) {
+            if (!(f in firstRow)) {
+              throw new KernelError(
+                CODES.SQLAPI_CONTRACT_MISMATCH,
+                `Query result is missing declared column '${f}' in contract`
+              );
+            }
+          }
+        }
+
+        // Step 9: Project fields
         const projectedRows = (queryResult.rows || []).map((row) => {
           const projected = {};
           for (const f of fieldsToReturn) {
@@ -244,32 +311,39 @@ function createExecutionService({ store, identity, datasources }) {
         };
       } catch (err) {
         const durationMs = Date.now() - startTime;
-        if (consumer && binding && activeRelease) {
-          // Record failed invocation
-          await store.invocations.create({
-            traceId,
-            consumerId: consumer.consumerId,
-            consumerKind: consumer.consumerKind,
-            bindingId: binding.id,
-            apiId,
-            releaseNo: activeRelease.releaseNo,
-            channel,
-            paramHash: hmacParamHash(params),
-            fieldsReturned: [],
-            rowCount: 0,
-            truncated: false,
-            outcome: err.code || "ERROR",
-            durationMs,
-            requestId
-          });
+        if (consumer) {
+          // Record failed invocation from Step 2 onwards (E2)
+          try {
+            await store.invocations.create({
+              traceId,
+              consumerId: consumer.consumerId,
+              consumerKind: consumer.consumerKind,
+              bindingId: binding ? binding.id : null,
+              apiId: apiId || null,
+              releaseNo: activeRelease ? activeRelease.releaseNo : null,
+              channel,
+              paramHash: hmacParamHash(params),
+              fieldsReturned: [],
+              rowCount: 0,
+              truncated: false,
+              outcome: err.code || "SQLAPI_EXECUTION_FAILED",
+              durationMs,
+              requestId
+            });
+          } catch (auditErr) {
+            console.error("Failed to write invocation record:", auditErr);
+          }
         }
         if (err instanceof KernelError) {
           err.traceId = traceId;
+          throw err;
         }
-        throw err;
+        const masked = new KernelError(CODES.SQLAPI_EXECUTION_FAILED, "Query execution failed");
+        masked.traceId = traceId;
+        throw masked;
       }
     }
   };
 }
 
-module.exports = { createExecutionService, hmacParamHash };
+module.exports = { createExecutionService, hmacParamHash, validateParamValue };

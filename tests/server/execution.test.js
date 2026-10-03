@@ -4,7 +4,7 @@ const { createMemoryStore } = require("../../src/server/store");
 const { createIdentityService } = require("../../src/server/identity");
 const { createPublicationService } = require("../../src/server/publication");
 const { createDataSourceRegistry } = require("../../src/server/datasource");
-const { createExecutionService } = require("../../src/server/execution");
+const { createExecutionService, validateParamValue } = require("../../src/server/execution");
 const { CODES, KernelError } = require("../../src/kernel/errors");
 
 async function setupSystem() {
@@ -25,6 +25,7 @@ async function setupSystem() {
   const def = {
     api: {
       name: "Customer Balances",
+      description: "Customer balance lookup endpoint",
       operation: "SELECT",
       method: "GET",
       path: "/customers/balances",
@@ -33,11 +34,11 @@ async function setupSystem() {
       limits: { timeoutMs: 3000, maxRows: 1000 }
     },
     sql: "SELECT account_id, customer_tax_id, balance FROM accounts WHERE customer_id = :cust_id",
-    params: [{ name: "cust_id", type: "STRING", required: true }],
+    params: [{ name: "cust_id", type: "STRING", required: true, description: "Customer ID" }],
     fields: [
-      { name: "account_id", type: "STRING", permission: "Allowed" },
-      { name: "customer_tax_id", type: "STRING", permission: "Denied" }, // denied by API author
-      { name: "balance", type: "NUMERIC", permission: "Allowed" }
+      { name: "account_id", type: "STRING", permission: "Allowed", description: "Account ID" },
+      { name: "customer_tax_id", type: "STRING", permission: "Denied", description: "Tax ID" },
+      { name: "balance", type: "NUMERIC", permission: "Allowed", description: "Current balance" }
     ]
   };
 
@@ -53,20 +54,23 @@ async function setupSystem() {
 
 test("M4 acceptance: unauthenticated call throws SQLAPI_UNAUTHENTICATED (401)", async () => {
   const { execution } = await setupSystem();
-
   await assert.rejects(
-    () => execution.execute({ credentialToken: "invalid_key", apiId: "customer-balances" }),
+    () => execution.execute({ credentialToken: "invalid_secret_key", apiId: "customer-balances" }),
     (err) => err instanceof KernelError && err.code === CODES.SQLAPI_UNAUTHENTICATED
   );
 });
 
 test("M4 acceptance: no binding throws SQLAPI_FORBIDDEN (403)", async () => {
-  const { execution, cred } = await setupSystem();
-
+  const { execution, cred, store, consumer } = await setupSystem();
   await assert.rejects(
     () => execution.execute({ credentialToken: cred.rawSecret, apiId: "customer-balances" }),
     (err) => err instanceof KernelError && err.code === CODES.SQLAPI_FORBIDDEN
   );
+
+  // E2: Invocation record must be written for authenticated consumer without binding
+  const invs = await store.invocations.list({ consumerId: consumer.id });
+  assert.equal(invs.length, 1);
+  assert.equal(invs[0].outcome, CODES.SQLAPI_FORBIDDEN);
 });
 
 test("M4 acceptance: parameter validation fails on missing required param", async () => {
@@ -75,7 +79,7 @@ test("M4 acceptance: parameter validation fails on missing required param", asyn
     consumerId: consumer.id,
     apiId: "customer-balances",
     environment: "prod",
-    allowedFields: ["account_id", "balance"]
+    allowedFields: ["account_id"]
   });
 
   await assert.rejects(
@@ -86,7 +90,7 @@ test("M4 acceptance: parameter validation fails on missing required param", asyn
 
 test("M4 acceptance: field outside binding throws SQLAPI_FIELD_DENIED (403)", async () => {
   const { store, execution, consumer, cred } = await setupSystem();
-  // Grant only account_id to this consumer
+  // Grant only account_id
   await store.bindings.create({
     consumerId: consumer.id,
     apiId: "customer-balances",
@@ -94,13 +98,14 @@ test("M4 acceptance: field outside binding throws SQLAPI_FIELD_DENIED (403)", as
     allowedFields: ["account_id"]
   });
 
+  // Consumer explicitly asks for customer_tax_id (which is Denied) or balance (which is outside this binding)
   await assert.rejects(
     () =>
       execution.execute({
         credentialToken: cred.rawSecret,
         apiId: "customer-balances",
-        params: { cust_id: "c-1" },
-        requestedFields: ["account_id", "balance"] // balance is not in binding!
+        requestedFields: ["account_id", "balance"],
+        params: { cust_id: "c-1" }
       }),
     (err) => err instanceof KernelError && err.code === CODES.SQLAPI_FIELD_DENIED
   );
@@ -143,4 +148,54 @@ test("M4 acceptance: successful execution projects fields, lists omittedFields, 
   const recordString = JSON.stringify(inv);
   assert.equal(recordString.includes("1250.50"), false);
   assert.equal(recordString.includes("TAX-999"), false);
+});
+
+test("E1: Missing returned column throws SQLAPI_CONTRACT_MISMATCH (500)", async () => {
+  const { store, execution, datasources, consumer, cred } = await setupSystem();
+  await store.bindings.create({
+    consumerId: consumer.id,
+    apiId: "customer-balances",
+    environment: "prod",
+    allowedFields: ["account_id", "balance"]
+  });
+
+  // Re-seed table without the expected "balance" column
+  datasources.seedMockTable("pg-payments", "accounts", [
+    { account_id: "acc-101", customer_id: "c-1" } // balance missing!
+  ]);
+
+  await assert.rejects(
+    () => execution.execute({ credentialToken: cred.rawSecret, apiId: "customer-balances", params: { cust_id: "c-1" } }),
+    (err) => err instanceof KernelError && err.code === CODES.SQLAPI_CONTRACT_MISMATCH
+  );
+});
+
+test("E3: Expired binding throws SQLAPI_FORBIDDEN (403)", async () => {
+  const { store, execution, consumer, cred } = await setupSystem();
+  await store.bindings.create({
+    consumerId: consumer.id,
+    apiId: "customer-balances",
+    environment: "prod",
+    allowedFields: ["account_id", "balance"],
+    expiresAt: new Date(Date.now() - 10000).toISOString() // expired!
+  });
+
+  await assert.rejects(
+    () => execution.execute({ credentialToken: cred.rawSecret, apiId: "customer-balances", params: { cust_id: "c-1" } }),
+    (err) => err instanceof KernelError && err.code === CODES.SQLAPI_FORBIDDEN && err.message.includes("expired")
+  );
+});
+
+test("E5: Strict UUID validation and typed Enum validation", () => {
+  // UUID tests
+  const uuidDef = { name: "id", type: "UUID", required: true };
+  assert.notEqual(validateParamValue(uuidDef, "not-a-uuid"), null);
+  assert.notEqual(validateParamValue(uuidDef, "12345"), null);
+  assert.equal(validateParamValue(uuidDef, "550e8400-e29b-41d4-a716-446655440000"), null);
+
+  // Enum tests with numeric types
+  const enumDef = { name: "status", type: "INTEGER", enum: [1, 2, 3] };
+  assert.equal(validateParamValue(enumDef, "1"), null);
+  assert.equal(validateParamValue(enumDef, 2), null);
+  assert.notEqual(validateParamValue(enumDef, "9"), null);
 });

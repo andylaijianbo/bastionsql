@@ -3,12 +3,14 @@
  * Evaluates candidate against active release and active access bindings.
  */
 
+const { ROLES } = require("./roles");
+
 const RULES = {
   R1: { id: "R1", name: "Write statement", outcome: "Block", approverRole: null },
-  R2: { id: "R2", name: "Sensitive exposure", outcome: "Approval", approverRole: "reviewer" },
-  R3: { id: "R3", name: "Breaking contract", outcome: "Approval", approverRole: "API Administrator" },
-  R4: { id: "R4", name: "Data source change", outcome: "Approval", approverRole: "platform admin" },
-  R5: { id: "R5", name: "Elevated limits", outcome: "Approval", approverRole: "platform admin" },
+  R2: { id: "R2", name: "Sensitive exposure", outcome: "Approval", approverRole: ROLES.REVIEWER },
+  R3: { id: "R3", name: "Breaking contract", outcome: "Approval", approverRole: ROLES.API_ADMIN },
+  R4: { id: "R4", name: "Data source change", outcome: "Approval", approverRole: ROLES.PLATFORM_ADMIN },
+  R5: { id: "R5", name: "Elevated limits", outcome: "Approval", approverRole: ROLES.PLATFORM_ADMIN },
   R6: { id: "R6", name: "New tables", outcome: "Warning", approverRole: null }
 };
 
@@ -37,12 +39,12 @@ function evaluateRisk(candidate, activeRelease, { bindings = [] } = {}) {
   // A field with sensitive: true is Allowed and was not exposed in the Active Release
   const activeExposedSensitive = new Set(
     activeFields
-      .filter((f) => f.sensitive === true && f.permission === "Allowed")
+      .filter((f) => f.sensitive === true && f.permission !== "Denied")
       .map((f) => f.name)
   );
 
   for (const field of candFields) {
-    if (field.sensitive === true && field.permission === "Allowed" && !activeExposedSensitive.has(field.name)) {
+    if (field.sensitive === true && field.permission !== "Denied" && !activeExposedSensitive.has(field.name)) {
       matchedRules.push({
         ...RULES.R2,
         message: `Field '${field.name}' is sensitive and Allowed, which exposes new sensitive data.`

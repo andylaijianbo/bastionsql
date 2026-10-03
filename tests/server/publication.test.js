@@ -1,7 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createMemoryStore } = require("../../src/server/store");
-const { createIdentityService } = require("../../src/server/identity");
 const { createPublicationService } = require("../../src/server/publication");
 const { CODES, KernelError } = require("../../src/kernel/errors");
 
@@ -9,6 +8,7 @@ function sampleDefinition(overrides = {}) {
   return {
     api: {
       name: "Customer balances",
+      description: "Customer balance lookup endpoint",
       operation: "SELECT",
       method: "GET",
       path: "/customers/balances",
@@ -18,17 +18,32 @@ function sampleDefinition(overrides = {}) {
       ...overrides.api
     },
     sql: overrides.sql || "SELECT account_id, balance FROM accounts WHERE customer_id = :cust_id",
-    params: overrides.params || [{ name: "cust_id", type: "UUID", required: true }],
+    params: overrides.params || [{ name: "cust_id", type: "UUID", required: true, description: "Customer ID" }],
     fields: overrides.fields || [
-      { name: "account_id", type: "UUID", permission: "Allowed" },
-      { name: "balance", type: "NUMERIC", permission: "Allowed" }
+      { name: "account_id", type: "UUID", permission: "Allowed", description: "Account identifier" },
+      { name: "balance", type: "NUMERIC", permission: "Allowed", description: "Current balance" }
     ]
   };
 }
 
-test("M2 acceptance: propose candidate is idempotent for identical definition", async () => {
+async function setupTest() {
   const store = createMemoryStore();
+  await store.datasources.create({
+    id: "pg-payments",
+    name: "Payments DB",
+    dialect: "postgresql"
+  });
+  await store.datasources.create({
+    id: "pg-analytics",
+    name: "Analytics DB",
+    dialect: "postgresql"
+  });
   const pub = createPublicationService(store);
+  return { store, pub };
+}
+
+test("M2 acceptance: propose candidate is idempotent for identical definition", async () => {
+  const { store, pub } = await setupTest();
   const def = sampleDefinition();
 
   const res1 = await pub.propose({ apiId: "customer-balances", definition: def, proposedBy: { id: "alice" } });
@@ -41,8 +56,7 @@ test("M2 acceptance: propose candidate is idempotent for identical definition", 
 });
 
 test("M2 acceptance: proposer cannot approve their own candidate (ADR-0019)", async () => {
-  const store = createMemoryStore();
-  const pub = createPublicationService(store);
+  const { store, pub } = await setupTest();
   const def = sampleDefinition({
     fields: [
       { name: "account_id", type: "UUID", permission: "Allowed" },
@@ -60,8 +74,7 @@ test("M2 acceptance: proposer cannot approve their own candidate (ADR-0019)", as
 });
 
 test("M2 acceptance: approval for hash A does not activate hash B", async () => {
-  const store = createMemoryStore();
-  const pub = createPublicationService(store);
+  const { store, pub } = await setupTest();
   const defA = sampleDefinition({
     fields: [
       { name: "account_id", type: "UUID", permission: "Allowed" },
@@ -82,8 +95,7 @@ test("M2 acceptance: approval for hash A does not activate hash B", async () => 
 });
 
 test("M2 acceptance: stale base release candidate activation is rejected", async () => {
-  const store = createMemoryStore();
-  const pub = createPublicationService(store);
+  const { store, pub } = await setupTest();
   const def = sampleDefinition();
 
   // Candidate 1 (baseReleaseNo: 0)
@@ -108,8 +120,7 @@ test("M2 acceptance: stale base release candidate activation is rejected", async
 });
 
 test("M2 acceptance: rollback re-points active release and editing draft does not change release", async () => {
-  const store = createMemoryStore();
-  const pub = createPublicationService(store);
+  const { store, pub } = await setupTest();
 
   // Publish Release 1
   const def1 = sampleDefinition();
@@ -136,4 +147,120 @@ test("M2 acceptance: rollback re-points active release and editing draft does no
   const stillActive = await store.releases.getActive("customer-balances");
   assert.equal(stillActive.releaseNo, 1);
   assert.equal(stillActive.definition.sql, def1.sql);
+});
+
+test("P1-1: Multi-rule approval requires distinct roles before Ready", async () => {
+  const { store, pub } = await setupTest();
+
+  // Set up active release with active binding
+  const baseDef = sampleDefinition();
+  const baseCand = await pub.propose({ apiId: "multi-rule-api", definition: baseDef, proposedBy: { id: "alice" } });
+  await pub.activate({ candidateId: baseCand.candidate.id, actor: { id: "alice" } });
+  await store.bindings.create({ id: "bind-1", apiId: "multi-rule-api", consumerId: "app-1", environment: "prod" });
+
+  // New definition triggers R3 (method change with bindings, requires api-admin) + R4 (dataSource change, requires platform-admin)
+  const newDef = sampleDefinition({
+    api: { method: "POST", dataSource: "pg-analytics" }
+  });
+
+  const candRes = await pub.propose({ apiId: "multi-rule-api", definition: newDef, proposedBy: { id: "alice" } });
+  assert.equal(candRes.candidate.state, "AwaitingApproval");
+
+  // Reviewer with only "reviewer" role has no matching rule
+  await assert.rejects(
+    () => pub.approve({ candidateId: candRes.candidate.id, reviewer: { id: "bob", roles: ["reviewer"] } }),
+    (err) => err instanceof KernelError && err.code === CODES.SQLAPI_FORBIDDEN
+  );
+
+  // Reviewer with "api-admin" approves R3
+  const appr1 = await pub.approve({ candidateId: candRes.candidate.id, reviewer: { id: "charlie", roles: ["api-admin"] } });
+  assert.equal(appr1.candidateState, "AwaitingApproval"); // Not Ready yet, still needs platform-admin for R4!
+
+  // Reviewer with "platform-admin" approves R4
+  const appr2 = await pub.approve({ candidateId: candRes.candidate.id, reviewer: { id: "dave", roles: ["platform-admin"] } });
+  assert.equal(appr2.candidateState, "Ready"); // All required rules satisfied!
+});
+
+test("P1-3: Rollback to release with newly exposed sensitive fields throws SQLAPI_PUBLISH_NEEDS_APPROVAL", async () => {
+  const { store, pub } = await setupTest();
+
+  // Release 1: has sensitive balance exposed
+  const def1 = sampleDefinition({
+    fields: [
+      { name: "account_id", type: "UUID", permission: "Allowed" },
+      { name: "balance", type: "NUMERIC", permission: "Allowed", sensitive: true }
+    ]
+  });
+  const cand1 = await pub.propose({ apiId: "rb-risk-api", definition: def1, proposedBy: { id: "alice" } });
+  await pub.approve({ candidateId: cand1.candidate.id, reviewer: { id: "bob", roles: ["reviewer"] } });
+  await pub.activate({ candidateId: cand1.candidate.id, actor: { id: "alice" } });
+
+  // Release 2: removes sensitive balance (only account_id exposed)
+  const def2 = sampleDefinition({
+    sql: "SELECT account_id FROM accounts WHERE customer_id = :cust_id",
+    fields: [{ name: "account_id", type: "UUID", permission: "Allowed" }]
+  });
+  const cand2 = await pub.propose({ apiId: "rb-risk-api", definition: def2, proposedBy: { id: "alice" } });
+  await pub.activate({ candidateId: cand2.candidate.id, actor: { id: "alice" } });
+
+  // Attempt rollback to Release 1: introduces sensitive balance field not in Release 2!
+  await assert.rejects(
+    () => pub.rollback({ apiId: "rb-risk-api", toReleaseNo: 1, actor: { id: "alice" } }),
+    (err) => err instanceof KernelError && err.code === CODES.SQLAPI_PUBLISH_NEEDS_APPROVAL
+  );
+
+  // Attempt rollback to currently active release (Release 2) throws validation error
+  await assert.rejects(
+    () => pub.rollback({ apiId: "rb-risk-api", toReleaseNo: 2, actor: { id: "alice" } }),
+    (err) => err instanceof KernelError && err.code === CODES.SQLAPI_VALIDATION_FAILED
+  );
+});
+
+test("P1-5: Propose missing api.description throws SQLAPI_DEFINITION_INVALID", async () => {
+  const { store, pub } = await setupTest();
+  const def = sampleDefinition();
+  delete def.api.description;
+
+  await assert.rejects(
+    () => pub.propose({ apiId: "missing-desc", definition: def, proposedBy: { id: "alice" } }),
+    (err) => err instanceof KernelError && err.code === CODES.SQLAPI_DEFINITION_INVALID && err.message.includes("api.description")
+  );
+});
+
+test("P1-6: Activate throws SQLAPI_ROUTE_CONFLICT when route is already active", async () => {
+  const { store, pub } = await setupTest();
+
+  // API 1 with GET /customers/balances
+  const def1 = sampleDefinition();
+  const cand1 = await pub.propose({ apiId: "api-one", definition: def1, proposedBy: { id: "alice" } });
+  await pub.activate({ candidateId: cand1.candidate.id, actor: { id: "alice" } });
+
+  // API 2 with identical GET /customers/balances route
+  const def2 = sampleDefinition({
+    api: { name: "API Two", path: "/customers/balances" }
+  });
+  const cand2 = await pub.propose({ apiId: "api-two", definition: def2, proposedBy: { id: "alice" } });
+
+  await assert.rejects(
+    () => pub.activate({ candidateId: cand2.candidate.id, actor: { id: "alice" } }),
+    (err) => err instanceof KernelError && err.code === CODES.SQLAPI_ROUTE_CONFLICT
+  );
+});
+
+test("P1-6: Activating a candidate marks other open candidates as Stale", async () => {
+  const { store, pub } = await setupTest();
+
+  const def1 = sampleDefinition();
+  const cand1 = await pub.propose({ apiId: "stale-check-api", definition: def1, proposedBy: { id: "alice" } });
+
+  const def2 = sampleDefinition({ sql: "SELECT account_id, balance FROM accounts WHERE customer_id = :cust_id AND active = false" });
+  const cand2 = await pub.propose({ apiId: "stale-check-api", definition: def2, proposedBy: { id: "alice" } });
+
+  assert.equal(cand1.candidate.state, "Ready");
+  assert.equal(cand2.candidate.state, "Ready");
+
+  await pub.activate({ candidateId: cand1.candidate.id, actor: { id: "alice" } });
+
+  const updatedCand2 = await store.candidates.get(cand2.candidate.id);
+  assert.equal(updatedCand2.state, "Stale");
 });

@@ -125,6 +125,12 @@ function createMemoryStore() {
       async list() {
         return Array.from(consumers.values()).map((c) => ({ ...c }));
       },
+      async update(id, patch) {
+        const item = consumers.get(id);
+        if (!item) return null;
+        Object.assign(item, patch);
+        return { ...item };
+      },
       async delete(id) {
         return consumers.delete(id);
       }
@@ -153,6 +159,12 @@ function createMemoryStore() {
         if (!item) return false;
         item.revokedAt = new Date().toISOString();
         return true;
+      },
+      async update(id, patch) {
+        const item = credentials.get(id);
+        if (!item) return null;
+        Object.assign(item, patch);
+        return { ...item };
       }
     },
 
@@ -204,15 +216,31 @@ function createMemoryStore() {
     datasources: {
       async create(ds) {
         const id = ds.id || `ds_${crypto.randomBytes(6).toString("hex")}`;
-        const item = { ...ds, id, createdAt: new Date().toISOString() };
+        const encConn = ds.connection ? encryptSecret(JSON.stringify(ds.connection)) : null;
+        const item = { ...ds, id, connectionEnc: encConn, createdAt: new Date().toISOString() };
+        delete item.connection;
         datasources.set(id, item);
-        return { ...item };
+        return { id: item.id, name: item.name, dialect: item.dialect, status: item.status };
       },
       async get(id) {
-        return datasources.get(id) ? { ...datasources.get(id) } : null;
+        const item = datasources.get(id);
+        if (!item) return null;
+        let connection = {};
+        if (item.connectionEnc) {
+          try {
+            connection = JSON.parse(decryptSecret(item.connectionEnc));
+          } catch {}
+        }
+        return { ...item, connection };
       },
       async list() {
-        return Array.from(datasources.values()).map((d) => ({ ...d }));
+        return Array.from(datasources.values()).map((d) => ({
+          id: d.id,
+          name: d.name,
+          dialect: d.dialect,
+          status: d.status,
+          createdAt: d.createdAt
+        }));
       },
       async delete(id) {
         return datasources.delete(id);
@@ -236,9 +264,18 @@ function createMemoryStore() {
       },
       async getByHash(tokenHash) {
         return authorTokens.get(tokenHash) ? { ...authorTokens.get(tokenHash) } : null;
+      },
+      async update(tokenHash, patch) {
+        const item = authorTokens.get(tokenHash);
+        if (!item) return null;
+        Object.assign(item, patch);
+        return { ...item };
       }
     }
   };
 }
 
-module.exports = { createMemoryStore };
+const { createSqliteStore } = require("./sqlite");
+const { encryptSecret, decryptSecret } = require("./crypto");
+
+module.exports = { createMemoryStore, createSqliteStore, encryptSecret, decryptSecret };
