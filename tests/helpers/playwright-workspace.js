@@ -10,7 +10,7 @@ fs.cpSync(path.join(repoRoot, "apis"), path.join(workspace, "apis"), { recursive
 
 const child = spawn(
   process.execPath,
-  [path.join(repoRoot, "src/cli/bin.js"), "serve", "--port", "4173", "--workspace", workspace],
+  [path.join(repoRoot, "src/cli/bin.js"), "serve", "--port", "4179", "--workspace", workspace],
   { stdio: "inherit" }
 );
 

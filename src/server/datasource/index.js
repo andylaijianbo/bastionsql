@@ -5,6 +5,28 @@ const { rewritePlaceholders } = require("../../kernel/sql");
 function createDataSourceRegistry(store) {
   // Map of registered mock fixtures
   const mockDatabases = new Map();
+  const defaultAccounts = [
+    {
+      account_id: "ACC-CH-801",
+      customer_id: "CUST-001",
+      customer_tax_id: "TAX-US-991823",
+      balance: "15420.75",
+      status: "ACTIVE"
+    },
+    {
+      account_id: "ACC-CH-802",
+      customer_id: "CUST-002",
+      customer_tax_id: "TAX-US-882711",
+      balance: "450.00",
+      status: "ACTIVE"
+    }
+  ];
+  const demoDb = new Map();
+  demoDb.set("accounts", defaultAccounts);
+  mockDatabases.set("PostgreSQL Payments", demoDb);
+  mockDatabases.set("pg-billing-production", demoDb);
+  mockDatabases.set("default", demoDb);
+
   // Map of pg.Pool instances
   const pgPools = new Map();
 
