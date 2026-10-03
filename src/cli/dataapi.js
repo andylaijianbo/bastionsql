@@ -274,9 +274,26 @@ function main(argv = []) {
     }
 
     const kernel = createKernel(workspace, actor ? { actor } : {});
+    const handleResult = (result) => {
+      writeStdout(json ? JSON.stringify(result ?? null) : formatHuman(result));
+      process.exit(0);
+    };
+    const handleError = (err) => {
+      if (err instanceof KernelError) {
+        writeStdout(json ? JSON.stringify(err.toJSON()) : `${err.code}: ${err.message}`);
+      } else {
+        const message = err && err.message ? err.message : String(err);
+        if (json) writeStdout(JSON.stringify({ message }));
+        else writeStderr(message);
+      }
+      process.exit(1);
+    };
+
     const result = dispatch(kernel, positionals, flags);
-    writeStdout(json ? JSON.stringify(result ?? null) : formatHuman(result));
-    process.exit(0);
+    if (result && typeof result.then === "function") {
+      return result.then(handleResult).catch(handleError);
+    }
+    handleResult(result);
   } catch (err) {
     if (err instanceof KernelError) {
       writeStdout(json ? JSON.stringify(err.toJSON()) : `${err.code}: ${err.message}`);

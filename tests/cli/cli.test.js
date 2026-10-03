@@ -82,3 +82,18 @@ test("lock acquire, status, and release work for alice", () => {
   const released = run(workspace, ["lock", "release", id, "--json"]);
   assert.equal(released.status, 0, released.stderr);
 });
+
+test("api propose creates a candidate and outputs candidate info", () => {
+  const workspace = makeWorkspace();
+  const created = run(workspace, ["api", "init", "--name", "客户余额", "--path", "/bal", "--json"]);
+  assert.equal(created.status, 0, created.stderr);
+  const { id } = parseJson(created);
+
+  const proposed = run(workspace, ["api", "propose", id, "--json"]);
+  assert.equal(proposed.status, 0, proposed.stderr);
+  const res = parseJson(proposed);
+  assert.ok(res.candidate);
+  assert.equal(res.candidate.apiId, id);
+  assert.ok(res.candidate.definitionHash.startsWith("sha256:"));
+});
+
