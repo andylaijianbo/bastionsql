@@ -64,7 +64,14 @@ function newTraceId() {
 
 function statusFor(code) {
   if (LOCK_CODES.has(code)) return 409;
-  if (code === CODES.SQLAPI_NOT_FOUND) return 404;
+  if (code === CODES.SQLAPI_APPROVAL_STALE || code === CODES.SQLAPI_PUBLISH_NEEDS_APPROVAL || code === CODES.SQLAPI_RELEASE_BASE_STALE) return 409;
+  if (code === CODES.SQLAPI_NOT_FOUND || code === CODES.SQLAPI_NO_ACTIVE_RELEASE) return 404;
+  if (code === CODES.SQLAPI_UNAUTHENTICATED) return 401;
+  if (code === CODES.SQLAPI_FORBIDDEN || code === CODES.SQLAPI_SELF_APPROVAL) return 403;
+  if (code === CODES.SQLAPI_RATE_LIMITED) return 429;
+  if (code === CODES.SQLAPI_TIMEOUT) return 504;
+  if (code === CODES.SQLAPI_DATASOURCE_UNAVAILABLE) return 503;
+  if (code === CODES.SQLAPI_EXECUTION_FAILED || code === CODES.SQLAPI_CONTRACT_MISMATCH) return 500;
   return 400;
 }
 

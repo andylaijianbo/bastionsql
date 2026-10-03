@@ -60,7 +60,20 @@ const ERROR_CATALOG = [
   { code: CODES.SQLAPI_PUBLISH_NEEDS_APPROVAL, when: "High-risk publish without approval" },
   { code: CODES.SQLAPI_NOT_FOUND, when: "Unknown API id" },
   { code: CODES.SQLAPI_STATE_CORRUPT, when: ".state/ cannot be parsed, or head.json is missing" },
-  { code: CODES.SQLAPI_NO_SNAPSHOT, when: "rollback with no matching versions/vN" }
+  { code: CODES.SQLAPI_NO_SNAPSHOT, when: "rollback with no matching versions/vN" },
+  { code: CODES.SQLAPI_APPROVAL_STALE, when: "Approved definition hash no longer matches current content" },
+  { code: CODES.SQLAPI_SELF_APPROVAL, when: "Candidate proposer cannot approve their own candidate" },
+  { code: CODES.SQLAPI_RELEASE_BASE_STALE, when: "Candidate base release does not match current active release" },
+  { code: CODES.SQLAPI_UNAUTHENTICATED, when: "Missing or invalid authentication credential" },
+  { code: CODES.SQLAPI_FORBIDDEN, when: "Caller lacks required role or permission" },
+  { code: CODES.SQLAPI_PARAM_INVALID, when: "Input parameter violates schema constraint or validation rule" },
+  { code: CODES.SQLAPI_SQL_REJECTED, when: "SQL violates safety policy, parser rules, or dialect constraints" },
+  { code: CODES.SQLAPI_NO_ACTIVE_RELEASE, when: "No active release published for the requested API" },
+  { code: CODES.SQLAPI_RATE_LIMITED, when: "Request rate exceeds configured quota" },
+  { code: CODES.SQLAPI_TIMEOUT, when: "Query execution exceeded configured timeout" },
+  { code: CODES.SQLAPI_DATASOURCE_UNAVAILABLE, when: "Cannot connect to the requested data source" },
+  { code: CODES.SQLAPI_EXECUTION_FAILED, when: "Query execution encountered an unexpected database failure" },
+  { code: CODES.SQLAPI_CONTRACT_MISMATCH, when: "Query result columns do not match declared fields contract" }
 ];
 
 function listPackages() {

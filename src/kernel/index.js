@@ -202,6 +202,7 @@ function createKernel(workspacePath, options = {}) {
     writeHeadFromDisk(id);
     const nextReview = { ...(review || {}) };
     if (nextReview.status !== "Published") nextReview.status = "Draft";
+    nextReview.approved = false;
     bundle.writeReview(workspacePath, id, nextReview);
     extendLock(id, lock, t);
     return { id };
@@ -218,9 +219,11 @@ function createKernel(workspacePath, options = {}) {
   function approve(id, actor) {
     bundle.requireExists(workspacePath, id);
     const review = bundle.readReview(workspacePath, id) || {};
+    const hash = definitionHash(bundle.bundleDir(workspacePath, id));
     bundle.writeReview(workspacePath, id, {
       ...review,
       approved: true,
+      approvedHash: hash,
       changesRequested: false,
       status: "Review"
     });
@@ -230,12 +233,14 @@ function createKernel(workspacePath, options = {}) {
   function requestChanges(id, actor) {
     bundle.requireExists(workspacePath, id);
     const review = bundle.readReview(workspacePath, id) || {};
-    bundle.writeReview(workspacePath, id, {
+    const nextReview = {
       ...review,
       changesRequested: true,
       approved: false,
       status: "Draft"
-    });
+    };
+    delete nextReview.approvedHash;
+    bundle.writeReview(workspacePath, id, nextReview);
     return { id };
   }
 
@@ -269,8 +274,14 @@ function createKernel(workspacePath, options = {}) {
     const { caller, lock, t, review } = assertMutable(id, actor);
     const definition = bundle.readDefinition(workspacePath, id);
     const risk = computeRisk({ ...definition.api, fields: definition.fields });
-    if (risk === "High" && !review?.approved) {
-      throw new KernelError(CODES.SQLAPI_PUBLISH_NEEDS_APPROVAL, "High-risk API requires approval before publish");
+    if (risk === "High") {
+      const currentHash = definitionHash(bundle.bundleDir(workspacePath, id));
+      if (review?.approvedHash && review.approvedHash !== currentHash) {
+        throw new KernelError(CODES.SQLAPI_APPROVAL_STALE, "Approved definition hash no longer matches current content");
+      }
+      if (!review?.approved || (review.approvedHash && review.approvedHash !== currentHash)) {
+        throw new KernelError(CODES.SQLAPI_PUBLISH_NEEDS_APPROVAL, "High-risk API requires approval before publish");
+      }
     }
     const n = nextSnapshotNumber(id);
     bundle.writeSnapshot(workspacePath, id, n, definition);
@@ -295,7 +306,7 @@ function createKernel(workspacePath, options = {}) {
     if (!snapshot) {
       throw new KernelError(CODES.SQLAPI_NO_SNAPSHOT, `No snapshot available for rollback of '${id}'`);
     }
-    bundle.writeDefinition(workspacePath, id, snapshot);
+    // Rollback re-points active release without overwriting workspace definition files (ADR-0020)
     bundle.writeReview(workspacePath, id, {
       ...(review || {}),
       version: target,

@@ -114,12 +114,12 @@ test("never-published diff has empty previous side and does not throw", () => {
 
 test("rollback restores v1, keeps v2 files, and next publish writes v3", () => {
   const { workspace, kernel, id } = createLocked();
-  const v1Sql = fs.readFileSync(sqlPath(workspace, id), "utf8");
   kernel.publish(id, alice);
   kernel.saveDefinition(id, alice, { sql: "SELECT 2" });
   kernel.publish(id, alice);
   kernel.rollback(id, alice);
-  assert.equal(fs.readFileSync(sqlPath(workspace, id), "utf8"), v1Sql);
+  // ADR-0020 / M0: rollback leaves Definition Files in workspace untouched
+  assert.equal(fs.readFileSync(sqlPath(workspace, id), "utf8"), "SELECT 2");
   assert.equal(kernel.loadApi(id).review.version, 1);
   assert.equal(kernel.loadApi(id).review.status, "Published");
   const v2 = versionFiles(workspace, id, 2);
@@ -130,8 +130,40 @@ test("rollback restores v1, keeps v2 files, and next publish writes v3", () => {
   const v3 = versionFiles(workspace, id, 3);
   assert.equal(fs.existsSync(v3.yaml), true);
   assert.equal(fs.existsSync(v3.sql), true);
-  assert.equal(fs.readFileSync(v3.sql, "utf8"), v1Sql);
+  assert.equal(fs.readFileSync(v3.sql, "utf8"), "SELECT 2");
   assert.equal(kernel.loadApi(id).review.version, 3);
+});
+
+test("rollback leaves Definition Files untouched", () => {
+  const { workspace, kernel, id } = createLocked();
+  kernel.publish(id, alice);
+  kernel.saveDefinition(id, alice, { sql: "SELECT 2" });
+  kernel.publish(id, alice);
+  kernel.saveDefinition(id, alice, { sql: "SELECT modified_draft" });
+  kernel.rollback(id, alice);
+  assert.equal(fs.readFileSync(sqlPath(workspace, id), "utf8"), "SELECT modified_draft");
+  assert.equal(kernel.loadApi(id).review.version, 1);
+  assert.equal(kernel.loadApi(id).review.status, "Published");
+});
+
+test("approve then edit SQL via saveDefinition causes high-risk publish to fail with SQLAPI_APPROVAL_STALE", () => {
+  const { workspace, kernel, id } = createLocked({
+    operation: "UPDATE",
+    method: "POST"
+  });
+  kernel.approve(id, alice);
+  kernel.saveDefinition(id, alice, { sql: "UPDATE orders SET status = 'shipped' WHERE id = 1" });
+  assertCode(() => kernel.publish(id, alice), CODES.SQLAPI_APPROVAL_STALE);
+});
+
+test("approve then direct disk edit causes high-risk publish to fail with SQLAPI_APPROVAL_STALE", () => {
+  const { workspace, kernel, id } = createLocked({
+    operation: "UPDATE",
+    method: "POST"
+  });
+  kernel.approve(id, alice);
+  fs.writeFileSync(sqlPath(workspace, id), "UPDATE orders SET status = 'cancelled' WHERE id = 2");
+  assertCode(() => kernel.publish(id, alice), CODES.SQLAPI_APPROVAL_STALE);
 });
 
 test("never-published rollback throws SQLAPI_NO_SNAPSHOT", () => {

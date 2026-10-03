@@ -76,13 +76,16 @@ const Store = {
     return data;
   },
   fail(error) {
+    if (error && error.code === "SQLAPI_PUBLISH_NEEDS_APPROVAL") {
+      return "高风险 API 需要审批后才能发布";
+    }
+    if (error && error.code === "SQLAPI_APPROVAL_STALE") {
+      return "审批已失效：修改内容与已审批内容不一致，请重新审批";
+    }
     if (error && error.status === 409) {
       this.lockError = error;
       if (error.details && error.details.holder) this.foreignLock = error.details;
       return `${error.code}: ${error.message}`;
-    }
-    if (error && error.code === "SQLAPI_PUBLISH_NEEDS_APPROVAL") {
-      return "高风险 API 需要审批后才能发布";
     }
     if (error && error.code) return `${error.code}: ${error.message}`;
     return (error && error.message) || "操作失败";
