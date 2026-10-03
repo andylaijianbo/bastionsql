@@ -9,21 +9,20 @@ Use when submitting review, publishing, or rolling back.
 
 ## Protocol
 
-1. Author-side actions (`submit`, `schedule`, `publish`, `rollback`) require the Edit Lock.
-2. `approve` / `request-changes` do not take the author's lock and must not edit Definition Files.
-3. High risk without approval: do not retry `publish` until `approve`.
-4. After the session, `lock release`.
+1. Author-side actions in Workspaces prepare changes and submit with `dataapi api propose <id>`.
+2. Proposing creates an immutable Candidate on Studio Server bound to the definition hash (ADR-0018).
+3. Reviewer `approve` / `request-changes` requires an authorized reviewer who is NOT the proposer (ADR-0019).
+4. Developer Owners activate approved or approval-free candidates with `activate`.
+5. Rollback re-points the Active Release without overwriting Workspace definition files (ADR-0020).
 
 ```
-dataapi lock acquire <id>
-dataapi api submit <id>
-dataapi api approve <id>
-dataapi api request-changes <id>
-dataapi api schedule <id>
-dataapi api publish <id>
+dataapi api propose <id>
+dataapi candidate list
+dataapi candidate show <cid>
+dataapi api approve <cid>
+dataapi api request-changes <cid>
+dataapi api activate <cid>
 dataapi api rollback <id> [--to N]
-dataapi api diff <id>
-dataapi lock release <id>
 ```
 
 If this session continues from `author-sql-api`, keep the existing lock. Do not release between authoring and publish.

@@ -15,14 +15,14 @@ Work from the Workspace root. The Kernel is the only writer of `.state/`. Edit D
 2. Edit only `api.yaml`, `query.sql`, `params.yaml`, `fields.yaml`.
 3. Never edit `.state/`.
 4. `dataapi api validate <id>` (passing validate as holder updates `head.json`).
-5. Optional `dataapi api save <id>` if they want to accept files without re-validating.
-6. Keep the lock until the whole authoring-and-publish session ends, then `lock release` unless handing off to `publish-review`.
+5. Optional `dataapi api propose <id>` to submit an immutable candidate to Studio Server.
+6. Stop and release lock: `dataapi lock release <id>`. External agents do not approve or activate (ADR-0016/ADR-0019).
 
 ```
 dataapi lock acquire <id>
 dataapi api init [--name --path --method --operation --id]
 dataapi api validate <id>
-dataapi api save <id>
+dataapi api propose <id>
 dataapi lock release <id>
 ```
 
