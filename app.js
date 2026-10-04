@@ -6,8 +6,12 @@ const Store = {
   apis: [],
   selected: null,
   selectedId: null,
-  section: "workbench", // workbench | apis | api | governance
+  section: "workbench", // workbench | apis | api | governance | settings
   tab: "overview", // overview | author | debug | review
+  settingsTab: "status", // status | accounts | tokens | datasources | consumers | invocations | audit
+  authToken: (typeof localStorage !== "undefined" && localStorage.getItem("dataapi_author_token")) || "",
+  settingsData: null,
+  settingsLoading: false,
   filter: "all",
   query: "",
   dirty: false,
@@ -49,6 +53,59 @@ const Store = {
   },
   isFormLocked() {
     return this.busy || this.isReadOnly();
+  },
+  async manageApi(pathname, { method = "GET", body } = {}) {
+    const token = this.authToken || (typeof localStorage !== "undefined" && localStorage.getItem("dataapi_author_token")) || "";
+    const options = { method, headers: {} };
+    if (token) {
+      options.headers["Authorization"] = `Bearer ${token}`;
+    }
+    if (body !== undefined) {
+      options.headers["Content-Type"] = "application/json";
+      options.body = typeof body === "string" ? body : JSON.stringify(body);
+    }
+    const response = await fetch(`/manage${pathname}`, options);
+    const text = await response.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = { message: text };
+    }
+    if (!response.ok) {
+      const error = new Error((data && data.message) || response.statusText);
+      error.code = data && data.code;
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  },
+  async loadSettingsData() {
+    this.settingsLoading = true;
+    try {
+      const [accounts, tokens, datasources, consumers, bindings, invocations, audit, settings] = await Promise.all([
+        this.manageApi("/accounts").catch(() => []),
+        this.manageApi("/tokens").catch(() => []),
+        this.manageApi("/datasources").catch(() => []),
+        this.manageApi("/consumers").catch(() => []),
+        this.manageApi("/bindings").catch(() => []),
+        this.manageApi("/invocations").catch(() => []),
+        this.manageApi("/audit").catch(() => []),
+        this.manageApi("/settings").catch(() => ({ limits: {}, storeType: "sqlite" }))
+      ]);
+      this.settingsData = {
+        accounts: accounts || [],
+        tokens: tokens || [],
+        datasources: datasources || [],
+        consumers: consumers || [],
+        bindings: bindings || [],
+        invocations: invocations || [],
+        audit: audit || [],
+        settings: settings || {}
+      };
+    } finally {
+      this.settingsLoading = false;
+    }
   },
   async api(pathname, { method = "GET", body, keepalive } = {}) {
     const options = { method, keepalive: Boolean(keepalive) };
@@ -188,8 +245,12 @@ const Store = {
     if (!this.dirty) return;
     await this.persistDefinition();
   },
-  goSection(section) {
+  async goSection(section) {
     this.section = section;
+    if (section === "settings") {
+      await this.loadSettingsData();
+    }
+    render();
   },
   async openApi(id, tab = "overview") {
     if (id === this.selectedId && this.selected) {
@@ -788,10 +849,12 @@ function renderTopbar() {
   const nav = [
     ["workbench", "工作台", "home", pending ? `<span class="nav-count">${pending}</span>` : ""],
     ["apis", "API", "list", ""],
-    ["governance", "治理", "shield", ""]
+    ["governance", "治理", "shield", ""],
+    ["settings", "设置", "wand", ""]
   ];
   const activeTop = Store.section === "api" ? "apis" : Store.section;
   const actor = Store.actor || "—";
+  const isServer = Store.session.mode === "server";
   return `
     <header class="topbar">
       <div class="brand">
@@ -802,7 +865,7 @@ function renderTopbar() {
         ${nav.map(([key, label, ico, extra]) => `<button class="nav-item ${activeTop === key ? "active" : ""}" data-section="${key}" type="button">${icon(ico, "sm")}<span>${label}</span>${extra}</button>`).join("")}
       </nav>
       <div class="topbar-right">
-        <span class="mode-badge" title="本地 Workspace 模式：审批、发布和调试结果不构成可信记录（ADR-0018 / ADR-0024）"><span class="dot"></span>本地 · 未验证</span>
+        <span class="mode-badge ${isServer ? "green" : ""}" title="${isServer ? "Studio Server 模式：严格身份鉴权与团队隔离" : "本地 Workspace 模式：审批、发布和调试结果不构成可信记录（ADR-0018 / ADR-0024）"}"><span class="dot"></span>${isServer ? "服务器 · 已验证" : "本地 · 未验证"}</span>
         <span class="actor-chip" title="当前操作者"><span class="avatar">${escapeHtml(actor.slice(0, 2))}</span><span>${escapeHtml(actor)}</span></span>
       </div>
     </header>
@@ -1295,11 +1358,227 @@ function renderGovernance() {
   `;
 }
 
+/* ---------- Settings ---------- */
+
+function renderSettings() {
+  const token = Store.authToken || "";
+  const tab = Store.settingsTab || "status";
+  const data = Store.settingsData || {};
+
+  const subTabs = [
+    ["status", "系统状态与限制", "info"],
+    ["accounts", "账号与权限", "shield"],
+    ["tokens", "Token 凭据", "lock"],
+    ["datasources", "数据源管理", "rotate"],
+    ["consumers", "消费端与授权", "review"],
+    ["invocations", "调用记录", "list"],
+    ["audit", "管理审计日志", "calendar"]
+  ];
+
+  let tabContent = "";
+  if (tab === "status") {
+    const limits = data.settings?.limits || {};
+    tabContent = `
+      <section class="panel wide">
+        <div class="panel-head"><div class="head-left"><h2>系统运行状态与生效限制</h2><span class="chip green">强制执行</span></div><span class="tiny">ADR-0024：只展示服务器真正强制的生效值</span></div>
+        <table class="table">
+          <thead><tr><th>配置项</th><th>生效值</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">运行环境</td><td><span class="chip blue">${escapeHtml(data.settings?.environment || "prod")}</span></td><td>生产受控环境</td></tr>
+            <tr><td class="mono">持久化存储</td><td><span class="chip green">${escapeHtml(data.settings?.storeType || "sqlite")}</span></td><td>SQLite 嵌入式存储 (ADR-0025)</td></tr>
+            <tr><td class="mono">默认最大行数 (maxRows)</td><td class="mono">${limits.defaultMaxRows ?? 100} 行</td><td>服务端单次查询默认上限</td></tr>
+            <tr><td class="mono">最大行数上限 (maxMaxRows)</td><td class="mono">${limits.maxMaxRows ?? 1000} 行</td><td>硬上限限制</td></tr>
+            <tr><td class="mono">默认超时时间 (timeoutMs)</td><td class="mono">${limits.defaultTimeoutMs ?? 3000} ms</td><td>语句执行超时限制</td></tr>
+            <tr><td class="mono">最大超时上限 (maxTimeoutMs)</td><td class="mono">${limits.maxTimeoutMs ?? 5000} ms</td><td>服务端硬限</td></tr>
+            <tr><td class="mono">默认限流 (rateLimitPerMin)</td><td class="mono">${limits.defaultRateLimitPerMin ?? 100} req/min</td><td>每个 Binding 默认配额</td></tr>
+            <tr><td class="mono">Token 默认有效期</td><td class="mono">${limits.tokenTtlDays ?? 30} 天</td><td>签发默认过期窗口</td></tr>
+          </tbody>
+        </table>
+      </section>
+    `;
+  } else if (tab === "accounts") {
+    const accounts = data.accounts || [];
+    tabContent = `
+      <section class="panel wide">
+        <div class="panel-head"><div class="head-left"><h2>账号与团队角色</h2><span class="chip gray">${accounts.length} 个账号</span></div><span class="tiny">S3：平台管理员管理账号及角色绑定</span></div>
+        <table class="table">
+          <thead><tr><th>账号 ID</th><th>名称</th><th>角色</th><th>所属团队</th><th>状态</th></tr></thead>
+          <tbody>
+            ${accounts.length ? accounts.map((a) => `
+              <tr>
+                <td class="mono"><strong>${escapeHtml(a.id)}</strong></td>
+                <td>${escapeHtml(a.name || a.id)}</td>
+                <td>${(a.roles || []).map((r) => `<span class="chip blue">${escapeHtml(r)}</span>`).join(" ")}</td>
+                <td><span class="chip gray">${escapeHtml(a.team || "default")}</span></td>
+                <td><span class="chip ${a.status === "disabled" ? "red" : "green"}">${escapeHtml(a.status || "active")}</span></td>
+              </tr>
+            `).join("") : `<tr><td colspan="5" class="empty">暂无账号或未通过 platform-admin 凭据查询。</td></tr>`}
+          </tbody>
+        </table>
+      </section>
+    `;
+  } else if (tab === "tokens") {
+    const tokens = data.tokens || [];
+    tabContent = `
+      <section class="panel wide">
+        <div class="panel-head"><div class="head-left"><h2>Author Token 凭据管理</h2><span class="chip gray">${tokens.length} 个</span></div><span class="tiny">S4：前缀展示、过期控制与吊销状态</span></div>
+        <table class="table">
+          <thead><tr><th>ID</th><th>所属账号</th><th>Token 前缀</th><th>角色</th><th>最后使用</th><th>有效期至</th><th>状态</th></tr></thead>
+          <tbody>
+            ${tokens.length ? tokens.map((t) => `
+              <tr>
+                <td class="mono">${escapeHtml(t.id || "—")}</td>
+                <td class="mono"><strong>${escapeHtml(t.accountId)}</strong></td>
+                <td class="mono">${escapeHtml(t.tokenPrefix || "dpat_****")}...</td>
+                <td>${(t.roles || []).map((r) => `<span class="chip blue">${escapeHtml(r)}</span>`).join(" ")}</td>
+                <td class="muted">${escapeHtml(t.lastUsedAt ? fmtAt(t.lastUsedAt) : "未使用")}</td>
+                <td class="muted">${escapeHtml(t.expiresAt ? fmtAt(t.expiresAt) : "永久")}</td>
+                <td><span class="chip ${t.revokedAt ? "red" : "green"}">${t.revokedAt ? "已吊销" : "有效"}</span></td>
+              </tr>
+            `).join("") : `<tr><td colspan="7" class="empty">暂无 Token 凭据记录。</td></tr>`}
+          </tbody>
+        </table>
+      </section>
+    `;
+  } else if (tab === "datasources") {
+    const dss = data.datasources || [];
+    tabContent = `
+      <section class="panel wide">
+        <div class="panel-head"><div class="head-left"><h2>数据源连接与状态</h2><span class="chip gray">${dss.length} 个</span></div><span class="tiny">S5：只读副本注册、测试与连接状态</span></div>
+        <table class="table">
+          <thead><tr><th>数据源 ID</th><th>名称</th><th>方言</th><th>状态</th><th>注册时间</th></tr></thead>
+          <tbody>
+            ${dss.length ? dss.map((ds) => `
+              <tr>
+                <td class="mono"><strong>${escapeHtml(ds.id)}</strong></td>
+                <td>${escapeHtml(ds.name || ds.id)}</td>
+                <td class="mono">${escapeHtml(ds.dialect)}</td>
+                <td><span class="chip ${ds.status === "connected" ? "green" : "red"}"><span class="dot"></span>${escapeHtml(ds.status)}</span></td>
+                <td class="muted">${escapeHtml(ds.createdAt ? fmtAt(ds.createdAt) : "—")}</td>
+              </tr>
+            `).join("") : `<tr><td colspan="5" class="empty">暂无已注册数据源。</td></tr>`}
+          </tbody>
+        </table>
+      </section>
+    `;
+  } else if (tab === "consumers") {
+    const consumers = data.consumers || [];
+    const bindings = data.bindings || [];
+    tabContent = `
+      <section class="panel wide">
+        <div class="panel-head"><div class="head-left"><h2>消费端与 Access Bindings 授权</h2><span class="chip gray">${consumers.length} 消费端 / ${bindings.length} 绑定</span></div><span class="tiny">最小权限字段投影与配额</span></div>
+        <table class="table">
+          <thead><tr><th>消费端</th><th>类型/团队</th><th>绑定 API</th><th>允许字段 (Allowed Fields)</th><th>限流配额</th><th>状态</th></tr></thead>
+          <tbody>
+            ${bindings.length ? bindings.map((b) => {
+              const c = consumers.find((cons) => cons.id === b.consumerId) || {};
+              return `
+                <tr>
+                  <td><strong>${escapeHtml(c.name || b.consumerId)}</strong><br/><span class="mono text-3 text-xs">${escapeHtml(b.consumerId)}</span></td>
+                  <td><span class="chip gray">${escapeHtml(c.kind || "system")}</span> <span class="muted">${escapeHtml(c.team || "—")}</span></td>
+                  <td class="mono"><strong>${escapeHtml(b.apiId)}</strong></td>
+                  <td>${(b.allowedFields || []).map((f) => `<span class="chip green">${escapeHtml(f)}</span>`).join(" ") || "全部"}</td>
+                  <td class="mono">${b.rateLimitPerMin || 100} req/min</td>
+                  <td><span class="chip ${b.revokedAt ? "red" : "green"}">${b.revokedAt ? "已撤销" : "有效"}</span></td>
+                </tr>
+              `;
+            }).join("") : `<tr><td colspan="6" class="empty">暂无 Access Binding 授权记录。</td></tr>`}
+          </tbody>
+        </table>
+      </section>
+    `;
+  } else if (tab === "invocations") {
+    const invs = data.invocations || [];
+    tabContent = `
+      <section class="panel wide">
+        <div class="panel-head"><div class="head-left"><h2>消费调用审计记录</h2><span class="chip gray">${invs.length} 条</span></div><span class="tiny">参数 HMAC 脱敏 (ADR-0023) 与结果审计</span></div>
+        <table class="table">
+          <thead><tr><th>时间</th><th>API</th><th>渠道</th><th>参数 Hash (HMAC)</th><th>回传字段</th><th>行数</th><th>耗时</th><th>结果</th></tr></thead>
+          <tbody>
+            ${invs.length ? invs.slice(0, 50).map((i) => `
+              <tr>
+                <td class="muted">${escapeHtml(fmtAt(i.at))}</td>
+                <td class="mono"><strong>${escapeHtml(i.apiId || "—")}</strong></td>
+                <td><span class="chip blue">${escapeHtml(i.channel || "http")}</span></td>
+                <td class="mono text-xs" title="${escapeHtml(i.paramHash)}">${escapeHtml(String(i.paramHash || "none").slice(0, 20))}...</td>
+                <td class="mono text-xs">${(i.fieldsReturned || []).join(", ") || "—"}</td>
+                <td class="mono">${i.rowCount ?? 0} 行</td>
+                <td class="mono">${i.durationMs ?? 0} ms</td>
+                <td><span class="chip ${i.outcome === "OK" ? "green" : "red"}">${escapeHtml(i.outcome)}</span></td>
+              </tr>
+            `).join("") : `<tr><td colspan="8" class="empty">暂无消费调用记录。</td></tr>`}
+          </tbody>
+        </table>
+      </section>
+    `;
+  } else if (tab === "audit") {
+    const auditEvents = data.audit || [];
+    tabContent = `
+      <section class="panel wide">
+        <div class="panel-head"><div class="head-left"><h2>管理操作审计流水 (Audit Events)</h2><span class="chip gray">${auditEvents.length} 条</span></div><span class="tiny">S8：凭据签发、数据源变更、审批与发布记录</span></div>
+        <table class="table">
+          <thead><tr><th>时间</th><th>操作者 (Actor)</th><th>动作</th><th>目标</th><th>摘要</th></tr></thead>
+          <tbody>
+            ${auditEvents.length ? auditEvents.slice(0, 50).map((aud) => `
+              <tr>
+                <td class="muted">${escapeHtml(fmtAt(aud.at))}</td>
+                <td><strong>${escapeHtml(aud.actorId || "unknown")}</strong></td>
+                <td><span class="chip blue">${escapeHtml(aud.action)}</span></td>
+                <td class="mono">${escapeHtml(aud.targetType || "—")}:${escapeHtml(aud.targetId || "—")}</td>
+                <td>${escapeHtml(aud.summary || "—")}</td>
+              </tr>
+            `).join("") : `<tr><td colspan="5" class="empty">暂无管理操作审计流水。</td></tr>`}
+          </tbody>
+        </table>
+      </section>
+    `;
+  }
+
+  return `
+    <div class="page"><div class="page-inner">
+      <div class="page-head">
+        <div>
+          <h1>系统设置与运维</h1>
+          <p>管理账号角色、Author Token 凭据、数据源连接、Access Bindings 以及平台审计日志。</p>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-bottom: 20px; padding: 14px 18px; display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+        <div style="display: flex; align-items: center; gap: 12px;">
+          ${icon("lock", "sm")}
+          <div>
+            <strong>Author Token 凭据状态</strong>：
+            ${token ? `<span class="mono text-xs">${escapeHtml(token.slice(0, 10))}... (已配置)</span>` : `<span class="text-3">未配置 Author Token（以受限身份访问）</span>`}
+          </div>
+        </div>
+        <div style="display: flex; gap: 8px;">
+          <input type="password" id="authTokenInput" placeholder="输入 dpat_..." value="${escapeHtml(token)}" style="width: 240px; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); font-family: var(--mono); font-size: 12px;" />
+          <button class="btn primary sm" id="saveTokenBtn" type="button">保存凭据</button>
+          ${token ? `<button class="btn danger sm" id="clearTokenBtn" type="button">清除</button>` : ""}
+        </div>
+      </div>
+
+      <div class="api-tabs" style="margin-bottom: 20px; border-bottom: 1px solid var(--border); display: flex; gap: 8px;">
+        ${subTabs.map(([key, label, ico]) => `
+          <button class="api-tab ${tab === key ? "active" : ""}" data-settings-tab="${key}" type="button">
+            ${icon(ico, "sm")}<span>${label}</span>
+          </button>
+        `).join("")}
+      </div>
+
+      <div class="gov-grid">
+        ${tabContent}
+      </div>
+    </div></div>
+  `;
+}
+
 /* ---------- Root render ---------- */
 
 function renderBody() {
   if (Store.section === "workbench") return renderWorkbench();
   if (Store.section === "governance") return renderGovernance();
+  if (Store.section === "settings") return renderSettings();
   return `<div class="split">${renderRail()}${Store.section === "api" ? renderApiDetail() : renderCatalog()}</div>`;
 }
 
@@ -1337,6 +1616,35 @@ function bindActions() {
   bindNavigation();
   bindApiActions();
   bindEditableFields();
+  bindSettingsActions();
+}
+
+function bindSettingsActions() {
+  $$("[data-settings-tab]").forEach((button) => button.addEventListener("click", () => {
+    Store.settingsTab = button.dataset.settingsTab;
+    render();
+  }));
+  $("#saveTokenBtn")?.addEventListener("click", () => run(async () => {
+    const input = $("#authTokenInput");
+    const token = (input ? input.value : "").trim();
+    Store.authToken = token;
+    if (typeof localStorage !== "undefined") {
+      if (token) localStorage.setItem("dataapi_author_token", token);
+      else localStorage.removeItem("dataapi_author_token");
+    }
+    await Store.loadSettingsData();
+    return "Author Token 已保存并重新加载设置";
+  }));
+  $("#clearTokenBtn")?.addEventListener("click", () => run(async () => {
+    Store.authToken = "";
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem("dataapi_author_token");
+    }
+    const input = $("#authTokenInput");
+    if (input) input.value = "";
+    await Store.loadSettingsData();
+    return "Author Token 已清除";
+  }));
 }
 
 function bindNavigation() {

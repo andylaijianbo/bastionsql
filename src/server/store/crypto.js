@@ -6,7 +6,7 @@ function getSecretKey() {
   if (key) {
     return crypto.createHash("sha256").update(key).digest(); // 32 bytes
   }
-  if (process.env.DATAAPI_DEV_INSECURE === "1" || process.env.NODE_ENV === "test" || !process.env.NODE_ENV) {
+  if (process.env.DATAAPI_DEV_INSECURE === "1" || process.env.NODE_ENV === "test") {
     return crypto.createHash("sha256").update("dev_insecure_default_secret_key_32b").digest();
   }
   throw new KernelError(

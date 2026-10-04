@@ -231,6 +231,20 @@ function parseTableList(rawTables) {
   return [...new Set(result)];
 }
 
+function getStrippedSql(segments) {
+  return segments
+    .map((s) => {
+      if (s.type === "string" || s.type === "dollar") {
+        return " '' ";
+      }
+      if (s.type === "comment") {
+        return " ";
+      }
+      return s.value;
+    })
+    .join("");
+}
+
 function analyzeSql(sql, { dialect = "postgresql", operation = "SELECT" } = {}) {
   const normDialect = normalizeDialect(dialect);
   if (!isSupportedDialect(normDialect)) {
@@ -241,28 +255,21 @@ function analyzeSql(sql, { dialect = "postgresql", operation = "SELECT" } = {}) 
     };
   }
 
-  // Scan segments to detect non-read-only constructs
+  // Scan segments to detect non-read-only constructs on stripped SQL (ignoring literals & comments)
   const segments = scanSql(sql);
-  const codeText = segments
-    .filter((s) => s.type === "code")
-    .map((s) => s.value)
-    .join(" ");
+  const strippedSql = getStrippedSql(segments);
 
   // Check FOR UPDATE / FOR SHARE
-  const hasLockingRead = LOCKING_READ_REGEX.test(codeText);
+  const hasLockingRead = LOCKING_READ_REGEX.test(strippedSql);
 
   // Check SELECT ... INTO
-  const hasSelectIntoRegex = SELECT_INTO_REGEX.test(codeText);
+  const hasSelectIntoRegex = SELECT_INTO_REGEX.test(strippedSql);
 
   // Check side-effect functions
   const sideEffectMatches = [];
-  for (const seg of segments) {
-    if (seg.type === "code") {
-      const match = seg.value.match(SIDE_EFFECT_FN_REGEX);
-      if (match) {
-        sideEffectMatches.push(match[1]);
-      }
-    }
+  const sideMatch = strippedSql.match(SIDE_EFFECT_FN_REGEX);
+  if (sideMatch) {
+    sideEffectMatches.push(sideMatch[1]);
   }
   const hasSideEffectFunctions = sideEffectMatches.length > 0;
 
@@ -386,19 +393,12 @@ function validateConsumptionSql(sql, { dialect = "postgresql", operation = "SELE
   }
 
   const segments = scanSql(sql);
-  const codeText = segments
-    .filter((s) => s.type === "code")
-    .map((s) => s.value)
-    .join(" ");
-  const hasLockingRead = LOCKING_READ_REGEX.test(codeText);
-  const hasSelectInto = SELECT_INTO_REGEX.test(codeText);
+  const strippedSql = getStrippedSql(segments);
+  const hasLockingRead = LOCKING_READ_REGEX.test(strippedSql);
+  const hasSelectInto = SELECT_INTO_REGEX.test(strippedSql);
   const sideEffectMatches = [];
-  for (const seg of segments) {
-    if (seg.type === "code") {
-      const match = seg.value.match(SIDE_EFFECT_FN_REGEX);
-      if (match) sideEffectMatches.push(match[1]);
-    }
-  }
+  const sideMatch = strippedSql.match(SIDE_EFFECT_FN_REGEX);
+  if (sideMatch) sideEffectMatches.push(sideMatch[1]);
 
   if (hasSelectInto) {
     errors.push("SELECT ... INTO 写入新表，消费服务中禁止使用。");

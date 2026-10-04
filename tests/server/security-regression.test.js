@@ -9,7 +9,7 @@ const { CODES, KernelError } = require("../../src/kernel/errors");
 const { ROLES } = require("../../src/kernel/roles");
 const { validateConsumptionSql } = require("../../src/kernel/sql");
 
-// Ensure DATAAPI_DEV_INSECURE is not active
+process.env.NODE_ENV = "test";
 delete process.env.DATAAPI_DEV_INSECURE;
 process.env.DATAAPI_PARAM_HASH_KEY = "test_param_hash_key_strictly_32_bytes";
 process.env.DATAAPI_SECRET_KEY = "test_secret_key_strictly_32_bytes_value";

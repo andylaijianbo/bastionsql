@@ -8,7 +8,7 @@ function sha256(str) {
 
 function createIdentityService(store) {
   return {
-    async createAccount({ id, name, roles = [ROLES.DEVELOPER_OWNER], team = "default" }) {
+    async createAccount({ id, name, roles = [ROLES.DEVELOPER_OWNER], team = "default", status = "active" }) {
       if (!id) {
         throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Account id is required");
       }
@@ -20,35 +20,81 @@ function createIdentityService(store) {
           throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, `Invalid role '${r}'. Allowed roles: ${VALID_ROLES.join(", ")}`);
         }
       }
-      return store.accounts.create({ id, name, roles, team });
+      return store.accounts.create({ id, name, roles, team, status });
     },
 
-    async issueAuthorToken({ accountId, name = "CLI author token", expiresAt = null }) {
+    async listAccounts() {
+      return store.accounts.list();
+    },
+
+    async updateAccount(id, patch) {
+      const account = await store.accounts.get(id);
+      if (!account) {
+        throw new KernelError(CODES.SQLAPI_NOT_FOUND, `Account '${id}' not found`);
+      }
+      if (patch.roles) {
+        if (!Array.isArray(patch.roles) || patch.roles.length === 0) {
+          throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Account must have at least one role");
+        }
+        for (const r of patch.roles) {
+          if (!VALID_ROLES.includes(r)) {
+            throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, `Invalid role '${r}'. Allowed roles: ${VALID_ROLES.join(", ")}`);
+          }
+        }
+      }
+      return store.accounts.update(id, patch);
+    },
+
+    async issueAuthorToken({ accountId, name = "CLI author token", expiresAt = null, ttlDays = 30 }) {
       const account = await store.accounts.get(accountId);
       if (!account) {
         throw new KernelError(CODES.SQLAPI_NOT_FOUND, `Account '${accountId}' not found`);
       }
+      if (account.status === "disabled") {
+        throw new KernelError(CODES.SQLAPI_FORBIDDEN, `Account '${accountId}' is disabled`);
+      }
       const rawToken = `dpat_${crypto.randomBytes(24).toString("hex")}`;
       const tokenHash = sha256(rawToken);
-      await store.authorTokens.create({
+      const tokenPrefix = rawToken.slice(0, 10);
+      const computedExpiresAt = expiresAt || new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000).toISOString();
+
+      const created = await store.authorTokens.create({
         tokenHash,
         accountId: account.id,
         roles: account.roles,
         team: account.team,
         scope: "author",
         name,
-        expiresAt,
+        tokenPrefix,
+        expiresAt: computedExpiresAt,
         revokedAt: null,
         createdAt: new Date().toISOString()
       });
-      return { rawToken, accountId: account.id, roles: account.roles, expiresAt };
+      return {
+        id: created.id,
+        rawToken,
+        token: rawToken,
+        tokenPrefix,
+        accountId: account.id,
+        roles: account.roles,
+        expiresAt: computedExpiresAt
+      };
     },
 
-    async revokeAuthorToken(rawToken) {
-      if (!rawToken) return false;
-      const tokenHash = sha256(rawToken);
-      await store.authorTokens.update(tokenHash, { revokedAt: new Date().toISOString() });
-      return true;
+    async listAuthorTokens(filter = {}) {
+      return store.authorTokens.list(filter);
+    },
+
+    async revokeAuthorToken(rawTokenOrId) {
+      if (!rawTokenOrId) return false;
+      const tokenHash = sha256(rawTokenOrId);
+      // Try revoking by hash or by id
+      const direct = await store.authorTokens.revoke(rawTokenOrId);
+      if (direct) return true;
+      const byHash = await store.authorTokens.revoke(tokenHash);
+      if (byHash) return true;
+      const byUpdate = await store.authorTokens.update(tokenHash, { revokedAt: new Date().toISOString() });
+      return Boolean(byUpdate);
     },
 
     async authenticateAuthor(rawToken) {
@@ -60,11 +106,44 @@ function createIdentityService(store) {
       if (tokenInfo.expiresAt && Date.parse(tokenInfo.expiresAt) < Date.now()) {
         return null;
       }
+      // Check if user account is disabled (Requirement 8)
+      const account = await store.accounts.get(tokenInfo.accountId);
+      if (!account || account.status === "disabled") {
+        return null;
+      }
+      // Update lastUsedAt (Requirement 9)
+      await store.authorTokens.update(tokenHash, { lastUsedAt: new Date().toISOString() });
+
       return {
         id: tokenInfo.accountId,
-        roles: tokenInfo.roles || [],
-        team: tokenInfo.team,
+        roles: tokenInfo.roles || account.roles || [],
+        team: tokenInfo.team || account.team,
         scope: tokenInfo.scope
+      };
+    },
+
+    async bootstrapAdmin({ id = "admin", name = "Platform Administrator" } = {}) {
+      const existing = await store.accounts.list();
+      if (existing && existing.length > 0) {
+        throw new KernelError(CODES.SQLAPI_FORBIDDEN, "Bootstrap can only be performed when store has no accounts");
+      }
+      const account = await store.accounts.create({
+        id,
+        name,
+        roles: [ROLES.PLATFORM_ADMIN],
+        team: "platform",
+        status: "active"
+      });
+      const token = await this.issueAuthorToken({
+        accountId: account.id,
+        name: "Bootstrap admin token",
+        ttlDays: 365
+      });
+      return {
+        account,
+        rawToken: token.rawToken,
+        token: token.rawToken,
+        tokenPrefix: token.tokenPrefix
       };
     },
 
@@ -95,9 +174,14 @@ function createIdentityService(store) {
       return {
         credentialId: cred.id,
         rawSecret, // shown once!
+        token: rawSecret,
         consumerId,
         expiresAt
       };
+    },
+
+    async issueConsumerToken(consumerId, options) {
+      return this.issueConsumerCredential(consumerId, options);
     },
 
     async revokeConsumerCredential(credentialId) {

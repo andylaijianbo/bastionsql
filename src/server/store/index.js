@@ -233,6 +233,18 @@ function createMemoryStore() {
         }
         return { ...item, connection };
       },
+      async update(id, patch) {
+        const item = datasources.get(id);
+        if (!item) return null;
+        let encConn = item.connectionEnc;
+        if (patch.connection) {
+          encConn = encryptSecret(JSON.stringify(patch.connection));
+        }
+        const updated = { ...item, ...patch, connectionEnc: encConn };
+        delete updated.connection;
+        datasources.set(id, updated);
+        return { id: updated.id, name: updated.name, dialect: updated.dialect, status: updated.status };
+      },
       async list() {
         return Array.from(datasources.values()).map((d) => ({
           id: d.id,
@@ -249,27 +261,88 @@ function createMemoryStore() {
 
     accounts: {
       async create(acc) {
-        accounts.set(acc.id, { ...acc });
-        return { ...acc };
+        const item = { ...acc, status: acc.status || "active", createdAt: new Date().toISOString() };
+        accounts.set(acc.id, item);
+        return { ...item };
       },
       async get(id) {
         return accounts.get(id) ? { ...accounts.get(id) } : null;
+      },
+      async list() {
+        return Array.from(accounts.values()).map((a) => ({ ...a }));
+      },
+      async update(id, patch) {
+        const item = accounts.get(id);
+        if (!item) return null;
+        const updated = { ...item, ...patch };
+        accounts.set(id, updated);
+        return { ...updated };
       }
     },
 
     authorTokens: {
       async create(tokenInfo) {
-        authorTokens.set(tokenInfo.tokenHash, { ...tokenInfo });
-        return { ...tokenInfo };
+        const id = tokenInfo.id || `tok_${crypto.randomBytes(8).toString("hex")}`;
+        const item = { ...tokenInfo, id, createdAt: tokenInfo.createdAt || new Date().toISOString() };
+        authorTokens.set(tokenInfo.tokenHash, item);
+        return { ...item };
       },
       async getByHash(tokenHash) {
         return authorTokens.get(tokenHash) ? { ...authorTokens.get(tokenHash) } : null;
+      },
+      async getById(id) {
+        for (const item of authorTokens.values()) {
+          if (item.id === id) return { ...item };
+        }
+        return null;
+      },
+      async list(filter = {}) {
+        let list = Array.from(authorTokens.values());
+        if (filter.accountId) list = list.filter((t) => t.accountId === filter.accountId);
+        return list.map((t) => ({ ...t }));
       },
       async update(tokenHash, patch) {
         const item = authorTokens.get(tokenHash);
         if (!item) return null;
         Object.assign(item, patch);
         return { ...item };
+      },
+      async revoke(idOrHash) {
+        for (const [hash, item] of authorTokens.entries()) {
+          if (item.id === idOrHash || hash === idOrHash) {
+            item.revokedAt = new Date().toISOString();
+            return true;
+          }
+        }
+        return false;
+      }
+    },
+
+    auditEvents: {
+      async create(event) {
+        const id = event.id || `aud_${crypto.randomBytes(8).toString("hex")}`;
+        const item = { ...event, id, at: event.at || new Date().toISOString() };
+        if (!item.actorId && item.actor) {
+          item.actorId = typeof item.actor === "object" ? item.actor.id : String(item.actor);
+        }
+        if (!item.actorRoles && item.actor && typeof item.actor === "object") {
+          item.actorRoles = item.actor.roles || [];
+        }
+        if (!item.actorTeam && item.actor && typeof item.actor === "object") {
+          item.actorTeam = item.actor.team || null;
+        }
+        invocations.push(); // not invocations
+        this._events = this._events || [];
+        this._events.unshift(item);
+        return { ...item };
+      },
+      async list(filter = {}) {
+        this._events = this._events || [];
+        let list = [...this._events];
+        if (filter.action) list = list.filter((e) => e.action === filter.action);
+        if (filter.targetId) list = list.filter((e) => e.targetId === filter.targetId);
+        if (filter.actorId) list = list.filter((e) => e.actorId === filter.actorId);
+        return list.slice(0, filter.limit || 100).map((e) => ({ ...e }));
       }
     }
   };

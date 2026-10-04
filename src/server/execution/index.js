@@ -6,7 +6,7 @@ const STRICT_UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-f
 function getHmacKey() {
   const key = process.env.DATAAPI_PARAM_HASH_KEY;
   if (key) return key;
-  if (process.env.DATAAPI_DEV_INSECURE === "1" || process.env.NODE_ENV === "test" || !process.env.NODE_ENV) {
+  if (process.env.DATAAPI_DEV_INSECURE === "1" || process.env.NODE_ENV === "test") {
     return "dev_param_hash_key_default_32bytes_value";
   }
   throw new KernelError(
@@ -64,8 +64,12 @@ function validateParamValue(paramDef, val) {
     if (paramDef.pattern.length > 200 || /(\+|\*)\s*(\+|\*)/.test(paramDef.pattern)) {
       return `Parameter '${paramDef.name}' has an unsafe pattern constraint.`;
     }
+    const valStr = String(val);
+    if (valStr.length > 256) {
+      return `Parameter '${paramDef.name}' exceeds maximum value length of 256 characters for pattern checking.`;
+    }
     try {
-      if (!new RegExp(paramDef.pattern).test(String(val))) {
+      if (!new RegExp(paramDef.pattern).test(valStr)) {
         return `Parameter '${paramDef.name}' does not match pattern '${paramDef.pattern}'.`;
       }
     } catch {
@@ -73,11 +77,17 @@ function validateParamValue(paramDef, val) {
     }
   }
   if (Array.isArray(paramDef.enum)) {
-    let compareVal = val;
-    if (type === "INTEGER" || type === "NUMERIC" || type === "FLOAT") {
+    let compareVal;
+    if (type === "INTEGER") {
       compareVal = Number(val);
+    } else if (type === "NUMERIC" || type === "FLOAT") {
+      compareVal = Number(val);
+    } else if (type === "BOOLEAN") {
+      compareVal = val === true || val === "true" ? true : val === false || val === "false" ? false : val;
+    } else {
+      compareVal = String(val);
     }
-    const match = paramDef.enum.includes(compareVal) || paramDef.enum.map(String).includes(String(val));
+    const match = paramDef.enum.includes(compareVal);
     if (!match) {
       return `Parameter '${paramDef.name}' must be one of [${paramDef.enum.join(", ")}].`;
     }

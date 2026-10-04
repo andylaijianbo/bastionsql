@@ -1,0 +1,32 @@
+# Studio Server Production Configuration
+listen:
+  host: "127.0.0.1"
+  port: 4174
+
+store:
+  type: "sqlite"
+  path: "dataapi.sqlite"
+
+secrets:
+  secretKeyEnv: "DATAAPI_SECRET_KEY"
+  paramHashKeyEnv: "DATAAPI_PARAM_HASH_KEY"
+
+cors:
+  enabled: false
+
+limits:
+  defaultMaxRows: 100
+  maxMaxRows: 1000
+  defaultTimeoutMs: 3000
+  maxTimeoutMs: 5000
+  defaultRateLimitPerMin: 100
+
+retention:
+  invocationsDays: 90
+  auditEventsDays: 180
+
+allowedHosts:
+  - "127.0.0.1"
+  - "localhost"
+  - "postgres"
+  - "*.internal"

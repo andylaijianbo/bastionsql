@@ -6,7 +6,11 @@
   "scripts": {
     "test": "npm run test:unit && playwright test",
     "test:unit": "node --test \"tests/kernel/**/*.test.js\" \"tests/cli/**/*.test.js\" \"tests/server/**/*.test.js\" \"tests/integration/**/*.test.js\"",
+    "test:integration": "node --test \"tests/integration/**/*.test.js\"",
     "serve": "node src/cli/bin.js serve --port 4173"
+  },
+  "engines": {
+    "node": ">=22.0.0"
   },
   "keywords": [],
   "author": "",

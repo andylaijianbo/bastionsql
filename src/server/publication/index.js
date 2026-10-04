@@ -2,6 +2,7 @@ const { CODES, KernelError } = require("../../kernel/errors");
 const { validateConsumptionSql, analyzeSql } = require("../../kernel/sql");
 const { evaluateRisk } = require("../../kernel/risk");
 const { computeDefinitionHash } = require("../../kernel/hash");
+const { ROLES } = require("../../kernel/roles");
 
 function validateConsumable(definition, { store } = {}) {
   const missing = [];
@@ -162,7 +163,8 @@ function createPublicationService(store) {
       const reviewerRoles = Array.isArray(reviewer.roles) ? reviewer.roles : [];
 
       // Proposer check: ADR-0019
-      if (candidate.proposedBy === reviewerId) {
+      const proposerId = typeof candidate.proposedBy === "object" ? candidate.proposedBy.id : String(candidate.proposedBy || "");
+      if (proposerId === String(reviewerId)) {
         throw new KernelError(CODES.SQLAPI_SELF_APPROVAL, "Candidate proposer cannot approve their own candidate");
       }
 
@@ -180,18 +182,14 @@ function createPublicationService(store) {
         return { approval: record, candidateState: "ChangesRequested" };
       }
 
-      // For approval: determine which required rules this reviewer satisfies (P1-1)
+      // For approval: determine which required rules this reviewer satisfies (P1-1, A3)
       const matchedApprovalRules = (candidate.risk?.matchedRules || []).filter((r) => r.outcome === "Approval");
-      const isPlatformAdmin = reviewerRoles.includes("platform-admin") || reviewerRoles.includes("platform admin");
+      const isPlatformAdmin = reviewerRoles.includes(ROLES.PLATFORM_ADMIN);
 
       const satisfiedRules = [];
       for (const rule of matchedApprovalRules) {
         const reqRole = rule.approverRole;
-        const hasRole =
-          isPlatformAdmin ||
-          reviewerRoles.some(
-            (r) => r.toLowerCase().replace(/[-_ ]/g, "") === String(reqRole).toLowerCase().replace(/[-_ ]/g, "")
-          );
+        const hasRole = isPlatformAdmin || reviewerRoles.includes(reqRole);
         if (hasRole) {
           satisfiedRules.push(rule.id);
         }
@@ -216,7 +214,7 @@ function createPublicationService(store) {
       // Check whether ALL required approval rules are now satisfied across approvals for this hash
       const allCandidateApprovals = await store.approvals.listForCandidate(candidateId);
       const validApprovals = allCandidateApprovals.filter(
-        (a) => a.decision === "approve" && a.definitionHash === candidate.definitionHash && a.reviewer !== candidate.proposedBy
+        (a) => a.decision === "approve" && a.definitionHash === candidate.definitionHash && String(a.reviewer) !== proposerId
       );
 
       const allSatisfiedRuleIds = new Set();
@@ -271,8 +269,9 @@ function createPublicationService(store) {
           }
         }
 
+        const proposerId = typeof candidate.proposedBy === "object" ? candidate.proposedBy?.id : String(candidate.proposedBy || "");
         const validApprovals = approvals.filter(
-          (a) => a.decision === "approve" && a.definitionHash === currentHash && a.reviewer !== candidate.proposedBy
+          (a) => a.decision === "approve" && a.definitionHash === currentHash && String(a.reviewer) !== proposerId
         );
         const allSatisfiedRuleIds = new Set();
         for (const app of validApprovals) {

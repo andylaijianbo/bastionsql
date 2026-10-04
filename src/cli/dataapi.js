@@ -12,6 +12,7 @@ const VALUE_FLAGS = new Set([
   "field",
   "to",
   "port",
+  "host",
   "name",
   "path",
   "method",
@@ -23,7 +24,9 @@ const VALUE_FLAGS = new Set([
   "token",
   "comment",
   "state",
-  "db"
+  "db",
+  "config",
+  "admin"
 ]);
 
 function wantsJson(argv) {
@@ -63,6 +66,10 @@ function parseArgs(argv) {
     }
     if (name === "restore-draft") {
       flags.restoreDraft = true;
+      continue;
+    }
+    if (name === "ephemeral") {
+      flags.ephemeral = true;
       continue;
     }
     if (!VALUE_FLAGS.has(name)) {
@@ -182,9 +189,9 @@ function formatHuman(result) {
   if (result == null) return "ok";
   if (result.localUnverified) {
     if (result.version) {
-      return `${result.id} published as version ${result.version} (local, unverified)`;
+      return `${result.id} published as version ${result.version} [local, unverified]`;
     }
-    return `${result.id} approved (local, unverified)`;
+    return `${result.id} approved [local, unverified]`;
   }
   if (Array.isArray(result)) {
     return result
@@ -440,7 +447,7 @@ function dispatch(kernel, positionals, flags, workspace) {
   throw new Error(group ? `Unknown command: ${positionals.join(" ")}` : "Unknown command");
 }
 
-function main(argv = []) {
+async function main(argv = []) {
   const json = wantsJson(argv);
   try {
     const { flags, positionals } = parseArgs(argv);
@@ -460,12 +467,62 @@ function main(argv = []) {
     }
 
     if (positionals[0] === "server" && positionals[1] === "start") {
-      const port = flags.port === undefined ? 4174 : Number(flags.port);
+      let config = {};
+      if (flags.config) {
+        const configPath = path.resolve(flags.config);
+        if (fs.existsSync(configPath)) {
+          const content = fs.readFileSync(configPath, "utf8");
+          config = yaml.parse(content) || {};
+        } else {
+          throw new Error(`Config file not found: ${flags.config}`);
+        }
+      }
+
+      const port = flags.port !== undefined ? Number(flags.port) : (config.listen?.port || 4174);
+      const host = flags.host || config.listen?.host || "127.0.0.1";
+      const sqlitePath = flags.db || config.store?.path || "dataapi.sqlite";
+      const storeType = flags.ephemeral ? "memory" : (config.store?.type || "sqlite");
+
       const { createStudioServer } = require("../server");
-      const { createSqliteStore } = require("../server/store/sqlite");
-      const store = flags.db ? createSqliteStore(flags.db) : undefined;
-      const serverInstance = createStudioServer(store ? { store } : {});
-      return serverInstance.listen(port).then(({ url }) => {
+      const { createSqliteStore, createMemoryStore } = require("../server/store");
+
+      let store;
+      if (storeType === "memory") {
+        store = createMemoryStore();
+      } else {
+        store = createSqliteStore(sqlitePath);
+      }
+
+      const { createIdentityService } = require("../server/identity");
+      const identity = createIdentityService(store);
+
+      // Bootstrap admin if configured in env or config
+      const bootstrapAdminId = process.env.DATAAPI_BOOTSTRAP_ADMIN || config.bootstrap?.admin;
+      if (bootstrapAdminId) {
+        const accounts = await store.accounts.list();
+        if (accounts.length === 0) {
+          const bootRes = await identity.bootstrapAdmin({ id: bootstrapAdminId });
+          writeStdout(`[Bootstrap] Created initial platform-admin: ${bootstrapAdminId}`);
+          writeStdout(`[Bootstrap] Author Token: ${bootRes.rawToken}`);
+        }
+      }
+
+      const serverInstance = createStudioServer({
+        store,
+        identity,
+        allowedHosts: config.allowedHosts,
+        limits: config.limits,
+        serverConfig: config
+      });
+
+      if (process.env.DATAAPI_DEV_INSECURE === "1") {
+        writeStderr("[SECURITY WARNING] Running with DATAAPI_DEV_INSECURE=1. Production security is disabled!");
+      }
+      if (storeType === "memory") {
+        writeStderr("[WARNING] Server running with ephemeral in-memory storage.");
+      }
+
+      return serverInstance.listen(port, host).then(({ url }) => {
         writeStdout(`Studio Server listening on ${url}`);
       }).catch((err) => {
         const message = err && err.message ? err.message : String(err);
@@ -473,6 +530,36 @@ function main(argv = []) {
         else writeStderr(message);
         process.exit(1);
       });
+    }
+
+    if (positionals[0] === "server" && positionals[1] === "bootstrap") {
+      const adminId = flags.admin || positionals[2] || "admin";
+      const sqlitePath = flags.db || "dataapi.sqlite";
+      const { createSqliteStore } = require("../server/store");
+      const { createIdentityService } = require("../server/identity");
+      const store = createSqliteStore(sqlitePath);
+      const identity = createIdentityService(store);
+
+      try {
+        const result = await identity.bootstrapAdmin({ id: adminId });
+        if (json) {
+          writeStdout(JSON.stringify({ account: result.account, rawToken: result.rawToken }));
+        } else {
+          writeStdout(`Successfully bootstrapped initial admin account: ${result.account.id}`);
+          writeStdout(`One-time platform-admin Author Token: ${result.rawToken}`);
+          writeStdout(`(Store this token securely; it will not be displayed again)`);
+        }
+        process.exit(0);
+      } catch (err) {
+        if (err instanceof KernelError) {
+          writeStdout(json ? JSON.stringify(err.toJSON()) : `${err.code}: ${err.message}`);
+        } else {
+          writeStderr(err.message || String(err));
+        }
+        process.exit(1);
+      } finally {
+        store.close();
+      }
     }
 
     const kernel = createKernel(workspace, actor ? { actor } : {});

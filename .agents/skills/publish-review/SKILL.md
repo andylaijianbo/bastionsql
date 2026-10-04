@@ -1,44 +1,46 @@
 ---
 name: publish-review
-description: Use when submitting review, publishing, or rolling back. Author-side actions need the Edit Lock. High risk must be approved before publish.
+description: Use when submitting review. Agents execute up to propose and hand off to human review. Agents must NEVER approve, activate, or rollback.
 ---
 
 # Publish Review
 
-Use when submitting review, publishing, or rolling back.
+Use when submitting changes for publication review.
+
+> [!IMPORTANT]
+> **Agent Boundaries & Governance Constraints (R2)**
+> - AI agents and authoring automation MUST stop after `dataapi api propose <id>`.
+> - Agents are **strictly forbidden** from calling `approve`, `activate`, or `rollback`.
+> - Review, approval, and release activation require independent human reviewers and governance administrators (ADR-0019).
 
 ## Protocol
 
-1. Author-side actions in Workspaces prepare changes and submit with `dataapi api propose <id>`.
+1. Author-side actions in Workspaces prepare changes and submit review using `dataapi api propose <id>`.
 2. Proposing creates an immutable Candidate on Studio Server bound to the definition hash (ADR-0018).
-3. Reviewer `approve` / `request-changes` requires an authorized reviewer who is NOT the proposer (ADR-0019).
-4. Developer Owners activate approved or approval-free candidates with `activate`.
-5. Rollback re-points the Active Release without overwriting Workspace definition files (ADR-0020).
+3. Once proposed, release the workspace edit lock with `dataapi lock release <id>`.
+4. The agent **stops execution** and reports the proposed candidate ID and status to the human operator.
+5. Authorized independent reviewers perform review, testing, and approval in the Studio UI or via secure platform tooling.
 
 ```
+# Agent-permitted command:
 dataapi api propose <id>
-dataapi candidate list
-dataapi candidate show <cid>
-dataapi api approve <cid>
-dataapi api request-changes <cid>
-dataapi api activate <cid>
-dataapi api rollback <id> [--to N]
+dataapi lock release <id>
+
+# Commands RESERVED EXCLUSIVELY for human reviewers / platform admins:
+# (AGENTS MUST NEVER EXECUTE THESE)
+# dataapi api approve <cid>
+# dataapi api request-changes <cid>
+# dataapi api activate <cid>
+# dataapi api rollback <id> [--to N]
 ```
-
-If this session continues from `author-sql-api`, keep the existing lock. Do not release between authoring and publish.
-
-High risk is UPDATE or DELETE. Those publishes need `approve` first. Medium/Low may publish without approval.
-
-`rollback` without `--to` restores the previous published snapshot. Never-published or no matching snapshot is not a reason to invent files.
 
 ## Edit Lock
 
 One exclusive leased lock per SQL API.
 
-- Author-side (`submit`, `schedule`, `publish`, `rollback`) fail without the caller's lock: `SQLAPI_LOCK_REQUIRED` if disk matches `head.json`, `SQLAPI_LOCK_STALE` if Definition Files drifted while unlocked, `SQLAPI_LOCK_HELD` if another actor holds it.
-- Reviewer `approve` / `request-changes` do not take the author's lock and must not edit `api.yaml`, `query.sql`, `params.yaml`, `fields.yaml`, or `.state/`.
-- Release when the whole authoring-and-publish session ends, not after a single command.
-- `lock break` is not the daily path.
+- Author-side (`submit`, `propose`) fail without the caller's lock: `SQLAPI_LOCK_REQUIRED`.
+- After a successful `propose`, release the lock so other team members can access or view candidate status.
+- Reviewer actions do not take the author's lock and must never edit Workspace definition files.
 
 Actor defaults come from `studio.yaml`. Override with `--actor` or `DATAAPI_ACTOR`.
 
@@ -52,5 +54,4 @@ Actor defaults come from `studio.yaml`. Override with `--actor` or `DATAAPI_ACTO
 | `SQLAPI_VALIDATION_FAILED` | Definition fails current validate rules |
 | `SQLAPI_FIELD_DENIED` | `debug` was called with a Denied name in `--field` |
 | `SQLAPI_PUBLISH_NEEDS_APPROVAL` | High-risk publish without approval |
-
-On `SQLAPI_PUBLISH_NEEDS_APPROVAL`, stop. Have a reviewer `approve`, then `publish` once. Do not retry publish until approved. Do not invent a successful payload.
+| `SQLAPI_SELF_APPROVAL` | Proposer attempting to approve their own candidate |

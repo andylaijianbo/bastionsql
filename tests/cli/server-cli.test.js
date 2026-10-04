@@ -8,6 +8,10 @@ const { makeWorkspace } = require("../helpers/workspace");
 const { createStudioServer } = require("../../src/server");
 const { ROLES } = require("../../src/kernel/roles");
 
+process.env.NODE_ENV = "test";
+process.env.DATAAPI_SECRET_KEY = "test_secret_key_strictly_32_bytes_value";
+process.env.DATAAPI_PARAM_HASH_KEY = "test_param_hash_key_strictly_32_bytes";
+
 const bin = path.join(__dirname, "../../src/cli/bin.js");
 
 function runCli(workspace, args, env = {}) {

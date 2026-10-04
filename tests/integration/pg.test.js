@@ -5,6 +5,9 @@ const { createDataSourceRegistry } = require("../../src/server/datasource");
 const { CODES, KernelError } = require("../../src/kernel/errors");
 
 const PG_URL = process.env.DATAAPI_TEST_PG_URL;
+if (!PG_URL && (process.env.FAIL_IF_SKIPPED === "1" || process.env.CI === "true")) {
+  throw new Error("DATAAPI_TEST_PG_URL must be configured when FAIL_IF_SKIPPED=1 or CI=true");
+}
 
 test("P0-5 Real PostgreSQL integration tests", { skip: !PG_URL ? "DATAAPI_TEST_PG_URL not configured (skipping real PG integration tests)" : false }, async () => {
   const store = createMemoryStore();
