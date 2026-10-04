@@ -15,6 +15,7 @@ function createMemoryStore() {
   const authorTokens = new Map(); // tokenHash -> tokenInfo
 
   return {
+    kind: "memory",
     apis: {
       async get(id) {
         return apis.get(id) ? { ...apis.get(id) } : null;
@@ -210,6 +211,16 @@ function createMemoryStore() {
         if (filter.consumerId) list = list.filter((i) => i.consumerId === filter.consumerId);
         if (filter.outcome) list = list.filter((i) => i.outcome === filter.outcome);
         return list.map((i) => ({ ...i }));
+      },
+      async purgeOlderThan(days) {
+        const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+        const before = invocations.length;
+        for (let i = invocations.length - 1; i >= 0; i--) {
+          if (new Date(invocations[i].at).getTime() < cutoff) {
+            invocations.splice(i, 1);
+          }
+        }
+        return before - invocations.length;
       }
     },
 
@@ -240,7 +251,9 @@ function createMemoryStore() {
         if (patch.connection) {
           encConn = encryptSecret(JSON.stringify(patch.connection));
         }
-        const updated = { ...item, ...patch, connectionEnc: encConn };
+        const newName = patch.name !== undefined ? patch.name : item.name;
+        const newStatus = patch.status !== undefined ? patch.status : item.status;
+        const updated = { ...item, name: newName, status: newStatus, connectionEnc: encConn };
         delete updated.connection;
         datasources.set(id, updated);
         return { id: updated.id, name: updated.name, dialect: updated.dialect, status: updated.status };
@@ -331,7 +344,6 @@ function createMemoryStore() {
         if (!item.actorTeam && item.actor && typeof item.actor === "object") {
           item.actorTeam = item.actor.team || null;
         }
-        invocations.push(); // not invocations
         this._events = this._events || [];
         this._events.unshift(item);
         return { ...item };
@@ -343,6 +355,13 @@ function createMemoryStore() {
         if (filter.targetId) list = list.filter((e) => e.targetId === filter.targetId);
         if (filter.actorId) list = list.filter((e) => e.actorId === filter.actorId);
         return list.slice(0, filter.limit || 100).map((e) => ({ ...e }));
+      },
+      async purgeOlderThan(days) {
+        const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+        this._events = this._events || [];
+        const before = this._events.length;
+        this._events = this._events.filter((e) => new Date(e.at).getTime() >= cutoff);
+        return before - this._events.length;
       }
     }
   };

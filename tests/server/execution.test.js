@@ -11,12 +11,16 @@ const { createPublicationService } = require("../../src/server/publication");
 const { createDataSourceRegistry } = require("../../src/server/datasource");
 const { createExecutionService, validateParamValue } = require("../../src/server/execution");
 const { CODES, KernelError } = require("../../src/kernel/errors");
+const { createMockPgAdapter } = require("../helpers/mock-datasource");
 
 async function setupSystem() {
+  const mockPg = createMockPgAdapter();
   const store = createMemoryStore();
   const identity = createIdentityService(store);
   const pub = createPublicationService(store);
-  const datasources = createDataSourceRegistry(store);
+  const datasources = createDataSourceRegistry(store, {
+    datasourceAdapters: { postgresql: mockPg }
+  });
   const execution = createExecutionService({ store, identity, datasources });
 
   // 1. Register data source & seed table

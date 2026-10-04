@@ -4,7 +4,7 @@ const { evaluateRisk } = require("../../kernel/risk");
 const { computeDefinitionHash } = require("../../kernel/hash");
 const { ROLES } = require("../../kernel/roles");
 
-function validateConsumable(definition, { store } = {}) {
+function validateConsumable(definition, { store, config } = {}) {
   const missing = [];
   if (!definition || typeof definition !== "object") {
     throw new KernelError(CODES.SQLAPI_DEFINITION_INVALID, "Definition must be an object", { missingFields: ["definition"] });
@@ -39,6 +39,20 @@ function validateConsumable(definition, { store } = {}) {
     if (typeof api.limits.maxRows !== "number" || api.limits.maxRows <= 0 || api.limits.maxRows > 5000) {
       missing.push("api.limits.maxRows (must be 1..5000)");
     }
+    if (config?.limits?.maxMaxRows && typeof api.limits.maxRows === "number" && api.limits.maxRows > config.limits.maxMaxRows) {
+      throw new KernelError(
+        CODES.SQLAPI_DEFINITION_INVALID,
+        `api.limits.maxRows (${api.limits.maxRows}) exceeds maximum allowed server limit of ${config.limits.maxMaxRows}`,
+        { field: "api.limits.maxRows" }
+      );
+    }
+    if (config?.limits?.maxTimeoutMs && typeof api.limits.timeoutMs === "number" && api.limits.timeoutMs > config.limits.maxTimeoutMs) {
+      throw new KernelError(
+        CODES.SQLAPI_DEFINITION_INVALID,
+        `api.limits.timeoutMs (${api.limits.timeoutMs}) exceeds maximum allowed server limit of ${config.limits.maxTimeoutMs}`,
+        { field: "api.limits.timeoutMs" }
+      );
+    }
   }
 
   if (missing.length > 0) {
@@ -50,7 +64,8 @@ function validateConsumable(definition, { store } = {}) {
   }
 }
 
-function createPublicationService(store) {
+function createPublicationService(store, options = {}) {
+  const config = options.config || {};
   return {
     async propose({ apiId, definition, proposedBy, proposedVia = "cli" }) {
       if (!apiId) {
@@ -60,8 +75,8 @@ function createPublicationService(store) {
         throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "definition is required");
       }
 
-      // Validate required consumption fields (P1-5)
-      validateConsumable(definition, { store });
+      // Validate required consumption fields (P1-5 & N7)
+      validateConsumable(definition, { store, config });
 
       const hash = computeDefinitionHash(definition);
 

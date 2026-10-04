@@ -1,9 +1,31 @@
 const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 const { encryptSecret, decryptSecret } = require("./crypto");
+const { CODES, KernelError } = require("../../kernel/errors");
+
+const CURRENT_SCHEMA_VERSION = 1;
 
 function createSqliteStore(dbPath = ":memory:") {
   const db = new DatabaseSync(dbPath);
+
+  // Configure pragmas per ADR-0025 & Review N8
+  if (dbPath !== ":memory:") {
+    try {
+      db.exec("PRAGMA journal_mode = WAL;");
+    } catch {}
+  }
+  db.exec("PRAGMA busy_timeout = 5000;");
+  db.exec("PRAGMA foreign_keys = ON;");
+
+  // Migration & schema version check
+  const userVersionRow = db.prepare("PRAGMA user_version").get();
+  const currentDbVersion = userVersionRow ? Number(Object.values(userVersionRow)[0]) : 0;
+  if (currentDbVersion > CURRENT_SCHEMA_VERSION) {
+    throw new KernelError(
+      CODES.SQLAPI_VALIDATION_FAILED,
+      `Database schema version (${currentDbVersion}) is higher than supported code version (${CURRENT_SCHEMA_VERSION})`
+    );
+  }
 
   // Initialize schema
   db.exec(`
@@ -159,6 +181,12 @@ function createSqliteStore(dbPath = ":memory:") {
       details TEXT,
       at TEXT
     );
+
+    CREATE TRIGGER IF NOT EXISTS trg_releases_immutable
+    BEFORE UPDATE OF definition_hash, data ON releases
+    BEGIN
+      SELECT RAISE(ABORT, 'Releases are immutable and cannot be updated');
+    END;
   `);
 
   try { db.exec("ALTER TABLE accounts ADD COLUMN status TEXT DEFAULT 'active'"); } catch {}
@@ -166,8 +194,23 @@ function createSqliteStore(dbPath = ":memory:") {
   try { db.exec("ALTER TABLE author_tokens ADD COLUMN token_prefix TEXT"); } catch {}
   try { db.exec("ALTER TABLE author_tokens ADD COLUMN last_used_at TEXT"); } catch {}
 
+  if (currentDbVersion < CURRENT_SCHEMA_VERSION) {
+    db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
+  }
+
   return {
+    kind: "sqlite",
     db,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    isMigrated() {
+      try {
+        const row = db.prepare("PRAGMA user_version").get();
+        const v = row ? Number(Object.values(row)[0]) : 0;
+        return v === CURRENT_SCHEMA_VERSION;
+      } catch {
+        return false;
+      }
+    },
 
     close() {
       db.close();
@@ -678,6 +721,11 @@ function createSqliteStore(dbPath = ":memory:") {
           requestId: r.request_id,
           at: r.at
         }));
+      },
+      async purgeOlderThan(days) {
+        const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+        const res = db.prepare("DELETE FROM invocations WHERE at < ?").run(cutoff);
+        return res ? Number(res.changes) : 0;
       }
     },
 
@@ -711,23 +759,23 @@ function createSqliteStore(dbPath = ":memory:") {
         };
       },
       async update(id, patch) {
-        const existing = await this.get(id);
-        if (!existing) return null;
-        const updated = { ...existing, ...patch };
-        let encConn = existing.connection_enc;
+        const row = db.prepare("SELECT * FROM datasources WHERE id = ?").get(id);
+        if (!row) return null;
+        let encConn = row.connection_enc;
         if (patch.connection) {
           encConn = encryptSecret(JSON.stringify(patch.connection));
         }
+        const newName = patch.name !== undefined ? patch.name : row.name;
+        const newStatus = patch.status !== undefined ? patch.status : row.status;
         db.prepare(
-          `UPDATE datasources SET name = ?, dialect = ?, status = ?, connection_enc = ? WHERE id = ?`
+          `UPDATE datasources SET name = ?, status = ?, connection_enc = ? WHERE id = ?`
         ).run(
-          updated.name,
-          updated.dialect,
-          updated.status,
+          newName,
+          newStatus,
           encConn,
           id
         );
-        return { id: updated.id, name: updated.name, dialect: updated.dialect, status: updated.status };
+        return { id: row.id, name: newName, dialect: row.dialect, status: newStatus };
       },
       async list() {
         const rows = db.prepare("SELECT id, name, dialect, status, created_at FROM datasources").all();
@@ -948,6 +996,11 @@ function createSqliteStore(dbPath = ":memory:") {
           details: r.details ? JSON.parse(r.details) : {},
           at: r.at
         }));
+      },
+      async purgeOlderThan(days) {
+        const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+        const res = db.prepare("DELETE FROM audit_events WHERE at < ?").run(cutoff);
+        return res ? Number(res.changes) : 0;
       }
     },
     close() {

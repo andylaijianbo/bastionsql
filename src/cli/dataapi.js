@@ -26,7 +26,8 @@ const VALUE_FLAGS = new Set([
   "state",
   "db",
   "config",
-  "admin"
+  "admin",
+  "token-file"
 ]);
 
 function wantsJson(argv) {
@@ -72,6 +73,10 @@ function parseArgs(argv) {
       flags.ephemeral = true;
       continue;
     }
+    if (name === "allow-insecure-http") {
+      flags.allowInsecureHttp = true;
+      continue;
+    }
     if (!VALUE_FLAGS.has(name)) {
       throw new Error(`Unknown option --${name}`);
     }
@@ -88,7 +93,10 @@ function parseArgs(argv) {
     }
     if (name === "param") flags.params.push(value);
     else if (name === "field") flags.fields.push(value);
-    else flags[name] = value;
+    else if (name === "token-file") {
+      flags.tokenFile = value;
+      flags["token-file"] = value;
+    } else flags[name] = value;
   }
 
   return { flags, positionals };
@@ -467,24 +475,29 @@ async function main(argv = []) {
     }
 
     if (positionals[0] === "server" && positionals[1] === "start") {
-      let config = {};
-      if (flags.config) {
-        const configPath = path.resolve(flags.config);
-        if (fs.existsSync(configPath)) {
-          const content = fs.readFileSync(configPath, "utf8");
-          config = yaml.parse(content) || {};
-        } else {
-          throw new Error(`Config file not found: ${flags.config}`);
-        }
+      const { createStudioServer, validateServerSecrets } = require("../server");
+      const { loadServerConfig } = require("../server/config");
+      const { createSqliteStore, createMemoryStore } = require("../server/store");
+      const { createIdentityService } = require("../server/identity");
+
+      const loaded = loadServerConfig(flags.config || null);
+      const config = loaded.config;
+
+      // Allow command-line flags to override specific settings
+      const port = flags.port !== undefined ? Number(flags.port) : config.listen.port;
+      const host = flags.host || config.listen.host;
+      const sqlitePath = flags.db || config.store.path;
+      const storeType = flags.ephemeral ? "memory" : config.store.type;
+
+      config.listen.port = port;
+      config.listen.host = host;
+      config.store.type = storeType;
+      config.store.path = sqlitePath;
+      if (flags.allowInsecureHttp) {
+        config.listen.allowInsecureHttp = true;
       }
 
-      const port = flags.port !== undefined ? Number(flags.port) : (config.listen?.port || 4174);
-      const host = flags.host || config.listen?.host || "127.0.0.1";
-      const sqlitePath = flags.db || config.store?.path || "dataapi.sqlite";
-      const storeType = flags.ephemeral ? "memory" : (config.store?.type || "sqlite");
-
-      const { createStudioServer } = require("../server");
-      const { createSqliteStore, createMemoryStore } = require("../server/store");
+      validateServerSecrets(config);
 
       let store;
       if (storeType === "memory") {
@@ -493,7 +506,6 @@ async function main(argv = []) {
         store = createSqliteStore(sqlitePath);
       }
 
-      const { createIdentityService } = require("../server/identity");
       const identity = createIdentityService(store);
 
       // Bootstrap admin if configured in env or config
@@ -502,17 +514,18 @@ async function main(argv = []) {
         const accounts = await store.accounts.list();
         if (accounts.length === 0) {
           const bootRes = await identity.bootstrapAdmin({ id: bootstrapAdminId });
-          writeStdout(`[Bootstrap] Created initial platform-admin: ${bootstrapAdminId}`);
-          writeStdout(`[Bootstrap] Author Token: ${bootRes.rawToken}`);
+          writeStderr(`[Bootstrap] Created initial platform-admin: ${bootstrapAdminId}`);
+          writeStderr(`[Bootstrap] Author Token: ${bootRes.rawToken}`);
+          writeStderr(`[Bootstrap] Store this token in your password manager.`);
         }
       }
 
       const serverInstance = createStudioServer({
         store,
         identity,
-        allowedHosts: config.allowedHosts,
-        limits: config.limits,
-        serverConfig: config
+        config,
+        configSource: loaded.source,
+        allowInsecureHttp: flags.allowInsecureHttp
       });
 
       if (process.env.DATAAPI_DEV_INSECURE === "1") {
@@ -533,21 +546,31 @@ async function main(argv = []) {
     }
 
     if (positionals[0] === "server" && positionals[1] === "bootstrap") {
-      const adminId = flags.admin || positionals[2] || "admin";
-      const sqlitePath = flags.db || "dataapi.sqlite";
+      const { validateServerSecrets } = require("../server");
+      const { loadServerConfig } = require("../server/config");
       const { createSqliteStore } = require("../server/store");
       const { createIdentityService } = require("../server/identity");
+
+      const loaded = loadServerConfig(flags.config || null);
+      validateServerSecrets(loaded.config);
+
+      const adminId = flags.admin || positionals[2] || "admin";
+      const sqlitePath = flags.db || loaded.config.store.path || "dataapi.sqlite";
       const store = createSqliteStore(sqlitePath);
       const identity = createIdentityService(store);
 
       try {
         const result = await identity.bootstrapAdmin({ id: adminId });
-        if (json) {
+        if (flags.tokenFile) {
+          fs.writeFileSync(flags.tokenFile, result.rawToken, { mode: 0o600 });
+          writeStderr(`[Bootstrap] Successfully created initial admin account: ${result.account.id}`);
+          writeStderr(`[Bootstrap] Author Token written to ${flags.tokenFile} (mode 0600)`);
+        } else if (json) {
           writeStdout(JSON.stringify({ account: result.account, rawToken: result.rawToken }));
         } else {
-          writeStdout(`Successfully bootstrapped initial admin account: ${result.account.id}`);
-          writeStdout(`One-time platform-admin Author Token: ${result.rawToken}`);
-          writeStdout(`(Store this token securely; it will not be displayed again)`);
+          writeStderr(`Successfully bootstrapped initial admin account: ${result.account.id}`);
+          writeStderr(`One-time platform-admin Author Token: ${result.rawToken}`);
+          writeStderr(`(Store this token securely in a password manager; it will not be displayed again)`);
         }
         process.exit(0);
       } catch (err) {

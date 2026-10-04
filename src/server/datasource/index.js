@@ -2,26 +2,98 @@ const crypto = require("node:crypto");
 const { CODES, KernelError } = require("../../kernel/errors");
 const { rewritePlaceholders } = require("../../kernel/sql");
 
-function validateHost(connection, allowedHosts) {
-  if (!connection) return;
-  let host = connection.host;
-  if (!host && connection.connectionString) {
-    try {
-      const u = new URL(connection.connectionString);
-      host = u.hostname;
-    } catch {}
+function normalizeAndValidateConnection(connInput, allowedHosts = [], isDevInsecure = false, hasAdapter = false) {
+  if (typeof connInput === "string") {
+    connInput = { connectionString: connInput };
   }
-  if (!host) return;
+  if (!connInput) {
+    if (hasAdapter || isDevInsecure) connInput = {};
+    else throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Missing connection configuration");
+  }
 
-  // Block cloud metadata service IP (SSRF prevention)
-  if (host === "169.254.169.254" || host.startsWith("169.254.")) {
+  // Reject custom options / statement_timeout injection (N6)
+  if (connInput.options !== undefined || connInput.statement_timeout !== undefined) {
+    throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Custom connection options are not permitted");
+  }
+
+  let host = "";
+  let port = 5432;
+  let database = "";
+  let user = "";
+  let password = "";
+  let ssl = undefined;
+
+  if (connInput.connectionString) {
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(connInput.connectionString);
+    } catch {
+      throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Invalid connectionString format");
+    }
+
+    if (parsedUrl.search && parsedUrl.search.length > 1) {
+      const searchParams = parsedUrl.searchParams;
+      for (const [key] of searchParams) {
+        if (key !== "ssl" && key !== "sslmode") {
+          throw new KernelError(
+            CODES.SQLAPI_VALIDATION_FAILED,
+            `Unsupported or dangerous query parameter '${key}' in connectionString`
+          );
+        }
+      }
+    }
+
+    host = parsedUrl.hostname;
+    port = parsedUrl.port ? parseInt(parsedUrl.port, 10) : 5432;
+    database = parsedUrl.pathname ? parsedUrl.pathname.replace(/^\//, "") : "";
+    user = parsedUrl.username ? decodeURIComponent(parsedUrl.username) : "";
+    password = parsedUrl.password ? decodeURIComponent(parsedUrl.password) : "";
+    if (parsedUrl.searchParams.get("ssl") === "true" || parsedUrl.searchParams.get("sslmode") === "require") {
+      ssl = true;
+    }
+  } else {
+    host = connInput.host || ((hasAdapter || isDevInsecure) ? "127.0.0.1" : "");
+    port = connInput.port || 5432;
+    database = connInput.database || "";
+    user = connInput.user || "";
+    password = connInput.password || "";
+    ssl = connInput.ssl;
+  }
+
+  validateHost(host, allowedHosts, isDevInsecure || hasAdapter);
+
+  const cleanConfig = { host, port, database, user, password };
+  if (ssl !== undefined) cleanConfig.ssl = ssl;
+  return cleanConfig;
+}
+
+function validateHost(host, allowedHosts = [], isDevInsecure = false) {
+  if (!host) {
+    throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Host cannot be empty");
+  }
+
+  // Block cloud metadata addresses (IPv4 & IPv6 SSRF prevention)
+  if (
+    host === "169.254.169.254" ||
+    host.startsWith("169.254.") ||
+    host === "fd00:ec2::254" ||
+    host.toLowerCase() === "[fd00:ec2::254]"
+  ) {
     throw new KernelError(
       CODES.SQLAPI_VALIDATION_FAILED,
       `Connection to metadata service address '${host}' is forbidden`
     );
   }
 
-  if (Array.isArray(allowedHosts) && allowedHosts.length > 0) {
+  const hasAllowedHosts = Array.isArray(allowedHosts) && allowedHosts.length > 0;
+  if (!hasAllowedHosts) {
+    if (!isDevInsecure && process.env.DATAAPI_DEV_INSECURE !== "1") {
+      throw new KernelError(
+        CODES.SQLAPI_VALIDATION_FAILED,
+        "Production requires 'allowedHosts' to be explicitly configured for data sources"
+      );
+    }
+  } else {
     const isAllowed = allowedHosts.some((ah) => ah === host || (ah.startsWith("*.") && host.endsWith(ah.slice(1))));
     if (!isAllowed) {
       throw new KernelError(
@@ -34,28 +106,9 @@ function validateHost(connection, allowedHosts) {
 
 function createDataSourceRegistry(store, options = {}) {
   const datasourceAdapters = { ...(options.datasourceAdapters || {}) };
-  const mockDatabases = options.mockDatabases || null;
+  const allowedHosts = options.allowedHosts || [];
+  const isDevInsecure = Boolean(options.isDevInsecure || process.env.DATAAPI_DEV_INSECURE === "1");
 
-  function ensureMockAdapter() {
-    if (!datasourceAdapters.postgresql) {
-      try {
-        const { createMockPgAdapter } = require("../../../tests/helpers/mock-datasource");
-        datasourceAdapters.postgresql = createMockPgAdapter({ seedDefault: false });
-      } catch {}
-    }
-    return datasourceAdapters.postgresql;
-  }
-
-  if (mockDatabases) {
-    const adapter = ensureMockAdapter();
-    if (adapter && mockDatabases instanceof Map) {
-      for (const [k, v] of mockDatabases.entries()) {
-        adapter.mockDatabases.set(k, v);
-      }
-    }
-  }
-
-  // Map of pg.Pool instances
   const pgPools = new Map();
 
   function getPgPool(dsId, connConfig) {
@@ -83,34 +136,45 @@ function createDataSourceRegistry(store, options = {}) {
         if (datasourceAdapters[dialect]) {
           return datasourceAdapters[dialect].testConnection(ds);
         }
-        connConfig = ds.connection?.connectionString
-          ? { connectionString: ds.connection.connectionString }
-          : ds.connection;
+        connConfig = ds.connection;
       } else {
-        connConfig = dsIdOrConn?.connectionString ? { connectionString: dsIdOrConn.connectionString } : dsIdOrConn;
+        connConfig = dsIdOrConn;
       }
 
       if (!connConfig || (!connConfig.connectionString && !connConfig.host)) {
-        return { ok: false, error: "No connection configuration provided" };
+        return { ok: false, error: "unreachable" };
       }
 
-      validateHost(connConfig, options.allowedHosts);
+      let validatedConn;
+      try {
+        validatedConn = normalizeAndValidateConnection(connConfig, allowedHosts, isDevInsecure);
+      } catch (valErr) {
+        return { ok: false, error: "unreachable" };
+      }
 
       let Pool;
       try {
         Pool = require("pg").Pool;
       } catch {
-        return { ok: false, error: "pg driver is not installed" };
+        return { ok: false, error: "unreachable" };
       }
 
-      const tempPool = new Pool({ ...connConfig, connectionTimeoutMillis: 3000 });
+      const tempPool = new Pool({ ...validatedConn, connectionTimeoutMillis: 3000 });
       let client;
       try {
         client = await tempPool.connect();
         await client.query("SELECT 1");
         return { ok: true };
       } catch (err) {
-        return { ok: false, error: err.message };
+        let category = "unreachable";
+        const msg = String(err.message || "").toLowerCase();
+        if (msg.includes("password") || msg.includes("auth") || msg.includes("credentials")) {
+          category = "auth_failed";
+        } else if (msg.includes("timeout") || msg.includes("timed out")) {
+          category = "timeout";
+        }
+        console.error(`[Datasource] testConnection failed for host '${validatedConn.host}':`, err.message);
+        return { ok: false, error: category };
       } finally {
         if (client) client.release();
         await tempPool.end().catch(() => {});
@@ -122,16 +186,18 @@ function createDataSourceRegistry(store, options = {}) {
       if (dialect !== "postgresql") {
         throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, `Dialect '${dialect}' is currently unsupported`);
       }
-      validateHost(connection, options.allowedHosts);
+
+      const hasAdapter = Boolean(datasourceAdapters[dialect]);
+      const validatedConnection = normalizeAndValidateConnection(connection, allowedHosts, isDevInsecure, hasAdapter);
 
       let status = "unavailable";
       if (datasourceAdapters[dialect]) {
         try {
-          const testRes = await datasourceAdapters[dialect].testConnection({ connection });
+          const testRes = await datasourceAdapters[dialect].testConnection({ connection: validatedConnection });
           if (testRes?.ok) status = "connected";
         } catch {}
-      } else if (connection && (connection.connectionString || connection.host)) {
-        const testRes = await this.testConnection(connection);
+      } else if (validatedConnection && (validatedConnection.host || validatedConnection.database)) {
+        const testRes = await this.testConnection(validatedConnection);
         status = testRes.ok ? "connected" : "unavailable";
       }
 
@@ -139,7 +205,7 @@ function createDataSourceRegistry(store, options = {}) {
         id,
         name: name || id,
         dialect,
-        connection: { ...connection }, // credentials write-only, encrypted at rest
+        connection: validatedConnection,
         status,
         createdAt: new Date().toISOString()
       };
@@ -152,15 +218,30 @@ function createDataSourceRegistry(store, options = {}) {
       if (!existing) {
         throw new KernelError(CODES.SQLAPI_NOT_FOUND, `Data source '${id}' not found`);
       }
-      if (patch.connection) {
-        validateHost(patch.connection, options.allowedHosts);
+
+      const allowedPatch = {};
+      if (patch.name !== undefined) allowedPatch.name = patch.name;
+      if (patch.connection !== undefined) {
+        const hasAdapter = Boolean(datasourceAdapters[existing.dialect]);
+        allowedPatch.connection = normalizeAndValidateConnection(patch.connection, allowedHosts, isDevInsecure, hasAdapter);
       }
-      let status = patch.status !== undefined ? patch.status : existing.status;
-      if (patch.connection) {
-        const testRes = await this.testConnection(patch.connection);
-        status = testRes.ok ? "connected" : "unavailable";
+
+      let status = existing.status;
+      if (allowedPatch.connection) {
+        if (datasourceAdapters[existing.dialect]) {
+          try {
+            const testRes = await datasourceAdapters[existing.dialect].testConnection({ connection: allowedPatch.connection });
+            status = testRes?.ok ? "connected" : "unavailable";
+          } catch {
+            status = "unavailable";
+          }
+        } else {
+          const testRes = await this.testConnection(allowedPatch.connection);
+          status = testRes.ok ? "connected" : "unavailable";
+        }
       }
-      return store.datasources.update(id, { ...patch, status });
+
+      return store.datasources.update(id, { ...allowedPatch, status });
     },
 
     async get(id) {
@@ -181,7 +262,6 @@ function createDataSourceRegistry(store, options = {}) {
         throw new KernelError(CODES.SQLAPI_NOT_FOUND, `Data source '${id}' not found`);
       }
 
-      // Reference check: cannot delete if active release or open candidate depends on it
       const apis = await store.apis.list();
       for (const api of apis) {
         const rel = await store.releases.getActive(api.id);
@@ -205,6 +285,16 @@ function createDataSourceRegistry(store, options = {}) {
       return store.datasources.delete(id);
     },
 
+    seedMockTable(dsId, tableName, rows) {
+      if (datasourceAdapters.postgresql?.seedMockTable) {
+        datasourceAdapters.postgresql.seedMockTable(dsId, tableName, rows);
+      }
+    },
+
+    getMockTable(dsId, tableName) {
+      return datasourceAdapters.postgresql?.getMockTable?.(dsId, tableName) || null;
+    },
+
     async close() {
       for (const pool of pgPools.values()) {
         try {
@@ -212,19 +302,6 @@ function createDataSourceRegistry(store, options = {}) {
         } catch {}
       }
       pgPools.clear();
-    },
-
-    // Seed mock/fixture data for a data source (used in unit tests)
-    seedMockTable(dsId, tableName, rows) {
-      const adapter = ensureMockAdapter();
-      if (adapter?.seedMockTable) {
-        adapter.seedMockTable(dsId, tableName, rows);
-      }
-    },
-
-    getMockTable(dsId, tableName) {
-      const adapter = datasourceAdapters.postgresql;
-      return adapter?.getMockTable?.(dsId, tableName) || null;
     },
 
     async executeQuery(dsId, { sql, params = {}, timeoutMs = 3000, maxRows = 1000 }) {
@@ -255,12 +332,10 @@ function createDataSourceRegistry(store, options = {}) {
         );
       }
 
-      // Check read-only safety: even if analysis was bypassed, never execute write operations!
       if (/^\s*(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE)\b/i.test(sql.trim())) {
         throw new KernelError(CODES.SQLAPI_EXECUTION_FAILED, "Write statement rejected by read-only session");
       }
 
-      // Real PG execution
       const hasRealPgConn = Boolean(ds?.connection && (ds.connection.connectionString || ds.connection.host));
       if (!hasRealPgConn) {
         throw new KernelError(
@@ -270,10 +345,7 @@ function createDataSourceRegistry(store, options = {}) {
         );
       }
 
-      const connConfig = ds.connection?.connectionString
-        ? { connectionString: ds.connection.connectionString }
-        : ds.connection;
-
+      const connConfig = ds.connection;
       const pool = getPgPool(dsId, connConfig);
       let client;
       try {
@@ -285,17 +357,15 @@ function createDataSourceRegistry(store, options = {}) {
       }
 
       try {
-        // Transaction isolation & statement timeout in read-only transaction (P0-5)
-        await client.query("BEGIN READ ONLY");
+        await client.query("BEGIN READ ONLY; SET LOCAL default_transaction_read_only = on;");
         const safeTimeout = Math.max(1, timeoutMs);
-        await client.query(`SET LOCAL statement_timeout = ${safeTimeout}`);
+        await client.query(`SET LOCAL statement_timeout = ${safeTimeout};`);
 
-        // Rewrite placeholders to $1, $2...
         const { sql: driverSql, paramMap } = rewritePlaceholders(sql, "postgresql");
         const values = paramMap.map((p) => params[p.name]);
 
         const pgRes = await client.query(driverSql, values);
-        await client.query("ROLLBACK");
+        await client.query("COMMIT;");
 
         const truncated = pgRes.rows.length > maxRows;
         const rows = truncated ? pgRes.rows.slice(0, maxRows) : pgRes.rows;
@@ -308,7 +378,7 @@ function createDataSourceRegistry(store, options = {}) {
         };
       } catch (pgErr) {
         try {
-          await client.query("ROLLBACK");
+          await client.query("ROLLBACK;");
         } catch {}
 
         if (pgErr.code === "57014" || /timeout|canceling statement/i.test(pgErr.message)) {
@@ -327,4 +397,4 @@ function createDataSourceRegistry(store, options = {}) {
   };
 }
 
-module.exports = { createDataSourceRegistry, validateHost };
+module.exports = { createDataSourceRegistry, validateHost, normalizeAndValidateConnection };

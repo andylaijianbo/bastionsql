@@ -19,6 +19,9 @@ const Store = {
   validation: { status: "Not validated", messages: [] },
   debugState: { status: "Not run", time: "-", rows: "-", cache: "-", resultRows: [] },
   session: { actor: "", mode: "local", verified: false },
+  needsLogin: false,
+  settingsForbidden: false,
+  settingsError: null,
   recentAudit: [],
   heldLockIds: new Set(),
   foreignLock: null,
@@ -80,18 +83,128 @@ const Store = {
     }
     return data;
   },
-  async loadSettingsData() {
-    this.settingsLoading = true;
+  async detectMode() {
+    let mode = typeof window !== "undefined" ? window.__DATAAPI_MODE__ : null;
+    const token = this.authToken || (typeof localStorage !== "undefined" && localStorage.getItem("dataapi_author_token")) || "";
+
+    if (mode === "server") {
+      this.session.mode = "server";
+      if (!token) {
+        this.session = { actor: "", roles: [], team: "", mode: "server", verified: false };
+        this.needsLogin = true;
+        return "server";
+      }
+      try {
+        const res = await fetch("/manage/whoami", {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (res.status === 200) {
+          const whoami = await res.json();
+          this.session = {
+            actor: whoami.id,
+            roles: whoami.roles || [],
+            team: whoami.team || "default",
+            mode: "server",
+            verified: true
+          };
+          this.needsLogin = false;
+          return "server";
+        }
+        if (res.status === 401 || res.status === 403) {
+          this.session = { actor: "", roles: [], team: "", mode: "server", verified: false };
+          this.needsLogin = true;
+          return "server";
+        }
+      } catch {
+        // network failure
+      }
+      this.session = { actor: "", roles: [], team: "", mode: "server", verified: false };
+      this.needsLogin = true;
+      return "server";
+    }
+
+    if (mode === "local") {
+      try {
+        const res = await fetch("/api/session");
+        if (res.status === 200) {
+          const session = await res.json();
+          this.session = {
+            ...session,
+            mode: "local",
+            verified: false
+          };
+          this.needsLogin = false;
+          return "local";
+        }
+      } catch {
+        // fallback
+      }
+      this.session = { actor: "local-user", mode: "local", verified: false };
+      this.needsLogin = false;
+      return "local";
+    }
+
     try {
+      const res = await fetch("/api/session");
+      if (res.status === 200) {
+        const session = await res.json();
+        this.session = { ...session, mode: "local", verified: false };
+        this.needsLogin = false;
+        return "local";
+      }
+    } catch {}
+
+    this.session = { actor: "", roles: [], team: "", mode: "server", verified: false };
+    this.needsLogin = !token;
+    if (token) {
+      try {
+        const res = await fetch("/manage/whoami", { headers: { Authorization: `Bearer ${token}` } });
+        if (res.status === 200) {
+          const whoami = await res.json();
+          this.session = { actor: whoami.id, roles: whoami.roles || [], team: whoami.team || "default", mode: "server", verified: true };
+          this.needsLogin = false;
+          return "server";
+        }
+      } catch {}
+    }
+    return "server";
+  },
+  async loadSettingsData() {
+    if (this.session.mode === "local") {
+      this.settingsData = null;
+      return;
+    }
+    this.settingsLoading = true;
+    this.settingsForbidden = false;
+    this.settingsError = null;
+
+    const roles = this.session.roles || [];
+    const hasAdmin = roles.includes("platform-admin") || roles.includes("api-admin");
+    if (!hasAdmin) {
+      this.settingsForbidden = true;
+      this.settingsLoading = false;
+      return;
+    }
+
+    try {
+      const fetchWithCatch = async (path, defaultVal) => {
+        try {
+          return await this.manageApi(path);
+        } catch (err) {
+          if (err.status === 403) return { forbidden: true, error: err.message };
+          return defaultVal;
+        }
+      };
+
       const [accounts, tokens, datasources, consumers, bindings, invocations, audit, settings] = await Promise.all([
-        this.manageApi("/accounts").catch(() => []),
-        this.manageApi("/tokens").catch(() => []),
-        this.manageApi("/datasources").catch(() => []),
-        this.manageApi("/consumers").catch(() => []),
-        this.manageApi("/bindings").catch(() => []),
-        this.manageApi("/invocations").catch(() => []),
-        this.manageApi("/audit").catch(() => []),
-        this.manageApi("/settings").catch(() => ({ limits: {}, storeType: "sqlite" }))
+        fetchWithCatch("/accounts", []),
+        fetchWithCatch("/tokens", []),
+        fetchWithCatch("/datasources", []),
+        fetchWithCatch("/consumers", []),
+        fetchWithCatch("/bindings", []),
+        fetchWithCatch("/invocations", []),
+        fetchWithCatch("/audit", []),
+        fetchWithCatch("/settings", { limits: {}, storeType: "sqlite" })
       ]);
       this.settingsData = {
         accounts: accounts || [],
@@ -103,6 +216,12 @@ const Store = {
         audit: audit || [],
         settings: settings || {}
       };
+    } catch (err) {
+      if (err.status === 403) {
+        this.settingsForbidden = true;
+      } else {
+        this.settingsError = err.message;
+      }
     } finally {
       this.settingsLoading = false;
     }
@@ -148,6 +267,48 @@ const Store = {
     return (error && error.message) || "操作失败";
   },
   async refresh() {
+    if (this.needsLogin) return;
+    if (this.session.mode === "server") {
+      try {
+        const [apis, audit] = await Promise.all([
+          this.manageApi("/apis"),
+          this.manageApi("/audit?limit=20").catch(() => [])
+        ]);
+        this.apis = (apis || []).map((a) => ({
+          ...a,
+          name: a.name || a.id,
+          status: a.status || (a.activeRelease ? "Published" : "Draft"),
+          risk: a.risk || "Low",
+          operation: a.operation || "SELECT",
+          method: a.method || "GET"
+        }));
+        this.recentAudit = (audit || []).map((ev) => ({
+          apiId: ev.targetId,
+          name: ev.targetId,
+          action: ev.action,
+          actor: ev.actorId,
+          at: ev.at
+        }));
+        this.packages = [];
+        this.policies = [];
+        this.errorCodes = [];
+        this.govError = false;
+      } catch (err) {
+        if (err.status === 401) {
+          this.needsLogin = true;
+          throw new Error("认证失效，请重新登录");
+        }
+        throw err;
+      }
+      if (this.selectedId && !this.apis.some((api) => api.id === this.selectedId)) {
+        this.selectedId = null;
+        this.selected = null;
+        if (this.section === "api") this.section = "apis";
+      }
+      if (this.selectedId) await this.loadSelected();
+      return;
+    }
+
     const [apis, audit, session] = await Promise.all([
       this.api("/apis"),
       this.api("/audit?limit=20").catch(() => []),
@@ -179,6 +340,30 @@ const Store = {
   async loadSelected() {
     if (!this.selectedId) {
       this.selected = null;
+      return;
+    }
+    if (this.session.mode === "server") {
+      const loaded = await this.manageApi(`/apis/${encodeURIComponent(this.selectedId)}`);
+      const def = (loaded.activeRelease && loaded.activeRelease.definition) ||
+        (loaded.candidates && loaded.candidates.length && loaded.candidates[loaded.candidates.length - 1].definition) ||
+        { api: { id: this.selectedId, name: this.selectedId }, sql: "SELECT 1;", params: [], fields: [] };
+      this.selected = {
+        id: this.selectedId,
+        name: loaded.api?.name || this.selectedId,
+        path: def.api?.path || `/${this.selectedId}`,
+        method: def.api?.method || "GET",
+        operation: def.api?.operation || "SELECT",
+        source: def.api?.dataSource || "default",
+        sql: def.sql || "",
+        params: def.params || [],
+        fields: def.fields || [],
+        status: loaded.api?.status || (loaded.activeRelease ? "Published" : "Draft"),
+        risk: def.risk || "Low",
+        owner: loaded.api?.owner || loaded.api?.ownerTeam,
+        activeRelease: loaded.activeRelease,
+        candidates: loaded.candidates || []
+      };
+      this.foreignLock = null;
       return;
     }
     const loaded = await this.api(`/apis/${encodeURIComponent(this.selectedId)}`);
@@ -343,6 +528,26 @@ const Store = {
   },
   async runDebug() {
     this.tab = "debug";
+    if (this.session.mode === "server") {
+      try {
+        const params = Object.fromEntries((this.selectedApi.params || []).map((param) => [param.name, param.example]));
+        const result = await this.manageApi(`/apis/${encodeURIComponent(this.selectedId)}/debug`, {
+          method: "POST",
+          body: { params }
+        });
+        this.debugState = {
+          status: result.status || "200 OK",
+          time: `${result.durationMs ?? 0}ms`,
+          rows: String(result.rows ?? (result.resultRows || []).length),
+          cache: "MISS",
+          resultRows: result.resultRows || []
+        };
+        return `调试完成：${result.durationMs ?? 0}ms，${result.rows} 行`;
+      } catch (error) {
+        this.debugState = { status: "Blocked", time: "-", rows: "0", cache: "-", resultRows: [] };
+        return this.fail(error);
+      }
+    }
     try {
       await this.flushIfDirty();
       const params = Object.fromEntries((this.selectedApi.params || []).map((param) => [param.name, param.example]));
@@ -450,12 +655,14 @@ const Store = {
   startHeartbeat() {
     if (this.heartbeat) return;
     this.heartbeat = window.setInterval(() => {
+      if (this.session.mode !== "local") return;
       for (const id of this.heldLockIds) {
         this.api(`/locks/${encodeURIComponent(id)}/renew`, { method: "POST" }).catch(() => {});
       }
     }, 60000);
   },
   releaseHeldLocks() {
+    if (this.session.mode !== "local") return;
     for (const id of this.heldLockIds) {
       fetch(`/api/locks/${encodeURIComponent(id)}/release`, {
         method: "POST",
@@ -865,8 +1072,9 @@ function renderTopbar() {
         ${nav.map(([key, label, ico, extra]) => `<button class="nav-item ${activeTop === key ? "active" : ""}" data-section="${key}" type="button">${icon(ico, "sm")}<span>${label}</span>${extra}</button>`).join("")}
       </nav>
       <div class="topbar-right">
-        <span class="mode-badge ${isServer ? "green" : ""}" title="${isServer ? "Studio Server 模式：严格身份鉴权与团队隔离" : "本地 Workspace 模式：审批、发布和调试结果不构成可信记录（ADR-0018 / ADR-0024）"}"><span class="dot"></span>${isServer ? "服务器 · 已验证" : "本地 · 未验证"}</span>
+        <span class="mode-badge ${isServer && !Store.needsLogin ? "green" : ""}" title="${isServer ? "Studio Server 模式：严格身份鉴权与团队隔离" : "本地 Workspace 模式：审批、发布和调试结果不构成可信记录（ADR-0018 / ADR-0024）"}"><span class="dot"></span>${isServer && !Store.needsLogin ? "服务器 · 已验证" : "本地 · 未验证"}</span>
         <span class="actor-chip" title="当前操作者"><span class="avatar">${escapeHtml(actor.slice(0, 2))}</span><span>${escapeHtml(actor)}</span></span>
+        ${isServer && !Store.needsLogin ? `<button class="btn ghost sm" id="logoutBtn" type="button" style="margin-left:8px;" title="退出登录">退出</button>` : ""}
       </div>
     </header>
   `;
@@ -1361,6 +1569,47 @@ function renderGovernance() {
 /* ---------- Settings ---------- */
 
 function renderSettings() {
+  if (Store.session.mode === "local") {
+    return `
+      <div class="page"><div class="page-inner">
+        <div class="page-head">
+          <div>
+            <h1>本地工作区设置</h1>
+            <p>当前运行在本地单机开发模式 (Local Workspace)。</p>
+          </div>
+        </div>
+        <div class="panel" style="padding:24px;">
+          <h3>本地单机开发模式</h3>
+          <p class="muted" style="margin: 12px 0 20px;">本地模式下，定义保存在工作区目录中。系统账号、Author Token 凭据管理、数据源和平台集中审计等企业治理功能由 Studio Server 托管。</p>
+          <div style="background:var(--bg-subtle, #f8fafc);border:1px solid var(--border);border-radius:var(--radius);padding:16px;">
+            <strong>连接到 Studio Server</strong>
+            <p class="tiny muted" style="margin: 6px 0 12px;">如需使用企业治理与集中管理功能，请启动 Studio Server 后直接访问服务器地址（例如 http://127.0.0.1:4174）。</p>
+          </div>
+        </div>
+      </div></div>
+    `;
+  }
+
+  if (Store.settingsForbidden) {
+    return `
+      <div class="page"><div class="page-inner">
+        <div class="page-head">
+          <div>
+            <h1>系统设置与运维</h1>
+            <p>管理账号角色、Author Token 凭据、数据源连接与平台审计日志。</p>
+          </div>
+        </div>
+        <div class="panel" style="padding: 40px; text-align: center;">
+          <div style="color: var(--red, #ef4444); margin-bottom: 12px;">
+            ${icon("alert", "lg")}
+          </div>
+          <h2 style="color: var(--red, #ef4444);">无权限访问平台设置 (403 Forbidden)</h2>
+          <p class="muted" style="margin-top: 8px;">系统设置仅对 platform-admin 与 api-admin 开放。当前账号角色 [${(Store.session.roles || []).join(", ") || "无角色"}] 无法查看或修改平台运维配置。</p>
+        </div>
+      </div></div>
+    `;
+  }
+
   const token = Store.authToken || "";
   const tab = Store.settingsTab || "status";
   const data = Store.settingsData || {};
@@ -1386,6 +1635,7 @@ function renderSettings() {
           <tbody>
             <tr><td class="mono">运行环境</td><td><span class="chip blue">${escapeHtml(data.settings?.environment || "prod")}</span></td><td>生产受控环境</td></tr>
             <tr><td class="mono">持久化存储</td><td><span class="chip green">${escapeHtml(data.settings?.storeType || "sqlite")}</span></td><td>SQLite 嵌入式存储 (ADR-0025)</td></tr>
+            <tr><td class="mono">配置来源</td><td class="mono">${escapeHtml(data.settings?.configSource || "default")}</td><td>生效配置来源</td></tr>
             <tr><td class="mono">默认最大行数 (maxRows)</td><td class="mono">${limits.defaultMaxRows ?? 100} 行</td><td>服务端单次查询默认上限</td></tr>
             <tr><td class="mono">最大行数上限 (maxMaxRows)</td><td class="mono">${limits.maxMaxRows ?? 1000} 行</td><td>硬上限限制</td></tr>
             <tr><td class="mono">默认超时时间 (timeoutMs)</td><td class="mono">${limits.defaultTimeoutMs ?? 3000} ms</td><td>语句执行超时限制</td></tr>
@@ -1397,73 +1647,85 @@ function renderSettings() {
       </section>
     `;
   } else if (tab === "accounts") {
-    const accounts = data.accounts || [];
-    tabContent = `
-      <section class="panel wide">
-        <div class="panel-head"><div class="head-left"><h2>账号与团队角色</h2><span class="chip gray">${accounts.length} 个账号</span></div><span class="tiny">S3：平台管理员管理账号及角色绑定</span></div>
-        <table class="table">
-          <thead><tr><th>账号 ID</th><th>名称</th><th>角色</th><th>所属团队</th><th>状态</th></tr></thead>
-          <tbody>
-            ${accounts.length ? accounts.map((a) => `
-              <tr>
-                <td class="mono"><strong>${escapeHtml(a.id)}</strong></td>
-                <td>${escapeHtml(a.name || a.id)}</td>
-                <td>${(a.roles || []).map((r) => `<span class="chip blue">${escapeHtml(r)}</span>`).join(" ")}</td>
-                <td><span class="chip gray">${escapeHtml(a.team || "default")}</span></td>
-                <td><span class="chip ${a.status === "disabled" ? "red" : "green"}">${escapeHtml(a.status || "active")}</span></td>
-              </tr>
-            `).join("") : `<tr><td colspan="5" class="empty">暂无账号或未通过 platform-admin 凭据查询。</td></tr>`}
-          </tbody>
-        </table>
-      </section>
-    `;
+    if (data.accounts?.forbidden) {
+      tabContent = `<section class="panel wide"><div class="empty danger-text">无权限查看账号列表 (403 Forbidden: 需要 platform-admin 权限)</div></section>`;
+    } else {
+      const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+      tabContent = `
+        <section class="panel wide">
+          <div class="panel-head"><div class="head-left"><h2>账号与团队角色</h2><span class="chip gray">${accounts.length} 个账号</span></div><span class="tiny">S3：平台管理员管理账号及角色绑定</span></div>
+          <table class="table">
+            <thead><tr><th>账号 ID</th><th>名称</th><th>角色</th><th>所属团队</th><th>状态</th></tr></thead>
+            <tbody>
+              ${accounts.length ? accounts.map((a) => `
+                <tr>
+                  <td class="mono"><strong>${escapeHtml(a.id)}</strong></td>
+                  <td>${escapeHtml(a.name || a.id)}</td>
+                  <td>${(a.roles || []).map((r) => `<span class="chip blue">${escapeHtml(r)}</span>`).join(" ")}</td>
+                  <td><span class="chip gray">${escapeHtml(a.team || "default")}</span></td>
+                  <td><span class="chip ${a.status === "disabled" ? "red" : "green"}">${escapeHtml(a.status || "active")}</span></td>
+                </tr>
+              `).join("") : `<tr><td colspan="5" class="empty">暂无账号或未通过 platform-admin 凭据查询。</td></tr>`}
+            </tbody>
+          </table>
+        </section>
+      `;
+    }
   } else if (tab === "tokens") {
-    const tokens = data.tokens || [];
-    tabContent = `
-      <section class="panel wide">
-        <div class="panel-head"><div class="head-left"><h2>Author Token 凭据管理</h2><span class="chip gray">${tokens.length} 个</span></div><span class="tiny">S4：前缀展示、过期控制与吊销状态</span></div>
-        <table class="table">
-          <thead><tr><th>ID</th><th>所属账号</th><th>Token 前缀</th><th>角色</th><th>最后使用</th><th>有效期至</th><th>状态</th></tr></thead>
-          <tbody>
-            ${tokens.length ? tokens.map((t) => `
-              <tr>
-                <td class="mono">${escapeHtml(t.id || "—")}</td>
-                <td class="mono"><strong>${escapeHtml(t.accountId)}</strong></td>
-                <td class="mono">${escapeHtml(t.tokenPrefix || "dpat_****")}...</td>
-                <td>${(t.roles || []).map((r) => `<span class="chip blue">${escapeHtml(r)}</span>`).join(" ")}</td>
-                <td class="muted">${escapeHtml(t.lastUsedAt ? fmtAt(t.lastUsedAt) : "未使用")}</td>
-                <td class="muted">${escapeHtml(t.expiresAt ? fmtAt(t.expiresAt) : "永久")}</td>
-                <td><span class="chip ${t.revokedAt ? "red" : "green"}">${t.revokedAt ? "已吊销" : "有效"}</span></td>
-              </tr>
-            `).join("") : `<tr><td colspan="7" class="empty">暂无 Token 凭据记录。</td></tr>`}
-          </tbody>
-        </table>
-      </section>
-    `;
+    if (data.tokens?.forbidden) {
+      tabContent = `<section class="panel wide"><div class="empty danger-text">无权限查看 Token 列表 (403 Forbidden)</div></section>`;
+    } else {
+      const tokens = Array.isArray(data.tokens) ? data.tokens : [];
+      tabContent = `
+        <section class="panel wide">
+          <div class="panel-head"><div class="head-left"><h2>Author Token 凭据管理</h2><span class="chip gray">${tokens.length} 个</span></div><span class="tiny">S4：前缀展示、过期控制与吊销状态</span></div>
+          <table class="table">
+            <thead><tr><th>ID</th><th>所属账号</th><th>Token 前缀</th><th>角色</th><th>最后使用</th><th>有效期至</th><th>状态</th></tr></thead>
+            <tbody>
+              ${tokens.length ? tokens.map((t) => `
+                <tr>
+                  <td class="mono">${escapeHtml(t.id || "—")}</td>
+                  <td class="mono"><strong>${escapeHtml(t.accountId)}</strong></td>
+                  <td class="mono">${escapeHtml(t.tokenPrefix || "dpat_****")}...</td>
+                  <td>${(t.roles || []).map((r) => `<span class="chip blue">${escapeHtml(r)}</span>`).join(" ")}</td>
+                  <td class="muted">${escapeHtml(t.lastUsedAt ? fmtAt(t.lastUsedAt) : "未使用")}</td>
+                  <td class="muted">${escapeHtml(t.expiresAt ? fmtAt(t.expiresAt) : "永久")}</td>
+                  <td><span class="chip ${t.revokedAt ? "red" : "green"}">${t.revokedAt ? "已吊销" : "有效"}</span></td>
+                </tr>
+              `).join("") : `<tr><td colspan="7" class="empty">暂无 Token 凭据记录。</td></tr>`}
+            </tbody>
+          </table>
+        </section>
+      `;
+    }
   } else if (tab === "datasources") {
-    const dss = data.datasources || [];
-    tabContent = `
-      <section class="panel wide">
-        <div class="panel-head"><div class="head-left"><h2>数据源连接与状态</h2><span class="chip gray">${dss.length} 个</span></div><span class="tiny">S5：只读副本注册、测试与连接状态</span></div>
-        <table class="table">
-          <thead><tr><th>数据源 ID</th><th>名称</th><th>方言</th><th>状态</th><th>注册时间</th></tr></thead>
-          <tbody>
-            ${dss.length ? dss.map((ds) => `
-              <tr>
-                <td class="mono"><strong>${escapeHtml(ds.id)}</strong></td>
-                <td>${escapeHtml(ds.name || ds.id)}</td>
-                <td class="mono">${escapeHtml(ds.dialect)}</td>
-                <td><span class="chip ${ds.status === "connected" ? "green" : "red"}"><span class="dot"></span>${escapeHtml(ds.status)}</span></td>
-                <td class="muted">${escapeHtml(ds.createdAt ? fmtAt(ds.createdAt) : "—")}</td>
-              </tr>
-            `).join("") : `<tr><td colspan="5" class="empty">暂无已注册数据源。</td></tr>`}
-          </tbody>
-        </table>
-      </section>
-    `;
+    if (data.datasources?.forbidden) {
+      tabContent = `<section class="panel wide"><div class="empty danger-text">无权限查看数据源 (403 Forbidden: 需要 platform-admin 权限)</div></section>`;
+    } else {
+      const dss = Array.isArray(data.datasources) ? data.datasources : [];
+      tabContent = `
+        <section class="panel wide">
+          <div class="panel-head"><div class="head-left"><h2>数据源连接与状态</h2><span class="chip gray">${dss.length} 个</span></div><span class="tiny">S5：只读副本注册、测试与连接状态</span></div>
+          <table class="table">
+            <thead><tr><th>数据源 ID</th><th>名称</th><th>方言</th><th>状态</th><th>注册时间</th></tr></thead>
+            <tbody>
+              ${dss.length ? dss.map((ds) => `
+                <tr>
+                  <td class="mono"><strong>${escapeHtml(ds.id)}</strong></td>
+                  <td>${escapeHtml(ds.name || ds.id)}</td>
+                  <td class="mono">${escapeHtml(ds.dialect)}</td>
+                  <td><span class="chip ${ds.status === "connected" ? "green" : "red"}"><span class="dot"></span>${escapeHtml(ds.status)}</span></td>
+                  <td class="muted">${escapeHtml(ds.createdAt ? fmtAt(ds.createdAt) : "—")}</td>
+                </tr>
+              `).join("") : `<tr><td colspan="5" class="empty">暂无已注册数据源。</td></tr>`}
+            </tbody>
+          </table>
+        </section>
+      `;
+    }
   } else if (tab === "consumers") {
-    const consumers = data.consumers || [];
-    const bindings = data.bindings || [];
+    const consumers = Array.isArray(data.consumers) ? data.consumers : [];
+    const bindings = Array.isArray(data.bindings) ? data.bindings : [];
     tabContent = `
       <section class="panel wide">
         <div class="panel-head"><div class="head-left"><h2>消费端与 Access Bindings 授权</h2><span class="chip gray">${consumers.length} 消费端 / ${bindings.length} 绑定</span></div><span class="tiny">最小权限字段投影与配额</span></div>
@@ -1488,7 +1750,7 @@ function renderSettings() {
       </section>
     `;
   } else if (tab === "invocations") {
-    const invs = data.invocations || [];
+    const invs = Array.isArray(data.invocations) ? data.invocations : [];
     tabContent = `
       <section class="panel wide">
         <div class="panel-head"><div class="head-left"><h2>消费调用审计记录</h2><span class="chip gray">${invs.length} 条</span></div><span class="tiny">参数 HMAC 脱敏 (ADR-0023) 与结果审计</span></div>
@@ -1512,7 +1774,7 @@ function renderSettings() {
       </section>
     `;
   } else if (tab === "audit") {
-    const auditEvents = data.audit || [];
+    const auditEvents = Array.isArray(data.audit) ? data.audit : [];
     tabContent = `
       <section class="panel wide">
         <div class="panel-head"><div class="head-left"><h2>管理操作审计流水 (Audit Events)</h2><span class="chip gray">${auditEvents.length} 条</span></div><span class="tiny">S8：凭据签发、数据源变更、审批与发布记录</span></div>
@@ -1573,9 +1835,33 @@ function renderSettings() {
   `;
 }
 
+function renderLoginCard() {
+  return `
+    <div class="page" style="display:flex;align-items:center;justify-content:center;min-height:80vh;">
+      <div class="panel" style="max-width:440px;width:100%;padding:32px;">
+        <div style="text-align:center;margin-bottom:24px;">
+          <div style="width:48px;height:48px;border-radius:12px;background:var(--blue, #2563eb);color:#fff;display:inline-flex;align-items:center;justify-content:center;margin:0 auto 12px auto;">
+            ${icon("lock", "lg")}
+          </div>
+          <h2>DataAPI Studio Server 登录</h2>
+          <p class="muted" style="margin-top:8px;">请输入 Author Token (以 dpat_ 开头) 访问平台服务</p>
+        </div>
+        <form id="loginForm" style="display:flex;flex-direction:column;gap:16px;">
+          <label class="field">
+            <span>Author Token</span>
+            <input type="password" id="loginTokenInput" placeholder="dpat_..." class="mono" required autofocus style="width:100%;height:38px;padding:0 12px;border:1px solid var(--border);border-radius:var(--radius);font-family:var(--mono);" />
+          </label>
+          <button class="btn primary" type="submit" style="width:100%;height:38px;">登录工作台</button>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
 /* ---------- Root render ---------- */
 
 function renderBody() {
+  if (Store.needsLogin) return renderLoginCard();
   if (Store.section === "workbench") return renderWorkbench();
   if (Store.section === "governance") return renderGovernance();
   if (Store.section === "settings") return renderSettings();
@@ -1613,10 +1899,40 @@ async function run(task) {
 }
 
 function bindActions() {
+  bindLoginActions();
   bindNavigation();
   bindApiActions();
   bindEditableFields();
   bindSettingsActions();
+}
+
+function bindLoginActions() {
+  $("#loginForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    run(async () => {
+      const val = ($("#loginTokenInput")?.value || "").trim();
+      if (!val) return;
+      Store.authToken = val;
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem("dataapi_author_token", val);
+      }
+      await Store.detectMode();
+      if (Store.needsLogin) {
+        throw new Error("Author Token 无效或已被吊销 (401 Unauthorized)");
+      }
+      await Store.refresh();
+      return "登录成功";
+    });
+  });
+  $("#logoutBtn")?.addEventListener("click", () => run(async () => {
+    Store.authToken = "";
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem("dataapi_author_token");
+    }
+    Store.needsLogin = true;
+    Store.session = { actor: "", roles: [], team: "", mode: "server", verified: false };
+    return "已退出登录";
+  }));
 }
 
 function bindSettingsActions() {
@@ -1789,7 +2105,10 @@ async function start() {
   Store.startHeartbeat();
   window.addEventListener("beforeunload", () => Store.releaseHeldLocks());
   try {
-    await Store.refresh();
+    await Store.detectMode();
+    if (!Store.needsLogin) {
+      await Store.refresh();
+    }
   } catch (error) {
     showToast(Store.fail(error));
   }

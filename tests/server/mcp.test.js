@@ -11,12 +11,16 @@ const { createPublicationService } = require("../../src/server/publication");
 const { createDataSourceRegistry } = require("../../src/server/datasource");
 const { createExecutionService } = require("../../src/server/execution");
 const { createMcpService } = require("../../src/server/mcp");
+const { createMockPgAdapter } = require("../helpers/mock-datasource");
 
 async function setupMcp() {
+  const mockPg = createMockPgAdapter();
   const store = createMemoryStore();
   const identity = createIdentityService(store);
   const pub = createPublicationService(store);
-  const datasources = createDataSourceRegistry(store);
+  const datasources = createDataSourceRegistry(store, {
+    datasourceAdapters: { postgresql: mockPg }
+  });
   const execution = createExecutionService({ store, identity, datasources });
   const mcp = createMcpService({ store, identity, execution });
 

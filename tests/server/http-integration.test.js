@@ -7,6 +7,7 @@ process.env.DATAAPI_PARAM_HASH_KEY = "test_param_hash_key_strictly_32_bytes";
 
 const { createStudioServer } = require("../../src/server");
 const { ROLES } = require("../../src/kernel/roles");
+const { createMockPgAdapter } = require("../helpers/mock-datasource");
 
 async function jsonFetch(url, options = {}) {
   const headers = { ...(options.headers || {}) };
@@ -25,7 +26,12 @@ async function jsonFetch(url, options = {}) {
 }
 
 test("E2E Studio Server: manage lifecycle -> HTTP consumption -> MCP consumption", async () => {
-  const server = createStudioServer();
+  const mockPg = createMockPgAdapter();
+  const server = createStudioServer({
+    ephemeral: true,
+    allowedHosts: ["127.0.0.1", "localhost"],
+    datasourceAdapters: { postgresql: mockPg }
+  });
   const running = await server.listen(0);
   const baseUrl = running.url;
 

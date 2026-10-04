@@ -122,7 +122,7 @@ function createRateLimiter() {
   };
 }
 
-function createExecutionService({ store, identity, datasources }) {
+function createExecutionService({ store, identity, datasources, config = {} }) {
   const rateLimiter = createRateLimiter();
 
   return {
@@ -247,27 +247,42 @@ function createExecutionService({ store, identity, datasources }) {
           .map((f) => f.name)
           .filter((f) => !fieldsToReturn.includes(f));
 
-        // Step 7: Execute query against data source
+        // Step 7: Execute query against data source (capped by server limits per N7)
         const dsId = activeRelease.definition.api.dataSource || activeRelease.definition.api.source || "default";
-        const timeoutMs = Number(activeRelease.definition.api.limits?.timeoutMs) || 3000;
-        const maxRows = Number(activeRelease.definition.api.limits?.maxRows) || 1000;
+        const serverDefaultMaxRows = config.limits?.defaultMaxRows ?? 100;
+        const serverMaxMaxRows = config.limits?.maxMaxRows ?? 1000;
+        const serverDefaultTimeoutMs = config.limits?.defaultTimeoutMs ?? 3000;
+        const serverMaxTimeoutMs = config.limits?.maxTimeoutMs ?? 5000;
+
+        const effectiveTimeoutMs = Math.min(
+          Number(activeRelease.definition.api.limits?.timeoutMs) || serverDefaultTimeoutMs,
+          serverMaxTimeoutMs
+        );
+        const effectiveMaxRows = Math.min(
+          Number(activeRelease.definition.api.limits?.maxRows) || serverDefaultMaxRows,
+          serverMaxMaxRows
+        );
 
         let queryResult;
         try {
           queryResult = await datasources.executeQuery(dsId, {
             sql: activeRelease.definition.sql,
             params: cleanParams,
-            timeoutMs,
-            maxRows
+            timeoutMs: effectiveTimeoutMs,
+            maxRows: effectiveMaxRows
           });
         } catch (dsErr) {
           if (dsErr instanceof KernelError) throw dsErr;
           throw new KernelError(CODES.SQLAPI_EXECUTION_FAILED, "Database query execution failed");
         }
 
+        const rawRows = queryResult.rows || [];
+        const isTruncated = Boolean(queryResult.truncated) || rawRows.length > effectiveMaxRows;
+        const effectiveRows = rawRows.slice(0, effectiveMaxRows);
+
         // Step 8: Contract check: verify result columns against contract (E1)
-        if (queryResult.rows && queryResult.rows.length > 0) {
-          const firstRow = queryResult.rows[0];
+        if (effectiveRows.length > 0) {
+          const firstRow = effectiveRows[0];
           for (const f of fieldsToReturn) {
             if (!(f in firstRow)) {
               throw new KernelError(
@@ -279,7 +294,7 @@ function createExecutionService({ store, identity, datasources }) {
         }
 
         // Step 9: Project fields
-        const projectedRows = (queryResult.rows || []).map((row) => {
+        const projectedRows = effectiveRows.map((row) => {
           const projected = {};
           for (const f of fieldsToReturn) {
             projected[f] = row[f] !== undefined ? row[f] : null;
@@ -301,7 +316,7 @@ function createExecutionService({ store, identity, datasources }) {
           paramHash: hmacParamHash(cleanParams),
           fieldsReturned: fieldsToReturn,
           rowCount: projectedRows.length,
-          truncated: Boolean(queryResult.truncated),
+          truncated: isTruncated,
           outcome: "OK",
           durationMs,
           requestId
@@ -313,7 +328,7 @@ function createExecutionService({ store, identity, datasources }) {
             api: apiId,
             release: activeRelease.releaseNo,
             rowCount: projectedRows.length,
-            truncated: Boolean(queryResult.truncated),
+            truncated: isTruncated,
             omittedFields,
             freshness: activeRelease.definition.api.freshness || "Replicated from primary",
             traceId

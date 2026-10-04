@@ -144,7 +144,13 @@ function isApiVisibleToActor(api, actor) {
   if (hasAnyRole(actor, [ROLES.PLATFORM_ADMIN, ROLES.API_ADMIN])) return true;
   if (hasRole(actor, ROLES.DEVELOPER_OWNER)) {
     if (api.ownerTeam && actor.team && api.ownerTeam === actor.team) return true;
-    if (api.owner && (api.owner === actor.id || String(api.owner).includes(actor.id))) return true;
+    if (api.owner) {
+      if (Array.isArray(api.owner)) {
+        if (api.owner.includes(actor.id)) return true;
+      } else if (api.owner === actor.id) {
+        return true;
+      }
+    }
   }
   return false;
 }
@@ -162,34 +168,55 @@ function authorizeApiAction(actor, api, action = "manage") {
 
 function maskSensitive(obj) {
   if (!obj || typeof obj !== "object") return obj;
-  const clone = { ...obj };
-  for (const k of ["password", "secret", "rawSecret", "token", "rawToken", "connection", "connectionEnc"]) {
-    if (k in clone) clone[k] = "[REDACTED]";
+  if (Array.isArray(obj)) {
+    return obj.map(maskSensitive);
   }
-  return clone;
+  const sensitiveRegex = /pass|secret|token|key|connection/i;
+  const result = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (sensitiveRegex.test(k)) {
+      result[k] = "[REDACTED]";
+    } else if (v && typeof v === "object") {
+      result[k] = maskSensitive(v);
+    } else {
+      result[k] = v;
+    }
+  }
+  return result;
 }
 
 async function recordAudit(store, actor, action, targetType, targetId, summary, details = {}) {
-  try {
-    if (store && store.auditEvents) {
-      await store.auditEvents.create({
-        actor,
-        action,
-        targetType,
-        targetId,
-        summary,
-        details: maskSensitive(details)
-      });
-    }
-  } catch (err) {
-    console.error("Failed to record audit event:", err);
+  if (store && store.auditEvents) {
+    await store.auditEvents.create({
+      actor,
+      action,
+      targetType,
+      targetId,
+      summary,
+      details: maskSensitive(details)
+    });
   }
 }
 
-function createStudioServerApp({ store, identity, publication, execution, mcp, datasources, options = {} }) {
+function createStudioServerApp({ store, identity, publication, execution, mcp, datasources, config = {}, configSource = "default", options = {} }) {
   const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
     const pathname = reqUrl.pathname || "/";
+
+    function sendResponse(status, payload, { allowCors = false, headers: extraHeaders = {} } = {}) {
+      let corsHeaders = {};
+      if (allowCors && config?.cors?.enabled) {
+        const origin = req.headers["origin"];
+        const allowedOrigins = config.cors.allowedOrigins || [];
+        const isAllowedOrigin = allowedOrigins.length === 0 || allowedOrigins.includes("*") || allowedOrigins.includes(origin);
+        if (isAllowedOrigin) {
+          corsHeaders["Access-Control-Allow-Origin"] = origin || "*";
+          corsHeaders["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Request-Id";
+          corsHeaders["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS";
+        }
+      }
+      sendJson(res, status, payload, { headers: { ...corsHeaders, ...extraHeaders } });
+    }
 
     // Extract query parameters, strictly checking for duplicates (H2)
     const query = {};
@@ -201,7 +228,7 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
       query[key] = value;
     }
 
-    // CORS preflight handling (P0-4)
+    // CORS preflight handling (P0-4, N7)
     if (req.method === "OPTIONS") {
       if (pathname.startsWith("/manage")) {
         // Management API never exposes open CORS
@@ -209,28 +236,43 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
         res.end();
         return;
       }
-      res.writeHead(204, {
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Request-Id"
-      });
+      if (config?.cors?.enabled) {
+        const origin = req.headers["origin"];
+        const allowedOrigins = config.cors.allowedOrigins || [];
+        const isAllowedOrigin = allowedOrigins.length === 0 || allowedOrigins.includes("*") || allowedOrigins.includes(origin);
+        if (isAllowedOrigin) {
+          res.writeHead(204, {
+            "Access-Control-Allow-Origin": origin || "*",
+            "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Request-Id"
+          });
+          res.end();
+          return;
+        }
+      }
+      res.writeHead(204);
       res.end();
       return;
     }
 
     try {
-      // 0. Health and Readiness Endpoints (S1, S13)
+      // 0. Health and Readiness Endpoints (S1, S13, O5)
       if (pathname === "/healthz") {
-        sendJson(res, 200, { status: "ok" });
+        sendResponse(200, { status: "ok" });
         return;
       }
 
       if (pathname === "/readyz") {
         try {
+          if (store.isMigrated && !store.isMigrated()) {
+            sendResponse(503, { status: "unhealthy", ready: false });
+            return;
+          }
           await store.apis.list();
-          sendJson(res, 200, { status: "ready", ready: true });
+          sendResponse(200, { status: "ready", ready: true });
         } catch (err) {
-          sendJson(res, 503, { status: "unhealthy", ready: false, error: err.message });
+          console.error("[Readiness] Health check failed:", err.message);
+          sendResponse(503, { status: "unhealthy", ready: false });
         }
         return;
       }
@@ -302,7 +344,7 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
               });
             }
           }
-          sendJson(res, 200, { catalog }, { allowCors: true });
+          sendResponse(200, { catalog }, { allowCors: true });
           return;
         }
 
@@ -362,7 +404,7 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           requestId
         });
 
-        sendJson(res, 200, execResult, { allowCors: true });
+        sendResponse(200, execResult, { allowCors: true });
         return;
       }
 
@@ -380,26 +422,41 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           actor = await identity.authenticateAuthor(token);
         }
 
-        // Insecure local dev bypass ONLY when explicitly enabled
+        // Insecure local dev bypass ONLY when explicitly enabled (O8)
         if (!actor) {
-          const clientIp = req.socket.remoteAddress;
-          const isLoopback = clientIp === "127.0.0.1" || clientIp === "::1" || clientIp === "::ffff:127.0.0.1";
-          if (process.env.DATAAPI_DEV_INSECURE === "1" && isLoopback) {
+          const hasProxyHeaders = Boolean(req.headers["x-forwarded-for"] || req.headers["x-real-ip"]);
+          const clientIp = req.socket?.remoteAddress;
+          const isLoopbackIp = clientIp === "127.0.0.1" || clientIp === "::1" || clientIp === "::ffff:127.0.0.1";
+          const hostHeader = (req.headers["host"] || "").split(":")[0];
+          const isLoopbackHost = hostHeader === "127.0.0.1" || hostHeader === "localhost" || hostHeader === "::1";
+
+          if (process.env.DATAAPI_DEV_INSECURE === "1" && isLoopbackIp && isLoopbackHost && !hasProxyHeaders) {
             actor = {
               id: "dev-admin",
               roles: [ROLES.PLATFORM_ADMIN, ROLES.API_ADMIN, ROLES.REVIEWER, ROLES.DEVELOPER_OWNER],
               team: "default"
             };
           } else {
+            await recordAudit(store, { id: "anonymous", roles: [] }, "auth.failed", "security", "token", "Failed author token authentication").catch?.(() => {});
             throw new KernelError(CODES.SQLAPI_UNAUTHENTICATED, "Management API requires a valid author Bearer token");
           }
+        }
+
+        // GET /manage/whoami (N11)
+        if (resource === "whoami" && req.method === "GET") {
+          sendResponse(200, {
+            id: actor.id,
+            roles: actor.roles || [],
+            team: actor.team || "default"
+          });
+          return;
         }
 
         // GET /manage/apis (A2, A4)
         if (resource === "apis" && !resourceId && req.method === "GET") {
           const list = await store.apis.list();
           const visible = list.filter((a) => isApiVisibleToActor(a, actor));
-          sendJson(res, 200, visible);
+          sendResponse(200, visible);
           return;
         }
 
@@ -419,6 +476,13 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
         // POST /manage/apis/:id/candidates (propose) - A2: First propose assigns ownerTeam
         if (resource === "apis" && resourceId && subAction === "candidates" && req.method === "POST") {
           checkRole(actor, [ROLES.DEVELOPER_OWNER, ROLES.PLATFORM_ADMIN], "proposing candidates");
+          const API_ID_REGEX = /^[a-z0-9][a-z0-9-]{2,63}$/;
+          if (!API_ID_REGEX.test(resourceId)) {
+            throw new KernelError(
+              CODES.SQLAPI_VALIDATION_FAILED,
+              `API id '${resourceId}' is invalid. Must match ^[a-z0-9][a-z0-9-]{2,63}$`
+            );
+          }
           let api = await store.apis.get(resourceId);
           if (api) {
             authorizeApiAction(actor, api, "propose");
@@ -429,6 +493,7 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
               ownerTeam: actor.team || "default",
               owner: actor.id
             });
+            await recordAudit(store, actor, "api.create", "api", resourceId, `Created API ${resourceId} for team ${actor.team || "default"}`);
           }
           const body = await readBody(req);
           const result = await publication.propose({
@@ -482,11 +547,13 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
             throw new KernelError(CODES.SQLAPI_SQL_REJECTED, "Debug SQL must be a valid read-only query without write side-effects");
           }
 
-          // Server-side limits: maxRows <= 100, timeoutMs <= 5000
+          // Server-side limits: respect config.limits (N7)
+          const serverDebugMaxRows = Math.min(config.limits?.defaultMaxRows ?? 100, config.limits?.maxMaxRows ?? 100);
+          const serverDebugTimeoutMs = Math.min(config.limits?.defaultTimeoutMs ?? 3000, config.limits?.maxTimeoutMs ?? 5000);
           const requestedMaxRows = Number(body.maxRows);
-          const maxRows = Math.min(100, Math.max(1, !Number.isNaN(requestedMaxRows) && requestedMaxRows > 0 ? requestedMaxRows : 100));
+          const maxRows = Math.min(serverDebugMaxRows, Math.max(1, !Number.isNaN(requestedMaxRows) && requestedMaxRows > 0 ? requestedMaxRows : serverDebugMaxRows));
           const requestedTimeout = Number(body.timeoutMs);
-          const timeoutMs = Math.min(5000, Math.max(10, !Number.isNaN(requestedTimeout) && requestedTimeout > 0 ? requestedTimeout : 3000));
+          const timeoutMs = Math.min(serverDebugTimeoutMs, Math.max(10, !Number.isNaN(requestedTimeout) && requestedTimeout > 0 ? requestedTimeout : serverDebugTimeoutMs));
 
           // Field permissions
           const declaredFields = def.fields || [];
@@ -545,6 +612,10 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
             outcome: "OK",
             durationMs,
             actorId: actor.id
+          });
+
+          await recordAudit(store, actor, "api.debug", "api", resourceId, `Executed debug query on API ${resourceId}`, {
+            rowCount: filteredRows.length
           });
 
           sendJson(res, 200, {
@@ -706,7 +777,11 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
         if (resource === "bindings" && !resourceId) {
           checkRole(actor, [ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN], "managing bindings");
           if (req.method === "GET") {
-            const list = await store.bindings.list(query);
+            const filter = {};
+            if (query.consumerId) filter.consumerId = query.consumerId;
+            if (query.apiId) filter.apiId = query.apiId;
+            if (query.environment) filter.environment = query.environment;
+            const list = await store.bindings.list(filter);
             sendJson(res, 200, list);
             return;
           }
@@ -770,14 +845,14 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           if (!isPlatform) {
             const allApis = await store.apis.list();
             const ownedApiIds = allApis.filter((a) => isApiVisibleToActor(a, actor)).map((a) => a.id);
-            if (ownedApiIds.length === 0) {
-              sendJson(res, 200, []);
-              return;
-            }
             if (filter.apiId) {
               if (!ownedApiIds.includes(filter.apiId)) {
                 throw new KernelError(CODES.SQLAPI_FORBIDDEN, `Actor '${actor.id}' is not authorized to view invocations for '${filter.apiId}'`);
               }
+            }
+            if (ownedApiIds.length === 0) {
+              sendJson(res, 200, []);
+              return;
             } else {
               const allInvocations = await store.invocations.list(filter);
               const filtered = allInvocations.filter((i) => ownedApiIds.includes(i.apiId));
@@ -808,8 +883,10 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           }
           if (resourceId && req.method === "PATCH") {
             const patch = await readBody(req);
-            const updated = await identity.updateAccount(resourceId, patch);
-            await recordAudit(store, actor, "account.update", "account", resourceId, `Updated account ${resourceId}`, patch);
+            const updated = await identity.updateAccount(resourceId, patch, actor);
+            await recordAudit(store, actor, "account.update", "account", resourceId, `Updated account ${resourceId}`, {
+              modifiedFields: Object.keys(patch || {})
+            });
             sendJson(res, 200, updated);
             return;
           }
@@ -840,6 +917,11 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           }
           if (resourceId && subAction === "revoke" && req.method === "POST") {
             checkRole(actor, [ROLES.PLATFORM_ADMIN, ROLES.DEVELOPER_OWNER, ROLES.REVIEWER], "revoking author token");
+            const tok = await store.authorTokens.getById(resourceId);
+            if (!tok) throw new KernelError(CODES.SQLAPI_NOT_FOUND, `Token '${resourceId}' not found or already revoked`);
+            if (!hasRole(actor, ROLES.PLATFORM_ADMIN) && tok.accountId !== actor.id) {
+              throw new KernelError(CODES.SQLAPI_FORBIDDEN, `Actor '${actor.id}' is not authorized to revoke token '${resourceId}'`);
+            }
             const success = await identity.revokeAuthorToken(resourceId);
             if (!success) throw new KernelError(CODES.SQLAPI_NOT_FOUND, `Token '${resourceId}' not found or already revoked`);
             await recordAudit(store, actor, "token.revoke", "token", resourceId, `Revoked author token ${resourceId}`);
@@ -867,7 +949,9 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           if (resourceId && !subAction && req.method === "PATCH") {
             const patch = await readBody(req);
             const updated = await datasources.update(resourceId, patch);
-            await recordAudit(store, actor, "datasource.update", "datasource", resourceId, `Updated data source ${resourceId}`);
+            await recordAudit(store, actor, "datasource.update", "datasource", resourceId, `Updated data source ${resourceId}`, {
+              modifiedFields: Object.keys(patch || {})
+            });
             sendJson(res, 200, updated);
             return;
           }
@@ -879,6 +963,10 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
           }
           if (resourceId && subAction === "test" && req.method === "POST") {
             const testRes = await datasources.testConnection(resourceId);
+            await recordAudit(store, actor, "datasource.test", "datasource", resourceId, `Tested data source ${resourceId}`, {
+              ok: testRes.ok,
+              error: testRes.error
+            });
             sendJson(res, 200, testRes);
             return;
           }
@@ -896,15 +984,24 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
         if (resource === "settings" && req.method === "GET") {
           checkRole(actor, [ROLES.PLATFORM_ADMIN, ROLES.API_ADMIN], "viewing settings");
           sendJson(res, 200, {
-            environment: "prod",
-            storeType: store.db ? "sqlite" : "memory",
+            environment: config?.environment || "development",
+            storeType: store.kind || (store.db ? "sqlite" : "memory"),
+            configSource: configSource || "default",
             limits: {
-              defaultMaxRows: 100,
-              maxMaxRows: 1000,
-              defaultTimeoutMs: 3000,
-              maxTimeoutMs: 5000,
-              defaultRateLimitPerMin: 100,
-              tokenTtlDays: 30
+              defaultMaxRows: config?.limits?.defaultMaxRows ?? 100,
+              maxMaxRows: config?.limits?.maxMaxRows ?? 1000,
+              defaultTimeoutMs: config?.limits?.defaultTimeoutMs ?? 3000,
+              maxTimeoutMs: config?.limits?.maxTimeoutMs ?? 5000,
+              defaultRateLimitPerMin: config?.limits?.defaultRateLimitPerMin ?? 100,
+              tokenTtlDays: config?.limits?.tokenTtlDays ?? 30
+            },
+            retention: {
+              auditDays: config?.retention?.auditDays ?? 90,
+              invocationsDays: config?.retention?.invocationsDays ?? 30
+            },
+            cors: {
+              enabled: !!config?.cors?.enabled,
+              allowedOrigins: config?.cors?.allowedOrigins || []
             }
           });
           return;
@@ -919,7 +1016,19 @@ function createStudioServerApp({ store, identity, publication, execution, mcp, d
       if (asset) {
         const filePath = path.join(STATIC_ROOT, asset.file);
         if (fs.existsSync(filePath)) {
-          const content = fs.readFileSync(filePath);
+          let content = fs.readFileSync(filePath);
+          if (asset.file === "index.html") {
+            const html = content.toString("utf8").replace(
+              "<head>",
+              '<head><script>window.__DATAAPI_MODE__ = "server";</script>'
+            );
+            res.writeHead(200, {
+              "Content-Type": asset.type,
+              "Content-Length": Buffer.byteLength(html)
+            });
+            res.end(html);
+            return;
+          }
           res.writeHead(200, { "Content-Type": asset.type });
           res.end(content);
           return;

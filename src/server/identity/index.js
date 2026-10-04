@@ -27,12 +27,17 @@ function createIdentityService(store) {
       return store.accounts.list();
     },
 
-    async updateAccount(id, patch) {
+    async updateAccount(id, patch, actor = null) {
       const account = await store.accounts.get(id);
       if (!account) {
         throw new KernelError(CODES.SQLAPI_NOT_FOUND, `Account '${id}' not found`);
       }
-      if (patch.roles) {
+
+      const allowedPatch = {};
+      if (patch.name !== undefined) allowedPatch.name = patch.name;
+      if (patch.team !== undefined) allowedPatch.team = patch.team;
+
+      if (patch.roles !== undefined) {
         if (!Array.isArray(patch.roles) || patch.roles.length === 0) {
           throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Account must have at least one role");
         }
@@ -41,8 +46,52 @@ function createIdentityService(store) {
             throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, `Invalid role '${r}'. Allowed roles: ${VALID_ROLES.join(", ")}`);
           }
         }
+        allowedPatch.roles = patch.roles;
       }
-      return store.accounts.update(id, patch);
+
+      if (patch.status !== undefined) {
+        if (!["active", "disabled"].includes(patch.status)) {
+          throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Status must be 'active' or 'disabled'");
+        }
+        allowedPatch.status = patch.status;
+      }
+
+      // Check protection: at least one active platform-admin must remain (O1 & Test 14)
+      const isCurrentlyPlatformAdmin = (account.roles || []).includes(ROLES.PLATFORM_ADMIN) && account.status === "active";
+      const willBePlatformAdmin =
+        (allowedPatch.roles ? allowedPatch.roles.includes(ROLES.PLATFORM_ADMIN) : (account.roles || []).includes(ROLES.PLATFORM_ADMIN)) &&
+        (allowedPatch.status ? allowedPatch.status === "active" : account.status === "active");
+
+      if (isCurrentlyPlatformAdmin && !willBePlatformAdmin) {
+        const allAccounts = await store.accounts.list();
+        const otherActiveAdmins = allAccounts.filter(
+          (a) => a.id !== id && a.status === "active" && (a.roles || []).includes(ROLES.PLATFORM_ADMIN)
+        );
+        if (otherActiveAdmins.length === 0) {
+          throw new KernelError(
+            CODES.SQLAPI_FORBIDDEN,
+            "Cannot demote or disable the last active platform-admin"
+          );
+        }
+        if (actor && actor.id === id) {
+          throw new KernelError(
+            CODES.SQLAPI_FORBIDDEN,
+            "Operators cannot demote their own platform-admin permissions"
+          );
+        }
+      }
+
+      // If disabling account, revoke all its author tokens immediately (O1)
+      if (allowedPatch.status === "disabled") {
+        const tokens = await store.authorTokens.list({ accountId: id });
+        for (const tok of tokens) {
+          if (!tok.revokedAt) {
+            await store.authorTokens.revoke(tok.id);
+          }
+        }
+      }
+
+      return store.accounts.update(id, allowedPatch);
     },
 
     async issueAuthorToken({ accountId, name = "CLI author token", expiresAt = null, ttlDays = 30 }) {
@@ -85,16 +134,15 @@ function createIdentityService(store) {
       return store.authorTokens.list(filter);
     },
 
-    async revokeAuthorToken(rawTokenOrId) {
-      if (!rawTokenOrId) return false;
-      const tokenHash = sha256(rawTokenOrId);
-      // Try revoking by hash or by id
-      const direct = await store.authorTokens.revoke(rawTokenOrId);
-      if (direct) return true;
-      const byHash = await store.authorTokens.revoke(tokenHash);
-      if (byHash) return true;
-      const byUpdate = await store.authorTokens.update(tokenHash, { revokedAt: new Date().toISOString() });
-      return Boolean(byUpdate);
+    async revokeAuthorToken(idOrRawToken) {
+      if (!idOrRawToken) return false;
+      let tok = await store.authorTokens.getById(idOrRawToken);
+      if (!tok) {
+        const tokenHash = sha256(idOrRawToken);
+        tok = await store.authorTokens.getByHash(tokenHash);
+      }
+      if (!tok || tok.revokedAt) return false;
+      return store.authorTokens.revoke(tok.id);
     },
 
     async authenticateAuthor(rawToken) {
@@ -116,8 +164,9 @@ function createIdentityService(store) {
 
       return {
         id: tokenInfo.accountId,
-        roles: tokenInfo.roles || account.roles || [],
-        team: tokenInfo.team || account.team,
+        tokenId: tokenInfo.id,
+        roles: account.roles || [],
+        team: account.team || "default",
         scope: tokenInfo.scope
       };
     },

@@ -223,3 +223,161 @@ test("第二操作者无法保存已锁定的 API", async ({ browser, page }) =>
   await expect(page2.getByText(/SQLAPI_LOCK_HELD/)).toBeVisible();
   await second.close();
 });
+
+const { createStudioServer } = require("../src/server");
+const { ROLES } = require("../src/kernel/roles");
+
+test.describe("Section 6 Test 17: Studio Server 模式登录、团队隔离、403 与本地模式断言", () => {
+  let studioServer;
+  let serverUrl;
+  let adminToken;
+  let devToken;
+
+  test.beforeAll(async () => {
+    process.env.DATAAPI_PARAM_HASH_KEY = "test_param_hash_key_strictly_32_bytes";
+    process.env.DATAAPI_SECRET_KEY = "test_secret_key_strictly_32_bytes_value";
+
+    studioServer = createStudioServer({
+      ephemeral: true,
+      allowedHosts: ["127.0.0.1", "localhost"]
+    });
+    const listenRes = await studioServer.listen(0, "127.0.0.1");
+    serverUrl = listenRes.url;
+
+    // Bootstrap initial admin
+    const boot = await studioServer.identity.bootstrapAdmin({
+      id: "admin-root",
+      name: "Platform Admin"
+    });
+    adminToken = boot.rawToken;
+
+    // Create developer user in team-alpha
+    await studioServer.identity.createAccount({
+      id: "dev-alice",
+      name: "Developer Alice",
+      roles: [ROLES.DEVELOPER_OWNER],
+      team: "team-alpha",
+      status: "active"
+    });
+    const devTokRes = await studioServer.identity.issueAuthorToken({
+      accountId: "dev-alice",
+      name: "Alice Token"
+    });
+    devToken = devTokRes.rawToken;
+
+    // Create team-alpha API
+    await studioServer.store.apis.upsert({
+      id: "alpha-api",
+      name: "Alpha Orders Service",
+      ownerTeam: "team-alpha",
+      owner: "dev-alice",
+      status: "Draft"
+    });
+
+    // Create team-beta API
+    await studioServer.store.apis.upsert({
+      id: "beta-api",
+      name: "Beta Inventory Service",
+      ownerTeam: "team-beta",
+      owner: "bob",
+      status: "Draft"
+    });
+  });
+
+  test.afterAll(async () => {
+    if (studioServer && studioServer.close) {
+      await studioServer.close();
+    }
+  });
+
+  // ① 对 Studio Server 打开页面 → 要求输入 token；developer 登录后只见本团队 API
+  test("① Studio Server 首屏展示登录卡片，developer 登录后仅可见本团队 API", async ({ browser }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+
+    // 1. 打开 Studio Server 未携带 token -> 要求输入 token
+    await page.goto(serverUrl);
+    await expect(page.getByRole("heading", { name: "DataAPI Studio Server 登录" })).toBeVisible();
+    await expect(page.locator("#loginForm")).toBeVisible();
+    await expect(page.locator("#loginTokenInput")).toBeVisible();
+
+    // 2. 输入 developer token 登录
+    await page.locator("#loginTokenInput").fill(devToken);
+    await page.getByRole("button", { name: "登录工作台" }).click();
+
+    // 登录后模式变为已验证
+    await expect(page.locator(".mode-badge")).toContainText("服务器 · 已验证");
+    await expect(page.locator(".actor-chip")).toContainText("dev-alice");
+
+    // 3. 打开 API 目录 -> 团队隔离：只可见 team-alpha 的 API，不可见 team-beta 的 API
+    await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "API", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "API 目录" })).toBeVisible();
+
+    await expect(page.locator(".rail").getByText("Alpha Orders Service")).toBeVisible();
+    await expect(page.locator(".rail").getByText("Beta Inventory Service")).toHaveCount(0);
+
+    await context.close();
+  });
+
+  // ② platform-admin 看到'设置'全部标签；③ developer 打开设置 → 显示'无权限'而非空表
+  test("②/③ developer 打开设置显示 403 无权限警告；platform-admin 看到全部设置标签", async ({ browser }) => {
+    // ③ developer context
+    const devContext = await browser.newContext();
+    const devPage = await devContext.newPage();
+    await devPage.goto(serverUrl);
+    await devPage.locator("#loginTokenInput").fill(devToken);
+    await devPage.getByRole("button", { name: "登录工作台" }).click();
+    await expect(devPage.locator(".mode-badge")).toContainText("服务器 · 已验证");
+
+    // developer 打开设置 -> 显示 403 "无权限" 而非空表
+    await devPage.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "设置", exact: true }).click();
+    await expect(devPage.getByRole("heading", { name: "无权限访问平台设置 (403 Forbidden)" })).toBeVisible();
+    await expect(devPage.getByText(/系统设置仅对 platform-admin 与 api-admin 开放/)).toBeVisible();
+    await expect(devPage.locator(".tab-settings-item")).toHaveCount(0);
+    await devContext.close();
+
+    // ② platform-admin context
+    const adminContext = await browser.newContext();
+    const adminPage = await adminContext.newPage();
+    await adminPage.goto(serverUrl);
+    await adminPage.locator("#loginTokenInput").fill(adminToken);
+    await adminPage.getByRole("button", { name: "登录工作台" }).click();
+    await expect(adminPage.locator(".mode-badge")).toContainText("服务器 · 已验证");
+
+    // platform-admin 看到设置全部标签
+    await adminPage.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "设置", exact: true }).click();
+    await expect(adminPage.getByRole("heading", { name: "系统设置与运维" })).toBeVisible();
+    for (const tabName of ["系统状态与限制", "账号与权限", "Token 凭据", "数据源管理", "消费端与授权", "调用记录", "管理审计日志"]) {
+      await expect(adminPage.getByRole("button", { name: tabName })).toBeVisible();
+    }
+    await adminContext.close();
+  });
+
+  // ④ 本地 serve 模式无服务器标签，不发出 /manage/* 请求（用 request 监听断言）
+  test("④ 本地 serve 模式无服务器标签，不发出 /manage/* 请求", async ({ page }) => {
+    const manageRequests = [];
+    page.on("request", (req) => {
+      if (req.url().includes("/manage/")) {
+        manageRequests.push({ url: req.url(), method: req.method() });
+      }
+    });
+
+    // 打开本地 serve 页面（Playwright baseURL 4179）
+    await page.goto("/");
+    await expect(page.getByText("DataAPI Studio")).toBeVisible();
+    await expect(page.locator(".mode-badge")).toContainText("本地 · 未验证");
+
+    // 打开设置页
+    await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "设置", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "本地工作区设置" })).toBeVisible();
+    await expect(page.getByText("连接到 Studio Server")).toBeVisible();
+
+    // 确认无服务器设置标签
+    await expect(page.getByRole("button", { name: "系统状态与限制" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "账号与权限" })).toHaveCount(0);
+
+    // 断言全程没有发出任何 /manage/* 请求
+    expect(manageRequests).toHaveLength(0);
+  });
+});
+

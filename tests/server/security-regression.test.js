@@ -8,6 +8,7 @@ const { createSqliteStore } = require("../../src/server/store/sqlite");
 const { CODES, KernelError } = require("../../src/kernel/errors");
 const { ROLES } = require("../../src/kernel/roles");
 const { validateConsumptionSql } = require("../../src/kernel/sql");
+const { createMockPgAdapter } = require("../helpers/mock-datasource");
 
 process.env.NODE_ENV = "test";
 delete process.env.DATAAPI_DEV_INSECURE;
@@ -39,7 +40,12 @@ describe("Section 8: 17 Mandatory Security Regression Tests", () => {
   let reviewerToken;
 
   before(async () => {
-    server = createStudioServer();
+    const mockPg = createMockPgAdapter();
+    server = createStudioServer({
+      ephemeral: true,
+      allowedHosts: ["127.0.0.1", "localhost"],
+      datasourceAdapters: { postgresql: mockPg }
+    });
     const running = await server.listen(0);
     baseUrl = running.url;
     closeServer = running.close;

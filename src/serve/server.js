@@ -103,6 +103,18 @@ function serveStatic(res, pathname) {
   } catch {
     return false;
   }
+  if (asset.file === "index.html") {
+    const html = content.toString("utf8").replace(
+      "<head>",
+      '<head><script>window.__DATAAPI_MODE__ = "local";</script>'
+    );
+    res.writeHead(200, {
+      "Content-Type": asset.type,
+      "Content-Length": Buffer.byteLength(html)
+    });
+    res.end(html);
+    return true;
+  }
   res.writeHead(200, {
     "Content-Type": asset.type,
     "Content-Length": content.length
