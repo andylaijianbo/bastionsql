@@ -251,7 +251,23 @@ function requestActor(req, fallbackId) {
   return webActor(id);
 }
 
+let serveDeprecationWarned = false;
+
+/**
+ * @deprecated Use `createStudioServer` (`dataapi server start`) instead.
+ * Local authoring preview server kept only for legacy `dataapi serve` compatibility.
+ */
 function startServer({ workspace, port = 0, actor } = {}) {
+  if (!serveDeprecationWarned) {
+    serveDeprecationWarned = true;
+    try {
+      process.stderr.write(
+        "[DEPRECATED] `dataapi serve` (`startServer`) is deprecated and will be removed in a future release; use `dataapi server start` instead.\n"
+      );
+    } catch {
+      // Never fail startup if stderr is unavailable.
+    }
+  }
   const workspacePath = path.resolve(workspace || process.cwd());
   const defaultActorId = actorId(actor) || loadStudioActor(workspacePath) || "local-dev";
   const kernel = createKernel(workspacePath, { actor: webActor(defaultActorId) });

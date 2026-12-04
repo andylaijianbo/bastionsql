@@ -18,35 +18,35 @@ Authentication requires a Bearer token with the appropriate role (e.g. `api-admi
 curl -X POST http://127.0.0.1:4174/manage/consumers \
   -H "Authorization: Bearer <adminToken>" \
   -H "Content-Type: application/json" \
-  -d '{"name": "finance-agent", "type": "agent", "team": "finance"}'
+  -d '{"name": "finance-agent", "kind": "agent", "team": "finance"}'
 
 # Issue a consumer credential
 curl -X POST http://127.0.0.1:4174/manage/consumers/<consumerId>/credentials \
   -H "Authorization: Bearer <adminToken>" \
   -H "Content-Type: application/json" \
-  -d '{"label": "prod-v1"}'
+  -d '{"name": "prod-v1"}'
 # Response contains rawSecret. Keep this secret safe.
 ```
 
 ### 2. Configure Access Binding (Least Privilege)
 ```bash
-# Bind consumer to an active release with specific allowed fields and rate limit
+# Bind consumer to an API environment with specific allowed fields and rate limit
 curl -X POST http://127.0.0.1:4174/manage/bindings \
   -H "Authorization: Bearer <adminToken>" \
   -H "Content-Type: application/json" \
   -d '{
     "consumerId": "<consumerId>",
     "apiId": "customer-balances",
-    "releaseNo": 1,
+    "environment": "prod",
     "allowedFields": ["customerId", "balance"],
-    "rateLimitRps": 20
+    "rateLimitPerMin": 120
   }'
 ```
 
 ### 3. Consume via HTTP
 ```bash
-# Call the published HTTP endpoint using consumer credential
-curl -X GET "http://127.0.0.1:4174/apis/v1/customers/123/balances?fields=balance" \
+# Call the published HTTP endpoint using consumer credential (defaults to prod; or /svc/{env}/...)
+curl -X GET "http://127.0.0.1:4174/svc/customers/123/balances?fields=balance" \
   -H "Authorization: Bearer <rawSecret>"
 ```
 Default calls project allowed fields and report `omittedFields`. Explicitly requesting unauthorized fields yields `403 SQLAPI_FIELD_DENIED`.

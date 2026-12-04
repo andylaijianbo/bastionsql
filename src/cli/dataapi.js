@@ -34,7 +34,8 @@ const VALUE_FLAGS = new Set([
   "from-hash",
   "account",
   "ttl-days",
-  "ip-allowlist"
+  "ip-allowlist",
+  "role"
 ]);
 
 function wantsJson(argv) {
@@ -970,6 +971,7 @@ async function main(argv = []) {
       // configured store type is honoured as-is; there is no forced SQLite.
       const config = normalizeServerConfig({
         ...baseConfig,
+        ...(flags.role !== undefined ? { role: flags.role } : {}),
         listen: {
           ...baseConfig.listen,
           port: flags.port !== undefined ? Number(flags.port) : baseConfig.listen.port,

@@ -36,8 +36,11 @@ const VALID_TOP_KEYS = new Set([
   ,
   "notifications"
   ,
-  "governance"
+  "governance",
+  "role"
 ]);
+
+const VALID_SERVER_ROLES = new Set(["all", "control", "data"]);
 
 const VALID_LISTEN_KEYS = new Set(["host", "port", "tls", "allowInsecureHttp"]);
 const VALID_STORE_KEYS = new Set([
@@ -210,6 +213,7 @@ const MAX_ENV_REF_NAME_LENGTH = 128;
 
 const DEFAULTS = {
   environment: "prod",
+  role: "all",
   listen: { host: "127.0.0.1", port: 4174, allowInsecureHttp: false, tls: null },
   store: { type: "postgres", path: "dataapi.sqlite", urlEnv: "DATAAPI_STORE_PG_URL" },
   secrets: { secretKeyEnv: "DATAAPI_SECRET_KEY", paramHashKeyEnv: "DATAAPI_PARAM_HASH_KEY" },
@@ -416,6 +420,15 @@ function asTls(value) {
   return tls;
 }
 
+function normalizeServerRole(value, name = "role") {
+  if (value === undefined) return DEFAULTS.role;
+  const role = asNonEmptyString(value, name);
+  if (!VALID_SERVER_ROLES.has(role)) {
+    fail(`Configuration '${name}' must be one of: all, control, data`);
+  }
+  return role;
+}
+
 function normalizeServerConfig(raw = {}, env = process.env) {
   if (raw === null || raw === undefined) raw = {};
   assertPlainObject(raw, "configuration");
@@ -476,6 +489,7 @@ function normalizeServerConfig(raw = {}, env = process.env) {
       raw.environment !== undefined
         ? asNonEmptyString(raw.environment, "environment")
         : env.DATAAPI_ENV || DEFAULTS.environment,
+    role: normalizeServerRole(raw.role, "role"),
     listen: {
       host: listen.host !== undefined ? asNonEmptyString(listen.host, "listen.host") : DEFAULTS.listen.host,
       port: listen.port !== undefined ? asInteger(listen.port, "listen.port", { min: 1, max: 65535 }) : DEFAULTS.listen.port,
@@ -1032,4 +1046,4 @@ function loadServerConfig(filePath = null, env = process.env) {
   return { config: normalizeServerConfig(raw, env), source, explicitStore: Boolean(raw && raw.store) };
 }
 
-module.exports = { loadServerConfig, normalizeServerConfig, assertEnvRefName, DEFAULTS };
+module.exports = { loadServerConfig, normalizeServerConfig, assertEnvRefName, DEFAULTS, VALID_SERVER_ROLES };

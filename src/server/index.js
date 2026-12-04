@@ -8,7 +8,8 @@ const { loadPolicy, policySummary } = require("./governance");
 const { createStructuredLogger } = require("./operations/logging");
 const { createAuthRuntime } = require("./auth/runtime");
 const { createStudioServerApp } = require("./http");
-const { loadServerConfig, normalizeServerConfig, assertEnvRefName } = require("./config");
+const { loadServerConfig, normalizeServerConfig, assertEnvRefName, VALID_SERVER_ROLES } = require("./config");
+const { createMemoryEventBus, createStoreChangeEventBus } = require("../infra/event-bus");
 const {
   DISABLED_DATASOURCE_STATUSES,
   createDatasourceHealthStore,
@@ -280,6 +281,13 @@ function createStudioServer(options = {}) {
   }
 
   const effectiveConfig = normalizeServerConfig(rawConfig, env);
+  const role = options.role !== undefined ? options.role : effectiveConfig.role || "all";
+  if (typeof role !== "string" || !VALID_SERVER_ROLES.has(role)) {
+    throw new KernelError(
+      CODES.SQLAPI_VALIDATION_FAILED,
+      `Invalid server role '${String(role)}'; must be one of: all, control, data`
+    );
+  }
   validateServerSecrets(effectiveConfig, env);
 
   // Versioned approval policy (review-06 §2). When a policy file is configured
@@ -562,19 +570,23 @@ function createStudioServer(options = {}) {
     }
   }
 
-  // One shared change channel per instance, used for cross-instance MCP
-  // notifications. It exists only when the store offers the capability
-  // (PostgreSQL); a single-node deployment has no channel and stays local.
-  let changeChannel = null;
+  // One shared EventBus per instance. When the store provides a cross-instance
+  // change channel (PostgreSQL), wrap it for cross-instance MCP notifications
+  // and domain events; otherwise keep an in-process memory bus.
+  let eventBus = null;
+  let hasStoreChangeChannel = false;
   if (typeof store.createChangeChannel === "function") {
     try {
-      changeChannel = store.createChangeChannel({ name: "dataapi_changes" });
+      eventBus = createStoreChangeEventBus(store, { channelName: "dataapi_changes" });
+      hasStoreChangeChannel = true;
     } catch (error) {
-      changeChannel = null;
+      eventBus = null;
       if (env.NODE_ENV !== "test") {
         console.warn("[Cluster] cross-instance change channel is unavailable:", error && error.message ? error.message : String(error));
       }
     }
+  } else {
+    eventBus = createMemoryEventBus();
   }
 
   const app = createStudioServerApp({
@@ -583,13 +595,23 @@ function createStudioServer(options = {}) {
     // Cross-instance change channel (review-08 §2): a tools/list_changed
     // produced by this instance is published so other instances re-broadcast it
     // to their own MCP streams. A single node has no channel and stays local.
-    publishChange: changeChannel ? (payload) => changeChannel.publish(payload).catch(() => {}) : null,
+    publishChange:
+      hasStoreChangeChannel && eventBus
+        ? (payload) => {
+            const event =
+              payload && payload.type === "mcp-tools-changed"
+                ? { type: "tools.changed", consumerId: payload.consumerId || null }
+                : payload;
+            return eventBus.publish(event).catch(() => {});
+          }
+        : null,
     publication,
     datasources,
     execution,
     mcp,
     auth,
     config: effectiveConfig,
+    role,
     configSource,
     options,
     tls: tlsOptions,
@@ -650,11 +672,11 @@ function createStudioServer(options = {}) {
 
   // Subscribe this instance to the shared change channel so a change made on
   // another instance reaches the MCP streams held here (review-08 §2).
-  if (changeChannel) {
-    changeChannel
-      .subscribe((payload) => {
-        if (payload && payload.type === "mcp-tools-changed") {
-          app.notifyMcpToolsChanged(payload.consumerId || null);
+  if (hasStoreChangeChannel && eventBus) {
+    eventBus
+      .subscribe((event) => {
+        if (event && (event.type === "tools.changed" || event.type === "mcp-tools-changed")) {
+          app.notifyMcpToolsChanged(event.consumerId || null);
         }
       })
       .catch((error) => {
@@ -1325,6 +1347,8 @@ function createStudioServer(options = {}) {
     datasources,
     execution,
     mcp,
+    eventBus,
+    role,
     config: effectiveConfig,
     executeRetentionPurge,
     /**
@@ -1616,12 +1640,12 @@ function createStudioServer(options = {}) {
             .then(() => tracing.shutdown())
             .catch(() => {})
         );
-        // The shared change channel owns a connection and is released in
+        // The shared EventBus / change channel owns a connection and is released in
         // parallel with, but never before, the listener shutdown.
-        if (changeChannel) {
+        if (eventBus) {
           tasks.push(
             Promise.resolve()
-              .then(() => changeChannel.close())
+              .then(() => eventBus.close())
               .catch((err) => recordCloseFailure("Change channel", err))
           );
         }
