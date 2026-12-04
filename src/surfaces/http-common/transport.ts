@@ -170,12 +170,17 @@ function sendError(res: ServerResponse, err: unknown, requestTraceId: string | n
   const bindTrace = (payload: unknown): unknown =>
     requestTraceId && payload && typeof payload === "object" ? { ...(payload as Record<string, unknown>), traceId: requestTraceId } : payload;
   if (err instanceof KernelError) {
+    const kernelErr = err as {
+      code: string;
+      details?: { retryAfterSeconds?: unknown; retryAfterMs?: unknown };
+      toJSON: () => unknown;
+    };
     const headers: HeaderMap = {};
-    if (err.code === CODES.SQLAPI_RATE_LIMITED) {
+    if (kernelErr.code === CODES.SQLAPI_RATE_LIMITED) {
       // A 429 always carries a bounded Retry-After: the shared limiter reports
       // the remaining slice of its window, the local limiter a whole window.
-      const fromSeconds = Number(err.details && err.details.retryAfterSeconds);
-      const fromMs = Number(err.details && err.details.retryAfterMs);
+      const fromSeconds = Number(kernelErr.details && kernelErr.details.retryAfterSeconds);
+      const fromMs = Number(kernelErr.details && kernelErr.details.retryAfterMs);
       const seconds =
         Number.isFinite(fromSeconds) && fromSeconds > 0
           ? Math.ceil(fromSeconds)
@@ -184,7 +189,7 @@ function sendError(res: ServerResponse, err: unknown, requestTraceId: string | n
             : 1;
       headers["Retry-After"] = String(seconds);
     }
-    sendJson(res, statusFor(err.code), bindTrace(err.toJSON()), { headers });
+    sendJson(res, statusFor(kernelErr.code), bindTrace(kernelErr.toJSON()), { headers });
     return;
   }
   // Session / login-flow errors carry their own stable code vocabulary

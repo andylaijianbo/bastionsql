@@ -120,10 +120,11 @@ async function invocationSummary(
     if (consumer.kind === undefined && typeof record.consumerKind === "string") consumer.kind = record.consumerKind;
   }
 
+  type GroupRow = GroupEntry & Record<string, string | number | undefined>;
   const groups = (map: Map<string, GroupEntry>, name: string): Array<Record<string, unknown>> =>
     [...map.entries()]
-      .map(([key, entry]) => ({ [name]: key, ...entry }))
-      .sort((left, right) => Number(right.calls) - Number(left.calls) || String(left[name]).localeCompare(String(right[name])));
+      .map<GroupRow>(([key, entry]) => ({ [name]: key, ...entry }))
+      .sort((left, right) => right.calls - left.calls || String(left[name]).localeCompare(String(right[name])));
   const byOutcome = groups(outcomes, "outcome");
   const byApi = groups(apis, "apiId");
   const byConsumer = groups(consumers, "consumerId");

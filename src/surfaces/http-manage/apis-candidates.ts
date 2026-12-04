@@ -4,11 +4,7 @@ import type { ManageRequestContext } from "../http-common/types.ts";
 
 const { CODES, KernelError } = require("../../kernel/errors");
 const { ROLES } = require("../../kernel/roles");
-const { analyzeSql } = require("../../kernel/sql");
-const { hmacParamHash } = require("../../server/execution");
 const {
-  recordAudit,
-  withTransaction,
   isApiVisibleToActor,
   checkRole,
   authorizeApiAction
@@ -19,9 +15,9 @@ type ApisCandidatesDeps = {
   store: any;
   publication: any;
   execution: any;
-  datasources: any;
+  datasources?: any;
   config: any;
-  paramHashKey: string | null;
+  paramHashKey?: string | null;
   broadcastToolsChangedByApi: (apiId: string, environment?: string | null) => Promise<void>;
 };
 
@@ -31,9 +27,7 @@ function createApisCandidatesManageHandler({
   store,
   publication,
   execution,
-  datasources,
   config,
-  paramHashKey,
   broadcastToolsChangedByApi
 }: ApisCandidatesDeps) {
   return async function handleApisCandidatesManage(ctx: ManageRequestContext): Promise<boolean> {
@@ -143,114 +137,19 @@ function createApisCandidatesManageHandler({
           ? [body.field]
           : null;
 
-      // Delegate to unified ExecutionService.executeDebug when available (execution-spi).
-      if (execution && typeof execution.executeDebug === "function") {
-        const debugResult = await execution.executeDebug({
-          actor,
-          apiId: resourceId,
-          definition: def,
-          params: body.params || {},
-          requestedFields: requestedFieldNames,
-          maxRows: body.maxRows,
-          timeoutMs: body.timeoutMs,
-          environment: body.environment || config?.environment || "prod",
-          requestId: requestTraceId
-        });
-        sendJson(res, 200, debugResult);
-        return true;
-      }
-
-      // Thin fallback for standalone pre-merge execution without executeDebug.
-      const dialect = def.api?.dialect || "postgresql";
-      const dsId = def.api?.dataSource || "default";
-
-      // Static SQL analysis: read-only check
-      const analysis = analyzeSql(def.sql, { dialect, operation: def.api?.operation || "SELECT" });
-      if (!analysis.isValid || !analysis.isReadOnly) {
-        throw new KernelError(CODES.SQLAPI_SQL_REJECTED, "Debug SQL must be a valid read-only query without write side-effects");
-      }
-
-      // Server-side limits: respect config.limits (N7)
-      const serverDebugMaxRows = Math.min(config.limits?.defaultMaxRows ?? 100, config.limits?.maxMaxRows ?? 100);
-      const serverDebugTimeoutMs = Math.min(config.limits?.defaultTimeoutMs ?? 3000, config.limits?.maxTimeoutMs ?? 5000);
-      const requestedMaxRows = Number(body.maxRows);
-      const maxRows = Math.min(
-        serverDebugMaxRows,
-        Math.max(1, !Number.isNaN(requestedMaxRows) && requestedMaxRows > 0 ? requestedMaxRows : serverDebugMaxRows)
-      );
-      const requestedTimeout = Number(body.timeoutMs);
-      const timeoutMs = Math.min(
-        serverDebugTimeoutMs,
-        Math.max(10, !Number.isNaN(requestedTimeout) && requestedTimeout > 0 ? requestedTimeout : serverDebugTimeoutMs)
-      );
-
-      // Field permissions
-      const declaredFields: any[] = def.fields || [];
-      const deniedFieldNames = new Set<string>(
-        declaredFields.filter((f) => f.permission === "Denied").map((f) => f.name)
-      );
-
-      // Check if caller explicitly requested a denied field
-      if (requestedFieldNames) {
-        for (const fn of requestedFieldNames) {
-          if (deniedFieldNames.has(fn)) {
-            throw new KernelError(CODES.SQLAPI_FIELD_DENIED, `Field '${fn}' is denied for debug execution`, {
-              field: fn
-            });
-          }
-        }
-      }
-
-      const startTime = Date.now();
-      const execRes = await datasources.executeQuery(dsId, {
-        sql: def.sql,
+      // Delegate directly to unified ExecutionService.executeDebug.
+      const debugResult = await execution.executeDebug({
+        actor,
+        apiId: resourceId,
+        definition: def,
         params: body.params || {},
-        timeoutMs,
-        maxRows
+        requestedFields: requestedFieldNames,
+        maxRows: body.maxRows,
+        timeoutMs: body.timeoutMs,
+        environment: body.environment || config?.environment || "prod",
+        requestId: requestTraceId
       });
-      const durationMs = Date.now() - startTime;
-
-      // Filter denied fields out of rows
-      const filteredRows: Array<Record<string, unknown>> = (execRes.rows || []).map((row: Record<string, unknown>) => {
-        const clean: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(row)) {
-          if (!deniedFieldNames.has(k)) {
-            clean[k] = v;
-          }
-        }
-        return clean;
-      });
-
-      const omittedFields = Array.from(deniedFieldNames);
-
-      // Write invocation record (channel: "debug")
-      // Invocation and audit share one transaction, and the parameter hash
-      // uses the instance-resolved key instead of the global default.
-      await withTransaction(store, async () => {
-        await store.invocations.create({
-          apiId: resourceId,
-          channel: "debug",
-          paramHash: hmacParamHash(body.params || {}, paramHashKey),
-          fieldsReturned: Object.keys(filteredRows[0] || {}),
-          rowCount: filteredRows.length,
-          truncated: execRes.truncated,
-          outcome: "OK",
-          durationMs,
-          actorId: actor.id
-        });
-
-        await recordAudit(store, actor, "api.debug", "api", resourceId, `Executed debug query on API ${resourceId}`, {
-          rowCount: filteredRows.length
-        });
-      });
-
-      sendJson(res, 200, {
-        status: "200 OK",
-        rows: String(filteredRows.length),
-        resultRows: filteredRows,
-        omittedFields,
-        durationMs
-      });
+      sendJson(res, 200, debugResult);
       return true;
     }
 
