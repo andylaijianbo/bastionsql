@@ -1,0 +1,906 @@
+import type {
+  CapabilityExecutor,
+  CapabilityKind,
+  DataSourceExecutorPort,
+  EnvironmentName,
+  ExecutorRegistry
+} from "../../data-plane/executors/index.ts";
+
+interface KernelErrorInstance extends Error {
+  code: string;
+  traceId: string;
+  details: Record<string, unknown>;
+}
+
+interface KernelErrorConstructor {
+  new (code: string, message: string, details?: Record<string, unknown>): KernelErrorInstance;
+}
+
+interface ParamDef {
+  name: string;
+  type?: string;
+  required?: boolean;
+  min?: number;
+  max?: number;
+  maxLength?: number;
+  pattern?: string;
+  enum?: unknown[];
+  source?: string;
+  description?: string;
+}
+
+interface FieldDef {
+  name: string;
+  type?: string;
+  permission?: string;
+  description?: string;
+}
+
+interface ApiDefinitionMeta {
+  id?: string;
+  name?: string;
+  description?: string;
+  operation?: string;
+  method?: string;
+  path?: string;
+  dialect?: string;
+  dataSource?: string;
+  source?: string;
+  environment?: EnvironmentName;
+  freshness?: string;
+  kind?: CapabilityKind;
+  limits?: {
+    timeoutMs?: number;
+    maxRows?: number;
+  };
+}
+
+export interface ApiDefinition {
+  api: ApiDefinitionMeta;
+  sql: string;
+  params?: ParamDef[];
+  fields?: FieldDef[];
+  kind?: CapabilityKind;
+}
+
+interface ReleaseRecord {
+  releaseNo: number;
+  environment?: EnvironmentName;
+  definition: ApiDefinition;
+}
+
+interface CandidateRecord {
+  id: string;
+  state: string;
+  definition?: ApiDefinition;
+}
+
+interface BindingRecord {
+  id: string;
+  revokedAt?: string | null;
+  expiresAt?: string | null;
+  rateLimitPerMin?: number;
+  allowedFields?: string[];
+}
+
+interface ConsumerIdentity {
+  consumerId: string;
+  consumerName?: string;
+  consumerKind?: string;
+}
+
+interface Actor {
+  id?: string;
+  actorId?: string;
+  roles?: string[];
+  team?: string | null;
+}
+
+interface StorePort {
+  releases: {
+    getActive(apiId: string, environment?: string): Promise<ReleaseRecord | null | undefined>;
+  };
+  candidates?: {
+    list(filter?: Record<string, unknown>): Promise<CandidateRecord[]>;
+  };
+  bindings: {
+    list(filter: Record<string, unknown>): Promise<BindingRecord[]>;
+  };
+  invocations: {
+    create(record: Record<string, unknown>): Promise<unknown>;
+  };
+  auditEvents?: {
+    create(record: Record<string, unknown>): Promise<unknown>;
+  };
+  transaction?<T>(fn: () => Promise<T>): Promise<T>;
+}
+
+interface IdentityPort {
+  authenticateConsumer(token: string): Promise<ConsumerIdentity | null | undefined>;
+}
+
+interface SharedRateLimiterPort {
+  consume(input: { key: string; limit: number; windowMs: number }): Promise<{
+    allowed: boolean;
+    retryAfterMs?: number;
+  }>;
+}
+
+interface ServingMetricsPort {
+  recordRateLimitHit?(result: "allowed" | "limited"): void;
+}
+
+export interface ExecutionConfig {
+  secrets?: {
+    paramHashKeyEnv?: string;
+  };
+  limits?: {
+    defaultMaxRows?: number;
+    maxMaxRows?: number;
+    defaultTimeoutMs?: number;
+    maxTimeoutMs?: number;
+  };
+}
+
+export interface ExecutionServiceDeps {
+  store: StorePort;
+  identity: IdentityPort;
+  datasources: DataSourceExecutorPort;
+  config?: ExecutionConfig;
+  env?: NodeJS.ProcessEnv | Record<string, string | undefined>;
+  paramHashKey?: string | null;
+  sharedRateLimiter?: SharedRateLimiterPort | null;
+  sharedRateLimitKey?: ((input: { bindingId: string; environment: string }) => string) | null;
+  servingMetrics?: ServingMetricsPort | null;
+  executorRegistry?: ExecutorRegistry | null;
+}
+
+export interface ExecuteInput {
+  credentialToken: string;
+  apiId: string;
+  requestedFields?: string[] | null;
+  params?: Record<string, unknown>;
+  environment?: EnvironmentName;
+  channel?: string;
+  requestId?: string | null;
+}
+
+export interface ExecuteResult {
+  data: Array<Record<string, unknown>>;
+  meta: {
+    api: string;
+    release: number;
+    rowCount: number;
+    truncated: boolean;
+    omittedFields: string[];
+    freshness: string;
+    traceId: string;
+  };
+}
+
+export interface ExecuteDebugInput {
+  actor: Actor;
+  apiId: string;
+  definition?: ApiDefinition | null;
+  params?: Record<string, unknown>;
+  requestedFields?: string[] | string | null;
+  maxRows?: number | string | null;
+  timeoutMs?: number | string | null;
+  environment?: EnvironmentName;
+  requestId?: string | null;
+}
+
+export interface ExecuteDebugResult {
+  status: string;
+  rows: string;
+  resultRows: Array<Record<string, unknown>>;
+  omittedFields: string[];
+  durationMs: number;
+}
+
+export interface ExecutionService {
+  executors: ExecutorRegistry;
+  execute(input: ExecuteInput): Promise<ExecuteResult>;
+  executeDebug(input: ExecuteDebugInput): Promise<ExecuteDebugResult>;
+}
+
+const crypto = require("node:crypto") as typeof import("node:crypto");
+const { CODES, KernelError } = require("../../kernel/errors") as {
+  CODES: Record<string, string>;
+  KernelError: KernelErrorConstructor;
+};
+const { checkSafePattern } = require("../../kernel/safe-pattern") as {
+  checkSafePattern: (pattern: string, value: string) => "unsafe" | "mismatch" | "match";
+};
+const { validateParamDefinitions } = require("../../kernel/param-schema") as {
+  validateParamDefinitions: (params: ParamDef[]) => string[];
+};
+const { analyzeSql } = require("../../kernel/sql") as {
+  analyzeSql: (
+    sql: string,
+    options?: { dialect?: string; operation?: string }
+  ) => { isValid: boolean; isReadOnly: boolean };
+};
+const { bindingIsExpired, withTransaction, recordAudit } = require("../support") as {
+  bindingIsExpired: (binding: BindingRecord | null | undefined, nowMs?: number) => boolean;
+  withTransaction: <T>(store: StorePort | null | undefined, fn: () => Promise<T>) => Promise<T>;
+  recordAudit: (
+    store: StorePort | null | undefined,
+    actor: Actor | null | undefined,
+    action: string,
+    targetType: string,
+    targetId: string,
+    summary: string,
+    details?: Record<string, unknown>
+  ) => Promise<void>;
+};
+const { createExecutorRegistry, createSqlReadExecutor } = require("../../data-plane/executors") as {
+  createExecutorRegistry: (executors?: CapabilityExecutor[]) => ExecutorRegistry;
+  createSqlReadExecutor: (deps: { datasources: DataSourceExecutorPort }) => CapabilityExecutor;
+};
+
+const STRICT_UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+function getHmacKey(): string {
+  const key = process.env.DATAAPI_PARAM_HASH_KEY;
+  if (key) return key;
+  if (process.env.DATAAPI_DEV_INSECURE === "1" || process.env.NODE_ENV === "test") {
+    return "dev_param_hash_key_default_32bytes_value";
+  }
+  throw new KernelError(
+    CODES.SQLAPI_VALIDATION_FAILED,
+    "DATAAPI_PARAM_HASH_KEY environment variable is required for execution service"
+  );
+}
+
+function hmacParamHash(params: Record<string, unknown> | null | undefined, secret: string | null = null): string {
+  const key = secret || getHmacKey();
+  if (!params || Object.keys(params).length === 0) return "none";
+  const sorted = Object.keys(params)
+    .sort()
+    .reduce<Record<string, unknown>>((acc, k) => {
+      acc[k] = params[k];
+      return acc;
+    }, {});
+  return "hmac-sha256:" + crypto.createHmac("sha256", key).update(JSON.stringify(sorted)).digest("hex");
+}
+
+function validateParamValue(paramDef: ParamDef, val: unknown): string | null {
+  if (val === undefined || val === null || val === "") {
+    if (paramDef.required) return `Parameter '${paramDef.name}' is required.`;
+    return null;
+  }
+
+  const type = (paramDef.type || "STRING").toUpperCase();
+  const KNOWN_TYPES = ["STRING", "TEXT", "INTEGER", "NUMERIC", "FLOAT", "BOOLEAN", "UUID", "DATE"];
+  if (!KNOWN_TYPES.includes(type)) {
+    return `Parameter '${paramDef.name}' has an unsupported type '${paramDef.type}'.`;
+  }
+  const isScalar = (v: unknown): v is string | number =>
+    typeof v === "string" || (typeof v === "number" && Number.isFinite(v));
+  if (type === "INTEGER") {
+    if (!isScalar(val) || typeof val === "boolean") return `Parameter '${paramDef.name}' must be an integer.`;
+    const asString = typeof val === "string" ? val : String(val);
+    if (!/^-?\d+$/.test(asString) || !Number.isInteger(Number(val)) || Math.abs(Number(val)) > Number.MAX_SAFE_INTEGER) {
+      return `Parameter '${paramDef.name}' must be an integer.`;
+    }
+  } else if (type === "NUMERIC" || type === "FLOAT") {
+    if (!isScalar(val)) return `Parameter '${paramDef.name}' must be numeric.`;
+    const num = Number(val);
+    if (Number.isNaN(num) || !Number.isFinite(num)) {
+      return `Parameter '${paramDef.name}' must be numeric.`;
+    }
+  } else if (type === "BOOLEAN") {
+    const normalized = typeof val === "string" ? val.toLowerCase() : val;
+    if (normalized !== true && normalized !== false && normalized !== "true" && normalized !== "false") {
+      return `Parameter '${paramDef.name}' must be a boolean.`;
+    }
+  } else if (type === "DATE") {
+    if (typeof val !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+      return `Parameter '${paramDef.name}' must be a valid date (YYYY-MM-DD).`;
+    }
+    const [y, m, d] = val.split("-").map(Number);
+    const date = new Date(Date.UTC(y, m - 1, d));
+    if (
+      m < 1 ||
+      m > 12 ||
+      d < 1 ||
+      date.getUTCFullYear() !== y ||
+      date.getUTCMonth() !== m - 1 ||
+      date.getUTCDate() !== d
+    ) {
+      return `Parameter '${paramDef.name}' must be a valid date (YYYY-MM-DD).`;
+    }
+  } else if (type === "UUID") {
+    if (!STRICT_UUID_REGEX.test(String(val))) {
+      return `Parameter '${paramDef.name}' must be a valid UUID.`;
+    }
+  }
+
+  const numericConstraint = (value: unknown, label: string): string | null => {
+    if (value === undefined) return null;
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return `Parameter '${paramDef.name}' has an invalid constraint '${label}'.`;
+    }
+    return null;
+  };
+  for (const [key, label] of [
+    ["min", "min"],
+    ["max", "max"],
+    ["maxLength", "maxLength"]
+  ] as const) {
+    const invalid = numericConstraint(paramDef[key], label);
+    if (invalid) return invalid;
+  }
+  if (paramDef.min !== undefined && Number(val) < paramDef.min) {
+    return `Parameter '${paramDef.name}' must be >= ${paramDef.min}.`;
+  }
+  if (paramDef.max !== undefined && Number(val) > paramDef.max) {
+    return `Parameter '${paramDef.name}' must be <= ${paramDef.max}.`;
+  }
+  if (paramDef.maxLength !== undefined && String(val).length > paramDef.maxLength) {
+    return `Parameter '${paramDef.name}' exceeds maxLength of ${paramDef.maxLength}.`;
+  }
+
+  if (paramDef.pattern) {
+    const valStr = String(val);
+    if (valStr.length > 256) {
+      return `Parameter '${paramDef.name}' exceeds maximum value length of 256 characters for pattern checking.`;
+    }
+    const verdict = checkSafePattern(paramDef.pattern, valStr);
+    if (verdict === "unsafe") {
+      return `Parameter '${paramDef.name}' has an unsafe pattern constraint.`;
+    }
+    if (verdict === "mismatch") {
+      return `Parameter '${paramDef.name}' does not match pattern (declared).`;
+    }
+  }
+
+  if (Array.isArray(paramDef.enum)) {
+    let compareVal: unknown;
+    if (type === "INTEGER") {
+      compareVal = Number(val);
+    } else if (type === "NUMERIC" || type === "FLOAT") {
+      compareVal = Number(val);
+    } else if (type === "BOOLEAN") {
+      compareVal = typeof val === "string" ? val.toLowerCase() === "true" : val === true;
+    } else {
+      compareVal = String(val);
+    }
+    if (!paramDef.enum.includes(compareVal)) {
+      return `Parameter '${paramDef.name}' must be one of the allowed values.`;
+    }
+  }
+
+  return null;
+}
+
+function createRateLimiter(): { check(bindingId: string, limitPerMin?: number): boolean } {
+  // Fixed window rate limiter per minute per binding
+  const windows = new Map<string, { count: number; windowStart: number }>();
+
+  return {
+    check(bindingId: string, limitPerMin = 100): boolean {
+      const now = Date.now();
+      let b = windows.get(bindingId);
+      if (!b) {
+        b = { count: 0, windowStart: now };
+        windows.set(bindingId, b);
+      }
+      const elapsedMs = now - b.windowStart;
+      if (elapsedMs >= 60000) {
+        b.count = 0;
+        b.windowStart = now;
+      }
+      if (b.count >= limitPerMin) {
+        return false;
+      }
+      b.count++;
+      return true;
+    }
+  };
+}
+
+function createExecutionService({
+  store,
+  identity,
+  datasources,
+  config = {},
+  env = process.env,
+  paramHashKey = null,
+  sharedRateLimiter = null,
+  sharedRateLimitKey = null,
+  servingMetrics = null,
+  executorRegistry = null
+}: ExecutionServiceDeps): ExecutionService {
+  // A shared (PostgreSQL) limiter is used when the deployment coordinates
+  // across instances; the in-process limiter stays the single-instance path for
+  // SQLite and memory exactly as before, never as a fallback for a failed
+  // PostgreSQL decision.
+  const rateLimiter = sharedRateLimiter ? null : createRateLimiter();
+  const RATE_LIMIT_WINDOW_MS = 60000;
+  const registry = executorRegistry || createExecutorRegistry([createSqlReadExecutor({ datasources })]);
+
+  // Every rate-limit decision is recorded, allowed and limited alike, so
+  // `dataapi_rate_limit_hits_total` measures the limiter rather than only its
+  // refusals — an alert on the refusal ratio needs both sides of the fraction,
+  // and a binding that is never limited must still be visible as traffic.
+  // A binding id is never a label: the bounded `result` dimension is the whole
+  // point of the metric.
+  function recordRateLimitDecision(allowed: boolean): void {
+    if (servingMetrics && typeof servingMetrics.recordRateLimitHit === "function") {
+      servingMetrics.recordRateLimitHit(allowed ? "allowed" : "limited");
+    }
+  }
+
+  const DEV_PARAM_HASH_KEY = "dev_param_hash_key_default_32bytes_value";
+
+  function resolveParamHashKey(): string {
+    if (typeof paramHashKey === "string" && paramHashKey) return paramHashKey;
+    // Only the configured environment variable name is consulted, so a server
+    // using a custom key name never falls back to the default variable.
+    const envName = config?.secrets?.paramHashKeyEnv || "DATAAPI_PARAM_HASH_KEY";
+    const value = env[envName];
+    if (value) return value;
+    if (env.DATAAPI_DEV_INSECURE === "1" || env.NODE_ENV === "test") return DEV_PARAM_HASH_KEY;
+    throw new KernelError(
+      CODES.SQLAPI_VALIDATION_FAILED,
+      `${envName} environment variable is required for execution service`
+    );
+  }
+
+  return {
+    executors: registry,
+
+    async execute({
+      credentialToken,
+      apiId,
+      requestedFields = null,
+      params = {},
+      environment = "prod",
+      channel = "http",
+      requestId = null
+    }: ExecuteInput): Promise<ExecuteResult> {
+      const startTime = Date.now();
+      const traceId = crypto.randomBytes(4).toString("hex");
+      let consumer: ConsumerIdentity | null | undefined = null;
+      let binding: BindingRecord | null = null;
+      let activeRelease: ReleaseRecord | null | undefined = null;
+
+      try {
+        // Step 1: Authenticate consumer credential
+        consumer = await identity.authenticateConsumer(credentialToken);
+        if (!consumer) {
+          throw new KernelError(CODES.SQLAPI_UNAUTHENTICATED, "Missing or invalid consumer credential", {
+            retry: false
+          });
+        }
+
+        // Step 2: Resolve the active release of THIS environment, so a dev
+        // binding can never execute the prod release (review-06 §1).
+        activeRelease = await store.releases.getActive(apiId, environment);
+        if (!activeRelease) {
+          throw new KernelError(CODES.SQLAPI_NO_ACTIVE_RELEASE, `No active release found for SQL API '${apiId}'`, {
+            retry: false
+          });
+        }
+
+        // Step 3: Authorize active Access Binding (and verify not expired - E3)
+        // The store applies the environment filter; listing every environment
+        // and filtering here would move the same rule to a second layer.
+        const environmentBindings = await store.bindings.list({ consumerId: consumer.consumerId, apiId, environment });
+        const candidates = environmentBindings.filter((b) => !b.revokedAt);
+        // A renewal is a new binding, so an older expired record may still be
+        // in the list. Choose an unexpired one before deciding: taking the
+        // first record would let yesterday's expired binding mask today's
+        // valid replacement.
+        binding = candidates.find((b) => !bindingIsExpired(b)) || null;
+        if (!binding) {
+          if (candidates.length > 0) {
+            throw new KernelError(
+              CODES.SQLAPI_FORBIDDEN,
+              `Access binding for API '${apiId}' has expired`,
+              { retry: false }
+            );
+          }
+          throw new KernelError(
+            CODES.SQLAPI_FORBIDDEN,
+            `Consumer '${consumer.consumerName}' has no active access binding for API '${apiId}' in '${environment}'`,
+            { retry: false }
+          );
+        }
+
+        // Step 4: Rate limit. The shared counter is keyed by binding and
+        // environment, so two instances draw from one quota; a decision the
+        // shared limiter cannot make refuses the call instead of granting it.
+        const limitPerMin = Number(binding.rateLimitPerMin) || 100;
+        if (sharedRateLimiter) {
+          const key = sharedRateLimitKey
+            ? sharedRateLimitKey({ bindingId: binding.id, environment })
+            : `${binding.id}|${environment}`;
+          const decision = await sharedRateLimiter.consume({
+            key,
+            limit: limitPerMin,
+            windowMs: RATE_LIMIT_WINDOW_MS
+          });
+          if (!decision.allowed) {
+            const retryAfterMs = Math.max(1, Number(decision.retryAfterMs) || RATE_LIMIT_WINDOW_MS);
+            recordRateLimitDecision(false);
+            throw new KernelError(CODES.SQLAPI_RATE_LIMITED, "Rate limit exceeded for this access binding", {
+              retry: true,
+              retryAfterMs,
+              retryAfterSeconds: Math.max(1, Math.ceil(retryAfterMs / 1000))
+            });
+          }
+          recordRateLimitDecision(true);
+        } else if (rateLimiter && !rateLimiter.check(binding.id, limitPerMin)) {
+          recordRateLimitDecision(false);
+          throw new KernelError(CODES.SQLAPI_RATE_LIMITED, "Rate limit exceeded for this access binding", {
+            retry: true,
+            retryAfterMs: RATE_LIMIT_WINDOW_MS,
+            retryAfterSeconds: Math.ceil(RATE_LIMIT_WINDOW_MS / 1000)
+          });
+        } else {
+          recordRateLimitDecision(true);
+        }
+
+        // Step 5: Validate parameters
+        const declaredParams = (activeRelease.definition && activeRelease.definition.params) || [];
+        const paramErrors: string[] = [];
+        const cleanParams: Record<string, unknown> = {};
+
+        // Definition-level errors (bad type/constraints/pattern/enum) must fail
+        // even when an optional value is absent.
+        const definitionErrors = validateParamDefinitions(declaredParams);
+        if (definitionErrors.length > 0) {
+          throw new KernelError(CODES.SQLAPI_PARAM_INVALID, definitionErrors.join(" "), {
+            details: definitionErrors,
+            retry: false
+          });
+        }
+
+        for (const p of declaredParams) {
+          const val = params[p.name];
+          const err = validateParamValue(p, val);
+          if (err) {
+            paramErrors.push(err);
+          } else if (val !== undefined) {
+            // Type-cast for clean parameter object
+            const type = (p.type || "STRING").toUpperCase();
+            if (type === "INTEGER") {
+              cleanParams[p.name] = parseInt(String(val), 10);
+            } else if (type === "NUMERIC" || type === "FLOAT") {
+              cleanParams[p.name] = Number(val);
+            } else if (type === "BOOLEAN") {
+              cleanParams[p.name] = typeof val === "string" ? val.toLowerCase() === "true" : val === true;
+            } else {
+              cleanParams[p.name] = val;
+            }
+          }
+        }
+
+        // Reject undeclared params
+        const declaredNames = new Set(declaredParams.map((p) => p.name));
+        for (const k of Object.keys(params)) {
+          if (!declaredNames.has(k)) {
+            paramErrors.push(`Unknown parameter: '${k}'`);
+          }
+        }
+
+        if (paramErrors.length > 0) {
+          throw new KernelError(CODES.SQLAPI_PARAM_INVALID, paramErrors.join(" "), {
+            details: paramErrors,
+            retry: false
+          });
+        }
+
+        // Step 6: Resolve fields permission (with deduplication - E5)
+        const releaseFields = (activeRelease.definition && activeRelease.definition.fields) || [];
+        const releaseAllowedNames = new Set(
+          releaseFields.filter((f) => f.permission !== "Denied").map((f) => f.name)
+        );
+        const bindingAllowedNames = new Set(binding.allowedFields || []);
+
+        const effectiveAllowed = new Set(
+          [...releaseAllowedNames].filter((name) => bindingAllowedNames.has(name))
+        );
+
+        let fieldsToReturn: string[] = [];
+        if (Array.isArray(requestedFields) && requestedFields.length > 0) {
+          const uniqueRequested = [...new Set(requestedFields)];
+          const denied = uniqueRequested.filter((f) => !effectiveAllowed.has(f));
+          if (denied.length > 0) {
+            throw new KernelError(CODES.SQLAPI_FIELD_DENIED, `Field '${denied[0]}' is denied by policy or access binding`, {
+              fields: denied,
+              retry: false
+            });
+          }
+          fieldsToReturn = uniqueRequested;
+        } else {
+          fieldsToReturn = Array.from(effectiveAllowed);
+        }
+
+        const omittedFields = releaseFields.map((f) => f.name).filter((f) => !fieldsToReturn.includes(f));
+
+        // Step 7: Execute capability through ExecutorRegistry (capped by server limits per N7)
+        const dsId = activeRelease.definition.api.dataSource || activeRelease.definition.api.source || "default";
+        const serverDefaultMaxRows = config.limits?.defaultMaxRows ?? 100;
+        const serverMaxMaxRows = config.limits?.maxMaxRows ?? 1000;
+        const serverDefaultTimeoutMs = config.limits?.defaultTimeoutMs ?? 3000;
+        const serverMaxTimeoutMs = config.limits?.maxTimeoutMs ?? 5000;
+
+        const effectiveTimeoutMs = Math.min(
+          Number(activeRelease.definition.api.limits?.timeoutMs) || serverDefaultTimeoutMs,
+          serverMaxTimeoutMs
+        );
+        const effectiveMaxRows = Math.min(
+          Number(activeRelease.definition.api.limits?.maxRows) || serverDefaultMaxRows,
+          serverMaxMaxRows
+        );
+
+        const capabilityKind: CapabilityKind =
+          activeRelease.definition.api?.kind || activeRelease.definition.kind || "sql-read";
+        const queryResult = await registry.execute({
+          kind: capabilityKind,
+          mode: "consume",
+          apiId,
+          environment,
+          dataSourceId: dsId,
+          sql: activeRelease.definition.sql,
+          dialect: activeRelease.definition.api?.dialect || "postgresql",
+          params: cleanParams,
+          timeoutMs: effectiveTimeoutMs,
+          maxRows: effectiveMaxRows,
+          requestId,
+          traceId
+        });
+
+        const rawRows = queryResult.rows || [];
+        const isTruncated = Boolean(queryResult.truncated) || rawRows.length > effectiveMaxRows;
+        const effectiveRows = rawRows.slice(0, effectiveMaxRows);
+
+        // Step 8: Contract check: verify result columns against contract (E1)
+        if (effectiveRows.length > 0) {
+          const firstRow = effectiveRows[0];
+          for (const f of fieldsToReturn) {
+            if (!(f in firstRow)) {
+              throw new KernelError(
+                CODES.SQLAPI_CONTRACT_MISMATCH,
+                `Query result is missing declared column '${f}' in contract`
+              );
+            }
+          }
+        }
+
+        // Step 9: Project fields
+        const projectedRows = effectiveRows.map((row) => {
+          const projected: Record<string, unknown> = {};
+          for (const f of fieldsToReturn) {
+            projected[f] = row[f] !== undefined ? row[f] : null;
+          }
+          return projected;
+        });
+
+        const durationMs = Date.now() - startTime;
+
+        // Step 10: Record Invocation Record
+        await store.invocations.create({
+          traceId,
+          consumerId: consumer.consumerId,
+          consumerKind: consumer.consumerKind,
+          bindingId: binding.id,
+          apiId,
+          releaseNo: activeRelease.releaseNo,
+          environment,
+          channel,
+          paramHash: hmacParamHash(cleanParams, resolveParamHashKey()),
+          fieldsReturned: fieldsToReturn,
+          rowCount: projectedRows.length,
+          truncated: isTruncated,
+          outcome: "OK",
+          durationMs,
+          requestId
+        });
+
+        return {
+          data: projectedRows,
+          meta: {
+            api: apiId,
+            release: activeRelease.releaseNo,
+            rowCount: projectedRows.length,
+            truncated: isTruncated,
+            omittedFields,
+            freshness: activeRelease.definition.api.freshness || "Replicated from primary",
+            traceId
+          }
+        };
+      } catch (err: unknown) {
+        const durationMs = Date.now() - startTime;
+        if (consumer) {
+          // Record failed invocation from Step 2 onwards (E2)
+          try {
+            const errorCode =
+              err && typeof err === "object" && "code" in err && typeof err.code === "string"
+                ? err.code
+                : "SQLAPI_EXECUTION_FAILED";
+            await store.invocations.create({
+              traceId,
+              consumerId: consumer.consumerId,
+              consumerKind: consumer.consumerKind,
+              bindingId: binding ? binding.id : null,
+              apiId: apiId || null,
+              releaseNo: activeRelease ? activeRelease.releaseNo : null,
+              environment,
+              channel,
+              paramHash: hmacParamHash(params, resolveParamHashKey()),
+              fieldsReturned: [],
+              rowCount: 0,
+              truncated: false,
+              outcome: errorCode,
+              durationMs,
+              requestId
+            });
+          } catch (auditErr) {
+            console.error("Failed to write invocation record:", auditErr);
+          }
+        }
+        if (err instanceof KernelError) {
+          err.traceId = traceId;
+          throw err;
+        }
+        const masked = new KernelError(CODES.SQLAPI_EXECUTION_FAILED, "Query execution failed");
+        masked.traceId = traceId;
+        throw masked;
+      }
+    },
+
+    async executeDebug({
+      actor,
+      apiId,
+      definition = null,
+      params = {},
+      requestedFields = null,
+      maxRows = null,
+      timeoutMs = null,
+      environment = undefined,
+      requestId = null
+    }: ExecuteDebugInput): Promise<ExecuteDebugResult> {
+      let def: ApiDefinition | null = definition || null;
+      if (!def && store?.candidates && store?.releases) {
+        const candidates = await store.candidates.list({ apiId });
+        const openCand = [...candidates]
+          .reverse()
+          .find((c) => ["Proposed", "Ready", "AwaitingApproval"].includes(c.state));
+        if (openCand && openCand.definition) {
+          def = openCand.definition;
+        } else {
+          const rel = await store.releases.getActive(apiId, environment || "prod");
+          if (rel && rel.definition) {
+            def = rel.definition;
+          }
+        }
+      }
+      if (!def) {
+        throw new KernelError(
+          CODES.SQLAPI_NOT_FOUND,
+          `No candidate or active release definition found for API '${apiId}'`
+        );
+      }
+
+      const dialect = def.api?.dialect || "postgresql";
+      const dsId = def.api?.dataSource || def.api?.source || "default";
+      const effectiveEnvironment = (environment || def.api?.environment || "prod") as EnvironmentName;
+
+      // Static SQL analysis: read-only check
+      const analysis = analyzeSql(def.sql, { dialect, operation: def.api?.operation || "SELECT" });
+      if (!analysis.isValid || !analysis.isReadOnly) {
+        throw new KernelError(
+          CODES.SQLAPI_SQL_REJECTED,
+          "Debug SQL must be a valid read-only query without write side-effects"
+        );
+      }
+
+      // Server-side limits: respect config.limits (N7)
+      const serverDebugMaxRows = Math.min(config.limits?.defaultMaxRows ?? 100, config.limits?.maxMaxRows ?? 100);
+      const serverDebugTimeoutMs = Math.min(config.limits?.defaultTimeoutMs ?? 3000, config.limits?.maxTimeoutMs ?? 5000);
+      const requestedMaxRows = Number(maxRows);
+      const effectiveMaxRows = Math.min(
+        serverDebugMaxRows,
+        Math.max(
+          1,
+          !Number.isNaN(requestedMaxRows) && requestedMaxRows > 0 ? Math.floor(requestedMaxRows) : serverDebugMaxRows
+        )
+      );
+      const requestedTimeout = Number(timeoutMs);
+      const effectiveTimeoutMs = Math.min(
+        serverDebugTimeoutMs,
+        Math.max(
+          10,
+          !Number.isNaN(requestedTimeout) && requestedTimeout > 0
+            ? Math.floor(requestedTimeout)
+            : serverDebugTimeoutMs
+        )
+      );
+
+      // Field permissions
+      const declaredFields = def.fields || [];
+      const deniedFieldNames = new Set(declaredFields.filter((f) => f.permission === "Denied").map((f) => f.name));
+
+      const requestedFieldNames = requestedFields
+        ? Array.isArray(requestedFields)
+          ? requestedFields
+          : [requestedFields]
+        : null;
+      if (requestedFieldNames) {
+        for (const fn of requestedFieldNames) {
+          if (deniedFieldNames.has(fn)) {
+            throw new KernelError(CODES.SQLAPI_FIELD_DENIED, `Field '${fn}' is denied for debug execution`, {
+              field: fn
+            });
+          }
+        }
+      }
+
+      const safeParams = params || {};
+      const startTime = Date.now();
+      const execRes = await registry.execute({
+        kind: "sql-read",
+        mode: "debug",
+        apiId,
+        environment: effectiveEnvironment,
+        dataSourceId: dsId,
+        sql: def.sql,
+        dialect,
+        params: safeParams,
+        timeoutMs: effectiveTimeoutMs,
+        maxRows: effectiveMaxRows,
+        requestId
+      });
+      const durationMs = Date.now() - startTime;
+
+      // Filter denied fields out of rows
+      const filteredRows = (execRes.rows || []).map((row) => {
+        const clean: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(row)) {
+          if (!deniedFieldNames.has(k)) {
+            clean[k] = v;
+          }
+        }
+        return clean;
+      });
+
+      const omittedFields = Array.from(deniedFieldNames);
+
+      // Invocation and audit share one transaction, and the parameter hash
+      // uses the instance-resolved key instead of the global default.
+      await withTransaction(store, async () => {
+        await store.invocations.create({
+          apiId,
+          channel: "debug",
+          paramHash: hmacParamHash(safeParams, resolveParamHashKey()),
+          fieldsReturned: Object.keys(filteredRows[0] || {}),
+          rowCount: filteredRows.length,
+          truncated: Boolean(execRes.truncated),
+          outcome: "OK",
+          durationMs,
+          actorId: actor?.id || actor?.actorId || null,
+          ...(requestId ? { requestId } : {})
+        });
+
+        await recordAudit(store, actor, "api.debug", "api", apiId, `Executed debug query on API ${apiId}`, {
+          rowCount: filteredRows.length
+        });
+      });
+
+      return {
+        status: "200 OK",
+        rows: String(filteredRows.length),
+        resultRows: filteredRows,
+        omittedFields,
+        durationMs
+      };
+    }
+  };
+}
+
+module.exports = { createExecutionService, hmacParamHash, validateParamValue };
