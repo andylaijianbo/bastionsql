@@ -82,7 +82,7 @@ export interface CapabilityIR {
 }
 
 export interface JsonSchemaProperty {
-  type: string;
+  type: string | string[];
   description?: string;
   format?: string;
   enum?: Array<string | number | boolean>;

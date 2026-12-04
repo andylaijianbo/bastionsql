@@ -14,20 +14,18 @@ function paramToJsonSchemaType(type: string): string {
   return "string";
 }
 
-function fieldTypeToJsonSchema(type: string): { type: string; format?: string } {
+function fieldTypeToJsonSchema(type: string): { type: string[]; format?: string } {
   const t = (type || "STRING").toUpperCase();
-  if (t === "UUID") return { type: "string", format: "uuid" };
-  if (t === "DATE") return { type: "string", format: "date" };
-  if (t === "TIMESTAMP" || t === "TIMESTAMPTZ" || t === "DATETIME") {
-    return { type: "string", format: "date-time" };
+  if (t === "UUID") return { type: ["string", "null"], format: "uuid" };
+  if (t === "INTEGER" || t === "INT" || t === "BIGINT" || t === "SMALLINT") {
+    return { type: ["integer", "string", "null"] };
   }
-  if (t === "INTEGER" || t === "INT" || t === "BIGINT" || t === "SMALLINT") return { type: "integer" };
   if (t === "NUMERIC" || t === "DECIMAL" || t === "DOUBLE" || t === "FLOAT" || t === "REAL") {
-    return { type: "number" };
+    return { type: ["number", "string", "null"] };
   }
-  if (t === "BOOLEAN" || t === "BOOL") return { type: "boolean" };
-  if (t === "JSON" || t === "JSONB") return { type: "object" };
-  return { type: "string" };
+  if (t === "BOOLEAN" || t === "BOOL") return { type: ["boolean", "null"] };
+  if (t === "JSON" || t === "JSONB") return { type: ["object", "array", "null"] };
+  return { type: ["string", "null"] };
 }
 
 function projectEffectiveFields(
@@ -92,12 +90,18 @@ function projectMcpTool(
 
   const rowProperties: Record<string, JsonSchemaProperty> = {};
   for (const field of permitted) {
-    const base = fieldTypeToJsonSchema(field.type);
     const desc = field.description || field.name;
-    rowProperties[field.name] = {
-      ...base,
-      description: field.exposure === "mask" ? `${desc} (masked)` : desc
-    };
+    if (field.exposure === "mask") {
+      rowProperties[field.name] = {
+        type: ["string", "null"],
+        description: `${desc} (masked)`
+      };
+    } else {
+      rowProperties[field.name] = {
+        ...fieldTypeToJsonSchema(field.type),
+        description: desc
+      };
+    }
   }
 
   return {

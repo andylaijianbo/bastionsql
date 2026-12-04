@@ -214,11 +214,33 @@ test("projectMcpTool builds constrained inputSchema and typed outputSchema, matc
   assert.equal(tool.outputSchema.properties.data.type, "array");
   assert.equal(tool.outputSchema.properties.data.items.type, "object");
   assert.deepEqual(tool.outputSchema.properties.data.items.properties, {
-    order_id: { type: "string", format: "uuid", description: "Order ID" },
-    total_amount: { type: "number", description: "Total amount in cents" },
-    card_last4: { type: "string", description: "Masked card digits (masked)" }
+    order_id: { type: ["string", "null"], format: "uuid", description: "Order ID" },
+    total_amount: { type: ["number", "string", "null"], description: "Total amount in cents" },
+    card_last4: { type: ["string", "null"], description: "Masked card digits (masked)" }
   });
   assert.equal("secret_note" in tool.outputSchema.properties.data.items.properties, false);
+
+  // Also verify integer, boolean, json, date, and masked numeric field schemas
+  const richIr = compileCapabilityIR("rich-types", {
+    definition: {
+      api: { name: "Rich Types", method: "GET", path: "/rich" },
+      fields: [
+        { name: "count", type: "BIGINT", permission: "Allowed" },
+        { name: "active", type: "BOOLEAN", permission: "Allowed" },
+        { name: "payload", type: "JSONB", permission: "Allowed" },
+        { name: "created_on", type: "DATE", permission: "Allowed" },
+        { name: "masked_salary", type: "NUMERIC", permission: "Masked" }
+      ]
+    }
+  });
+  const richTool = projectMcpTool(richIr, ["count", "active", "payload", "created_on", "masked_salary"]);
+  assert.deepEqual(richTool.outputSchema.properties.data.items.properties, {
+    count: { type: ["integer", "string", "null"], description: "count" },
+    active: { type: ["boolean", "null"], description: "active" },
+    payload: { type: ["object", "array", "null"], description: "payload" },
+    created_on: { type: ["string", "null"], description: "created_on" },
+    masked_salary: { type: ["string", "null"], description: "masked_salary (masked)" }
+  });
 
   assert.equal(tool.outputSchema.properties.meta.type, "object");
   assert.deepEqual(tool.outputSchema.properties.meta.required, [
