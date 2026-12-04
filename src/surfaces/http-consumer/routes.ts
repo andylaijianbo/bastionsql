@@ -7,7 +7,13 @@ const { routeSpecificity } = require("../../server/route");
 const { createConsumerCatalogService } = require("../../server/catalog/service-from-store");
 const { createOpenApiValidator } = require("../../server/catalog/validator");
 const { bindingIsExpired } = require("../../server/support");
-const { readBody, extractBearer, matchRouteTemplate } = require("../http-common/transport.ts");
+const {
+  readBody,
+  extractBearer,
+  extractAgentSessionId,
+  extractMaxResponseBytes,
+  matchRouteTemplate
+} = require("../http-common/transport.ts");
 
 type HttpConsumerDeps = {
   store: any;
@@ -31,7 +37,7 @@ function createHttpConsumerHandler({ store, identity, execution, config, openApi
   const openApiValidatorInstance = openApiValidator || createOpenApiValidator({});
 
   return async function handleHttpConsumerRequest(ctx: RequestContext): Promise<boolean> {
-    const { req, pathname, query, sendResponse } = ctx;
+    const { req, reqUrl, pathname, query, sendResponse } = ctx;
     if (!pathname.startsWith("/svc")) return false;
 
     const token = extractBearer(req);
@@ -231,6 +237,13 @@ function createHttpConsumerHandler({ store, identity, execution, config, openApi
     }
     delete inputParams.fields;
 
+    const agentSessionId = extractAgentSessionId(req);
+    const maxResponseBytes = extractMaxResponseBytes(req);
+    const urlCursor = reqUrl ? reqUrl.searchParams.get("cursor") : null;
+    const bodyCursor = typeof inputParams.cursor === "string" ? inputParams.cursor : null;
+    const cursor = urlCursor !== null ? urlCursor : bodyCursor;
+    delete inputParams.cursor;
+
     const execResult = await execution.execute({
       credentialToken: token,
       apiId: matchedRelease.apiId,
@@ -238,7 +251,10 @@ function createHttpConsumerHandler({ store, identity, execution, config, openApi
       params: inputParams,
       environment: svcEnvironment,
       channel: "http",
-      requestId
+      requestId,
+      ...(agentSessionId !== undefined ? { agentSessionId } : {}),
+      ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
+      ...(cursor !== null ? { cursor } : {})
     });
 
     sendResponse(200, execResult, { allowCors: true });

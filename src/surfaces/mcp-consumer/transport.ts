@@ -6,7 +6,13 @@ import type { McpTransportController, RequestContext } from "../http-common/type
 const crypto = require("node:crypto");
 const { CODES, KernelError } = require("../../kernel/errors");
 const { usesSessionTransport, usesModernTransport, SUPPORTED_PROTOCOL_VERSIONS } = require("../../server/mcp");
-const { sendJson, readBody, extractBearer } = require("../http-common/transport.ts");
+const {
+  sendJson,
+  readBody,
+  extractBearer,
+  extractAgentSessionId,
+  extractMaxResponseBytes
+} = require("../http-common/transport.ts");
 
 type McpStream = {
   res: ServerResponse;
@@ -539,21 +545,42 @@ function createMcpTransport({
       body &&
       (!("id" in body) || body.id === null || body.id === undefined || String(body.method || "").startsWith("notifications/"));
 
+    const rawMode = ctx.reqUrl ? ctx.reqUrl.searchParams.get("mode") : null;
+    const discoveryMode = rawMode && rawMode.trim() ? rawMode.trim() : undefined;
+    const rawToolset = ctx.reqUrl ? ctx.reqUrl.searchParams.get("toolset") : null;
+    const toolset =
+      rawToolset && rawToolset.trim()
+        ? rawToolset.includes(",")
+          ? rawToolset
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : rawToolset.trim()
+        : null;
+    const agentSessionId = extractAgentSessionId(req);
+    const maxResponseBytes = extractMaxResponseBytes(req);
+
+    const handleOptions = {
+      credentialToken: token,
+      message: body,
+      environment,
+      protocolVersion: effectiveVersion,
+      ...(discoveryMode !== undefined ? { discoveryMode } : {}),
+      ...(toolset !== null ? { toolset } : {}),
+      ...(agentSessionId !== undefined ? { agentSessionId } : {}),
+      ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {})
+    };
+
     if (isNotification) {
       try {
-        await mcp.handleMessage({ credentialToken: token, message: body, environment, protocolVersion: effectiveVersion });
+        await mcp.handleMessage(handleOptions);
       } catch (_) {}
       res.writeHead(202);
       res.end();
       return true;
     }
 
-    const mcpRes = await mcp.handleMessage({
-      credentialToken: token,
-      message: body,
-      environment,
-      protocolVersion: effectiveVersion
-    });
+    const mcpRes = await mcp.handleMessage(handleOptions);
     if (isInitialize) {
       const negotiated = mcpRes && mcpRes.result ? mcpRes.result.protocolVersion : null;
       const headers: Record<string, string> = { "Mcp-Protocol-Version": String(negotiated || "") };

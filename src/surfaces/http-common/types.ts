@@ -106,6 +106,7 @@ export type StudioAppDependencies = {
   publication: any;
   execution: any;
   mcp: any;
+  authoringMcp?: any;
   datasources: any;
   config?: any;
   configSource?: string;

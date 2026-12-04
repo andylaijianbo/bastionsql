@@ -37,7 +37,9 @@ function statusFor(code: string): number {
   if (code === CODES.SQLAPI_FORBIDDEN || code === CODES.SQLAPI_SELF_APPROVAL || code === CODES.SQLAPI_FIELD_DENIED) {
     return 403;
   }
-  if (code === CODES.SQLAPI_RATE_LIMITED) return 429;
+  if (code === CODES.SQLAPI_RATE_LIMITED || code === CODES.SQLAPI_LOOP_DETECTED) return 429;
+  if (code === CODES.SQLAPI_PAYLOAD_TOO_LARGE) return 413;
+  if (code === CODES.SQLAPI_APPROVAL_REQUIRED) return 202;
   if (code === CODES.SQLAPI_TIMEOUT) return 504;
   if (code === CODES.SQLAPI_DATASOURCE_UNAVAILABLE) return 503;
   if (code === CODES.SQLAPI_EXECUTION_FAILED || code === CODES.SQLAPI_CONTRACT_MISMATCH) return 500;
@@ -249,6 +251,25 @@ function extractBearer(req: IncomingMessage): string | null {
     return authHeader.slice(7).trim();
   }
   return null;
+}
+
+function extractAgentSessionId(req: IncomingMessage): string | undefined {
+  const raw = req.headers["x-agent-session-id"];
+  const candidate = Array.isArray(raw) ? raw[0] : raw;
+  return typeof candidate === "string" && candidate.trim() ? candidate.trim() : undefined;
+}
+
+function extractMaxResponseBytes(req: IncomingMessage): number | undefined {
+  const raw = req.headers["x-max-response-bytes"];
+  const candidate = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof candidate !== "string" || candidate.trim() === "") return undefined;
+  const parsed = Number(candidate.trim());
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new KernelError(CODES.SQLAPI_PARAM_INVALID, "Header 'x-max-response-bytes' must be a positive integer", {
+      retry: false
+    });
+  }
+  return parsed;
 }
 
 function matchRouteTemplate(
@@ -484,6 +505,8 @@ module.exports = {
   sendError,
   readBody,
   extractBearer,
+  extractAgentSessionId,
+  extractMaxResponseBytes,
   matchRouteTemplate,
   createTransportSecurityHelpers,
   createResponseSender,

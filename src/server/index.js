@@ -4,6 +4,7 @@ const { createPublicationService } = require("./publication");
 const { createDataSourceRegistry } = require("./datasource");
 const { createExecutionService } = require("./execution");
 const { createMcpService } = require("./mcp");
+const { createAuthoringMcpService } = require("../control-plane/authoring");
 const { loadPolicy, policySummary } = require("./governance");
 const { createStructuredLogger } = require("./operations/logging");
 const { createAuthRuntime } = require("./auth/runtime");
@@ -485,6 +486,16 @@ function createStudioServer(options = {}) {
       servingMetrics
     });
   const mcp = options.mcp || createMcpService({ store, identity, execution });
+  const authoringMcp =
+    options.authoringMcp ||
+    createAuthoringMcpService({
+      store,
+      identity,
+      publication,
+      execution,
+      datasources,
+      config: effectiveConfig
+    });
 
   // Enterprise identity runtime (review-05 §2, ADR-0028): sessions over the
   // store's Sessions repository, the CLI device-code flow over the store's
@@ -609,6 +620,7 @@ function createStudioServer(options = {}) {
     datasources,
     execution,
     mcp,
+    authoringMcp,
     auth,
     config: effectiveConfig,
     role,
@@ -1347,6 +1359,7 @@ function createStudioServer(options = {}) {
     datasources,
     execution,
     mcp,
+    authoringMcp,
     eventBus,
     role,
     config: effectiveConfig,
@@ -1853,5 +1866,6 @@ module.exports = {
   createPublicationService,
   createDataSourceRegistry,
   createExecutionService,
-  createMcpService
+  createMcpService,
+  createAuthoringMcpService
 };

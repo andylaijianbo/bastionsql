@@ -20,6 +20,7 @@ const { createMiddleware, wrapRequestObservability } = require("../../surfaces/h
 const { createOpsHandler } = require("../../surfaces/ops/routes.ts");
 const { createAuthHandler } = require("../../surfaces/auth/routes.ts");
 const { createMcpTransport } = require("../../surfaces/mcp-consumer/transport.ts");
+const { createAuthoringMcpTransport } = require("../../surfaces/mcp-author/transport.ts");
 const { createHttpConsumerHandler } = require("../../surfaces/http-consumer/routes.ts");
 const { createManageHandler } = require("../../surfaces/http-manage/index.ts");
 
@@ -32,6 +33,7 @@ function createStudioServerApp(deps) {
     publication,
     execution,
     mcp,
+    authoringMcp = null,
     datasources,
     config = {},
     configSource = "default",
@@ -102,6 +104,7 @@ function createStudioServerApp(deps) {
     SESSION_COOKIE_TRANSPORT_MESSAGE: transport.SESSION_COOKIE_TRANSPORT_MESSAGE
   });
   const mcpTransport = createMcpTransport({ store, identity, mcp, config, publishChange });
+  const authoringMcpTransport = authoringMcp ? createAuthoringMcpTransport({ authoringMcp, config, middleware, trustedClientIp: transport.trustedClientIp }) : null;
   const handleHttpConsumerRequest = createHttpConsumerHandler({ store, identity, execution, config, openApiValidator });
   const handleManageRequest = createManageHandler({
     store,
@@ -150,6 +153,7 @@ function createStudioServerApp(deps) {
     try {
       if (await handleOpsRequest(ctx)) return;
       if (controlEnabled && (await handleAuthRequest(ctx))) return;
+      if (controlEnabled && authoringMcpTransport && (await authoringMcpTransport.handleAuthoringMcpRequest(ctx))) return;
       if (dataEnabled && (await mcpTransport.handleMcpRequest(ctx))) return;
       if (dataEnabled && (await handleHttpConsumerRequest(ctx))) return;
       if (controlEnabled && (await handleManageRequest(ctx))) return;
