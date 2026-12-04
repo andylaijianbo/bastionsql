@@ -1,0 +1,20 @@
+# Example approval policy for tests only.
+# Example values only. No enterprise control requirement is assumed; the
+# built-in default policy remains the shipped behaviour unless a deployment
+# explicitly points at a file like this one.
+version: "2"
+rules:
+  - id: R2
+    requiredRole: reviewer
+    requiredCount: 1
+  - id: R3
+    requiredRole: api-admin
+    requiredCount: 1
+  - id: R4
+    requiredRole: platform-admin
+    requiredCount: 2
+  - id: ENT-PROD-DATASOURCE-REVIEW
+    appliesTo: R4
+    requiredRole: platform-admin
+    requiredCount: 1
+    environment: [prod]

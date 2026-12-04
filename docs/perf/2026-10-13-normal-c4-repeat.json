@@ -1,0 +1,6919 @@
+{
+  "kind": "dataapi-studio-g2-cluster-load-baseline",
+  "version": 1,
+  "startedAt": "2026-10-13T01:53:35.405Z",
+  "finishedAt": "2026-10-13T01:53:50.388Z",
+  "elapsedMs": 14980,
+  "command": "C:\\nodejs\\node.exe E:\\evework\\dataapi-studio-prototype\\scripts\\perf\\cluster-load.js --embedded --scenario normal --instances 2 --concurrency 4 --duration 3000 --warmup 500 --out docs/perf/2026-10-13-normal-c4-repeat.json",
+  "environment": {
+    "os": "Windows_NT 10.0.19045 x64",
+    "platform": "win32",
+    "cpuModel": "Intel(R) Core(TM) i5-6300HQ CPU @ 2.30GHz",
+    "logicalCpuCount": 4,
+    "totalMemoryBytes": 16570355712,
+    "nodeVersion": "v22.22.1",
+    "postgresServerVersion": "16.14",
+    "postgresServerTarget": "embedded-owned-cluster",
+    "databaseKind": "postgresql",
+    "secretEnvironmentNamesUsed": [
+      "DATAAPI_SECRET_KEY",
+      "DATAAPI_PARAM_HASH_KEY"
+    ],
+    "credentialsWrittenToReport": false
+  },
+  "source": {
+    "algorithm": "sha256-of-sorted-path-hashes",
+    "files": [
+      "src/server/index.js",
+      "src/server/http/index.js",
+      "src/server/execution/index.js",
+      "src/server/datasource/index.js",
+      "src/server/store/postgres.js",
+      "src/server/cluster/rate-limit.js",
+      "src/server/cluster/jobs.js",
+      "src/server/cluster/health.js",
+      "scripts/perf/cluster-load.js"
+    ],
+    "hash": "15DDE6F8A451B689E974F4CD103D493E7B88577284EF2A7E62745401C5574067"
+  },
+  "config": {
+    "args": {
+      "help": false,
+      "embedded": true,
+      "recompute": null,
+      "instances": 2,
+      "concurrency": 4,
+      "durationMs": 3000,
+      "warmupMs": 500,
+      "scenario": "normal",
+      "rateLimitPerMin": 60000,
+      "out": "docs/perf/2026-10-13-normal-c4-repeat.json"
+    },
+    "cluster": {
+      "mode": "postgres-shared",
+      "rateLimitWindowMs": 60000,
+      "budgets": {
+        "poolMax": 4,
+        "maxConcurrentJobs": 1,
+        "connectTimeoutMs": 5000,
+        "statementTimeoutMs": 10000,
+        "lockTimeoutMs": 5000,
+        "closeTimeoutMs": 5000
+      }
+    },
+    "apiLimits": {
+      "maxRows": 20,
+      "timeoutMs": 2000
+    },
+    "binding": {
+      "environment": "prod",
+      "rateLimitPerMin": 60000,
+      "allowedFields": [
+        "id",
+        "name"
+      ]
+    }
+  },
+  "poolObservations": [
+    {
+      "atMs": 1791856427619,
+      "instances": [
+        {
+          "index": 0,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 1,
+                "idle": 1,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        },
+        {
+          "index": 1,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 2,
+                "idle": 2,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        }
+      ],
+      "pg": {
+        "ownedApplicationNames": [
+          "dataapi-perf-admin",
+          "dataapi-perf-0",
+          "dataapi-perf-1"
+        ],
+        "byApplication": [
+          {
+            "application_name": "dataapi-perf-0",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-1",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-admin",
+            "total": 1,
+            "active": 1
+          }
+        ]
+      }
+    },
+    {
+      "atMs": 1791856427869,
+      "instances": [
+        {
+          "index": 0,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 3,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 1,
+                "idle": 1,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        },
+        {
+          "index": 1,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 2,
+                "idle": 2,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        }
+      ],
+      "pg": {
+        "ownedApplicationNames": [
+          "dataapi-perf-admin",
+          "dataapi-perf-0",
+          "dataapi-perf-1"
+        ],
+        "byApplication": [
+          {
+            "application_name": "dataapi-perf-0",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-1",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-admin",
+            "total": 1,
+            "active": 1
+          }
+        ]
+      }
+    },
+    {
+      "atMs": 1791856428119,
+      "instances": [
+        {
+          "index": 0,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 3,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 1,
+                "idle": 1,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        },
+        {
+          "index": 1,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 2,
+                "idle": 2,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        }
+      ],
+      "pg": {
+        "ownedApplicationNames": [
+          "dataapi-perf-admin",
+          "dataapi-perf-0",
+          "dataapi-perf-1"
+        ],
+        "byApplication": [
+          {
+            "application_name": "dataapi-perf-0",
+            "total": 3,
+            "active": 1
+          },
+          {
+            "application_name": "dataapi-perf-1",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-admin",
+            "total": 1,
+            "active": 1
+          }
+        ]
+      }
+    },
+    {
+      "atMs": 1791856428370,
+      "instances": [
+        {
+          "index": 0,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 3,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 1,
+                "idle": 1,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        },
+        {
+          "index": 1,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 2,
+                "idle": 1,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        }
+      ],
+      "pg": {
+        "ownedApplicationNames": [
+          "dataapi-perf-admin",
+          "dataapi-perf-0",
+          "dataapi-perf-1"
+        ],
+        "byApplication": [
+          {
+            "application_name": "dataapi-perf-0",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-1",
+            "total": 3,
+            "active": 1
+          },
+          {
+            "application_name": "dataapi-perf-admin",
+            "total": 1,
+            "active": 1
+          }
+        ]
+      }
+    },
+    {
+      "atMs": 1791856428620,
+      "instances": [
+        {
+          "index": 0,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 3,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 1,
+                "idle": 0,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        },
+        {
+          "index": 1,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 2,
+                "idle": 2,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        }
+      ],
+      "pg": {
+        "ownedApplicationNames": [
+          "dataapi-perf-admin",
+          "dataapi-perf-0",
+          "dataapi-perf-1"
+        ],
+        "byApplication": [
+          {
+            "application_name": "dataapi-perf-0",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-1",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-admin",
+            "total": 1,
+            "active": 1
+          }
+        ]
+      }
+    },
+    {
+      "atMs": 1791856428869,
+      "instances": [
+        {
+          "index": 0,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 1,
+                "idle": 0,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        },
+        {
+          "index": 1,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 2,
+                "idle": 2,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        }
+      ],
+      "pg": {
+        "ownedApplicationNames": [
+          "dataapi-perf-admin",
+          "dataapi-perf-0",
+          "dataapi-perf-1"
+        ],
+        "byApplication": [
+          {
+            "application_name": "dataapi-perf-0",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-1",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-admin",
+            "total": 1,
+            "active": 1
+          }
+        ]
+      }
+    },
+    {
+      "atMs": 1791856429119,
+      "instances": [
+        {
+          "index": 0,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 1,
+                "idle": 1,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        },
+        {
+          "index": 1,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 2,
+                "idle": 2,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        }
+      ],
+      "pg": {
+        "ownedApplicationNames": [
+          "dataapi-perf-admin",
+          "dataapi-perf-0",
+          "dataapi-perf-1"
+        ],
+        "byApplication": [
+          {
+            "application_name": "dataapi-perf-0",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-1",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-admin",
+            "total": 1,
+            "active": 1
+          }
+        ]
+      }
+    },
+    {
+      "atMs": 1791856429370,
+      "instances": [
+        {
+          "index": 0,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 1,
+                "idle": 0,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        },
+        {
+          "index": 1,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 2,
+                "idle": 2,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        }
+      ],
+      "pg": {
+        "ownedApplicationNames": [
+          "dataapi-perf-admin",
+          "dataapi-perf-0",
+          "dataapi-perf-1"
+        ],
+        "byApplication": [
+          {
+            "application_name": "dataapi-perf-0",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-1",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-admin",
+            "total": 1,
+            "active": 1
+          }
+        ]
+      }
+    },
+    {
+      "atMs": 1791856429620,
+      "instances": [
+        {
+          "index": 0,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 1,
+                "idle": 1,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        },
+        {
+          "index": 1,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 3,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 2,
+                "idle": 2,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        }
+      ],
+      "pg": {
+        "ownedApplicationNames": [
+          "dataapi-perf-admin",
+          "dataapi-perf-0",
+          "dataapi-perf-1"
+        ],
+        "byApplication": [
+          {
+            "application_name": "dataapi-perf-0",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-1",
+            "total": 3,
+            "active": 1
+          },
+          {
+            "application_name": "dataapi-perf-admin",
+            "total": 1,
+            "active": 1
+          }
+        ]
+      }
+    },
+    {
+      "atMs": 1791856429869,
+      "instances": [
+        {
+          "index": 0,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 1,
+                "idle": 0,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        },
+        {
+          "index": 1,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 2,
+                "idle": 2,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        }
+      ],
+      "pg": {
+        "ownedApplicationNames": [
+          "dataapi-perf-admin",
+          "dataapi-perf-0",
+          "dataapi-perf-1"
+        ],
+        "byApplication": [
+          {
+            "application_name": "dataapi-perf-0",
+            "total": 3,
+            "active": 1
+          },
+          {
+            "application_name": "dataapi-perf-1",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-admin",
+            "total": 1,
+            "active": 1
+          }
+        ]
+      }
+    },
+    {
+      "atMs": 1791856430119,
+      "instances": [
+        {
+          "index": 0,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 1,
+                "idle": 1,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        },
+        {
+          "index": 1,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 2,
+                "idle": 2,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        }
+      ],
+      "pg": {
+        "ownedApplicationNames": [
+          "dataapi-perf-admin",
+          "dataapi-perf-0",
+          "dataapi-perf-1"
+        ],
+        "byApplication": [
+          {
+            "application_name": "dataapi-perf-0",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-1",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-admin",
+            "total": 1,
+            "active": 1
+          }
+        ]
+      }
+    },
+    {
+      "atMs": 1791856430369,
+      "instances": [
+        {
+          "index": 0,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 1,
+                "idle": 1,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        },
+        {
+          "index": 1,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 1,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 2,
+                "idle": 2,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        }
+      ],
+      "pg": {
+        "ownedApplicationNames": [
+          "dataapi-perf-admin",
+          "dataapi-perf-0",
+          "dataapi-perf-1"
+        ],
+        "byApplication": [
+          {
+            "application_name": "dataapi-perf-0",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-1",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-admin",
+            "total": 1,
+            "active": 1
+          }
+        ]
+      }
+    },
+    {
+      "atMs": 1791856430385,
+      "instances": [
+        {
+          "index": 0,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 3,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 1,
+                "idle": 1,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        },
+        {
+          "index": 1,
+          "storePool": {
+            "max": 5,
+            "totalCount": 3,
+            "idleCount": 3,
+            "waitingCount": 0,
+            "closed": false
+          },
+          "coordinationPool": {
+            "max": 4,
+            "totalCount": 2,
+            "idleCount": 2,
+            "waitingCount": 0,
+            "ended": false,
+            "unconfirmed": false
+          },
+          "jobBudget": {
+            "poolMax": 4,
+            "maxConcurrent": 1,
+            "active": 0,
+            "available": 1
+          },
+          "datasourcePools": {
+            "closed": false,
+            "lazy": true,
+            "pools": [
+              {
+                "id": "perf-ds",
+                "max": 10,
+                "total": 2,
+                "idle": 2,
+                "waiting": 0
+              }
+            ],
+            "unconfirmed": 0
+          }
+        }
+      ],
+      "pg": {
+        "ownedApplicationNames": [
+          "dataapi-perf-admin",
+          "dataapi-perf-0",
+          "dataapi-perf-1"
+        ],
+        "byApplication": [
+          {
+            "application_name": "dataapi-perf-0",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-1",
+            "total": 3,
+            "active": 0
+          },
+          {
+            "application_name": "dataapi-perf-admin",
+            "total": 1,
+            "active": 1
+          }
+        ]
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "args": {
+        "scenario": "normal",
+        "instances": 2,
+        "concurrency": 4,
+        "durationMs": 3000,
+        "warmupMs": 500,
+        "rateLimitPerMin": 60000
+      },
+      "checks": [
+        {
+          "name": "two-instances-have-success",
+          "pass": true,
+          "detail": {
+            "0": {
+              "requests": 247,
+              "success": 247,
+              "throttled": 0,
+              "unexpected": 0
+            },
+            "1": {
+              "requests": 246,
+              "success": 246,
+              "throttled": 0,
+              "unexpected": 0
+            }
+          }
+        },
+        {
+          "name": "no-unexpected-429",
+          "pass": true,
+          "detail": {
+            "throttled": 0
+          }
+        },
+        {
+          "name": "no-unexpected-errors",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "successful-samples-present",
+          "pass": true,
+          "detail": {
+            "success": 493
+          }
+        },
+        {
+          "name": "shared-quota-not-exceeded",
+          "pass": true,
+          "detail": {
+            "success": 530,
+            "limitPerMin": 60000
+          }
+        },
+        {
+          "name": "shared-quota-observed",
+          "pass": true,
+          "detail": {
+            "requests": 530,
+            "success": 530,
+            "throttled": 0,
+            "unexpected": 0,
+            "limitPerMin": 60000,
+            "windowMs": 60000
+          }
+        },
+        {
+          "name": "retry-after-valid",
+          "pass": true,
+          "detail": {
+            "present": 0,
+            "minSeconds": null
+          }
+        }
+      ],
+      "quota": {
+        "requests": 530,
+        "success": 530,
+        "throttled": 0,
+        "unexpected": 0,
+        "limitPerMin": 60000,
+        "windowMs": 60000
+      },
+      "warmup": {
+        "requests": 37,
+        "success": 37,
+        "throttled": 0,
+        "unexpected": 0,
+        "unexpectedCategories": [],
+        "successRatePercent": 100,
+        "throttledRatePercent": 0,
+        "unexpectedRatePercent": 0,
+        "latencyMs": {
+          "note": "nearest-rank percentiles over the samples of this stage; null means no sample",
+          "success": {
+            "count": 37,
+            "p50": 40,
+            "p95": 185,
+            "max": 239
+          },
+          "throttled": {
+            "count": 0,
+            "p50": null,
+            "p95": null,
+            "max": null
+          }
+        },
+        "retryAfter": {
+          "present": 0,
+          "minSeconds": null
+        },
+        "perInstance": {
+          "0": {
+            "requests": 19,
+            "success": 19,
+            "throttled": 0,
+            "unexpected": 0
+          },
+          "1": {
+            "requests": 18,
+            "success": 18,
+            "throttled": 0,
+            "unexpected": 0
+          }
+        }
+      },
+      "measured": {
+        "requests": 493,
+        "success": 493,
+        "throttled": 0,
+        "unexpected": 0,
+        "unexpectedCategories": [],
+        "successRatePercent": 100,
+        "throttledRatePercent": 0,
+        "unexpectedRatePercent": 0,
+        "latencyMs": {
+          "note": "nearest-rank percentiles over the samples of this stage; null means no sample",
+          "success": {
+            "count": 493,
+            "p50": 23,
+            "p95": 33,
+            "max": 124
+          },
+          "throttled": {
+            "count": 0,
+            "p50": null,
+            "p95": null,
+            "max": null
+          }
+        },
+        "retryAfter": {
+          "present": 0,
+          "minSeconds": null
+        },
+        "perInstance": {
+          "0": {
+            "requests": 247,
+            "success": 247,
+            "throttled": 0,
+            "unexpected": 0
+          },
+          "1": {
+            "requests": 246,
+            "success": 246,
+            "throttled": 0,
+            "unexpected": 0
+          }
+        }
+      }
+    }
+  ],
+  "rawSamples": [
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 0,
+      "latencyMs": 153,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 10,
+      "latencyMs": 151,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 153,
+      "latencyMs": 38,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 9,
+      "latencyMs": 185,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 161,
+      "latencyMs": 42,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 191,
+      "latencyMs": 36,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 194,
+      "latencyMs": 40,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 203,
+      "latencyMs": 38,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 11,
+      "latencyMs": 239,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 227,
+      "latencyMs": 40,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 234,
+      "latencyMs": 69,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 241,
+      "latencyMs": 63,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 250,
+      "latencyMs": 64,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 267,
+      "latencyMs": 58,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 303,
+      "latencyMs": 32,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 304,
+      "latencyMs": 41,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 314,
+      "latencyMs": 36,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 326,
+      "latencyMs": 42,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 335,
+      "latencyMs": 42,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 345,
+      "latencyMs": 38,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 350,
+      "latencyMs": 40,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 368,
+      "latencyMs": 37,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 377,
+      "latencyMs": 44,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 383,
+      "latencyMs": 45,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 390,
+      "latencyMs": 44,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 405,
+      "latencyMs": 40,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 421,
+      "latencyMs": 31,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 429,
+      "latencyMs": 33,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 434,
+      "latencyMs": 33,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 445,
+      "latencyMs": 34,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 452,
+      "latencyMs": 33,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 462,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 467,
+      "latencyMs": 32,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 479,
+      "latencyMs": 34,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 485,
+      "latencyMs": 31,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 1,
+      "tRelMs": 492,
+      "latencyMs": 28,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "warmup",
+      "instance": 0,
+      "tRelMs": 499,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 0,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 0,
+      "latencyMs": 28,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1,
+      "latencyMs": 35,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 23,
+      "latencyMs": 28,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 28,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 36,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 51,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 55,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 59,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 77,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 81,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 84,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1,
+      "latencyMs": 124,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 108,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 98,
+      "latencyMs": 36,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 125,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 128,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 146,
+      "latencyMs": 16,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 149,
+      "latencyMs": 16,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 134,
+      "latencyMs": 47,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 162,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 165,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 181,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 191,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 194,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 110,
+      "latencyMs": 112,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 200,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 212,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 215,
+      "latencyMs": 28,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 226,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 222,
+      "latencyMs": 42,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 238,
+      "latencyMs": 31,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 243,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 249,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 265,
+      "latencyMs": 28,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 269,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 272,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 276,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 293,
+      "latencyMs": 28,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 298,
+      "latencyMs": 28,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 302,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 306,
+      "latencyMs": 31,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 321,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 326,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 332,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 337,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 346,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 350,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 355,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 360,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 371,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 376,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 380,
+      "latencyMs": 28,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 386,
+      "latencyMs": 28,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 396,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 401,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 408,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 414,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 426,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 431,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 435,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 441,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 450,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 457,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 462,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 467,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 477,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 483,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 488,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 493,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 500,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 510,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 515,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 522,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 529,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 536,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 541,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 545,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 551,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 560,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 565,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 569,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 575,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 582,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 589,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 595,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 604,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 611,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 615,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 625,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 628,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 632,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 638,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 646,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 649,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 653,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 658,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 667,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 672,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 676,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 678,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 689,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 692,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 696,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 701,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 713,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 717,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 723,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 726,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 736,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 740,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 744,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 750,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 757,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 762,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 766,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 774,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 781,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 792,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 796,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 798,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 810,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 815,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 820,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 824,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 833,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 839,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 844,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 849,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 858,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 862,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 864,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 869,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 879,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 885,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 888,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 892,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 900,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 906,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 911,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 915,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 924,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 929,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 932,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 939,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 948,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 953,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 958,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 963,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 971,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 976,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 981,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 988,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 996,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1001,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1005,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1012,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1019,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1024,
+      "latencyMs": 31,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1027,
+      "latencyMs": 35,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1038,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1049,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1055,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1062,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1067,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1075,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1079,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1084,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1090,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1097,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1101,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1107,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1116,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1124,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1128,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1131,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1138,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1145,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1150,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1158,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1165,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1171,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1176,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1182,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1194,
+      "latencyMs": 18,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1198,
+      "latencyMs": 18,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1201,
+      "latencyMs": 18,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1205,
+      "latencyMs": 17,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1212,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1216,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1219,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1222,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1233,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1241,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1242,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1247,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1255,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1260,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1263,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1267,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1274,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1280,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1285,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1289,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1294,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1300,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1307,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1311,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1314,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1322,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1330,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1326,
+      "latencyMs": 36,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1335,
+      "latencyMs": 32,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1347,
+      "latencyMs": 34,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1362,
+      "latencyMs": 32,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1360,
+      "latencyMs": 37,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1367,
+      "latencyMs": 44,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1381,
+      "latencyMs": 41,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1397,
+      "latencyMs": 35,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1394,
+      "latencyMs": 40,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1411,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1422,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1432,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1434,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1441,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1449,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1458,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1463,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1470,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1476,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1484,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1490,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1493,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1498,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1506,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1514,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1518,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1523,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1528,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1534,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1540,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1544,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1551,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1558,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1565,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1569,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1573,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1580,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1587,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1593,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1597,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1605,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1612,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1617,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1622,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1626,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1631,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1638,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1642,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1647,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1654,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1659,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1664,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1668,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1676,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1680,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1684,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1690,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1696,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1700,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1707,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1712,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1718,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1723,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1727,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1733,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1739,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1743,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1750,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1757,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1761,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1765,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1772,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1778,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1782,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1786,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1792,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1797,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1805,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1808,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1812,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1819,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1828,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1831,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1836,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1842,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1848,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1852,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1858,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1864,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1870,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1876,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1880,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1884,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1894,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1900,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1906,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1910,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1916,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1923,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1928,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1934,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1943,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1948,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1955,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1959,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1968,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1975,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1979,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 1983,
+      "latencyMs": 28,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 1992,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2000,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2006,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2011,
+      "latencyMs": 28,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2017,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2024,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2031,
+      "latencyMs": 28,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2039,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2044,
+      "latencyMs": 32,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2053,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2059,
+      "latencyMs": 34,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2066,
+      "latencyMs": 34,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2076,
+      "latencyMs": 33,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2083,
+      "latencyMs": 37,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2093,
+      "latencyMs": 34,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2100,
+      "latencyMs": 34,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2109,
+      "latencyMs": 34,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2120,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2127,
+      "latencyMs": 32,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2134,
+      "latencyMs": 33,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2143,
+      "latencyMs": 33,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2149,
+      "latencyMs": 31,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2159,
+      "latencyMs": 27,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2167,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2176,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2180,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2186,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2191,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2196,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2200,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2207,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2210,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2216,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2220,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2228,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2231,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2238,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2242,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2248,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2251,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2258,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2263,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2268,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2273,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2279,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2284,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2291,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2295,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2299,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2305,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2311,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2315,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2320,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2326,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2331,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2336,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2341,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2346,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2350,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2358,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2361,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2371,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2375,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2380,
+      "latencyMs": 18,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2384,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2390,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2394,
+      "latencyMs": 18,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2398,
+      "latencyMs": 18,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2403,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2409,
+      "latencyMs": 18,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2412,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2416,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2422,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2427,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2431,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2437,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2443,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2447,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2453,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2458,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2464,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2468,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2473,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2477,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2484,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2487,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2492,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2496,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2505,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2510,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2514,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2520,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2526,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2530,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2537,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2544,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2551,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2556,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2562,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2566,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2574,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2580,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2585,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2592,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2598,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2603,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2608,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2612,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2617,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2623,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2628,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2632,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2639,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2643,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2647,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2655,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2659,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2663,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2669,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2675,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2680,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2686,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2691,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2696,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2701,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2706,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2711,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2722,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2727,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2731,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2737,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2742,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2748,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2753,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2758,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2764,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2771,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2774,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2779,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2784,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2791,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2797,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2801,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2809,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2814,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2822,
+      "latencyMs": 31,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2827,
+      "latencyMs": 30,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2834,
+      "latencyMs": 28,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2844,
+      "latencyMs": 23,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2853,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2857,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2862,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2867,
+      "latencyMs": 26,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2879,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2883,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2888,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2893,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2900,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2904,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2908,
+      "latencyMs": 21,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2913,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2922,
+      "latencyMs": 22,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2925,
+      "latencyMs": 31,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2929,
+      "latencyMs": 36,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2932,
+      "latencyMs": 41,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2944,
+      "latencyMs": 36,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2956,
+      "latencyMs": 34,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2965,
+      "latencyMs": 29,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2973,
+      "latencyMs": 25,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2980,
+      "latencyMs": 24,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2990,
+      "latencyMs": 20,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 1,
+      "tRelMs": 2994,
+      "latencyMs": 19,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    },
+    {
+      "phase": "measured",
+      "instance": 0,
+      "tRelMs": 2998,
+      "latencyMs": 18,
+      "status": 200,
+      "ok": true,
+      "category": null,
+      "retryAfter": null
+    }
+  ]
+}

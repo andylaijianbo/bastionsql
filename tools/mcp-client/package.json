@@ -1,0 +1,9 @@
+{
+  "name": "dataapi-mcp-sdk-client",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated, pinned official MCP client used as an independent standard client for interop tests. Installed with npm ci inside this directory only; it is never added to the project dependencies.",
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.3.1"
+  }
+}

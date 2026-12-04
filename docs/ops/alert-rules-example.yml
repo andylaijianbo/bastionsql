@@ -1,0 +1,70 @@
+# Example alert rules for the DataAPI Studio serving metrics (G5, review-07).
+#
+# These are examples to run against a real Prometheus, not a claim that they
+# were validated against an enterprise alerting stack. Thresholds are starting
+# points: agree real SLOs before paging anyone.
+groups:
+  - name: dataapi-studio
+    rules:
+      - alert: DataAPIStudioServerErrors
+        expr: |
+          sum(rate(dataapi_responses_total{status="5xx"}[5m]))
+            /
+          sum(rate(dataapi_responses_total[5m])) > 0.02
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "DataAPI Studio is returning more than 2% 5xx responses"
+
+      - alert: DataAPIStudioNoSuccessfulRequests
+        expr: |
+          sum(rate(dataapi_requests_total{outcome="success"}[10m])) == 0
+            and
+          sum(rate(dataapi_requests_total[10m])) > 0
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "Traffic is arriving but nothing succeeds"
+
+      - alert: DataAPIStudioRequestLatencyHigh
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(dataapi_request_duration_ms_bucket[5m])) by (le, route)
+          ) > 2000
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 request latency above 2s on {{ $labels.route }}"
+
+      - alert: DataAPIStudioRateLimitSaturation
+        expr: |
+          sum(rate(dataapi_rate_limit_hits_total{result="limited"}[5m]))
+            /
+          clamp_min(sum(rate(dataapi_rate_limit_hits_total[5m])), 0.001) > 0.25
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than a quarter of requests are being rate limited"
+
+      - alert: DataAPIStudioStorePoolSaturated
+        expr: |
+          max_over_time(dataapi_pool_connections{kind="store",phase="waiting"}[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Requests are queuing for a store connection"
+
+      - alert: DataAPIStudioJobFailing
+        expr: |
+          sum by (job) (increase(dataapi_job_runs_total{result="failed"}[30m])) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Scheduled job {{ $labels.job }} failed in the last 30 minutes"

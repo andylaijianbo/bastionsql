@@ -58,7 +58,7 @@ test("E2E Studio Server: manage lifecycle -> HTTP consumption -> MCP consumption
 
     // 1. Seed datasource
     await server.datasources.register({ id: "pg-e2e", name: "E2E DB" });
-    server.datasources.seedMockTable("pg-e2e", "accounts", [
+    mockPg.seedMockTable("pg-e2e", "accounts", [
       { account_id: "acc-901", customer_id: "c-100", balance: "8888.88" }
     ]);
 

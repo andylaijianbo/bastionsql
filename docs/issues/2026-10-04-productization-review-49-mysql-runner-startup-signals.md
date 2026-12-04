@@ -1,0 +1,13 @@
+# Review 49：MySQL runner 启动期取消及严格测试范围
+
+原review38/45权限不变，root读取当前实现，首次交付前修复。
+
+`scripts/run-mysql-tests.js` 的 createSignalBridge 只在runNodeTest内注册；下载、解压、initdb、mysqld启动这些漫长阶段尚未注册，SIGINT/SIGTERM会在无finally清理的情况下终止runner。应在main开始注册取消上下文，透传prepare/startEmbeddedMysql，已经取消不得创建新目录/启动进程/晚到连接；在有资源归属后有界清理、确定130/143并卸载监听。不要仅process.emit对fakeChild的unit当完整runner清理验证。Windows无法OS投递可捕获子进程信号可准确说明，仍能通过受控IPC向实际runner触发同一处理路径，观察真实mysqld/目录/端口释放；不需要操纵任何既有MySQL服务。
+
+生命周期当前“迟到连接”只是在stop后新建连接被拒，未测真实超时checkout迟到资源销毁。添加可控mysql客户端factory（内部测试options，不公开连接参数）证明connect/query/end黑洞预算、晚到connection.destroy、取消后无bootstrap SQL；先失败再实现。真实数据库生命周期独立保留。
+
+缓存准备共享固定解压目录尚需review45跨进程锁或独立暂存原子提交；失败不得删除别人下载/解压。检查实际目录realpath/marker，压缩包条目解析输出不可因runCommand日志截断而只校验前半包。验收两个子进程同时prepare都成功、没有partial残留/交叉删目录。
+
+PG默认glob不能纳入MySQL gated文件导致PG正式测试出现skip。当前权限只MySQL文件，不直接改PG runner；MySQL tests移至隔离目录或记录明确需root后续派发PG默认过滤修改。MySQL严格自身入口除Windows真实信号限制外必要fault用例不能skip，证据逐项准确，不把测试计数替代原45全部要求。
+
+downloadToFile当前先pipeline完整响应写盘，最后stat才检查maxBytes/expectedBytes；chunked或压缩响应可突破长度上限不断占磁盘。在写入前逐块计数，超过声明/预期/配置上限立即abort/destroy并清理本进程partial，下载/解压都参与同一取消上下文。用本地分块/压缩/不返回响应fixture证明早停和无残留，不以供应商当前固定Content-Length替代helper边界。

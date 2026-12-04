@@ -8,6 +8,7 @@ process.env.DATAAPI_PARAM_HASH_KEY = "test_param_hash_key_strictly_32_bytes";
 const { createMemoryStore } = require("../../src/server/store");
 const { createIdentityService } = require("../../src/server/identity");
 const { createPublicationService } = require("../../src/server/publication");
+const { ROLES } = require("../../src/kernel/roles");
 const { createDataSourceRegistry } = require("../../src/server/datasource");
 const { createExecutionService } = require("../../src/server/execution");
 const { createMcpService } = require("../../src/server/mcp");
@@ -26,7 +27,7 @@ async function setupMcp() {
 
   // Seed DB
   await datasources.register({ id: "pg-main", name: "Main DB" });
-  datasources.seedMockTable("pg-main", "accounts", [
+  mockPg.seedMockTable("pg-main", "accounts", [
     { account_id: "acc-1", customer_id: "c-1", balance: "5000" }
   ]);
 
@@ -51,8 +52,8 @@ async function setupMcp() {
         { name: "balance", type: "NUMERIC", permission: "Allowed" }
       ]
     },
-    proposedBy: { id: "alice" }
-  }).then((res) => pub.activate({ candidateId: res.candidate.id, actor: { id: "alice" } }));
+    proposedBy: { id: "alice", roles: [ROLES.PLATFORM_ADMIN], team: "default" }
+  }).then((res) => pub.activate({ candidateId: res.candidate.id, actor: { id: "alice", roles: [ROLES.PLATFORM_ADMIN] } }));
 
   // Publish API 2: stock-adjustment (unbound)
   await pub.propose({
@@ -71,8 +72,8 @@ async function setupMcp() {
       params: [],
       fields: [{ name: "id", type: "STRING", permission: "Allowed", description: "ID" }]
     },
-    proposedBy: { id: "alice" }
-  }).then((res) => pub.activate({ candidateId: res.candidate.id, actor: { id: "alice" } }));
+    proposedBy: { id: "alice", roles: [ROLES.PLATFORM_ADMIN], team: "default" }
+  }).then((res) => pub.activate({ candidateId: res.candidate.id, actor: { id: "alice", roles: [ROLES.PLATFORM_ADMIN] } }));
 
   // Consumer Agent
   const agent = await identity.createConsumer({ name: "Support Agent", kind: "agent", responsiblePerson: "alice" });

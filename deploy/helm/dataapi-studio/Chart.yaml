@@ -1,0 +1,25 @@
+apiVersion: v2
+name: dataapi-studio
+description: |
+  DataAPI Studio server (stateless instance + shared PostgreSQL Store). One
+  release serves /svc, /manage and /mcp from the same process; scale by raising
+  `replicaCount`, the instances coordinate through PostgreSQL (ADR-0027).
+type: application
+# The chart version tracks the chart, not the application.
+version: 0.1.0
+appVersion: "1.0.0"
+kubeVersion: ">=1.27.0-0"
+keywords:
+  - dataapi
+  - api-gateway
+  - mcp
+home: https://example.invalid/dataapi-studio
+sources:
+  - https://example.invalid/dataapi-studio
+maintainers:
+  - name: DataAPI Studio maintainers
+annotations:
+  # The image is built from deploy/Dockerfile in this repository; there is no
+  # published registry image yet, so the deployment gate stays open until a
+  # clean environment builds and pushes one (see docs/ops/).
+  dataapi.studio/image-source: deploy/Dockerfile

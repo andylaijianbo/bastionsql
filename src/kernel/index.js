@@ -3,6 +3,7 @@ const path = require("node:path");
 const yaml = require("yaml");
 const bundle = require("./bundle");
 const { CODES, KernelError } = require("./errors");
+const { validateParamDefinitions } = require("./param-schema");
 const { definitionHash } = require("./hash");
 const governance = require("./governance");
 const { allocateId } = require("./slug");
@@ -515,6 +516,11 @@ function collectMessages({ api, sql, params, fields }) {
   }
   if ((fields || []).some((field) => !String(field?.name ?? "").trim())) {
     messages.push("所有回传字段都需要名称。");
+  }
+  // The same pure definition validator used by propose and execution, so a
+  // definition rejected there is also rejected by the CLI validate path.
+  for (const message of validateParamDefinitions(params)) {
+    messages.push(`参数定义无效：${message}`);
   }
   return messages;
 }

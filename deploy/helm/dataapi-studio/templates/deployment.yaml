@@ -1,0 +1,188 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "dataapi-studio.fullname" . }}
+  labels:
+    {{- include "dataapi-studio.labels" . | nindent 4 }}
+spec:
+  # Instances are stateless and coordinate through the shared PostgreSQL Store
+  # (ADR-0027), so more than one is safe as long as `store.type` is postgres.
+  replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # The serving path stays up across an upgrade: a new pod must be Ready
+      # (its /readyz passing, which checks the migrated store) before an old one
+      # is taken down.
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "dataapi-studio.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dataapi-studio.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # A configuration change must roll the pods: the file is mounted, not
+        # read at scrape time, so without this the old process would keep
+        # serving the previous policy indefinitely.
+        checksum/config: {{ include "dataapi-studio.config" . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "dataapi-studio.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: server
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Stated in full rather than relying on the image's ENTRYPOINT: passing
+          # `args` alone would append to it and produce a duplicated command line.
+          # This is exactly the entry point deploy/Dockerfile declares.
+          command: ["node", "src/cli/bin.js"]
+          args: ["server", "start", "--config", "/etc/dataapi/studio-server.yaml"]
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+          env:
+            # Secret *names* are in the mounted configuration; only the values
+            # arrive here, from a Secret the chart never renders itself.
+            - name: {{ .Values.secrets.secretKeyKey }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: {{ .Values.secrets.secretKeyKey }}
+            - name: {{ .Values.secrets.paramHashKeyKey }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: {{ .Values.secrets.paramHashKeyKey }}
+            {{- if eq .Values.store.type "postgres" }}
+            - name: {{ .Values.store.urlEnv }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: {{ .Values.secrets.storeUrlKey }}
+            {{- end }}
+            {{- if .Values.bootstrapAdminId }}
+            - name: DATAAPI_BOOTSTRAP_ADMIN
+              value: {{ .Values.bootstrapAdminId | quote }}
+            {{- end }}
+            {{- if .Values.secrets.metricsTokenKey }}
+            - name: DATAAPI_METRICS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: {{ .Values.secrets.metricsTokenKey }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dataapi
+              readOnly: true
+            - name: tmp
+              mountPath: {{ .Values.tmpDir }}
+            {{- if .Values.tls.enabled }}
+            - name: tls
+              mountPath: {{ .Values.tls.mountPath }}
+              readOnly: true
+            {{- end }}
+            {{- if eq .Values.store.type "sqlite" }}
+            # The SQLite file lives on a writable volume; the container's root
+            # filesystem is read-only, so without this the store cannot be
+            # created at its configured path.
+            - name: data
+              mountPath: /data
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness.path }}
+              port: http
+              scheme: {{ include "dataapi-studio.probeScheme" . }}
+            initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness.path }}
+              port: http
+              scheme: {{ include "dataapi-studio.probeScheme" . }}
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.probes.startup.path }}
+              port: http
+              scheme: {{ include "dataapi-studio.probeScheme" . }}
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "dataapi-studio.fullname" . }}-config
+            # The server validates the whole file at startup and refuses an
+            # unknown key, so a partially-mounted file must never be presented.
+            defaultMode: 0440
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.tmpDirSizeLimit }}
+        {{- if .Values.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.tls.existingSecret }}
+            # The process only needs to read the certificate and key.
+            defaultMode: 0440
+        {{- end }}
+        {{- if eq .Values.store.type "sqlite" }}
+        - name: data
+          {{- if .Values.store.sqliteExistingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.store.sqliteExistingClaim }}
+          {{- else }}
+          # Survives a container restart but not pod replacement. Set
+          # store.sqliteExistingClaim when the data must outlive the pod.
+          emptyDir: {}
+          {{- end }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.priorityClassName }}
+      priorityClassName: {{ .Values.priorityClassName }}
+      {{- end }}

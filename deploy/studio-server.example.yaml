@@ -1,0 +1,185 @@
+# DataAPI Studio server configuration — reference example.
+#
+# Every key below is the real schema enforced by src/server/config.js and the
+# identity runtime: an unknown key is a startup error, never an ignored value.
+# Values shown are the defaults unless a comment says otherwise.
+environment: prod            # dev | test | prod — the environment this instance serves
+
+listen:
+  host: 0.0.0.0
+  port: 4174
+  # This example terminates TLS at a trusted proxy, so the listener is plaintext
+  # only between that proxy and this process. The opt-in is explicit: setting
+  # `behindTls` or `trustProxy` alone never authorises a plaintext listener.
+  allowInsecureHttp: true
+  # Terminate TLS in the server itself instead (then keep allowInsecureHttp
+  # false and do not configure a proxy):
+  # tls:
+  #   cert: /etc/dataapi/tls/server.crt
+  #   key: /etc/dataapi/tls/server.key
+  #   ca: /etc/dataapi/tls/ca.crt
+
+store:
+  type: postgres             # postgres | sqlite | memory
+  urlEnv: DATAAPI_STORE_PG_URL
+  # sqlite pilot alternative: { type: sqlite, path: /data/dataapi.sqlite } (ADR-0025)
+  schema: public
+  max: 10
+  connectTimeoutMs: 5000
+  queryTimeoutMs: 5000
+
+secrets:
+  secretKeyEnv: DATAAPI_SECRET_KEY        # >= 32 characters, required in production
+  paramHashKeyEnv: DATAAPI_PARAM_HASH_KEY
+  # Optional versioned key ring (ADR-0034): a data source secret is written as
+  # `kv1:<version>:...` and an older version stays readable, which is what makes
+  # a rotation possible without downtime. `activeVersion` is configuration;
+  # where its material comes from is the source. Only these two sources exist —
+  # a name this build does not ship is a startup error, by design.
+  #
+  #   env  (the default) — one environment variable per version, by NAME:
+  # keyRing:
+  #   source: env
+  #   activeVersion: v2
+  #   legacyVersion: v1
+  #   keys:
+  #     v1: DATAAPI_MASTER_KEY_V1
+  #     v2: DATAAPI_MASTER_KEY_V2
+  #
+  #   file — one JSON document, `{"<version>": "<material>"}`, absolute path:
+  # keyRing:
+  #   source: file
+  #   file: /etc/dataapi/master-keys.json
+  #   activeVersion: v2
+  #   legacyVersion: v1
+  #
+  # A KMS/Vault source is an interface this build does not ship (it needs
+  # network access, credentials and a trust decision that belongs to the
+  # operator); `source: external` says so explicitly rather than failing as a
+  # typo. The two origins cannot be mixed: naming both `keys` and `file` is a
+  # startup error, because a deployment must have exactly one answer to "which
+  # key did this use". The active source is reported, without material, at
+  # GET /manage/keys and in `dataapi keys status`.
+
+limits:
+  defaultMaxRows: 100
+  maxMaxRows: 1000
+  defaultTimeoutMs: 3000
+  maxTimeoutMs: 5000
+  defaultRateLimitPerMin: 100
+  authFailureLimitPerMin: 20
+  authFailureMaxBuckets: 1000
+
+retention:
+  invocationsDays: 90       # 0 disables the purge
+  auditEventsDays: 180
+
+credentials:
+  defaultTtlDays: 90        # a consumer credential is never issued without an expiry
+  maxTtlDays: 365
+
+# Static author-token policy. A `dpat_` token is a machine credential owned by a
+# `kind: service` account; a person account only holds one while the migration
+# window below is open. Set `allowPersonTokens: false` (or a past
+# `personTokenDeadline`) once every person reaches the server through the IdP.
+serviceTokens:
+  allowPersonTokens: true
+  # personTokenDeadline: 2026-12-31T00:00:00Z
+  personTokenMaxTtlDays: 30
+  serviceTokenMaxTtlDays: 365
+
+# Local (server-owned) person accounts — bootstrapped or created through
+# /manage/accounts, as opposed to accounts provisioned just-in-time from an IdP.
+# Both switches default to the permissive value so an existing deployment is
+# unchanged by this section's introduction. A deployment with an IdP should set
+# `emergencyAdminOnly: true`, and `enabled: false` once nobody signs in locally:
+# the local person credential is withdrawn at use, not only at issue.
+localAccounts:
+  enabled: true
+  emergencyAdminOnly: false
+  emergencyAdminIds: ["admin"]
+
+# Optional trace export (ADR-0035). `none` is the default and is a real adapter
+# that exports nothing and reports exactly that at GET /manage/system/tracing;
+# a deployment with a collector registers its own adapter and names it here.
+tracing:
+  adapter: none
+
+cluster:
+  poolMax: 5
+  maxConcurrentJobs: 2
+  healthIntervalMs: 300000
+  janitorIntervalMs: 3600000
+  jobDeadlineMs: 30000
+
+allowedHosts: ["studio.internal.example"]
+behindTls: true
+trustProxy: false           # true additionally trusts loopback peers' X-Forwarded-For
+# Only these peers may assert X-Forwarded-For or X-Forwarded-Proto: https.
+# Session cookies over plaintext are accepted only when the immediate peer is in
+# this list and it asserts https. Replace this placeholder with the deployment's
+# actual proxy range; never use 0.0.0.0/0.
+trustedProxies: ["10.42.0.0/16"]
+
+cors:
+  enabled: false
+  allowedOrigins: []
+
+# Enterprise identity (ADR-0028). Omit the section entirely to keep the
+# token-only path; an unconfigured provider never renders a login button.
+identity:
+  syncIntervalMs: 3600000
+  roleMap:
+    rules:
+      - group: cn=dataapi-reviewers,ou=groups,dc=corp,dc=example
+        roles: [reviewer]
+        team: data-platform
+      - group: cn=dataapi-developers,ou=groups,dc=corp,dc=example
+        roles: [developer-owner]
+        team: data-platform
+  providers:
+    - id: corp-ldap
+      type: ldap
+      url: ldaps://ldap.corp.example:636
+      tenant: corp
+      bindDn: cn=svc-dataapi,ou=service,dc=corp,dc=example
+      bindPasswordEnv: DATAAPI_LDAP_BIND_PASSWORD
+      searchBase: ou=people,dc=corp,dc=example
+      usernameAttribute: sAMAccountName
+      identityAttribute: objectGUID
+      identityEncoding: guid-hex
+      displayNameAttribute: displayName
+      status: { mode: ad-user-account-control }
+      groups: { mode: dn-attribute, attribute: memberOf }
+
+session:
+  idleTtlMs: 28800000       # 8h idle window; renewal never extends the absolute expiry
+  absoluteTtlMs: 604800000  # 7d absolute maximum
+  cookieName: dataapi_session
+  secure: true              # false only together with allowInsecureLoopback for local dev
+  sameSite: Lax
+  allowInsecureLoopback: false
+  devLoopbackHosts: []
+
+# Notification outbox (review-06 §3). Disabled by default: with no channel
+# configured nothing is produced and nothing is sent. Only these channel types
+# are implemented; email is refused at startup because there is no real SMTP
+# sender, and the destination must pass the same allow-list as a data source.
+notifications:
+  enabled: false            # set true only after a real destination is agreed
+  reminderChannel: ops
+  approvalSlaHours: 24
+  credentialExpiryWarnDays: 14
+  maxAttempts: 5
+  dispatchIntervalMs: 300000
+  batchLimit: 50
+  channels:
+    ops:
+      type: webhook          # webhook | feishu-bot | wecom-bot
+      url: https://hooks.internal.example/dataapi
+    # feishu:
+    #   type: feishu-bot
+    #   url: https://open.feishu.cn/open-apis/bot/v2/hook/<token>
+    # wecom:
+    #   type: wecom-bot
+    #   url: https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=<key>

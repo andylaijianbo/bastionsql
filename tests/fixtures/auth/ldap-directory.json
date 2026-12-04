@@ -1,0 +1,152 @@
+{
+  "baseConfig": {
+    "providerId": "corp-ldap",
+    "type": "ldap",
+    "url": "ldaps://ldap.corp.example:636",
+    "tenant": "corp",
+    "bindDn": "cn=svc-dataapi,ou=service,dc=corp,dc=example",
+    "bindPassword": "svc-secret-value",
+    "searchBase": "ou=people,dc=corp,dc=example",
+    "usernameAttribute": "sAMAccountName",
+    "identityAttribute": "objectGUID",
+    "identityEncoding": "guid-hex",
+    "displayNameAttribute": "displayName",
+    "emailAttribute": "mail",
+    "status": { "mode": "ad-user-account-control" },
+    "groups": { "mode": "dn-attribute", "attribute": "memberOf" },
+    "timeouts": { "operationMs": 5000, "connectMs": 2000 }
+  },
+  "guidHex": {
+    "alice": "112233445566778899aabbccddeeff00",
+    "aliceRenamed": "112233445566778899aabbccddeeff00",
+    "recreatedAlice": "aabbccdd00112233445566778899ff00",
+    "bobDisabled": "0102030405060708090a0b0c0d0e0f10",
+    "carolNoStatus": "101112131415161718191a1b1c1d1e1f",
+    "carolMultiValue": "202122232425262728292a2b2c2d2e2f",
+    "carolBadGuid": "0102030405060708"
+  },
+  "entries": {
+    "alice": {
+      "dn": "cn=Alice Chen,ou=people,dc=corp,dc=example",
+      "sAMAccountName": ["alice"],
+      "objectGUIDHex": "112233445566778899aabbccddeeff00",
+      "displayName": ["Alice Chen"],
+      "mail": ["alice@corp.example"],
+      "userAccountControl": ["512"],
+      "memberOf": [
+        "cn=dataapi-reviewers,ou=groups,dc=corp,dc=example",
+        "CN=staff,ou=groups,dc=corp,dc=example"
+      ]
+    },
+    "alice-renamed": {
+      "dn": "cn=Alice Zhao,ou=people,dc=corp,dc=example",
+      "sAMAccountName": ["alice.zhao"],
+      "objectGUIDHex": "112233445566778899aabbccddeeff00",
+      "displayName": ["Alice Zhao"],
+      "mail": ["alice.zhao@corp.example"],
+      "userAccountControl": ["512"],
+      "memberOf": ["cn=dataapi-reviewers,ou=groups,dc=corp,dc=example"]
+    },
+    "alice-recreated": {
+      "dn": "cn=Alice Chen,ou=people,dc=corp,dc=example",
+      "sAMAccountName": ["alice"],
+      "objectGUIDHex": "aabbccdd00112233445566778899ff00",
+      "displayName": ["Alice Chen (new)"],
+      "userAccountControl": ["512"],
+      "memberOf": []
+    },
+    "bob-disabled": {
+      "dn": "cn=Bob Li,ou=people,dc=corp,dc=example",
+      "sAMAccountName": ["bob-disabled"],
+      "objectGUIDHex": "0102030405060708090a0b0c0d0e0f10",
+      "displayName": ["Bob Li"],
+      "userAccountControl": ["514"],
+      "memberOf": ["cn=staff,ou=groups,dc=corp,dc=example"]
+    },
+    "carol-no-status": {
+      "dn": "cn=Carol Wu,ou=people,dc=corp,dc=example",
+      "sAMAccountName": ["carol-no-status"],
+      "objectGUIDHex": "101112131415161718191a1b1c1d1e1f",
+      "displayName": ["Carol Wu"],
+      "memberOf": ["cn=staff,ou=groups,dc=corp,dc=example"]
+    },
+    "carol-multi-value": {
+      "dn": "cn=Carol Wu,ou=people,dc=corp,dc=example",
+      "sAMAccountName": ["carol-multi-value"],
+      "objectGUIDHex": ["202122232425262728292a2b2c2d2e2f", "2f2e2d2c2b2a29282726252423222120"],
+      "displayName": ["Carol Wu"],
+      "userAccountControl": ["512"],
+      "memberOf": []
+    },
+    "carol-bad-guid": {
+      "dn": "cn=Carol Wu,ou=people,dc=corp,dc=example",
+      "sAMAccountName": ["carol-bad-guid"],
+      "objectGUIDHex": "0102030405060708",
+      "displayName": ["Carol Wu"],
+      "userAccountControl": ["512"],
+      "memberOf": []
+    },
+    "carol-no-guid": {
+      "dn": "cn=Carol Wu,ou=people,dc=corp,dc=example",
+      "sAMAccountName": ["carol-no-guid"],
+      "displayName": ["Carol Wu"],
+      "userAccountControl": ["512"],
+      "memberOf": []
+    }
+  },
+  "groupSearch": {
+    "config": {
+      "providerId": "corp-ldap-groups",
+      "type": "ldap",
+      "url": "ldaps://ldap.corp.example:636",
+      "tenant": "corp",
+      "bindDn": "cn=svc-dataapi,ou=service,dc=corp,dc=example",
+      "bindPassword": "svc-secret-value",
+      "searchBase": "ou=people,dc=corp,dc=example",
+      "usernameAttribute": "uid",
+      "identityAttribute": "entryUUID",
+      "identityEncoding": "string",
+      "displayNameAttribute": "cn",
+      "status": {
+        "mode": "attribute",
+        "attribute": "nsAccountLock",
+        "disabledValues": ["true"],
+        "enabledValues": ["false"]
+      },
+      "groups": {
+        "mode": "search",
+        "searchBase": "ou=groups,dc=corp,dc=example",
+        "memberAttribute": "member",
+        "groupIdentifierAttribute": "cn",
+        "recursion": { "attribute": "memberOf", "maxDepth": 3, "maxGroups": 10 }
+      }
+    },
+    "user": {
+      "dn": "uid=dave,ou=people,dc=corp,dc=example",
+      "uid": ["dave"],
+      "entryUUID": ["6f7e1e3a-3f0e-4b2a-9f5b-0f5c8f1c2d3e"],
+      "cn": ["Dave Ng"],
+      "nsAccountLock": ["false"]
+    },
+    "groups": {
+      "cn=developers,ou=groups,dc=corp,dc=example": {
+        "dn": "cn=developers,ou=groups,dc=corp,dc=example",
+        "cn": ["developers"],
+        "member": ["uid=dave,ou=people,dc=corp,dc=example"],
+        "memberOf": ["cn=engineering,ou=groups,dc=corp,dc=example"]
+      },
+      "cn=engineering,ou=groups,dc=corp,dc=example": {
+        "dn": "cn=engineering,ou=groups,dc=corp,dc=example",
+        "cn": ["engineering"],
+        "member": ["cn=developers,ou=groups,dc=corp,dc=example"],
+        "memberOf": ["cn=developers,ou=groups,dc=corp,dc=example"]
+      },
+      "cn=platform,ou=groups,dc=corp,dc=example": {
+        "dn": "cn=platform,ou=groups,dc=corp,dc=example",
+        "cn": ["platform"],
+        "member": ["uid=dave,ou=people,dc=corp,dc=example"],
+        "memberOf": ["cn=engineering,ou=groups,dc=corp,dc=example"]
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+version: "1"
+rules:
+  - id: ENT-STAGING-REVIEW
+    appliesTo: R3
+    requiredRole: api-admin
+    requiredCount: 1
+    environment: [staging]

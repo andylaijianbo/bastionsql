@@ -1,0 +1,93 @@
+{
+  "apis": [
+    { "id": "customer-balances", "name": "Customer balances", "ownerTeam": "payments", "activeReleaseNo": 3 },
+    { "id": "order-history", "name": "Order history", "ownerTeam": "orders", "activeReleaseNo": 1 },
+    { "id": "legacy-report", "name": "Legacy report", "ownerTeam": "reports", "activeReleaseNo": 0 }
+  ],
+  "consumers": [
+    { "id": "app-alpha", "name": "Alpha", "kind": "system", "team": "alpha", "status": "active" },
+    { "id": "app-beta", "name": "Beta", "kind": "system", "team": "beta", "status": "active" },
+    { "id": "app-disabled", "name": "Disabled", "kind": "system", "team": "alpha", "status": "disabled" },
+    { "id": "app-no-credential", "name": "No credential", "kind": "system", "team": "alpha", "status": "active" },
+    { "id": "app-expired-cred", "name": "Expired credential", "kind": "system", "team": "alpha", "status": "active" },
+    { "id": "app-revoked-cred", "name": "Revoked credential", "kind": "system", "team": "alpha", "status": "active" },
+    { "id": "app-empty-allow", "name": "Empty allowlist", "kind": "system", "team": "alpha", "status": "active" }
+  ],
+  "credentials": [
+    { "id": "cred-alpha", "consumerId": "app-alpha", "tokenHash": "hash-alpha", "status": "active", "expiresAt": "2099-01-01T00:00:00.000Z", "revokedAt": null },
+    { "id": "cred-alpha-2", "consumerId": "app-alpha", "tokenHash": "hash-alpha-2", "status": "active", "expiresAt": "2099-01-01T00:00:00.000Z", "revokedAt": null },
+    { "id": "cred-beta", "consumerId": "app-beta", "tokenHash": "hash-beta", "status": "active", "expiresAt": "2099-01-01T00:00:00.000Z", "revokedAt": null },
+    { "id": "cred-disabled", "consumerId": "app-disabled", "tokenHash": "hash-disabled", "status": "active", "expiresAt": "2099-01-01T00:00:00.000Z", "revokedAt": null },
+    { "id": "cred-expired", "consumerId": "app-expired-cred", "tokenHash": "hash-expired", "status": "active", "expiresAt": "2020-01-01T00:00:00.000Z", "revokedAt": null },
+    { "id": "cred-revoked", "consumerId": "app-revoked-cred", "tokenHash": "hash-revoked", "status": "active", "expiresAt": "2099-01-01T00:00:00.000Z", "revokedAt": "2020-06-01T00:00:00.000Z" },
+    { "id": "cred-empty", "consumerId": "app-empty-allow", "tokenHash": "hash-empty", "status": "active", "expiresAt": "2099-01-01T00:00:00.000Z", "revokedAt": null }
+  ],
+  "bindings": [
+    { "id": "bind-alpha-balances-prod", "consumerId": "app-alpha", "apiId": "customer-balances", "environment": "prod", "allowedFields": ["account_id", "balance"], "rateLimitPerMin": 100, "expiresAt": null, "revokedAt": null },
+    { "id": "bind-alpha-orders-prod", "consumerId": "app-alpha", "apiId": "order-history", "environment": "prod", "allowedFields": ["order_id", "total"], "rateLimitPerMin": 60, "expiresAt": null, "revokedAt": null },
+    { "id": "bind-beta-balances-prod", "consumerId": "app-beta", "apiId": "customer-balances", "environment": "prod", "allowedFields": ["account_id", "ssn", "balance"], "rateLimitPerMin": 30, "expiresAt": null, "revokedAt": null },
+    { "id": "bind-alpha-balances-dev", "consumerId": "app-alpha", "apiId": "customer-balances", "environment": "dev", "allowedFields": ["account_id"], "rateLimitPerMin": 100, "expiresAt": null, "revokedAt": null },
+    { "id": "bind-alpha-legacy-prod", "consumerId": "app-alpha", "apiId": "legacy-report", "environment": "prod", "allowedFields": [], "rateLimitPerMin": 10, "expiresAt": null, "revokedAt": null },
+    { "id": "bind-alpha-orders-revoked", "consumerId": "app-alpha", "apiId": "order-history", "environment": "prod", "allowedFields": [], "rateLimitPerMin": 60, "expiresAt": null, "revokedAt": "2026-01-01T00:00:00.000Z" },
+    { "id": "bind-beta-orders-expired", "consumerId": "app-beta", "apiId": "order-history", "environment": "prod", "allowedFields": ["order_id"], "rateLimitPerMin": 60, "expiresAt": "2020-01-01T00:00:00.000Z", "revokedAt": null },
+    { "id": "bind-expired-cred", "consumerId": "app-expired-cred", "apiId": "customer-balances", "environment": "prod", "allowedFields": ["account_id"], "rateLimitPerMin": 10, "expiresAt": null, "revokedAt": null },
+    { "id": "bind-revoked-cred", "consumerId": "app-revoked-cred", "apiId": "customer-balances", "environment": "prod", "allowedFields": ["account_id"], "rateLimitPerMin": 10, "expiresAt": null, "revokedAt": null },
+    { "id": "bind-no-cred", "consumerId": "app-no-credential", "apiId": "customer-balances", "environment": "prod", "allowedFields": ["account_id"], "rateLimitPerMin": 10, "expiresAt": null, "revokedAt": null },
+    { "id": "bind-disabled", "consumerId": "app-disabled", "apiId": "customer-balances", "environment": "prod", "allowedFields": [], "rateLimitPerMin": 10, "expiresAt": null, "revokedAt": null },
+    { "id": "bind-empty-allow", "consumerId": "app-empty-allow", "apiId": "customer-balances", "environment": "prod", "allowedFields": [], "rateLimitPerMin": 10, "expiresAt": null, "revokedAt": null }
+  ],
+  "releases": [
+    {
+      "apiId": "customer-balances",
+      "releaseNo": 3,
+      "definitionHash": "sha256:balances-3",
+      "definition": {
+        "api": {
+          "name": "Customer balances",
+          "description": "Customer balance lookup",
+          "operation": "SELECT",
+          "method": "GET",
+          "path": "/customers/{cust_id}",
+          "dataSource": "pg-payments",
+          "limits": { "timeoutMs": 3000, "maxRows": 100 }
+        },
+        "sql": "SELECT account_id, balance, ssn, internal_note FROM accounts WHERE customer_id = :cust_id",
+        "params": [
+          { "name": "cust_id", "type": "UUID", "required": true, "source": "path", "description": "Customer id" },
+          { "name": "region", "type": "TEXT", "required": false, "source": "query", "description": "Region code" }
+        ],
+        "fields": [
+          { "name": "account_id", "type": "UUID", "permission": "Allowed", "description": "Account id" },
+          { "name": "balance", "type": "NUMERIC", "permission": "Allowed", "sensitive": true, "description": "Current balance" },
+          { "name": "ssn", "type": "TEXT", "permission": "Denied", "description": "Social security number" },
+          { "name": "internal_note", "type": "TEXT", "permission": "Allowed", "description": "Internal note" }
+        ]
+      }
+    },
+    {
+      "apiId": "order-history",
+      "releaseNo": 1,
+      "definitionHash": "sha256:orders-1",
+      "definition": {
+        "api": {
+          "name": "Order history",
+          "description": "Order history lookup",
+          "operation": "SELECT",
+          "method": "POST",
+          "path": "/orders/history",
+          "dataSource": "pg-orders",
+          "limits": { "timeoutMs": 5000, "maxRows": 500 }
+        },
+        "sql": "SELECT order_id, total FROM orders WHERE customer_id = :cust_id",
+        "params": [
+          { "name": "cust_id", "type": "UUID", "required": true, "source": "body", "description": "Customer id" },
+          { "name": "from_date", "type": "DATE", "required": false, "source": "body", "description": "Start date" }
+        ],
+        "fields": [
+          { "name": "order_id", "type": "UUID", "permission": "Allowed", "description": "Order id" },
+          { "name": "total", "type": "NUMERIC", "permission": "Allowed", "description": "Order total" }
+        ]
+      }
+    }
+  ]
+}

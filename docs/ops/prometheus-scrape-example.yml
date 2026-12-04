@@ -1,0 +1,26 @@
+# Example scrape configuration for the DataAPI Studio /metrics endpoint.
+#
+# The endpoint is never public: it requires either the dedicated metrics service
+# token (`DATAAPI_METRICS_TOKEN`) or an author token whose account holds the
+# platform-admin role. A dedicated token is recommended for a scraper.
+#
+#   DATAAPI_METRICS_TOKEN=<32+ random bytes> dataapi server start --config studio-server.yaml
+#
+# Store the token in the scraper's secret backend, not in this file.
+scrape_configs:
+  - job_name: dataapi-studio
+    scheme: http
+    metrics_path: /metrics
+    scrape_interval: 15s
+    scrape_timeout: 5s
+    static_configs:
+      - targets:
+          - 127.0.0.1:4173
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/dataapi-metrics-token
+
+# A second instance in a cluster is scraped as its own target; each process
+# reports its OWN pools and request counters, so per-instance gauges must not be
+# summed across instances without keeping the instance label (add a relabeling
+# rule that sets instance="<host:port>" — it is already the scrape target).

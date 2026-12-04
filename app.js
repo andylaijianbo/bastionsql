@@ -2,6 +2,17 @@
    IA: 工作台 / API / 治理 (docs/superpowers/specs/2026-08-19-workbench-ia-design.md)
    All rules live in the Studio Kernel; this file only renders and calls /api. */
 
+// The CSRF token is stored in a readable double-submit cookie; the session
+// cookie itself stays HttpOnly and is never touched by JavaScript.
+function csrfFromCookie() {
+  if (typeof document === "undefined") return "";
+  const entry = String(document.cookie || "")
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith("dataapi_session_csrf="));
+  return entry ? decodeURIComponent(entry.slice("dataapi_session_csrf=".length)) : "";
+}
+
 const Store = {
   apis: [],
   selected: null,
@@ -20,6 +31,17 @@ const Store = {
   debugState: { status: "Not run", time: "-", rows: "-", cache: "-", resultRows: [] },
   session: { actor: "", mode: "local", verified: false },
   needsLogin: false,
+  // Session login (G3). The CSRF token lives only in memory and is refreshed
+  // from the readable double-submit cookie; the session itself stays HttpOnly.
+  csrfToken: "",
+  loginProviders: [],
+  loginError: null,
+  loginBusy: false,
+  // Device-code confirmation (R207-17): the code the CLI printed, and the
+  // result of the last attempt. Never a credential.
+  deviceCode: "",
+  deviceStatus: null,
+  environment: "prod",
   settingsForbidden: false,
   settingsError: null,
   recentAudit: [],
@@ -31,6 +53,11 @@ const Store = {
   policies: [],
   errorCodes: [],
   govError: false,
+  candidates: [],
+  // Session generation: every login/logout bumps it so a response that starts
+  // under one account can never be written into another account's view.
+  sessionGeneration: 0,
+  readState: { apis: null, candidates: null, audit: null },
   get selectedApi() {
     return this.selected || emptySelected();
   },
@@ -46,7 +73,18 @@ const Store = {
     });
   },
   pendingReview() {
-    return this.apis.filter((api) => api.status === "Review");
+    if (this.session.mode !== "server") {
+      return this.apis.filter((api) => api.status === "Review");
+    }
+    // Server mode: the review inbox is the set of candidates that still need a
+    // decision, already filtered by the server to the actor's team.
+    const awaiting = new Set(
+      (this.candidates || [])
+        .filter((candidate) => candidate.state === "AwaitingApproval")
+        .map((candidate) => candidate.apiId)
+    );
+    const fromCandidates = this.apis.filter((api) => awaiting.has(api.id));
+    return fromCandidates.length ? fromCandidates : this.apis.filter((api) => api.status === "Review");
   },
   myLocks() {
     return this.apis.filter((api) => lockIsActive(api.lock) && api.lock.holder === this.actor);
@@ -57,11 +95,74 @@ const Store = {
   isFormLocked() {
     return this.busy || this.isReadOnly();
   },
+  serverRoles() {
+    return Array.isArray(this.session.roles) ? this.session.roles : [];
+  },
+  hasAnyRole(list) {
+    const roles = this.serverRoles();
+    return list.some((role) => roles.includes(role));
+  },
+  // Local mode keeps its single-actor workflow; server mode is scoped by role.
+  canDebug() {
+    return this.session.mode !== "server" || this.hasAnyRole(["developer-owner", "api-admin", "platform-admin"]);
+  },
+  canPublish() {
+    return this.session.mode !== "server" || this.hasAnyRole(["developer-owner", "api-admin", "platform-admin"]);
+  },
+  canReview() {
+    return this.session.mode !== "server" || this.hasAnyRole(["reviewer", "api-admin", "platform-admin"]);
+  },
+  canAuthor() {
+    return this.session.mode !== "server" || this.hasAnyRole(["developer-owner", "platform-admin"]);
+  },
+  // The read-only auditor sees the compliance surface (status, invocations,
+  // audit) and none of the management tabs. Platform/api admins see everything.
+  isAuditorOnly() {
+    if (this.session.mode !== "server") return false;
+    if (this.hasAnyRole(["platform-admin", "api-admin"])) return false;
+    return this.hasAnyRole(["auditor"]);
+  },
+  settingsResource(key) {
+    return (this.settingsData && this.settingsData[key]) || null;
+  },
+  settingsValue(key) {
+    const resource = this.settingsResource(key);
+    return resource && resource.state === "ok" ? resource.data : null;
+  },
+  /**
+   * Forget everything read for the previous account. Called on every
+   * login/logout so late responses cannot repopulate the view.
+   */
+  newSession() {
+    this.sessionGeneration += 1;
+    this.apis = [];
+    this.candidates = [];
+    this.recentAudit = [];
+    this.selected = null;
+    this.selectedId = null;
+    this.heldLockIds = new Set();
+    this.foreignLock = null;
+    this.lockError = null;
+    this.settingsData = null;
+    // The selected environment is part of the session view; it is cleared with
+    // everything else so a new login never inherits another account's choice.
+    this.environment = "prod";
+    this.settingsForbidden = false;
+    this.settingsLoading = false;
+    this.readState = { apis: null, candidates: null, audit: null };
+    return this.sessionGeneration;
+  },
+  isCurrentSession(generation) {
+    return generation === this.sessionGeneration;
+  },
   async manageApi(pathname, { method = "GET", body } = {}) {
     const token = this.authToken || (typeof localStorage !== "undefined" && localStorage.getItem("dataapi_author_token")) || "";
-    const options = { method, headers: {} };
+    const options = { method, headers: {}, credentials: "same-origin" };
     if (token) {
       options.headers["Authorization"] = `Bearer ${token}`;
+    } else {
+      const csrf = this.csrfToken || csrfFromCookie();
+      if (csrf && method !== "GET") options.headers["X-CSRF-Token"] = csrf;
     }
     if (body !== undefined) {
       options.headers["Content-Type"] = "application/json";
@@ -84,12 +185,21 @@ const Store = {
     return data;
   },
   async detectMode() {
+    // Session-ownership guard: a slower whoami answer from a previous login
+    // must never overwrite the session that was created after it.
+    const generation = this.sessionGeneration;
+    const isCurrent = () => this.isCurrentSession(generation);
     let mode = typeof window !== "undefined" ? window.__DATAAPI_MODE__ : null;
     const token = this.authToken || (typeof localStorage !== "undefined" && localStorage.getItem("dataapi_author_token")) || "";
 
     if (mode === "server") {
+      if (!isCurrent()) return this.session.mode;
       this.session.mode = "server";
       if (!token) {
+        // No token: a browser session may already exist through the HttpOnly
+        // cookie (G3). Only when that also fails is the login card shown.
+        if (await this.tryCookieSession(isCurrent)) return "server";
+        if (!isCurrent()) return this.session.mode;
         this.session = { actor: "", roles: [], team: "", mode: "server", verified: false };
         this.needsLogin = true;
         return "server";
@@ -98,6 +208,7 @@ const Store = {
         const res = await fetch("/manage/whoami", {
           headers: { Authorization: `Bearer ${token}` }
         });
+        if (!isCurrent()) return this.session.mode;
         if (res.status === 200) {
           const whoami = await res.json();
           this.session = {
@@ -118,6 +229,7 @@ const Store = {
       } catch {
         // network failure
       }
+      if (!isCurrent()) return this.session.mode;
       this.session = { actor: "", roles: [], team: "", mode: "server", verified: false };
       this.needsLogin = true;
       return "server";
@@ -126,6 +238,7 @@ const Store = {
     if (mode === "local") {
       try {
         const res = await fetch("/api/session");
+        if (!isCurrent()) return this.session.mode;
         if (res.status === 200) {
           const session = await res.json();
           this.session = {
@@ -139,6 +252,7 @@ const Store = {
       } catch {
         // fallback
       }
+      if (!isCurrent()) return this.session.mode;
       this.session = { actor: "local-user", mode: "local", verified: false };
       this.needsLogin = false;
       return "local";
@@ -146,6 +260,7 @@ const Store = {
 
     try {
       const res = await fetch("/api/session");
+      if (!isCurrent()) return this.session.mode;
       if (res.status === 200) {
         const session = await res.json();
         this.session = { ...session, mode: "local", verified: false };
@@ -154,77 +269,239 @@ const Store = {
       }
     } catch {}
 
+    if (!isCurrent()) return this.session.mode;
     this.session = { actor: "", roles: [], team: "", mode: "server", verified: false };
     this.needsLogin = !token;
     if (token) {
       try {
         const res = await fetch("/manage/whoami", { headers: { Authorization: `Bearer ${token}` } });
+        if (!isCurrent()) return this.session.mode;
         if (res.status === 200) {
           const whoami = await res.json();
           this.session = { actor: whoami.id, roles: whoami.roles || [], team: whoami.team || "default", mode: "server", verified: true };
           this.needsLogin = false;
           return "server";
         }
+        // A rejected token must send the operator back to the login card. It
+        // must never look like a valid session or a local workspace.
+        if (res.status === 401 || res.status === 403) {
+          this.needsLogin = true;
+          return "server";
+        }
       } catch {}
     }
+    if (!isCurrent()) return this.session.mode;
     return "server";
   },
+  /**
+   * Adopt an existing server session established through the HttpOnly cookie.
+   * A browser that already signed in never needs a token in localStorage, and
+   * a stale token is not required to be present at all.
+   */
+  async tryCookieSession(isCurrent = () => true) {
+    try {
+      const res = await fetch("/manage/auth/session", { credentials: "same-origin" });
+      if (!isCurrent()) return false;
+      if (res.status !== 200) return false;
+      const data = await res.json();
+      this.session = {
+        actor: data.id,
+        roles: data.roles || [],
+        team: data.team || "default",
+        mode: "server",
+        verified: true
+      };
+      this.csrfToken = csrfFromCookie();
+      if (Array.isArray(data.providers)) this.loginProviders = data.providers;
+      this.needsLogin = false;
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  /** The configured identity providers (public endpoint; never a secret). */
+  async loadProviders() {
+    try {
+      const res = await fetch("/auth/providers", { credentials: "same-origin" });
+      if (!res.ok) return this.loginProviders;
+      const data = await res.json();
+      this.loginProviders = Array.isArray(data.providers) ? data.providers : [];
+    } catch {
+      this.loginProviders = this.loginProviders || [];
+    }
+    return this.loginProviders;
+  },
+  /** Password-flow login (LDAP/AD). The cookie and CSRF token arrive in the response. */
+  async sessionLogin(providerId, payload) {
+    const res = await fetch(`/auth/login/${encodeURIComponent(providerId)}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const text = await res.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = { message: text };
+    }
+    if (!res.ok) {
+      const error = new Error((data && data.message) || `登录失败 (${res.status})`);
+      error.status = res.status;
+      throw error;
+    }
+    this.csrfToken = (data && data.csrfToken) || csrfFromCookie();
+    return data;
+  },
+  /**
+   * POST to an /auth/* endpoint with the ambient session cookie. A cookie write
+   * (device approval) needs the CSRF token, exactly like every other cookie
+   * write (R207-17).
+   */
+  async authPost(pathname, body) {
+    const csrf = this.csrfToken || csrfFromCookie();
+    const headers = { "Content-Type": "application/json" };
+    if (csrf) headers["X-CSRF-Token"] = csrf;
+    const response = await fetch(pathname, {
+      method: "POST",
+      headers,
+      credentials: "same-origin",
+      body: JSON.stringify(body || {})
+    });
+    const text = await response.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = { message: text };
+    }
+    if (!response.ok) {
+      const error = new Error((data && data.message) || response.statusText);
+      error.code = data && data.code;
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  },
+  async deviceApprove(userCode) {
+    return this.authPost("/auth/device/approve", { userCode });
+  },
+  /** Authorization-code providers return a URL the browser must visit. */
+  async authorizationStart(providerId) {
+    const res = await fetch(`/auth/login/${encodeURIComponent(providerId)}/start`, {
+      credentials: "same-origin"
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.authorizeUrl) {
+      throw new Error((data && data.message) || `无法开始 ${providerId} 授权登录`);
+    }
+    return data.authorizeUrl;
+  },
+  async sessionLogout() {
+    const csrf = this.csrfToken || csrfFromCookie();
+    await fetch("/manage/auth/logout", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: csrf ? { "X-CSRF-Token": csrf } : {}
+    }).catch(() => {});
+    this.csrfToken = "";
+  },
   async loadSettingsData() {
-    if (this.session.mode === "local") {
+    if (this.session.mode !== "server") {
       this.settingsData = null;
+      this.settingsLoading = false;
       return;
     }
-    this.settingsLoading = true;
     this.settingsForbidden = false;
     this.settingsError = null;
 
-    const roles = this.session.roles || [];
-    const hasAdmin = roles.includes("platform-admin") || roles.includes("api-admin");
+    const roles = this.serverRoles();
+    const hasAdmin = roles.includes("platform-admin") || roles.includes("api-admin") || roles.includes("auditor");
     if (!hasAdmin) {
       this.settingsForbidden = true;
+      this.settingsData = null;
       this.settingsLoading = false;
       return;
     }
 
-    try {
-      const fetchWithCatch = async (path, defaultVal) => {
+    // Nothing is rendered from defaults: until every resource has answered,
+    // the page shows a loading state instead of sqlite/prod placeholders.
+    const generation = this.sessionGeneration;
+    this.settingsData = null;
+    this.settingsLoading = true;
+    const resources = [
+      ["accounts", "/accounts"],
+      ["tokens", "/tokens"],
+      ["datasources", "/datasources"],
+      ["consumers", "/consumers"],
+      ["bindings", "/bindings"],
+      ["invocations", "/invocations"],
+      ["invocationsSummary", "/invocations/summary"],
+      ["audit", "/audit"],
+      ["settings", "/settings"]
+    ];
+    const results = await Promise.all(
+      resources.map(async ([key, path]) => {
         try {
-          return await this.manageApi(path);
-        } catch (err) {
-          if (err.status === 403) return { forbidden: true, error: err.message };
-          return defaultVal;
+          return [key, { state: "ok", status: 200, data: await this.manageApi(path) }];
+        } catch (error) {
+          const status = error && error.status ? error.status : 0;
+          if (status === 401) {
+            return [key, { state: "unauthorized", status, message: error.message }];
+          }
+          if (status === 403) {
+            return [key, { state: "forbidden", status, message: error.message }];
+          }
+          return [key, { state: "error", status, message: error.message }];
         }
-      };
-
-      const [accounts, tokens, datasources, consumers, bindings, invocations, audit, settings] = await Promise.all([
-        fetchWithCatch("/accounts", []),
-        fetchWithCatch("/tokens", []),
-        fetchWithCatch("/datasources", []),
-        fetchWithCatch("/consumers", []),
-        fetchWithCatch("/bindings", []),
-        fetchWithCatch("/invocations", []),
-        fetchWithCatch("/audit", []),
-        fetchWithCatch("/settings", { limits: {}, storeType: "sqlite" })
-      ]);
-      this.settingsData = {
-        accounts: accounts || [],
-        tokens: tokens || [],
-        datasources: datasources || [],
-        consumers: consumers || [],
-        bindings: bindings || [],
-        invocations: invocations || [],
-        audit: audit || [],
-        settings: settings || {}
-      };
-    } catch (err) {
-      if (err.status === 403) {
-        this.settingsForbidden = true;
-      } else {
-        this.settingsError = err.message;
-      }
-    } finally {
-      this.settingsLoading = false;
-    }
+      })
+    );
+    if (!this.isCurrentSession(generation)) return;
+    this.settingsData = Object.fromEntries(results);
+    this.settingsLoading = false;
+  },
+  /**
+   * Re-read one or more settings sections. Switching a tab must show the
+   * current server answer (including a 401/403/5xx failure), never the previous
+   * cached table, and a retry must hit exactly the sections that failed.
+   */
+  async reloadSettingsResources(keys) {
+    if (this.session.mode !== "server" || this.settingsForbidden) return;
+    const generation = this.sessionGeneration;
+    const paths = {
+      settings: "/settings",
+      accounts: "/accounts",
+      tokens: "/tokens",
+      datasources: "/datasources",
+      consumers: "/consumers",
+      bindings: "/bindings",
+      invocations: "/invocations",
+      invocationsSummary: "/invocations/summary",
+      audit: "/audit"
+    };
+    const requested = (Array.isArray(keys) ? keys : [keys])
+      .map((key) => (key === "status" ? "settings" : key))
+      .filter((key) => paths[key]);
+    const results = await Promise.all(
+      requested.map(async (key) => {
+        try {
+          return [key, { state: "ok", status: 200, data: await this.manageApi(paths[key]) }];
+        } catch (error) {
+          const status = error && error.status ? error.status : 0;
+          const state = status === 401 ? "unauthorized" : status === 403 ? "forbidden" : "error";
+          return [key, { state, status, message: error.message }];
+        }
+      })
+    );
+    if (!this.isCurrentSession(generation)) return;
+    this.settingsData = { ...(this.settingsData || {}), ...Object.fromEntries(results) };
+  },
+  async reloadSettingsResource(tabKey) {
+    // The consumers page renders both consumers and bindings, so a tab entry or
+    // retry must refresh both; a failure of either is retried by its own key.
+    const keys = tabKey === "consumers" ? ["consumers", "bindings"] : [tabKey];
+    return this.reloadSettingsResources(keys);
   },
   async api(pathname, { method = "GET", body, keepalive } = {}) {
     const options = { method, keepalive: Boolean(keepalive) };
@@ -268,37 +545,68 @@ const Store = {
   },
   async refresh() {
     if (this.needsLogin) return;
+    const generation = this.sessionGeneration;
     if (this.session.mode === "server") {
-      try {
-        const [apis, audit] = await Promise.all([
-          this.manageApi("/apis"),
-          this.manageApi("/audit?limit=20").catch(() => [])
-        ]);
-        this.apis = (apis || []).map((a) => ({
-          ...a,
-          name: a.name || a.id,
-          status: a.status || (a.activeRelease ? "Published" : "Draft"),
-          risk: a.risk || "Low",
-          operation: a.operation || "SELECT",
-          method: a.method || "GET"
-        }));
-        this.recentAudit = (audit || []).map((ev) => ({
-          apiId: ev.targetId,
-          name: ev.targetId,
-          action: ev.action,
-          actor: ev.actorId,
-          at: ev.at
-        }));
-        this.packages = [];
-        this.policies = [];
-        this.errorCodes = [];
-        this.govError = false;
-      } catch (err) {
-        if (err.status === 401) {
-          this.needsLogin = true;
-          throw new Error("认证失效，请重新登录");
+      const read = async (path) => {
+        try {
+          return { state: "ok", status: 200, data: await this.manageApi(path) };
+        } catch (error) {
+          const status = error && error.status ? error.status : 0;
+          if (status === 401) {
+            return { state: "unauthorized", status, message: error.message };
+          }
+          if (status === 403) return { state: "forbidden", status, message: error.message };
+          return { state: "error", status, message: error.message };
         }
-        throw err;
+      };
+      const [apisRead, candidatesRead, auditRead] = await Promise.all([
+        read("/apis"),
+        read("/candidates"),
+        // No query parameters: the management audit endpoint validates a
+        // numeric limit, so the newest slice is taken here instead.
+        read("/audit")
+      ]);
+      // Every store mutation happens after this check: a response that belongs
+      // to a previous account can neither fill this view nor log it out.
+      if (!this.isCurrentSession(generation)) return;
+      this.readState = { apis: apisRead, candidates: candidatesRead, audit: auditRead };
+      this.apis =
+        apisRead.state === "ok"
+          ? (apisRead.data || []).map((a) => ({
+              ...a,
+              name: a.name || a.id,
+              status: a.status || (a.activeRelease ? "Published" : "Draft"),
+              risk: a.risk || "Low",
+              operation: a.operation || "SELECT",
+              method: a.method || "GET"
+            }))
+          : [];
+      this.candidates =
+        candidatesRead.state === "ok"
+          ? (candidatesRead.data || []).map((candidate) => ({
+              id: candidate.id,
+              apiId: candidate.apiId,
+              state: candidate.state,
+              definitionHash: candidate.definitionHash,
+              proposedBy: candidate.proposedBy
+            }))
+          : [];
+      this.recentAudit =
+        auditRead.state === "ok"
+          ? (auditRead.data || []).map((ev) => ({
+              apiId: ev.targetId,
+              name: ev.targetId,
+              action: ev.action,
+              actor: ev.actorId,
+              at: ev.at
+            }))
+          : [];
+      this.packages = [];
+      this.policies = [];
+      this.errorCodes = [];
+      this.govError = false;
+      if (apisRead.state === "unauthorized" || candidatesRead.state === "unauthorized" || auditRead.state === "unauthorized") {
+        throw new Error("认证失效，请重新登录");
       }
       if (this.selectedId && !this.apis.some((api) => api.id === this.selectedId)) {
         this.selectedId = null;
@@ -314,6 +622,7 @@ const Store = {
       this.api("/audit?limit=20").catch(() => []),
       this.api("/session").catch(() => this.session)
     ]);
+    if (!this.isCurrentSession(generation)) return;
     this.apis = apis || [];
     this.recentAudit = audit || [];
     this.session = session || this.session;
@@ -342,11 +651,56 @@ const Store = {
       this.selected = null;
       return;
     }
+    const generation = this.sessionGeneration;
     if (this.session.mode === "server") {
       const loaded = await this.manageApi(`/apis/${encodeURIComponent(this.selectedId)}`);
-      const def = (loaded.activeRelease && loaded.activeRelease.definition) ||
+      if (!this.isCurrentSession(generation)) return;
+      const candidates = loaded.candidates || [];
+      const openCandidate =
+        [...candidates].reverse().find((candidate) => ["Proposed", "Ready", "AwaitingApproval", "ChangesRequested"].includes(candidate.state)) ||
+        null;
+      const def = (openCandidate && openCandidate.definition) ||
+        (loaded.activeRelease && loaded.activeRelease.definition) ||
         (loaded.candidates && loaded.candidates.length && loaded.candidates[loaded.candidates.length - 1].definition) ||
         { api: { id: this.selectedId, name: this.selectedId }, sql: "SELECT 1;", params: [], fields: [] };
+      // An unread approvals list is not "not approved": keep the failure and
+      // disable decisions that would depend on it.
+      let approvalsRead = { state: "ok", status: 200, data: [] };
+      // Change impact (review-06 §3): the review page reads the real service
+      // result. An unreadable impact is kept as a failure, never shown as "no
+      // impact".
+      let impactRead = { state: "ok", status: 200, data: null };
+      let candidateState = openCandidate ? openCandidate.state : null;
+      if (openCandidate) {
+        try {
+          const detail = await this.manageApi(`/candidates/${encodeURIComponent(openCandidate.id)}`);
+          approvalsRead = { state: "ok", status: 200, data: detail.approvals || [] };
+          candidateState = (detail.candidate && detail.candidate.state) || candidateState;
+        } catch (error) {
+          const status = error && error.status ? error.status : 0;
+          approvalsRead = {
+            state: status === 401 ? "unauthorized" : status === 403 ? "forbidden" : "error",
+            status,
+            message: error.message
+          };
+        }
+        try {
+          impactRead = {
+            state: "ok",
+            status: 200,
+            data: await this.manageApi(`/candidates/${encodeURIComponent(openCandidate.id)}/impact`)
+          };
+        } catch (error) {
+          const status = error && error.status ? error.status : 0;
+          impactRead = {
+            state: status === 401 ? "unauthorized" : status === 403 ? "forbidden" : "error",
+            status,
+            message: error.message
+          };
+        }
+        if (!this.isCurrentSession(generation)) return;
+      }
+      const approvals = approvalsRead.state === "ok" ? approvalsRead.data : [];
       this.selected = {
         id: this.selectedId,
         name: loaded.api?.name || this.selectedId,
@@ -361,12 +715,38 @@ const Store = {
         risk: def.risk || "Low",
         owner: loaded.api?.owner || loaded.api?.ownerTeam,
         activeRelease: loaded.activeRelease,
-        candidates: loaded.candidates || []
+        candidates,
+        openCandidate,
+        review: {
+          approved: approvalsRead.state === "ok" ? approvals.some((approval) => approval.decision === "approve") : null,
+          changesRequested: approvalsRead.state === "ok" ? approvals.some((approval) => approval.decision === "request-changes") : null,
+          scheduled: false,
+          candidateState,
+          approvals,
+          approvalsRead,
+          impact: impactRead
+        }
       };
+      // The diff is computed against the release the open candidate was proposed
+      // from — its own recorded `baseReleaseNo` — never against the candidate
+      // itself: comparing a definition with itself reports "0 项变化" for a
+      // candidate that changes everything (review-08 §4).
+      const baseReleases = Array.isArray(loaded.baseReleases) ? loaded.baseReleases : [];
+      const baseRelease =
+        openCandidate && openCandidate.baseReleaseNo
+          ? baseReleases.find((release) => String(release.releaseNo) === String(openCandidate.baseReleaseNo)) || null
+          : null;
+      const compareBase = baseRelease ? releaseSnapshot(baseRelease) : null;
+      if (compareBase && snapshotHasContent(compareBase)) {
+        this.selected.compareBase = compareBase;
+        this.selected.versionHistory = [compareBase];
+        this.selected.snapshots = this.selected.versionHistory;
+      }
       this.foreignLock = null;
       return;
     }
     const loaded = await this.api(`/apis/${encodeURIComponent(this.selectedId)}`);
+    if (!this.isCurrentSession(generation)) return;
     this.selected = flattenLoaded(this.selectedId, loaded);
     try {
       const diff = await this.api(`/apis/${encodeURIComponent(this.selectedId)}/diff`);
@@ -434,6 +814,9 @@ const Store = {
     this.section = section;
     if (section === "settings") {
       await this.loadSettingsData();
+    } else if (section === "workbench") {
+      // Re-enter the workbench with current server data (or its read error).
+      await this.refresh();
     }
     render();
   },
@@ -502,6 +885,7 @@ const Store = {
   },
   async save() {
     try {
+      if (!this.canAuthor()) return "当前角色无编写权限";
       await this.persistDefinition();
       await this.refresh();
       return "草稿已保存";
@@ -511,6 +895,7 @@ const Store = {
   },
   async validate() {
     try {
+      if (!this.canAuthor()) return "当前角色无编写权限";
       await this.flushIfDirty();
       const result = await this.api(`/apis/${encodeURIComponent(this.selectedId)}/validate`, { method: "POST" });
       this.validation = { status: result.status, messages: result.messages || [] };
@@ -528,6 +913,8 @@ const Store = {
   },
   async runDebug() {
     this.tab = "debug";
+    if (!this.canDebug()) return "当前角色无调试权限";
+    const generation = this.sessionGeneration;
     if (this.session.mode === "server") {
       try {
         const params = Object.fromEntries((this.selectedApi.params || []).map((param) => [param.name, param.example]));
@@ -535,6 +922,7 @@ const Store = {
           method: "POST",
           body: { params }
         });
+        if (!this.isCurrentSession(generation)) return "会话已切换，调试结果已丢弃";
         this.debugState = {
           status: result.status || "200 OK",
           time: `${result.durationMs ?? 0}ms`,
@@ -579,6 +967,17 @@ const Store = {
   },
   async approve() {
     try {
+      if (this.session.mode === "server") {
+        if (!this.canReview()) return "当前角色无审批权限";
+        const candidate = this.selected && this.selected.openCandidate;
+        if (!candidate) return "没有待审的候选版本";
+        await this.manageApi(`/candidates/${encodeURIComponent(candidate.id)}/approve`, {
+          method: "POST",
+          body: { decision: "approve" }
+        });
+        await this.refresh();
+        return "发布评审已通过";
+      }
       await this.api(`/apis/${encodeURIComponent(this.selectedId)}/approve`, { method: "POST" });
       await this.refresh();
       return "发布评审已通过";
@@ -588,6 +987,17 @@ const Store = {
   },
   async requestChanges() {
     try {
+      if (this.session.mode === "server") {
+        if (!this.canReview()) return "当前角色无审批权限";
+        const candidate = this.selected && this.selected.openCandidate;
+        if (!candidate) return "没有待审的候选版本";
+        await this.manageApi(`/candidates/${encodeURIComponent(candidate.id)}/request-changes`, {
+          method: "POST",
+          body: { decision: "request-changes" }
+        });
+        await this.refresh();
+        return "已要求修改";
+      }
       await this.api(`/apis/${encodeURIComponent(this.selectedId)}/request-changes`, { method: "POST" });
       await this.refresh();
       return "已要求修改";
@@ -597,6 +1007,20 @@ const Store = {
   },
   async publish() {
     try {
+      if (this.session.mode === "server") {
+        if (!this.canPublish()) return "当前角色无发布权限";
+        const candidate = this.selected && this.selected.openCandidate;
+        if (!candidate) return "没有可发布的候选版本";
+        // The selected environment is sent explicitly; the server refuses a
+        // mismatch with the candidate's own environment.
+        const result = await this.manageApi(`/candidates/${encodeURIComponent(candidate.id)}/activate`, {
+          method: "POST",
+          body: { environment: this.environment || "prod" }
+        });
+        await this.refresh();
+        const releaseNo = result && result.release ? result.release.releaseNo ?? result.release.version : undefined;
+        return releaseNo !== undefined ? `已发布 v${releaseNo}` : "已发布";
+      }
       await this.flushIfDirty();
       await this.ensureLock();
       const result = await this.api(`/apis/${encodeURIComponent(this.selectedId)}/publish`, { method: "POST" });
@@ -608,6 +1032,9 @@ const Store = {
   },
   async schedule() {
     try {
+      if (this.session.mode === "server") {
+        return "服务端模式暂未提供定时发布（未实现）";
+      }
       await this.flushIfDirty();
       await this.ensureLock();
       await this.api(`/apis/${encodeURIComponent(this.selectedId)}/schedule`, { method: "POST" });
@@ -619,6 +1046,15 @@ const Store = {
   },
   async rollback() {
     try {
+      if (this.session.mode === "server") {
+        if (!this.canPublish()) return "当前角色无发布权限";
+        const result = await this.manageApi(`/apis/${encodeURIComponent(this.selectedId)}/rollback`, {
+          method: "POST",
+          body: { environment: this.environment || "prod" }
+        });
+        await this.refresh();
+        return result && result.version !== undefined ? `已回滚到 v${result.version}` : "已回滚";
+      }
       await this.flushIfDirty();
       await this.ensureLock();
       const result = await this.api(`/apis/${encodeURIComponent(this.selectedId)}/rollback`, {
@@ -844,8 +1280,42 @@ function createVersionSnapshot(api) {
   };
 }
 
+/**
+ * A release row carries its definition under `definition` and is identified by
+ * its release number and definition hash. In server mode it is the compare base
+ * of a candidate (the release that candidate was proposed from), so the snapshot
+ * keeps both identifiers and the panel can name what it compared against.
+ */
+function releaseSnapshot(release) {
+  const definition = (release && release.definition) || {};
+  const api = { ...(definition.api || {}), version: release.releaseNo };
+  // A stored definition names its data source `dataSource` (the runtime field);
+  // the panel's row is `source`. Without this the base would show "无" and the
+  // row would look changed when it is the same data source.
+  if (api.source === undefined && api.dataSource !== undefined) api.source = api.dataSource;
+  return {
+    ...flattenSnapshot({ ...definition, api }),
+    releaseNo: release.releaseNo,
+    definitionHash: release.definitionHash || null
+  };
+}
+
 function previousSnapshot(api) {
   return api.compareBase || (api.versionHistory && api.versionHistory.at(-1)) || createVersionSnapshot(api);
+}
+
+/**
+ * Say what the diff was actually computed against. Without a base the two sides
+ * of `buildVersionDiff` are the same definition, so the "0 项变化" it would
+ * report is an artefact of the missing base, not a statement about the draft;
+ * the panel says that instead (review-08 §4).
+ */
+function diffBaseLabel(api, previous, changed) {
+  if (!api.compareBase) return "无对比基线：未取得上一版本";
+  const hash = api.compareBase.definitionHash
+    ? ` · ${escapeHtml(String(api.compareBase.definitionHash).slice(0, 12))}…`
+    : "";
+  return `v${escapeHtml(String(previous.version ?? "—"))}${hash} → 当前草稿 · ${changed} 项变化`;
 }
 
 // Mirrors the Kernel's computeRisk so unsaved edits show live risk; the Kernel stays authoritative.
@@ -1062,6 +1532,12 @@ function renderTopbar() {
   const activeTop = Store.section === "api" ? "apis" : Store.section;
   const actor = Store.actor || "—";
   const isServer = Store.session.mode === "server";
+  // Three honest states: a server page waiting for a token is not "local".
+  const badge = !isServer
+    ? { cls: "", text: "本地 · 未验证", title: "本地 Workspace 模式：审批、发布和调试结果不构成可信记录（ADR-0018 / ADR-0024）" }
+    : Store.needsLogin
+      ? { cls: "amber", text: "服务器 · 未登录", title: "Studio Server 模式：需要有效 Author Token 才能访问" }
+      : { cls: "green", text: "服务器 · 已验证", title: "Studio Server 模式：严格身份鉴权与团队隔离" };
   return `
     <header class="topbar">
       <div class="brand">
@@ -1072,7 +1548,7 @@ function renderTopbar() {
         ${nav.map(([key, label, ico, extra]) => `<button class="nav-item ${activeTop === key ? "active" : ""}" data-section="${key}" type="button">${icon(ico, "sm")}<span>${label}</span>${extra}</button>`).join("")}
       </nav>
       <div class="topbar-right">
-        <span class="mode-badge ${isServer && !Store.needsLogin ? "green" : ""}" title="${isServer ? "Studio Server 模式：严格身份鉴权与团队隔离" : "本地 Workspace 模式：审批、发布和调试结果不构成可信记录（ADR-0018 / ADR-0024）"}"><span class="dot"></span>${isServer && !Store.needsLogin ? "服务器 · 已验证" : "本地 · 未验证"}</span>
+        <span class="mode-badge ${badge.cls}" title="${badge.title}"><span class="dot"></span>${badge.text}</span>
         <span class="actor-chip" title="当前操作者"><span class="avatar">${escapeHtml(actor.slice(0, 2))}</span><span>${escapeHtml(actor)}</span></span>
         ${isServer && !Store.needsLogin ? `<button class="btn ghost sm" id="logoutBtn" type="button" style="margin-left:8px;" title="退出登录">退出</button>` : ""}
       </div>
@@ -1082,12 +1558,141 @@ function renderTopbar() {
 
 /* ---------- Workbench ---------- */
 
+function readFailed(state) {
+  return Boolean(state && state.state !== "ok");
+}
+
+/**
+ * Consumption summary (Phase 6): the same records the table below lists,
+ * aggregated by API, consumer and outcome. The window it covers, how many
+ * records were actually read and whether that read was capped are all shown —
+ * a total that does not say what it covers invites the wrong conclusion, and a
+ * section that failed to load is never shown as "no traffic".
+ */
+function renderInvocationSummary(state) {
+  const head = `<div class="panel-head"><div class="head-left"><h2>调用统计</h2></div><span class="tiny">按 API / 消费者 / 结果聚合</span></div>`;
+  if (!state || state.state !== "ok") {
+    const label =
+      state && state.state === "unauthorized"
+        ? "401 未认证：登录已失效"
+        : state && state.state === "forbidden"
+          ? "403 无权限：当前账号不能读取调用统计"
+          : `读取失败${state && state.status ? ` (HTTP ${state.status})` : "：网络错误"}`;
+    return `
+      <section class="panel wide" data-workbench-state="${escapeHtml((state && state.state) || "error")}">
+        ${head}
+        <div class="empty">
+          <div class="danger-text">${escapeHtml(label)}</div>
+          <div class="tiny muted" style="margin:6px 0 10px;">该区段没有读取成功，界面不把它显示为空结果。</div>
+          <button class="btn sm" type="button" data-settings-retry data-settings-retry-keys="invocationsSummary">重新加载</button>
+        </div>
+      </section>
+    `;
+  }
+
+  const summary = state.data || {};
+  const totals = summary.totals || { calls: 0, failures: 0 };
+  const byApi = Array.isArray(summary.byApi) ? summary.byApi : [];
+  const byConsumer = Array.isArray(summary.byConsumer) ? summary.byConsumer : [];
+  const byOutcome = Array.isArray(summary.byOutcome) ? summary.byOutcome : [];
+  const omitted = summary.omitted || {};
+  const window = summary.window || {};
+  const rate = totals.calls > 0 ? `${((totals.failures / totals.calls) * 100).toFixed(1)}%` : "—";
+  const windowNote = window.days
+    ? `最近 ${window.days} 天（${escapeHtml(fmtAt(window.since))} 起）`
+    : "窗口未提供";
+  const scanNote = `已读取 ${summary.scanned ?? 0} 条${summary.truncated ? `：窗口内记录超过 ${summary.maxRows} 条，只统计了最新 ${summary.maxRows} 条` : ""}`;
+  const more = (count, name) => (count ? `<tr><td colspan="4" class="empty">另有 ${count} 个${name}未显示</td></tr>` : "");
+
+  return `
+    <section class="panel wide">
+      <div class="panel-head"><div class="head-left"><h2>调用统计</h2><span class="chip gray">${escapeHtml(windowNote)}</span></div><span class="tiny">${escapeHtml(scanNote)}</span></div>
+      <div class="panel-body">
+        <div class="kv">
+          <div class="kv-row"><span>调用次数</span><strong class="mono">${totals.calls ?? 0}</strong></div>
+          <div class="kv-row"><span>失败次数</span><strong class="mono ${totals.failures ? "warn" : ""}">${totals.failures ?? 0}</strong></div>
+          <div class="kv-row"><span>失败率</span><strong class="mono">${escapeHtml(rate)}</strong></div>
+          <div class="kv-row"><span>结果分布</span><strong>${
+            byOutcome.length
+              ? byOutcome
+                  .map(
+                    (entry) =>
+                      `<span class="chip ${entry.outcome === "OK" ? "green" : "red"}">${escapeHtml(entry.outcome)} · ${entry.calls}</span>`
+                  )
+                  .join(" ")
+              : '<span class="muted">窗口内没有记录</span>'
+          }</strong></div>
+        </div>
+        <table class="table" style="margin-top:10px;">
+          <thead><tr><th>API</th><th>调用</th><th>失败</th><th>失败率</th></tr></thead>
+          <tbody>
+            ${byApi.length
+              ? byApi
+                  .slice(0, 10)
+                  .map(
+                    (entry) => `<tr>
+                      <td class="mono"><strong>${escapeHtml(entry.apiId)}</strong></td>
+                      <td class="mono">${entry.calls}</td>
+                      <td class="mono">${entry.failures}</td>
+                      <td class="mono">${entry.calls > 0 ? `${((entry.failures / entry.calls) * 100).toFixed(1)}%` : "—"}</td>
+                    </tr>`
+                  )
+                  .join("")
+              : `<tr><td colspan="4" class="empty">窗口内没有消费调用记录。</td></tr>`}
+            ${more(omitted.apis, "API ")}
+          </tbody>
+        </table>
+        <table class="table">
+          <thead><tr><th>消费者</th><th>类型</th><th>调用</th><th>失败</th></tr></thead>
+          <tbody>
+            ${byConsumer.length
+              ? byConsumer
+                  .slice(0, 10)
+                  .map(
+                    (entry) => `<tr>
+                      <td class="mono"><strong>${escapeHtml(entry.consumerId)}</strong></td>
+                      <td><span class="chip gray">${escapeHtml(entry.kind || "未提供")}</span></td>
+                      <td class="mono">${entry.calls}</td>
+                      <td class="mono">${entry.failures}</td>
+                    </tr>`
+                  )
+                  .join("")
+              : `<tr><td colspan="4" class="empty">窗口内没有消费调用记录。</td></tr>`}
+            ${more(omitted.consumers, "消费者 ")}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+/**
+ * A section that could not be read is shown as its own state with a retry.
+ * It is never rendered as the "nothing here" empty result.
+ */
+function readFailurePanel(state, key) {
+  if (!readFailed(state)) return "";
+  const label =
+    state.state === "unauthorized"
+      ? "401 未认证：登录已失效"
+      : state.state === "forbidden"
+        ? "403 无权限"
+        : `读取失败${state.status ? ` (HTTP ${state.status})` : "：网络错误"}`;
+  return `<div class="empty" data-workbench-state="${escapeHtml(state.state)}">
+    <div class="danger-text">${escapeHtml(label)}</div>
+    <div class="tiny muted" style="margin:6px 0 10px;">该区段没有读取成功，界面不把它显示为空结果。</div>
+    <button class="btn sm" type="button" data-workbench-retry="${escapeHtml(key)}">重新加载</button>
+  </div>`;
+}
+
 function renderWorkbench() {
   const apis = Store.apis;
   const count = (status) => apis.filter((api) => api.status === status).length;
   const pending = Store.pendingReview();
   const locks = Store.myLocks();
   const audit = Store.recentAudit;
+  const candidatesRead = Store.readState.candidates;
+  const auditRead = Store.readState.audit;
   const kpis = [
     ["SQL API", apis.length],
     ["草稿", count("Draft")],
@@ -1108,7 +1713,7 @@ function renderWorkbench() {
       <div class="columns">
         <section class="panel">
           <div class="panel-head"><div class="head-left">${icon("review", "sm")}<h2>待我审的</h2></div><span class="chip gray">${pending.length}</span></div>
-          ${pending.length ? `<ul class="work-list">${pending.map((api) => `
+          ${readFailed(candidatesRead) ? readFailurePanel(candidatesRead, "candidates") : pending.length ? `<ul class="work-list">${pending.map((api) => `
             <li><button class="work-item" data-open-api="${escapeHtml(api.id)}" data-open-tab="review" type="button">
               <span class="title">${escapeHtml(api.name)}</span>${riskChip(api.risk)}
               <span class="meta">${methodBadge(api.method)}<span class="mono">${escapeHtml(api.operation)}</span>${lockIsActive(api.lock) ? `<span>${icon("lock", "sm")} ${escapeHtml(api.lock.holder)}</span>` : ""}</span>
@@ -1124,7 +1729,7 @@ function renderWorkbench() {
         </section>
         <section class="panel">
           <div class="panel-head"><div class="head-left">${icon("rotate", "sm")}<h2>最近发布/回滚</h2></div><span class="chip gray">${audit.length}</span></div>
-          ${audit.length ? `<ul class="work-list">${audit.map((row) => `
+          ${readFailed(auditRead) ? readFailurePanel(auditRead, "audit") : audit.length ? `<ul class="work-list">${audit.map((row) => `
             <li><button class="work-item" data-open-api="${escapeHtml(row.apiId)}" data-open-tab="${row.action === "BREAK" ? "overview" : "review"}" type="button">
               <span class="title">${escapeHtml(row.name || row.apiId)}</span><span class="chip ${row.action === "PUBLISH" ? "green" : row.action === "ROLLBACK" ? "amber" : "red"}">${escapeHtml(auditLabels[row.action] || row.action)}${row.version != null ? ` v${escapeHtml(row.version)}` : ""}</span>
               <span class="meta"><span>${escapeHtml(row.actor || "—")}</span>${row.at ? `<span class="subtle">${escapeHtml(fmtAt(row.at))}</span>` : ""}</span>
@@ -1139,6 +1744,7 @@ function renderWorkbench() {
 
 function renderRail() {
   const visible = Store.visibleApis();
+  const apisRead = Store.readState.apis;
   return `
     <aside class="rail">
       <div class="rail-head">
@@ -1150,7 +1756,7 @@ function renderRail() {
         </div>
       </div>
       <div class="rail-list">
-        ${visible.map((item) => `
+        ${readFailed(apisRead) ? readFailurePanel(apisRead, "apis") : visible.map((item) => `
           <button class="rail-item ${item.id === Store.selectedId && Store.section === "api" ? "active" : ""}" data-open-api="${escapeHtml(item.id)}" type="button">
             <span class="rail-name">${escapeHtml(item.name)}</span>
             <span class="status-dot ${escapeHtml(item.status)}" title="${escapeHtml(statusLabels[item.status] || item.status)}"></span>
@@ -1164,13 +1770,14 @@ function renderRail() {
 
 function renderCatalog() {
   const visible = Store.visibleApis();
+  const apisRead = Store.readState.apis;
   return `
     <div class="main"><div class="main-scroll"><div class="page-inner">
       <div class="page-head">
         <div><h1>API 目录</h1><p>按状态、风险和编辑锁查看 Workspace 中的全部 SQL API。点击一行进入概览。</p></div>
       </div>
       <section class="panel">
-        ${visible.length ? `
+        ${readFailed(apisRead) ? readFailurePanel(apisRead, "apis") : visible.length ? `
         <table class="table clickable">
           <thead><tr><th>名称</th><th>路由</th><th>操作</th><th>状态</th><th>风险</th><th>负责人</th><th>编辑锁</th><th class="number">版本</th></tr></thead>
           <tbody>
@@ -1301,12 +1908,13 @@ function renderAuthor(api) {
   return `
     <div class="tab-content ${locked ? "is-locked" : ""}">
       ${renderLockBanner()}
+      ${Store.canAuthor() ? "" : `<div class="notice" data-role-gate="author">${icon("alert", "sm")}<div>当前角色无编写权限（需要 developer-owner / platform-admin），服务端会拒绝提交候选版本。</div></div>`}
       <div class="toolbar">
         <span class="state">${Store.dirty ? `<span class="warn">${icon("info", "sm")}</span>有未保存修改` : `${icon("check", "sm")}草稿与磁盘一致`}</span>
         <span class="spacer"></span>
         <button class="btn" id="formatSqlBtn" type="button" ${disabled}>${icon("wand", "sm")}格式化 SQL</button>
-        <button class="btn" data-action="validate" type="button" ${disabledAttr(Store.busy)}>${icon("check", "sm")}验证</button>
-        <button class="btn primary" data-action="save" type="button" ${disabledAttr(Store.busy)}>${icon("save", "sm")}保存</button>
+        <button class="btn" data-action="validate" type="button" ${disabledAttr(Store.busy || !Store.canAuthor())}>${icon("check", "sm")}验证</button>
+        <button class="btn primary" data-action="save" type="button" ${disabledAttr(Store.busy || !Store.canAuthor())}>${icon("save", "sm")}保存</button>
       </div>
 
       <section class="panel">
@@ -1410,7 +2018,9 @@ function renderDebug(api) {
           <div class="panel-body stack">
             <div class="mono tiny" style="word-break:break-all">${escapeHtml(api.path)}</div>
             ${(api.params || []).map((param, index) => `<label class="field"><span>${escapeHtml(param.name)} <span class="subtle">${escapeHtml(param.type || "")} · ${escapeHtml(sourceLabels[param.source] || param.source || "")}</span></span><input class="mono" data-debug-param="${index}" value="${escapeHtml(param.example || "")}" /></label>`).join("") || `<div class="tiny">此 API 没有参数。</div>`}
-            <button class="btn primary block" id="runDebugBtn" type="button">${icon("play", "sm")}运行调试</button>
+            ${Store.canDebug()
+              ? `<button class="btn primary block" id="runDebugBtn" type="button">${icon("play", "sm")}运行调试</button>`
+              : `<div class="notice" data-role-gate="debug">${icon("alert", "sm")}<div>当前角色无调试权限（需要 developer-owner / api-admin / platform-admin），服务端会拒绝调试请求。</div></div>`}
           </div>
         </section>
         <section class="panel debug-result">
@@ -1447,52 +2057,124 @@ function renderApprovalPolicy() {
   `;
 }
 
+// Change impact panel (review-06 §3). Empty, unreadable and loaded are three
+// distinct states: an unreadable impact is never shown as "no impact".
+function renderImpactPanel(impactRead) {
+  if (!impactRead) {
+    return `<section class="panel"><div class="panel-head"><h2>影响分析</h2></div><div class="empty">尚无待发布候选，暂无影响分析。</div></section>`;
+  }
+  if (readFailed(impactRead)) {
+    const label =
+      impactRead.state === "unauthorized"
+        ? "401 未认证"
+        : impactRead.state === "forbidden"
+          ? "403 无权限"
+          : impactRead.status
+            ? `HTTP ${impactRead.status}`
+            : "网络错误";
+    return `<section class="panel"><div class="panel-head"><h2>影响分析</h2><span class="chip amber">读取失败</span></div><div class="panel-body"><div class="notice" data-role-gate="impact">${icon("alert", "sm")}<div>影响分析未读取成功（${escapeHtml(label)}），为避免误判不显示为“无影响”。<button class="btn sm" type="button" data-selected-reload>重新加载</button></div></div></div></section>`;
+  }
+  const impact = impactRead.data;
+  if (!impact) {
+    return `<section class="panel"><div class="panel-head"><h2>影响分析</h2></div><div class="empty">无待发布候选，暂无影响分析。</div></section>`;
+  }
+  const added = (impact.fields && impact.fields.added) || [];
+  const removed = (impact.fields && impact.fields.removed) || [];
+  const bindingsTotal = impact.bindings ? impact.bindings.total : 0;
+  const consumers = impact.consumers ? impact.consumers.count : 0;
+  return `
+    <section class="panel">
+      <div class="panel-head"><h2>影响分析</h2><span class="tiny">环境 <span class="mono">${escapeHtml(impact.environment || "prod")}</span></span></div>
+      <div class="panel-body">
+        <div class="kv">
+          <div class="kv-row"><span>新增字段</span><strong class="mono">${added.length ? added.map((field) => escapeHtml(field)).join(", ") : "无"}</strong></div>
+          <div class="kv-row"><span>移除字段</span><strong class="mono">${removed.length ? removed.map((field) => escapeHtml(field)).join(", ") : "无"}</strong></div>
+          <div class="kv-row"><span>受影响绑定</span><strong>${bindingsTotal}</strong></div>
+          <div class="kv-row"><span>受影响消费者</span><strong>${consumers}</strong></div>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
 function renderReview(api) {
   const locked = Store.isReadOnly();
+  const canReview = Store.canReview();
+  const canPublish = Store.canPublish();
   const previous = previousSnapshot(api);
   const diffRows = buildVersionDiff(api);
   const changed = diffRows.filter((row) => row.changed).length;
   const review = api.review || {};
+  const approvalsRead = review.approvalsRead || null;
+  const approvalsFailed = readFailed(approvalsRead);
   const risk = riskOf(api);
-  const needsApproval = risk === "High";
+  // R207-09: the approval statement comes from the SERVER's enforced policy
+  // (role + distinct-approver count), not from a local High/other split. When
+  // the server has not reported the policy, we say so instead of guessing.
+  const settingsForPolicy = (() => {
+    const resource = typeof Store.settingsResource === "function" ? Store.settingsResource("settings") : null;
+    return resource && resource.state === "ok" ? resource.data || {} : null;
+  })();
+  const policySummary = (settingsForPolicy && settingsForPolicy.approvalPolicy) || null;
+  const policyRules = (settingsForPolicy && settingsForPolicy.approvalPolicyRules) || null;
+  const approvalText = (() => {
+    if (!policySummary) return "审批要求以服务器返回的策略为准；当前未读取到策略明细。";
+    if (!Array.isArray(policyRules)) return `服务器未返回策略规则明细（策略版本 ${policySummary.version ?? "未提供"}）。`;
+    if (policyRules.length === 0) return "当前策略未定义任何审批规则；仅内建硬规则仍会阻止不安全发布。";
+    const parts = policyRules.map((rule) => `${rule.requiredRole || "未指定角色"}×${rule.requiredCount ?? 0}`);
+    return `发布需按当前策略满足：${parts.join("、")}（策略 hash ${String(policySummary.hash || "未提供").slice(0, 12)}…）。`;
+  })();
   return `
     <div class="tab-content">
       ${renderLockBanner()}
       <div class="review-grid">
         <div class="stack">
           <section class="panel">
-            <div class="panel-head"><h2>变更摘要</h2>${riskChip(risk)}</div>
-            <div class="panel-body"><p class="muted">路由 <span class="mono">${escapeHtml(api.path)}</span> 使用 <span class="mono">${escapeHtml(api.operation)}</span>。当前有 ${(api.fields || []).length} 个回传字段、${(api.params || []).length} 个参数、${(api.fields || []).filter((field) => field.permission === "Denied").length} 个拒绝字段。${needsApproval ? "该 API 为高风险，发布前需要审批。" : "按默认策略无需审批即可发布。"}</p></div>
+            <div class="panel-head"><h2>变更摘要</h2>${riskChip(risk)}
+              <label class="tiny" style="margin-left:auto;display:flex;align-items:center;gap:6px;">环境
+                <select id="environmentSelect" class="mono">
+                  ${["dev", "test", "prod"]
+                    .map((env) => `<option value="${env}"${Store.environment === env ? " selected" : ""}>${env}</option>`)
+                    .join("")}
+                </select>
+              </label>
+            </div>
+            <div class="panel-body"><p class="muted">路由 <span class="mono">${escapeHtml(api.path)}</span> 使用 <span class="mono">${escapeHtml(api.operation)}</span>。当前有 ${(api.fields || []).length} 个回传字段、${(api.params || []).length} 个参数、${(api.fields || []).filter((field) => field.permission === "Denied").length} 个拒绝字段。${escapeHtml(approvalText)}</p></div>
           </section>
           <section class="panel">
-            <div class="panel-head"><h2>版本差异</h2><span class="tiny">v${escapeHtml(previous.version || "—")} → 当前草稿 · ${changed} 项变化</span></div>
+            <div class="panel-head"><h2>版本差异</h2><span class="tiny">${diffBaseLabel(api, previous, changed)}</span></div>
             <table class="table diff-table"><thead><tr><th>项目</th><th>上一版本</th><th>当前草稿</th></tr></thead><tbody>
               ${diffRows.map((row) => `<tr class="${row.changed ? "changed" : ""}"><td>${row.label}</td><td>${escapeHtml(row.before)}</td><td>${escapeHtml(row.after)}</td></tr>`).join("")}
             </tbody></table>
           </section>
           ${renderApprovalPolicy()}
+          ${renderImpactPanel(review.impact)}
         </div>
         <div class="stack sticky">
           <section class="panel">
             <div class="panel-head"><h2>发布控制</h2>${statusChip(api.status)}</div>
             <div class="panel-body">
               <div class="kv">
-                <div class="kv-row"><span>已审批</span><strong class="${review.approved ? "check" : ""}">${review.approved ? "是" : "否"}</strong></div>
-                <div class="kv-row"><span>要求修改</span><strong class="${review.changesRequested ? "warn" : ""}">${review.changesRequested ? "是" : "否"}</strong></div>
+                <div class="kv-row"><span>已审批</span>${approvalsFailed ? `<strong class="warn">读取失败</strong>` : `<strong class="${review.approved ? "check" : ""}">${review.approved ? "是" : "否"}</strong>`}</div>
+                <div class="kv-row"><span>要求修改</span>${approvalsFailed ? `<strong class="warn">读取失败</strong>` : `<strong class="${review.changesRequested ? "warn" : ""}">${review.changesRequested ? "是" : "否"}</strong>`}</div>
+                ${review.candidateState ? `<div class="kv-row"><span>候选状态</span><strong class="mono">${escapeHtml(review.candidateState)}</strong></div>` : ""}
                 <div class="kv-row"><span>定时发布</span><strong>${review.scheduled ? "已安排" : "否"}</strong></div>
                 <div class="kv-row"><span>版本</span><strong>v${escapeHtml(api.version)}</strong></div>
               </div>
             </div>
             <div class="panel-foot release-actions">
-              <div class="pair">
-                <button class="btn" id="approveBtn" type="button">${icon("check", "sm")}通过审批</button>
-                <button class="btn" id="requestChangesBtn" type="button">要求修改</button>
-              </div>
-              <button class="btn primary block" id="publishBtn" type="button" ${disabledAttr(locked)}>立即发布</button>
-              <div class="pair">
-                <button class="btn" id="scheduleBtn" type="button" ${disabledAttr(locked)}>${icon("calendar", "sm")}定时发布</button>
-                <button class="btn danger" id="rollbackBtn" type="button" ${disabledAttr(locked)}>${icon("rotate", "sm")}回滚</button>
-              </div>
+              ${canReview && !approvalsFailed ? `
+                <div class="pair">
+                  <button class="btn" id="approveBtn" type="button">${icon("check", "sm")}通过审批</button>
+                  <button class="btn" id="requestChangesBtn" type="button">要求修改</button>
+                </div>` : approvalsFailed ? `
+                <div class="notice" data-role-gate="approvals">${icon("alert", "sm")}<div>审批记录未读取成功（${escapeHtml(approvalsRead.state === "unauthorized" ? "401 未认证" : approvalsRead.state === "forbidden" ? "403 无权限" : approvalsRead.status ? `HTTP ${approvalsRead.status}` : "网络错误")}），为避免误判已禁用审批操作。<button class="btn sm" type="button" data-selected-reload>重新加载</button></div></div>` : `<div class="tiny muted" data-role-gate="review">当前角色无审批权限（需要 reviewer / api-admin / platform-admin）。</div>`}
+              ${canPublish ? `
+                <button class="btn primary block" id="publishBtn" type="button" ${disabledAttr(locked)}>立即发布</button>
+                <div class="pair">
+                  <button class="btn" id="scheduleBtn" type="button" ${disabledAttr(locked)}>${icon("calendar", "sm")}定时发布</button>
+                  <button class="btn danger" id="rollbackBtn" type="button" ${disabledAttr(locked)}>${icon("rotate", "sm")}回滚</button>
+                </div>` : `<div class="tiny muted" data-role-gate="publish">当前角色无发布权限（需要 developer-owner / api-admin / platform-admin）。</div>`}
             </div>
           </section>
           <div class="notice">${icon("alert", "sm")}<div>本地模式下审批只是一个标记，未绑定内容哈希与审批人身份。服务端模式将改为审批记录（ADR-0019）。</div></div>
@@ -1568,6 +2250,154 @@ function renderGovernance() {
 
 /* ---------- Settings ---------- */
 
+function boolChip(value) {
+  return value
+    ? `<span class="chip green">已启用</span>`
+    : `<span class="chip gray">未启用</span>`;
+}
+
+/** A missing boolean is unknown, never false. */
+function optionalBoolChip(value) {
+  if (value === undefined || value === null) return '<span class="chip gray">未提供</span>';
+  return boolChip(Boolean(value));
+}
+
+function optionalBoolText(value) {
+  if (value === undefined || value === null) return "未提供";
+  return value ? "是" : "否";
+}
+
+function missingValue(value) {
+  if (value === undefined || value === null || value === "") return '<span class="muted">未提供</span>';
+  return `<span class="mono">${escapeHtml(String(value))}</span>`;
+}
+
+function missingText(value) {
+  if (value === undefined || value === null || value === "") return "未提供";
+  return escapeHtml(String(value));
+}
+
+function numberOrMissing(value, unit = "") {
+  if (value === undefined || value === null || value === "") return '<span class="muted">未提供</span>';
+  const suffix = unit ? ` ${escapeHtml(unit)}` : "";
+  return `${escapeHtml(String(value))}${suffix}`;
+}
+
+function storeTypeNote(storeType) {
+  if (storeType === "postgres") return "PostgreSQL 正式存储（ADR-0026）";
+  if (storeType === "sqlite") return "SQLite 嵌入式存储（ADR-0025，单实例，不支持集群协调）";
+  if (storeType === "memory") return "内存存储：仅测试/临时实例使用，重启即丢失";
+  return "服务器未提供可解释的存储类型说明";
+}
+
+/**
+ * R207-09: the workbench shows the policy the SERVER enforces - version, hash,
+ * source and the per-rule role/count - instead of inferring "no approval
+ * needed" from a risk level.
+ */
+function renderEnforcedPolicy(settings) {
+  const summary = settings.approvalPolicy || {};
+  const rules = Array.isArray(settings.approvalPolicyRules) ? settings.approvalPolicyRules : [];
+  const rows = rules
+    .map(
+      (rule) => `<tr>
+        <td class="mono">${escapeHtml(rule.id)}</td>
+        <td>${escapeHtml(rule.outcome || "-")}</td>
+        <td class="mono">${escapeHtml(rule.requiredRole || "-")}</td>
+        <td class="mono">${escapeHtml(String(rule.requiredCount ?? 0))}</td>
+        <td class="mono">${escapeHtml(rule.appliesTo || "-")}</td>
+      </tr>`
+    )
+    .join("");
+  return `
+    <section class="panel wide" data-panel="enforced-policy">
+      <div class="panel-head"><div class="head-left"><h2>审批策略（服务器已执行）</h2><span class="chip green">已执行</span></div>
+      <span class="tiny">版本 ${escapeHtml(String(summary.version ?? "未提供"))} · hash ${escapeHtml(String(summary.hash || "未提供").slice(0, 23))}… · 来源 ${escapeHtml(String(summary.source || "未提供"))}</span></div>
+      <table class="table">
+        <thead><tr><th>规则</th><th>结果</th><th>需要的角色</th><th>人数</th><th>适用规则</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="5" class="empty">服务器未提供策略规则明细。</td></tr>`}</tbody>
+      </table>
+    </section>`;
+}
+
+/** R207-02: the static-token policy the server actually enforces. */
+function renderServiceTokenPolicy(settings) {
+  const policy = settings.serviceTokens;
+  if (!policy) return "";
+  const window =
+    policy.personTokenDeadline === null
+      ? policy.allowPersonTokens
+        ? "迁移窗口开放中（未设定截止日期）"
+        : "迁移窗口已关闭"
+      : `迁移窗口截止 ${escapeHtml(String(policy.personTokenDeadline))}`;
+  return `
+    <section class="panel wide" data-panel="service-tokens">
+      <div class="panel-head"><div class="head-left"><h2>静态 Token 策略</h2><span class="chip ${policy.allowPersonTokens ? "amber" : "green"}">${policy.allowPersonTokens ? "人员迁移窗口开放" : "仅服务账号"}</span></div>
+      <span class="tiny">${window}</span></div>
+      <table class="table"><tbody>
+        <tr><td class="mono">人员 token 上限</td><td class="mono">${escapeHtml(String(policy.personMaxTtlDays))} 天</td></tr>
+        <tr><td class="mono">服务账号 token 上限</td><td class="mono">${escapeHtml(String(policy.serviceMaxTtlDays))} 天</td></tr>
+      </tbody></table>
+    </section>`;
+}
+
+/** R207-17: confirm a CLI device-code login from the workbench. */
+function renderDeviceConfirm() {
+  const preset = Store.deviceCode || "";
+  const status = Store.deviceStatus;
+  return `
+    <section class="panel wide" data-panel="device-confirm">
+      <div class="panel-head"><div class="head-left"><h2>确认 CLI 登录</h2></div><span class="tiny">输入命令行显示的代码；确认后命令行才会拿到会话</span></div>
+      <form id="deviceApproveForm" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;">
+        <label class="field" style="flex:1;min-width:220px;"><span>设备代码</span>
+          <input id="deviceUserCode" class="mono" value="${escapeHtml(preset)}" placeholder="XXXX-XXXX" required style="width:100%;height:38px;padding:0 12px;border:1px solid var(--border);border-radius:var(--radius);" />
+        </label>
+        <button class="btn primary" type="submit" style="height:38px;">确认登录</button>
+      </form>
+      ${
+        status
+          ? `<div class="notice ${status.ok ? "" : ""}" style="margin-top:10px;">${icon(status.ok ? "check" : "alert", "sm")}<div>${escapeHtml(status.message)}</div></div>`
+          : ""
+      }
+    </section>`;
+}
+
+/**
+ * Render a section that could not be loaded. A failed read is never shown as
+ * an empty table: the operator sees the real status and a retry action.
+ */
+function settingsStatePanel(resource, retryKeys = []) {
+  const state = resource ? resource.state : "error";
+  const status = resource ? resource.status : 0;
+  const retryAttr = ` data-settings-retry-keys="${escapeHtml(retryKeys.join(","))}"`;
+  const label =
+    state === "unauthorized"
+      ? "401 未认证：Author Token 无效或已失效"
+      : state === "forbidden"
+        ? "403 无权限：当前账号不能读取该区段"
+        : `加载失败${status ? ` (HTTP ${status})` : "：网络错误"}`;
+  const detail =
+    state === "unauthorized"
+      ? "请重新登录后再试。"
+      : state === "forbidden"
+        ? "该区段需要更高角色（platform-admin / api-admin）。"
+        : status
+          ? `服务器返回 HTTP ${status}，界面不使用空结果冒充实数据。`
+          : "无法连接服务器，界面不使用空结果冒充实数据。";
+  return `
+    <section class="panel wide" data-settings-state="${escapeHtml(state)}">
+      <div class="panel-head"><div class="head-left">${icon("alert", "sm")}<h2>${escapeHtml(label)}</h2></div></div>
+      <div class="panel-body">
+        <p class="muted">${escapeHtml(detail)}</p>
+        <div class="row" style="gap:8px;">
+          <button class="btn" type="button" data-settings-retry${retryAttr}>重新加载</button>
+          ${state === "unauthorized" ? `<button class="btn danger" type="button" data-settings-relogin>重新登录</button>` : ""}
+        </div>
+      </div>
+    </section>
+  `;
+}
+
 function renderSettings() {
   if (Store.session.mode === "local") {
     return `
@@ -1610,11 +2440,26 @@ function renderSettings() {
     `;
   }
 
-  const token = Store.authToken || "";
-  const tab = Store.settingsTab || "status";
-  const data = Store.settingsData || {};
+  if (Store.settingsLoading || !Store.settingsData) {
+    return `
+      <div class="page"><div class="page-inner">
+        <div class="page-head">
+          <div>
+            <h1>系统设置与运维</h1>
+            <p>正在从服务器读取真实生效配置与平台数据…</p>
+          </div>
+        </div>
+        <div class="panel" data-settings-state="loading" style="padding:40px;text-align:center;">
+          <div class="muted">正在加载平台设置…</div>
+        </div>
+      </div></div>
+    `;
+  }
 
-  const subTabs = [
+  const token = Store.authToken || "";
+  let tab = Store.settingsTab || "status";
+
+  const allSubTabs = [
     ["status", "系统状态与限制", "info"],
     ["accounts", "账号与权限", "shield"],
     ["tokens", "Token 凭据", "lock"],
@@ -1623,34 +2468,76 @@ function renderSettings() {
     ["invocations", "调用记录", "list"],
     ["audit", "管理审计日志", "calendar"]
   ];
+  // The read-only auditor sees only the compliance surface: no management tab
+  // is offered, so the interface never implies a capability the server refuses.
+  const auditorTabs = new Set(["status", "invocations", "audit"]);
+  const subTabs = Store.isAuditorOnly() ? allSubTabs.filter(([key]) => auditorTabs.has(key)) : allSubTabs;
+  // A tab that this role may not see is never rendered from stale state.
+  if (!subTabs.some(([key]) => key === tab)) {
+    Store.settingsTab = "status";
+    tab = "status";
+  }
 
   let tabContent = "";
   if (tab === "status") {
-    const limits = data.settings?.limits || {};
-    tabContent = `
-      <section class="panel wide">
-        <div class="panel-head"><div class="head-left"><h2>系统运行状态与生效限制</h2><span class="chip green">强制执行</span></div><span class="tiny">ADR-0024：只展示服务器真正强制的生效值</span></div>
-        <table class="table">
-          <thead><tr><th>配置项</th><th>生效值</th><th>说明</th></tr></thead>
-          <tbody>
-            <tr><td class="mono">运行环境</td><td><span class="chip blue">${escapeHtml(data.settings?.environment || "prod")}</span></td><td>生产受控环境</td></tr>
-            <tr><td class="mono">持久化存储</td><td><span class="chip green">${escapeHtml(data.settings?.storeType || "sqlite")}</span></td><td>SQLite 嵌入式存储 (ADR-0025)</td></tr>
-            <tr><td class="mono">配置来源</td><td class="mono">${escapeHtml(data.settings?.configSource || "default")}</td><td>生效配置来源</td></tr>
-            <tr><td class="mono">默认最大行数 (maxRows)</td><td class="mono">${limits.defaultMaxRows ?? 100} 行</td><td>服务端单次查询默认上限</td></tr>
-            <tr><td class="mono">最大行数上限 (maxMaxRows)</td><td class="mono">${limits.maxMaxRows ?? 1000} 行</td><td>硬上限限制</td></tr>
-            <tr><td class="mono">默认超时时间 (timeoutMs)</td><td class="mono">${limits.defaultTimeoutMs ?? 3000} ms</td><td>语句执行超时限制</td></tr>
-            <tr><td class="mono">最大超时上限 (maxTimeoutMs)</td><td class="mono">${limits.maxTimeoutMs ?? 5000} ms</td><td>服务端硬限</td></tr>
-            <tr><td class="mono">默认限流 (rateLimitPerMin)</td><td class="mono">${limits.defaultRateLimitPerMin ?? 100} req/min</td><td>每个 Binding 默认配额</td></tr>
-            <tr><td class="mono">Token 默认有效期</td><td class="mono">${limits.tokenTtlDays ?? 30} 天</td><td>签发默认过期窗口</td></tr>
-          </tbody>
-        </table>
-      </section>
-    `;
-  } else if (tab === "accounts") {
-    if (data.accounts?.forbidden) {
-      tabContent = `<section class="panel wide"><div class="empty danger-text">无权限查看账号列表 (403 Forbidden: 需要 platform-admin 权限)</div></section>`;
+    const resource = Store.settingsResource("settings");
+    if (!resource || resource.state !== "ok") {
+      tabContent = settingsStatePanel(resource);
     } else {
-      const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+      const s = resource.data || {};
+      const limits = s.limits || {};
+      const retention = s.retention || {};
+      const listen = s.listen || {};
+      const secrets = s.secrets || {};
+      const cors = s.cors || {};
+      const storeType = s.storeType ?? null;
+      const ttlDays = s.tokenTtlDays ?? limits.tokenTtlDays;
+      const secretConfigured = secrets.secretKeyConfigured ?? (secrets.configured && secrets.configured.secretKey);
+      const paramConfigured = secrets.paramHashKeyConfigured ?? (secrets.configured && secrets.configured.paramHashKey);
+      const daysCell = (value) =>
+        value === undefined || value === null
+          ? '<span class="muted">未提供</span>'
+          : `${escapeHtml(String(value))} 天${Number(value) === 0 ? "（不自动清理）" : ""}`;
+      tabContent = `
+        <section class="panel wide">
+          <div class="panel-head"><div class="head-left"><h2>系统运行状态与生效限制</h2><span class="chip green">服务器实测值</span></div><span class="tiny">只展示服务器返回的生效值；未提供的配置显示“未提供”，不显示推测默认值</span></div>
+          <table class="table">
+            <thead><tr><th>配置项</th><th>生效值</th><th>说明</th></tr></thead>
+            <tbody>
+              <tr data-setting="environment"><td class="mono">运行环境</td><td>${missingValue(s.environment)}</td><td class="muted">服务器配置的部署环境名</td></tr>
+              <tr data-setting="storeType"><td class="mono">持久化存储</td><td><span class="chip blue">${missingValue(storeType)}</span></td><td class="muted">${escapeHtml(storeTypeNote(storeType))}</td></tr>
+              <tr data-setting="configSource"><td class="mono">配置来源</td><td class="mono">${missingValue(s.configSource)}</td><td class="muted">生效配置来源</td></tr>
+              <tr data-setting="listen"><td class="mono">监听地址</td><td class="mono">${missingText(listen.host)}:${missingText(listen.port)}</td><td class="muted">allowInsecureHttp：${optionalBoolText(listen.allowInsecureHttp)}</td></tr>
+              <tr data-setting="tls"><td class="mono">TLS 监听</td><td class="setting-value">${optionalBoolChip(listen.tls)}</td><td class="muted">直接 HTTPS 监听；未启用时需由可信代理终止 TLS</td></tr>
+              <tr data-setting="behindTls"><td class="mono">反向代理 TLS (behindTls)</td><td class="setting-value">${optionalBoolChip(s.behindTls)}</td><td class="muted">由前置代理终止 TLS</td></tr>
+              <tr data-setting="trustProxy"><td class="mono">信任代理 (trustProxy)</td><td class="setting-value">${optionalBoolChip(s.trustProxy)}</td><td class="muted">是否信任来自回环代理的 X-Forwarded-* 头</td></tr>
+              <tr data-setting="trustedProxies"><td class="mono">可信代理地址 (trustedProxies)</td><td class="mono">${s.trustedProxies === undefined ? '<span class="muted">未提供</span>' : escapeHtml((s.trustedProxies || []).join(", ") || "未配置")}</td><td class="muted">仅这些 IP/CIDR 可断言 X-Forwarded-Proto=https 或 X-Forwarded-For</td></tr>
+              <tr data-setting="secrets"><td class="mono">密钥环境变量</td><td class="mono">${missingText(secrets.secretKeyEnv)} / ${missingText(secrets.paramHashKeyEnv)}</td><td class="muted">${secretConfigured === undefined && paramConfigured === undefined
+                ? "服务器未提供“是否已配置”字段，工作台不读取密钥内容"
+                : `secretKey：${optionalBoolText(secretConfigured)}；paramHashKey：${optionalBoolText(paramConfigured)}`}</td></tr>
+              <tr data-setting="limits"><td class="mono">默认最大行数 (maxRows)</td><td class="mono">${numberOrMissing(limits.defaultMaxRows)}</td><td class="muted">服务端单次查询默认上限</td></tr>
+              <tr data-setting="limits"><td class="mono">最大行数上限 (maxMaxRows)</td><td class="mono">${numberOrMissing(limits.maxMaxRows)}</td><td class="muted">服务端硬上限</td></tr>
+              <tr data-setting="limits"><td class="mono">默认超时时间 (timeoutMs)</td><td class="mono">${numberOrMissing(limits.defaultTimeoutMs, "ms")}</td><td class="muted">语句执行超时限制</td></tr>
+              <tr data-setting="limits"><td class="mono">最大超时上限 (maxTimeoutMs)</td><td class="mono">${numberOrMissing(limits.maxTimeoutMs, "ms")}</td><td class="muted">服务端硬上限</td></tr>
+              <tr data-setting="limits"><td class="mono">默认限流 (rateLimitPerMin)</td><td class="mono">${numberOrMissing(limits.defaultRateLimitPerMin, "req/min")}</td><td class="muted">每个 Binding 默认配额</td></tr>
+              <tr data-setting="retention"><td class="mono">数据保留</td><td class="mono">调用记录 ${daysCell(retention.invocationsDays)} / 审计 ${daysCell(retention.auditEventsDays)}</td><td class="muted">0 天表示不自动清理${retention.status ? `；清理任务状态：${escapeHtml(String(retention.status))}` : "；服务器未提供清理任务状态"}</td></tr>
+              <tr data-setting="tokenTtl"><td class="mono">Token 默认有效期</td><td class="mono">${ttlDays === undefined || ttlDays === null ? "未配置" : `${escapeHtml(String(ttlDays))} 天`}</td><td class="muted">${ttlDays === undefined || ttlDays === null ? "当前服务端未提供 Token TTL 字段，工作台不显示推测值" : "服务器返回的签发默认窗口"}</td></tr>
+              <tr data-setting="cors"><td class="mono">CORS</td><td class="setting-value">${optionalBoolChip(cors.enabled)}</td><td class="muted">允许来源：${escapeHtml((cors.allowedOrigins || []).join(", ") || "未提供")}</td></tr>
+              <tr data-setting="allowedHosts"><td class="mono">允许主机</td><td class="mono">${escapeHtml((s.allowedHosts || []).join(", ") || "未提供")}</td><td class="muted">Host 头校验范围</td></tr>
+            </tbody>
+          </table>
+        </section>
+        ${renderEnforcedPolicy(s)}
+        ${renderServiceTokenPolicy(s)}
+        ${renderDeviceConfirm()}
+      `;
+    }
+  } else if (tab === "accounts") {
+    const resource = Store.settingsResource("accounts");
+    if (!resource || resource.state !== "ok") {
+      tabContent = settingsStatePanel(resource);
+    } else {
+      const accounts = Array.isArray(resource.data) ? resource.data : [];
       tabContent = `
         <section class="panel wide">
           <div class="panel-head"><div class="head-left"><h2>账号与团队角色</h2><span class="chip gray">${accounts.length} 个账号</span></div><span class="tiny">S3：平台管理员管理账号及角色绑定</span></div>
@@ -1662,7 +2549,7 @@ function renderSettings() {
                   <td class="mono"><strong>${escapeHtml(a.id)}</strong></td>
                   <td>${escapeHtml(a.name || a.id)}</td>
                   <td>${(a.roles || []).map((r) => `<span class="chip blue">${escapeHtml(r)}</span>`).join(" ")}</td>
-                  <td><span class="chip gray">${escapeHtml(a.team || "default")}</span></td>
+                  <td><span class="chip gray">${escapeHtml(a.team || "未提供")}</span></td>
                   <td><span class="chip ${a.status === "disabled" ? "red" : "green"}">${escapeHtml(a.status || "active")}</span></td>
                 </tr>
               `).join("") : `<tr><td colspan="5" class="empty">暂无账号或未通过 platform-admin 凭据查询。</td></tr>`}
@@ -1672,10 +2559,11 @@ function renderSettings() {
       `;
     }
   } else if (tab === "tokens") {
-    if (data.tokens?.forbidden) {
-      tabContent = `<section class="panel wide"><div class="empty danger-text">无权限查看 Token 列表 (403 Forbidden)</div></section>`;
+    const resource = Store.settingsResource("tokens");
+    if (!resource || resource.state !== "ok") {
+      tabContent = settingsStatePanel(resource);
     } else {
-      const tokens = Array.isArray(data.tokens) ? data.tokens : [];
+      const tokens = Array.isArray(resource.data) ? resource.data : [];
       tabContent = `
         <section class="panel wide">
           <div class="panel-head"><div class="head-left"><h2>Author Token 凭据管理</h2><span class="chip gray">${tokens.length} 个</span></div><span class="tiny">S4：前缀展示、过期控制与吊销状态</span></div>
@@ -1686,10 +2574,10 @@ function renderSettings() {
                 <tr>
                   <td class="mono">${escapeHtml(t.id || "—")}</td>
                   <td class="mono"><strong>${escapeHtml(t.accountId)}</strong></td>
-                  <td class="mono">${escapeHtml(t.tokenPrefix || "dpat_****")}...</td>
+                  <td class="mono">${t.tokenPrefix ? `${escapeHtml(t.tokenPrefix)}...` : '<span class="muted">未提供</span>'}</td>
                   <td>${(t.roles || []).map((r) => `<span class="chip blue">${escapeHtml(r)}</span>`).join(" ")}</td>
                   <td class="muted">${escapeHtml(t.lastUsedAt ? fmtAt(t.lastUsedAt) : "未使用")}</td>
-                  <td class="muted">${escapeHtml(t.expiresAt ? fmtAt(t.expiresAt) : "永久")}</td>
+                  <td class="muted">${t.expiresAt ? escapeHtml(fmtAt(t.expiresAt)) : '<span class="muted">未提供</span>'}</td>
                   <td><span class="chip ${t.revokedAt ? "red" : "green"}">${t.revokedAt ? "已吊销" : "有效"}</span></td>
                 </tr>
               `).join("") : `<tr><td colspan="7" class="empty">暂无 Token 凭据记录。</td></tr>`}
@@ -1699,10 +2587,11 @@ function renderSettings() {
       `;
     }
   } else if (tab === "datasources") {
-    if (data.datasources?.forbidden) {
-      tabContent = `<section class="panel wide"><div class="empty danger-text">无权限查看数据源 (403 Forbidden: 需要 platform-admin 权限)</div></section>`;
+    const resource = Store.settingsResource("datasources");
+    if (!resource || resource.state !== "ok") {
+      tabContent = settingsStatePanel(resource);
     } else {
-      const dss = Array.isArray(data.datasources) ? data.datasources : [];
+      const dss = Array.isArray(resource.data) ? resource.data : [];
       tabContent = `
         <section class="panel wide">
           <div class="panel-head"><div class="head-left"><h2>数据源连接与状态</h2><span class="chip gray">${dss.length} 个</span></div><span class="tiny">S5：只读副本注册、测试与连接状态</span></div>
@@ -1724,8 +2613,15 @@ function renderSettings() {
       `;
     }
   } else if (tab === "consumers") {
-    const consumers = Array.isArray(data.consumers) ? data.consumers : [];
-    const bindings = Array.isArray(data.bindings) ? data.bindings : [];
+    const consumerResource = Store.settingsResource("consumers");
+    const bindingResource = Store.settingsResource("bindings");
+    if (!consumerResource || consumerResource.state !== "ok") {
+      tabContent = settingsStatePanel(consumerResource, ["consumers"]);
+    } else if (!bindingResource || bindingResource.state !== "ok") {
+      tabContent = settingsStatePanel(bindingResource, ["bindings"]);
+    } else {
+    const consumers = Array.isArray(consumerResource.data) ? consumerResource.data : [];
+    const bindings = Array.isArray(bindingResource.data) ? bindingResource.data : [];
     tabContent = `
       <section class="panel wide">
         <div class="panel-head"><div class="head-left"><h2>消费端与 Access Bindings 授权</h2><span class="chip gray">${consumers.length} 消费端 / ${bindings.length} 绑定</span></div><span class="tiny">最小权限字段投影与配额</span></div>
@@ -1740,7 +2636,7 @@ function renderSettings() {
                   <td><span class="chip gray">${escapeHtml(c.kind || "system")}</span> <span class="muted">${escapeHtml(c.team || "—")}</span></td>
                   <td class="mono"><strong>${escapeHtml(b.apiId)}</strong></td>
                   <td>${(b.allowedFields || []).map((f) => `<span class="chip green">${escapeHtml(f)}</span>`).join(" ") || "全部"}</td>
-                  <td class="mono">${b.rateLimitPerMin || 100} req/min</td>
+                  <td class="mono">${numberOrMissing(b.rateLimitPerMin, "req/min")}</td>
                   <td><span class="chip ${b.revokedAt ? "red" : "green"}">${b.revokedAt ? "已撤销" : "有效"}</span></td>
                 </tr>
               `;
@@ -1749,9 +2645,19 @@ function renderSettings() {
         </table>
       </section>
     `;
+    }
   } else if (tab === "invocations") {
-    const invs = Array.isArray(data.invocations) ? data.invocations : [];
+    const resource = Store.settingsResource("invocations");
+    // The aggregate and the record list are separate reads with separate
+    // failures: one failing must not hide the other, and each carries its own
+    // retry so a retry asks again for exactly what was missing.
+    const summaryPanel = renderInvocationSummary(Store.settingsResource("invocationsSummary"));
+    if (!resource || resource.state !== "ok") {
+      tabContent = `${summaryPanel}${settingsStatePanel(resource, ["invocations"])}`;
+    } else {
+    const invs = Array.isArray(resource.data) ? resource.data : [];
     tabContent = `
+      ${renderInvocationSummary(Store.settingsResource("invocationsSummary"))}
       <section class="panel wide">
         <div class="panel-head"><div class="head-left"><h2>消费调用审计记录</h2><span class="chip gray">${invs.length} 条</span></div><span class="tiny">参数 HMAC 脱敏 (ADR-0023) 与结果审计</span></div>
         <table class="table">
@@ -1761,8 +2667,8 @@ function renderSettings() {
               <tr>
                 <td class="muted">${escapeHtml(fmtAt(i.at))}</td>
                 <td class="mono"><strong>${escapeHtml(i.apiId || "—")}</strong></td>
-                <td><span class="chip blue">${escapeHtml(i.channel || "http")}</span></td>
-                <td class="mono text-xs" title="${escapeHtml(i.paramHash)}">${escapeHtml(String(i.paramHash || "none").slice(0, 20))}...</td>
+                <td><span class="chip blue">${escapeHtml(i.channel || "未提供")}</span></td>
+                <td class="mono text-xs" title="${escapeHtml(i.paramHash || "")}">${i.paramHash ? `${escapeHtml(String(i.paramHash).slice(0, 20))}...` : '<span class="muted">未提供</span>'}</td>
                 <td class="mono text-xs">${(i.fieldsReturned || []).join(", ") || "—"}</td>
                 <td class="mono">${i.rowCount ?? 0} 行</td>
                 <td class="mono">${i.durationMs ?? 0} ms</td>
@@ -1773,27 +2679,35 @@ function renderSettings() {
         </table>
       </section>
     `;
+    }
   } else if (tab === "audit") {
-    const auditEvents = Array.isArray(data.audit) ? data.audit : [];
+    const resource = Store.settingsResource("audit");
+    if (!resource || resource.state !== "ok") {
+      tabContent = settingsStatePanel(resource);
+    } else {
+    const auditEvents = Array.isArray(resource.data) ? resource.data : [];
     tabContent = `
       <section class="panel wide">
         <div class="panel-head"><div class="head-left"><h2>管理操作审计流水 (Audit Events)</h2><span class="chip gray">${auditEvents.length} 条</span></div><span class="tiny">S8：凭据签发、数据源变更、审批与发布记录</span></div>
         <table class="table">
-          <thead><tr><th>时间</th><th>操作者 (Actor)</th><th>动作</th><th>目标</th><th>摘要</th></tr></thead>
+          <thead><tr><th>时间</th><th>操作者 (Actor)</th><th>角色 / 团队</th><th>动作</th><th>目标</th><th>摘要</th></tr></thead>
           <tbody>
-            ${auditEvents.length ? auditEvents.slice(0, 50).map((aud) => `
+            ${auditEvents.length ? [...auditEvents].reverse().slice(0, 50).map((aud) => `
               <tr>
                 <td class="muted">${escapeHtml(fmtAt(aud.at))}</td>
-                <td><strong>${escapeHtml(aud.actorId || "unknown")}</strong></td>
+                <td data-audit-actor><strong>${escapeHtml(aud.actorId || "unknown")}</strong></td>
+                <td>${(aud.actorRoles || []).map((role) => `<span class="chip blue">${escapeHtml(role)}</span>`).join(" ") || '<span class="muted">无角色记录</span>'}
+                  <div class="tiny muted">团队 ${escapeHtml(aud.actorTeam || "未记录")}</div></td>
                 <td><span class="chip blue">${escapeHtml(aud.action)}</span></td>
                 <td class="mono">${escapeHtml(aud.targetType || "—")}:${escapeHtml(aud.targetId || "—")}</td>
-                <td>${escapeHtml(aud.summary || "—")}</td>
+                <td data-audit-summary>${escapeHtml(aud.summary || "—")}</td>
               </tr>
-            `).join("") : `<tr><td colspan="5" class="empty">暂无管理操作审计流水。</td></tr>`}
+            `).join("") : `<tr><td colspan="6" class="empty">暂无管理操作审计流水。</td></tr>`}
           </tbody>
         </table>
       </section>
     `;
+    }
   }
 
   return `
@@ -1836,6 +2750,36 @@ function renderSettings() {
 }
 
 function renderLoginCard() {
+  const providers = Array.isArray(Store.loginProviders) ? Store.loginProviders : [];
+  const passwordProviders = providers.filter((p) => p.flow === "password");
+  const redirectProviders = providers.filter((p) => p.flow !== "password");
+  const providerForm = passwordProviders.length
+    ? `
+        <div class="panel" style="margin-top:20px;padding:20px;border:1px solid var(--border);border-radius:var(--radius);">
+          <h3 style="margin:0 0 4px 0;font-size:15px;">企业身份登录</h3>
+          <p class="muted tiny" style="margin:0 0 12px 0;">使用企业目录账号登录，会话由服务器签发。</p>
+          <form id="providerLoginForm" style="display:flex;flex-direction:column;gap:10px;">
+            ${
+              passwordProviders.length > 1
+                ? `<label class="field"><span>身份提供方</span><select id="providerSelect">${passwordProviders
+                    .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.id)}</option>`)
+                    .join("")}</select></label>`
+                : `<input type="hidden" id="providerSelect" value="${escapeHtml(passwordProviders[0].id)}" />`
+            }
+            <label class="field"><span>用户名</span><input id="providerUsername" autocomplete="username" required style="width:100%;height:38px;padding:0 12px;border:1px solid var(--border);border-radius:var(--radius);" /></label>
+            <label class="field"><span>密码</span><input type="password" id="providerPassword" autocomplete="current-password" required style="width:100%;height:38px;padding:0 12px;border:1px solid var(--border);border-radius:var(--radius);" /></label>
+            <button class="btn primary" type="submit" style="width:100%;height:38px;">企业账号登录</button>
+          </form>
+        </div>`
+    : redirectProviders.length
+      ? `
+        <div class="panel" style="margin-top:20px;padding:20px;border:1px solid var(--border);border-radius:var(--radius);">
+          <h3 style="margin:0 0 12px 0;font-size:15px;">企业身份登录</h3>
+          ${redirectProviders
+            .map((p) => `<button class="btn" type="button" data-provider-start="${escapeHtml(p.id)}" style="width:100%;height:38px;">使用 ${escapeHtml(p.id)} 登录</button>`)
+            .join("")}
+        </div>`
+      : "";
   return `
     <div class="page" style="display:flex;align-items:center;justify-content:center;min-height:80vh;">
       <div class="panel" style="max-width:440px;width:100%;padding:32px;">
@@ -1853,6 +2797,8 @@ function renderLoginCard() {
           </label>
           <button class="btn primary" type="submit" style="width:100%;height:38px;">登录工作台</button>
         </form>
+        ${providerForm}
+        ${Store.loginError ? `<div class="muted" style="margin-top:12px;color:var(--red,#dc2626);">${escapeHtml(Store.loginError)}</div>` : ""}
       </div>
     </div>
   `;
@@ -1913,6 +2859,7 @@ function bindLoginActions() {
       const val = ($("#loginTokenInput")?.value || "").trim();
       if (!val) return;
       Store.authToken = val;
+      Store.newSession();
       if (typeof localStorage !== "undefined") {
         localStorage.setItem("dataapi_author_token", val);
       }
@@ -1925,7 +2872,11 @@ function bindLoginActions() {
     });
   });
   $("#logoutBtn")?.addEventListener("click", () => run(async () => {
+    // Revoke the server-side session first when the credential was a cookie
+    // session; a token session has no cookie to revoke.
+    if (!Store.authToken) await Store.sessionLogout();
     Store.authToken = "";
+    Store.newSession();
     if (typeof localStorage !== "undefined") {
       localStorage.removeItem("dataapi_author_token");
     }
@@ -1933,32 +2884,102 @@ function bindLoginActions() {
     Store.session = { actor: "", roles: [], team: "", mode: "server", verified: false };
     return "已退出登录";
   }));
+
+  $("#providerLoginForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    run(async () => {
+      const providerId = ($("#providerSelect")?.value || "").trim();
+      const username = ($("#providerUsername")?.value || "").trim();
+      const password = $("#providerPassword")?.value || "";
+      Store.loginError = null;
+      try {
+        await Store.sessionLogin(providerId, { username, password });
+      } catch (error) {
+        Store.loginError = error.message;
+        throw error;
+      }
+      Store.authToken = "";
+      if (typeof localStorage !== "undefined") localStorage.removeItem("dataapi_author_token");
+      Store.newSession();
+      if (Store.needsLogin && !(await Store.tryCookieSession(() => true))) {
+        Store.loginError = "登录未建立会话，请重试";
+        throw new Error("登录未建立会话，请重试");
+      }
+      await Store.refresh();
+      return "登录成功";
+    });
+  });
+
+  $$("[data-provider-start]").forEach((button) => button.addEventListener("click", () => {
+    run(async () => {
+      const url = await Store.authorizationStart(button.dataset.providerStart);
+      if (typeof window !== "undefined") window.location.href = url;
+      return "正在跳转到企业授权页";
+    });
+  }));
 }
 
 function bindSettingsActions() {
   $$("[data-settings-tab]").forEach((button) => button.addEventListener("click", () => {
     Store.settingsTab = button.dataset.settingsTab;
+    run(async () => {
+      await Store.reloadSettingsResource(button.dataset.settingsTab);
+      return "";
+    });
+  }));
+  $$("[data-settings-retry]").forEach((button) => button.addEventListener("click", () => run(async () => {
+    const keys = (button.dataset.settingsRetryKeys || "").split(",").filter(Boolean);
+    await Store.reloadSettingsResources(keys.length ? keys : [Store.settingsTab || "status"]);
+    return "已重新加载设置";
+  })));
+  $$("[data-settings-relogin]").forEach((button) => button.addEventListener("click", () => {
+    Store.authToken = "";
+    Store.newSession();
+    if (typeof localStorage !== "undefined") localStorage.removeItem("dataapi_author_token");
+    Store.needsLogin = true;
     render();
   }));
+  // CLI device-code confirmation (R207-17). A failure is shown verbatim; a
+  // wrong/expired/consumed code is reported instead of being treated as success.
+  $("#deviceApproveForm")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    run(async () => {
+      const code = ($("#deviceUserCode")?.value || "").trim();
+      if (!code) return "请输入设备代码";
+      Store.deviceCode = code;
+      try {
+        const result = await Store.deviceApprove(code);
+        Store.deviceStatus = { ok: true, message: `已确认账号 ${result.accountId} 的 CLI 登录` };
+        return "已确认 CLI 登录";
+      } catch (error) {
+        Store.deviceStatus = { ok: false, message: `${error.message}` };
+        throw error;
+      }
+    });
+  });
   $("#saveTokenBtn")?.addEventListener("click", () => run(async () => {
     const input = $("#authTokenInput");
     const token = (input ? input.value : "").trim();
     Store.authToken = token;
+    Store.newSession();
     if (typeof localStorage !== "undefined") {
       if (token) localStorage.setItem("dataapi_author_token", token);
       else localStorage.removeItem("dataapi_author_token");
     }
-    await Store.loadSettingsData();
+    await Store.detectMode();
+    if (!Store.needsLogin) await Store.loadSettingsData();
     return "Author Token 已保存并重新加载设置";
   }));
   $("#clearTokenBtn")?.addEventListener("click", () => run(async () => {
     Store.authToken = "";
+    Store.newSession();
     if (typeof localStorage !== "undefined") {
       localStorage.removeItem("dataapi_author_token");
     }
     const input = $("#authTokenInput");
     if (input) input.value = "";
-    await Store.loadSettingsData();
+    Store.needsLogin = true;
+    Store.session = { actor: "", roles: [], team: "", mode: Store.session.mode, verified: false };
     return "Author Token 已清除";
   }));
 }
@@ -1985,6 +3006,14 @@ function bindNavigation() {
       if (event.key === "Enter") open();
     });
   });
+  $$("[data-workbench-retry]").forEach((button) => button.addEventListener("click", () => run(async () => {
+    await Store.refresh();
+    return "已重新加载";
+  })));
+  $$("[data-selected-reload]").forEach((button) => button.addEventListener("click", () => run(async () => {
+    await Store.loadSelected();
+    return "已重新加载审批记录";
+  })));
   $$("[data-tab]").forEach((button) => button.addEventListener("click", () => run(async () => {
     await Store.setTab(button.dataset.tab);
   })));
@@ -2009,6 +3038,13 @@ function bindNavigation() {
 
 function bindApiActions() {
   $$("[data-action]").forEach((button) => button.addEventListener("click", () => run(() => ActionRegistry.messageFor(button.dataset.action))));
+  // Environment selection (R207-09): the choice is session state, is cleared on
+  // login/logout with the rest of the view, and is sent explicitly on
+  // activate/rollback where the server validates it.
+  $("#environmentSelect")?.addEventListener("change", (event) => {
+    Store.environment = event.target.value || "prod";
+    render();
+  });
   $("#formatSqlBtn")?.addEventListener("click", () => {
     Store.updateApi({ sql: formatSql(Store.selectedApi.sql) });
     showToast(ActionRegistry.messageFor("format"));
@@ -2104,10 +3140,27 @@ async function start() {
   $("#app").innerHTML = `<div class="boot">正在加载 DataAPI Studio…</div>`;
   Store.startHeartbeat();
   window.addEventListener("beforeunload", () => Store.releaseHeldLocks());
+  // Deep link from the CLI: /?device=CODE pre-fills the confirmation panel so
+  // the operator only has to sign in and confirm (R207-17).
+  try {
+    const params = new URLSearchParams(window.location.search || "");
+    const deviceCode = params.get("device");
+    if (deviceCode) {
+      Store.deviceCode = deviceCode.trim().toUpperCase();
+      Store.settingsTab = "status";
+      Store.section = "settings";
+    }
+  } catch {
+    /* a malformed query string must not block startup */
+  }
   try {
     await Store.detectMode();
     if (!Store.needsLogin) {
       await Store.refresh();
+    } else {
+      // The login card lists only the providers the server actually has
+      // configured; an unconfigured provider never renders a button.
+      await Store.loadProviders();
     }
   } catch (error) {
     showToast(Store.fail(error));

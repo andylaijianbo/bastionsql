@@ -1,0 +1,43 @@
+{
+  "valid": [
+    "SELECT id, name FROM users WHERE id = :id",
+    "SELECT `id`, `name` FROM `users` WHERE `id` = :id",
+    "SELECT id FROM users WHERE name = 'O''Brien'",
+    "SELECT id FROM users WHERE name = 'a;b -- not a statement'",
+    "SELECT id FROM users WHERE note = '-- not a comment'",
+    "SELECT id FROM users WHERE a = 1 - -2",
+    "SELECT id FROM users -- trailing comment",
+    "SELECT id FROM users # hash comment",
+    "SELECT id FROM users /* ordinary block comment */ WHERE id = :id",
+    "SELECT id FROM users WHERE id = :id;",
+    "WITH recent AS (SELECT id FROM users WHERE id > :min) SELECT id FROM recent ORDER BY id LIMIT 10",
+    "SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day FROM users WHERE id = :id",
+    "SELECT SLEEP(0) AS s",
+    "SELECT id FROM users WHERE name = 'quote \\' inside'"
+  ],
+  "invalid": [
+    "SELECT 1; SELECT 2",
+    "SELECT 1; SELECT 2;",
+    "SELECT 1 -- comment\n; SELECT 2",
+    "SELECT 1 /*!50000 UNION SELECT 2 */",
+    "SELECT 1 /*+ MAX_EXECUTION_TIME(0) */",
+    "SELECT id FROM users INTO OUTFILE '/tmp/x'",
+    "SELECT id FROM users INTO DUMPFILE '/tmp/x'",
+    "SELECT id INTO @x FROM users",
+    "SELECT id FROM users FOR UPDATE",
+    "SELECT id FROM users LOCK IN SHARE MODE",
+    "INSERT INTO users (id) VALUES (1)",
+    "UPDATE users SET name = 'x' WHERE id = 1",
+    "DELETE FROM users WHERE id = 1",
+    "DROP TABLE users",
+    "ALTER TABLE users ADD COLUMN extra INT",
+    "CREATE TABLE extra (id INT)",
+    "TRUNCATE TABLE users",
+    "SET @x = 1",
+    "CALL some_procedure()",
+    "SELECT LOAD_FILE('/etc/passwd') AS f",
+    "LOAD DATA INFILE '/tmp/x' INTO TABLE users",
+    "SELECT id FROM users WHERE name = 'unterminated",
+    "SELECT id FROM users /* unterminated comment"
+  ]
+}

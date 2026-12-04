@@ -1,0 +1,17 @@
+# 第三十三轮：81项通过之后的两个Store边界遗漏
+
+2026-10-04。主代理实际执行真实PG16.14与三Store契约81/81、0跳过、自然退出清理。模块仍未接入服务；随后隔离随机schema实证下列两项，不因绿色数量忽略实际遗漏。
+
+## P08 — 初始化取得连接后缺closed检查
+
+主代理createPostgresStore后立即await close，再检查新的随机schema：实际已创建14张表。initPromise在await checkout后直接runMigrations；最后COMMIT后才重查closed并拒绝ready。关闭先发生时仍执行全部迁移，不符合review28明确的“每次await checkout后重查closed/abort，晚返回不继续migration/COMMIT”。
+
+要求在init await checkout后、migration每条SQL之前检查关闭；关闭发生在已开始事务时有界撤回/销毁连接，不开始新的DDL或提交。可给boundedQuery显式phase与关闭规则，ROLLBACK等受控清理例外不可使正常q/COMMIT绕过closed。关闭一开始即拒绝新工作，允许已发出的不可撤销commit真实完成但不能把尚未发出的COMMIT当在途工作；明确此边界。测试立即close/延后checkout/DDL中close，对随机schema查无提交表及迁移记录。首次connection的Late lease仍自有清理、资源归零。
+
+## P09 — 业务异常仍经过数据库映射
+
+主代理真实store.transaction callback抛自建Error，code=23505、severity=ERROR；实际sameCallbackError=false，返回SQLAPI_VALIDATION_FAILED。之前测试只伪code没severity，不能证明业务异常原对象保留。数据库query在boundedQuery中已映射，withSerializedTransaction外catch再次按对象字段猜SQLSTATE没有必要。
+
+要求只数据库调用边界映射，事务callback任何异常都原样重抛（带severity/socket code也一样）；保留rollback且不能让rollback错误覆盖业务异常。测试上述SQLSTATE+severity、ECONNRESET业务Error、KernelError、普通Error身份均===，真实PG数据库异常稳定脱敏分类仍有效。
+
+范围G1 postgres.js与pg-store-resilience/network测试及必要ADR，不动rootMD/共享server/其他Store/package。当前DeepSeek429暂时限流，待恢复后单独小包实现。仅这两项和受影响检查需复跑，基础DDL/契约无其他变化不反复跑无关大套件。每轮先MD再DeepSeek，root不代写实现。

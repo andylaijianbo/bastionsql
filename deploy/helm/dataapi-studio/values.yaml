@@ -1,0 +1,274 @@
+# DataAPI Studio — Helm values.
+#
+# Every key under `config` is the real schema enforced by src/server/config.js:
+# an unknown key is a startup error, never an ignored value. Keys left out use
+# the server's own default, so this file stays a starting point rather than a
+# second copy of the reference configuration (deploy/studio-server.example.yaml).
+
+# --- image ----------------------------------------------------------------
+# There is no published image yet: build deploy/Dockerfile and push it to the
+# cluster's registry, then set repository/tag here.
+image:
+  repository: dataapi-studio
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# --- placement ------------------------------------------------------------
+replicaCount: 2
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+
+# --- service --------------------------------------------------------------
+service:
+  type: ClusterIP
+  port: 4174
+  annotations: {}
+
+# --- transport security ---------------------------------------------------
+# The server terminates TLS by default. Create the Secret named here before
+# installing; the Deployment mounts it read-only and the rendered configuration
+# points `listen.tls` at the two keys. The Service, probes and ServiceMonitor
+# then use HTTPS.
+#
+#   kubectl -n dataapi create secret tls dataapi-studio-tls \
+#     --cert=server.crt --key=server.key
+#
+# The alternative is TLS terminated by an explicitly trusted proxy: set
+# `tls.enabled: false`, `config.listen.allowInsecureHttp: true`,
+# `config.behindTls: true` and at least one entry in `config.trustedProxies`.
+# The chart refuses to render when neither mode is configured, or when the
+# proxy opt-in is incomplete — there is no silent plaintext default.
+tls:
+  enabled: true
+  existingSecret: dataapi-studio-tls
+  certKey: tls.crt
+  keyKey: tls.key
+  mountPath: /etc/dataapi/tls
+
+# --- probes ---------------------------------------------------------------
+# /readyz verifies the store is migrated and readable; /healthz only says the
+# process is alive. The readiness probe therefore has the longer budget.
+probes:
+  readiness:
+    path: /readyz
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 6
+  liveness:
+    path: /healthz
+    initialDelaySeconds: 20
+    periodSeconds: 20
+    timeoutSeconds: 5
+    failureThreshold: 3
+  startup:
+    path: /healthz
+    periodSeconds: 5
+    failureThreshold: 30
+
+# --- secrets --------------------------------------------------------------
+# Secret *names* live in the configuration file, never values. The Deployment
+# reads its values from an existing Secret so this chart never renders a secret
+# into a ConfigMap, a values file or the release history.
+#   kubectl create secret generic dataapi-studio-secrets \
+#     --from-literal=DATAAPI_SECRET_KEY="$(openssl rand -base64 48)" \
+#     --from-literal=DATAAPI_PARAM_HASH_KEY="$(openssl rand -base64 48)" \
+#     --from-literal=DATAAPI_STORE_PG_URL="postgresql://dataapi:***@postgres:5432/dataapi"
+secrets:
+  existingSecret: dataapi-studio-secrets
+  # Optional: the key holding the /metrics bearer token. When empty the
+  # Deployment only reads the two required keys plus the store URL below.
+  metricsTokenKey: ""
+  storeUrlKey: DATAAPI_STORE_PG_URL
+  secretKeyKey: DATAAPI_SECRET_KEY
+  paramHashKeyKey: DATAAPI_PARAM_HASH_KEY
+
+# The first platform administrator, created only when the store has no accounts
+# at all. It must appear in `config.localAccounts.emergencyAdminIds` when
+# `emergencyAdminOnly` is true, or the chart refuses to render: that
+# combination would produce a release nobody can administer.
+bootstrapAdminId: admin
+
+# --- store ----------------------------------------------------------------
+# PostgreSQL is the production Store (ADR-0026). This chart does not deploy a
+# database: point `store.host` at the cluster's own PostgreSQL service.
+# `store.type: sqlite` (file on a writable volume) and `store.type: memory` are
+# single-instance fallbacks; the chart refuses to render either with
+# replicaCount > 1.
+store:
+  type: postgres
+  urlEnv: DATAAPI_STORE_PG_URL
+  schema: public
+  max: 10
+  connectTimeoutMs: 5000
+  queryTimeoutMs: 5000
+  sqlitePath: /data/dataapi.sqlite
+  # sqlite only: mount an existing PersistentVolumeClaim at /data. When empty
+  # the chart uses an emptyDir, which survives a container restart but not pod
+  # replacement — acceptable only for a throwaway pilot.
+  sqliteExistingClaim: ""
+
+# --- the studio-server.yaml body -----------------------------------------
+# Rendered verbatim into the ConfigMap. `listen.host` must stay 0.0.0.0 inside a
+# pod. `listen.tls` is derived from the `tls` block above when server TLS is
+# enabled; a plaintext listener is only rendered as an explicit proxy-mode
+# opt-in (see `tls` and `trustedProxies`).
+config:
+  environment: prod
+  listen:
+    host: 0.0.0.0
+    # `port` is deliberately absent: it is derived from `service.port` so the
+    # Service, the probes and the process cannot disagree. Setting a different
+    # value here is refused by the chart.
+    allowInsecureHttp: false
+  limits:
+    defaultMaxRows: 100
+    maxMaxRows: 1000
+    defaultTimeoutMs: 3000
+    maxTimeoutMs: 5000
+    defaultRateLimitPerMin: 100
+    authFailureLimitPerMin: 20
+    authFailureMaxBuckets: 1000
+  retention:
+    invocationsDays: 90
+    auditEventsDays: 180
+  credentials:
+    defaultTtlDays: 90
+    maxTtlDays: 365
+  serviceTokens:
+    allowPersonTokens: false
+    personTokenMaxTtlDays: 30
+    serviceTokenMaxTtlDays: 365
+  # Local person accounts: only the emergency administrator keeps one, which is
+  # what `emergencyAdminOnly: true` means. It must include the bootstrap account
+  # (`bootstrapAdminId` below) or a fresh release could never be administered —
+  # the chart refuses to render that combination. Set `enabled: false` to close
+  # the local path outright once every person reaches the server through the IdP;
+  # the bootstrap account then has no credential either, by design.
+  localAccounts:
+    enabled: true
+    emergencyAdminOnly: true
+    emergencyAdminIds: ["admin"]
+  cluster:
+    poolMax: 5
+    maxConcurrentJobs: 2
+    healthIntervalMs: 300000
+    janitorIntervalMs: 3600000
+    jobDeadlineMs: 30000
+  allowedHosts:
+    - studio.internal.example
+  # These describe the network path; they do not make a plaintext listener
+  # confidential. Proxy mode requires allowInsecureHttp, behindTls and at least
+  # one trustedProxies entry, all three.
+  behindTls: false
+  trustProxy: false
+  # Peers (IP or CIDR) whose X-Forwarded-For / X-Forwarded-Proto may be
+  # believed. Session cookies are accepted over plaintext only when the
+  # immediate peer is in this list and it asserts https.
+  trustedProxies: []
+  cors:
+    enabled: false
+    allowedOrigins: []
+  # Trace export (ADR-0035). `none` exports nothing and reports exactly that at
+  # /manage/system/tracing; naming an adapter this binary does not ship is a
+  # startup failure, by design, rather than a silent no-op.
+  tracing:
+    adapter: none
+  # Enterprise identity (ADR-0028). Left empty here: an unconfigured provider
+  # never renders a login button, and the token path stays the only entry.
+  identity:
+    syncIntervalMs: 3600000
+    providers: []
+  session:
+    idleTtlMs: 28800000
+    absoluteTtlMs: 604800000
+    cookieName: dataapi_session
+    secure: true
+    sameSite: Lax
+    allowInsecureLoopback: false
+    devLoopbackHosts: []
+  # The outbox is disabled and has no channel, so `reminderChannel` is omitted:
+  # naming a channel that does not exist is a startup error, deliberately
+  # (a reminder that can never be sent must not read as configured). Add both
+  # together — e.g. reminderChannel: ops with channels.ops below — before
+  # setting enabled: true.
+  notifications:
+    enabled: false
+    approvalSlaHours: 24
+    credentialExpiryWarnDays: 14
+    maxAttempts: 5
+    dispatchIntervalMs: 300000
+    batchLimit: 50
+    channels: {}
+
+# Extra environment variables (references to other Secrets, proxies, ...).
+extraEnv: []
+
+# --- resources and hardening ---------------------------------------------
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 512Mi
+
+# The image already runs as the `node` user (uid 1000) with a read-only
+# application layer; these settings restate that at the pod level so the pod
+# spec itself is the guarantee, not the image's Dockerfile.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  privileged: false
+  capabilities:
+    drop: ["ALL"]
+
+# /tmp/dataapi is the only writable path the server needs (export scratch
+# space); everything else is read-only or outside the container.
+tmpDir: /tmp/dataapi
+tmpDirSizeLimit: 256Mi
+
+# --- disruption -----------------------------------------------------------
+# Two instances and a PodDisruptionBudget keep the serving path up during a
+# node drain; the coordination locks make the jobs safe either way.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# --- schedule -------------------------------------------------------------
+priorityClassName: ""
+terminationGracePeriodSeconds: 30
+
+# --- metrics --------------------------------------------------------------
+# The /metrics body is only rendered for an authorized caller. When
+# `secrets.metricsTokenKey` is set the token reaches the process as
+# DATAAPI_METRICS_TOKEN and the scrape must present it.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  path: /metrics
+  # Server TLS is on by default, so the scrape is HTTPS. Unless the Prometheus
+  # server already trusts the issuing CA, give it verification material here,
+  # e.g. `tlsConfig: { insecureSkipVerify: true }` for a self-signed pilot
+  # certificate or `tlsConfig: { ca: { secret: { name: ..., key: ... } } }`.
+  tlsConfig: {}

@@ -1,0 +1,9 @@
+[
+  { "value": { "b": 2, "a": 1 }, "canonical": "{\"a\":1,\"b\":2}" },
+  { "value": [1, "two", null, true, false], "canonical": "[1,\"two\",null,true,false]" },
+  { "value": { "nested": { "z": [3, 2.5], "a": "x" } }, "canonical": "{\"nested\":{\"a\":\"x\",\"z\":[3,2.5]}}" },
+  { "value": { "name": "客户" }, "canonical": "{\"name\":\"客户\"}" },
+  { "value": { "n": 0, "m": -1.5 }, "canonical": "{\"m\":-1.5,\"n\":0}" },
+  { "value": {}, "canonical": "{}" },
+  { "value": [], "canonical": "[]" }
+]

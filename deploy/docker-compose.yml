@@ -1,0 +1,55 @@
+# DataAPI Studio — single-host example.
+#
+# Not executed in the authoring environment (no Docker engine there); provided
+# as the documented starting point for a clean-environment deployment run.
+#
+#   docker compose -f deploy/docker-compose.yml up --build
+#
+# Replace every placeholder secret before any real use, and note that the
+# server refuses to start without DATAAPI_SECRET_KEY / DATAAPI_PARAM_HASH_KEY.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: dataapi
+      POSTGRES_PASSWORD: change-me-postgres
+      POSTGRES_DB: dataapi
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dataapi -d dataapi"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Secret *names* are referenced from the config file; the values live here.
+      DATAAPI_SECRET_KEY: change-me-32-bytes-or-more-secret-key
+      DATAAPI_PARAM_HASH_KEY: change-me-32-bytes-or-more-param-hash-key
+      DATAAPI_STORE_PG_URL: postgresql://dataapi:change-me-postgres@postgres:5432/dataapi
+      DATAAPI_BOOTSTRAP_ADMIN: admin
+      # The mounted example config declares this provider secret by name
+      # (identity.providers[0].bindPasswordEnv). Startup refuses to run while a
+      # referenced secret is unset, so the compose example must provide it too.
+      DATAAPI_LDAP_BIND_PASSWORD: change-me-ldap-service-account-password
+    ports:
+      - "4174:4174"
+    volumes:
+      - ./studio-server.example.yaml:/etc/dataapi/studio-server.yaml:ro
+    read_only: true
+    tmpfs:
+      - /tmp/dataapi
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  postgres-data:

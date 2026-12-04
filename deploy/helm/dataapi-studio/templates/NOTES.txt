@@ -1,0 +1,68 @@
+DataAPI Studio {{ .Chart.AppVersion }} is installed as release {{ .Release.Name }}.
+
+The serving endpoints are on the Service {{ include "dataapi-studio.fullname" . }}:{{ .Values.service.port }}
+
+{{- if .Values.tls.enabled }}
+
+The server terminates TLS itself. Its certificate and key come from Secret
+"{{ .Values.tls.existingSecret }}" (keys {{ .Values.tls.certKey }} and
+{{ .Values.tls.keyKey }}), mounted at {{ .Values.tls.mountPath }}. Create that
+Secret before the first rollout, or the pod cannot read its TLS material.
+Probes and the ServiceMonitor use HTTPS.
+{{- else }}
+
+TLS is terminated by a trusted proxy. The chart rendered
+config.listen.allowInsecureHttp=true because it was explicitly opted into;
+config.trustedProxies={{ .Values.config.trustedProxies | toJson }} is the
+complete set of peers whose X-Forwarded-Proto: https assertion is believed.
+Keep direct access to the Service away from untrusted workloads: a caller that
+can reach the pod and is listed as trusted can assert HTTPS.
+{{- end }}
+
+  /svc/...     consumer HTTP channel
+  /manage/...  management API (author token or session)
+  /mcp         MCP Streamable HTTP endpoint
+  /healthz     liveness   (process is alive)
+  /readyz      readiness  (store is migrated and readable)
+  /metrics     Prometheus (requires the configured bearer token)
+
+{{- if .Values.secrets.metricsTokenKey }}
+/metrics is protected by the DATAAPI_METRICS_TOKEN value from Secret "{{ .Values.secrets.existingSecret }}".
+{{- else }}
+/metrics is served only to a caller that presents the metrics token; none is
+configured, so set secrets.metricsTokenKey and a matching Secret key when a
+scraper is introduced.
+{{- end }}
+
+Before the first release can be administered, create the Secret holding the
+server's own credentials — the chart never renders one:
+
+  kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.secrets.existingSecret }} \
+    --from-literal={{ .Values.secrets.secretKeyKey }}="$(openssl rand -base64 48)" \
+    --from-literal={{ .Values.secrets.paramHashKeyKey }}="$(openssl rand -base64 48)" \
+    --from-literal={{ .Values.secrets.storeUrlKey }}="postgresql://USER:PASSWORD@HOST:5432/DBNAME"
+
+The first time the store is empty, the server creates the platform administrator
+"{{ .Values.bootstrapAdminId }}" and prints its author token ONCE to the pod log.
+Store that token in the team's password manager straight away — it is not
+retrievable, and with local accounts limited to the emergency administrator
+(config.localAccounts.emergencyAdminOnly) it is the only local credential.
+
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "dataapi-studio.fullname" . }} | grep -A2 Bootstrap
+
+Check readiness and the applied configuration:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "dataapi-studio.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+{{- if .Values.tls.enabled }}
+  curl -kfsS https://127.0.0.1:{{ .Values.service.port }}/readyz
+{{- else }}
+  curl -fsS http://127.0.0.1:{{ .Values.service.port }}/readyz
+{{- end }}
+
+{{- if eq .Values.store.type "sqlite" }}
+
+WARNING: store.type is 'sqlite'. That is the single-instance pilot fallback, not
+the production Store: the pod mounts no writable volume for {{ .Values.store.sqlitePath }},
+so attach one (or set `emptyDir`) and keep replicaCount at 1. PostgreSQL is the
+production Store (ADR-0026).
+{{- end }}

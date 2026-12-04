@@ -1,0 +1,9 @@
+{
+  "name": "dataapi-dockerfile-check",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Isolated Dockerfile parser used by the deployment checks. Installed with npm ci inside this directory only; it is never added to the project dependencies.",
+  "dependencies": {
+    "dockerfile-ast": "0.7.1"
+  }
+}

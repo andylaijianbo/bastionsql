@@ -1,0 +1,14 @@
+{{/*
+The server configuration file. It contains no secret value: every credential is
+referenced by the *name* of an environment variable, and the Deployment supplies
+those variables from a Secret.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "dataapi-studio.fullname" . }}-config
+  labels:
+    {{- include "dataapi-studio.labels" . | nindent 4 }}
+data:
+  studio-server.yaml: |
+    {{- include "dataapi-studio.config" . | nindent 4 }}

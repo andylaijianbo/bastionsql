@@ -1,5 +1,8 @@
 const crypto = require("node:crypto");
 const { CODES, KernelError } = require("../../kernel/errors");
+const { checkSafePattern } = require("../../kernel/safe-pattern");
+const { validateParamDefinitions } = require("../../kernel/param-schema");
+const { bindingIsExpired } = require("../support");
 
 const STRICT_UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
@@ -27,22 +30,163 @@ function hmacParamHash(params, secret = null) {
   return "hmac-sha256:" + crypto.createHmac("sha256", key).update(JSON.stringify(sorted)).digest("hex");
 }
 
+// Finite pattern grammar: only literals, escapes, character classes and bounded
+// quantifiers on single atoms are accepted. Groups, alternation, backrefs and
+// lookarounds are rejected outright and matching never uses RegExp, so a
+// pattern like (a|aa)+ cannot consume CPU.
+function compileSafePattern(pattern) {
+  if (typeof pattern !== "string" || pattern.length === 0 || pattern.length > 100) return null;
+  let index = 0;
+  let anchoredStart = false;
+  let anchoredEnd = false;
+  const atoms = [];
+  const isDigit = (ch) => ch >= "0" && ch <= "9";
+  const isWord = (ch) => /[A-Za-z0-9_]/.test(ch);
+  while (index < pattern.length) {
+    const ch = pattern[index];
+    if (ch === "^" && atoms.length === 0) { anchoredStart = true; index += 1; continue; }
+    if (ch === "$" && index === pattern.length - 1) { anchoredEnd = true; index += 1; continue; }
+    let test = null;
+    if (ch === "(" || ch === "|" || ch === ")") return null;
+    if (ch === "\\") {
+      const next = pattern[index + 1];
+      if (next === undefined) return null;
+      if (isDigit(next)) return null; // backreference
+      if (next === "d") test = isDigit;
+      else if (next === "w") test = isWord;
+      else if (next === "s") test = (c) => /\s/.test(c);
+      else if (next === "D") test = (c) => !isDigit(c);
+      else if (next === "W") test = (c) => !isWord(c);
+      else if (next === "S") test = (c) => !/\s/.test(c);
+      else test = (c) => c === next;
+      index += 2;
+    } else if (ch === "[") {
+      const close = pattern.indexOf("]", index + 1);
+      if (close === -1) return null;
+      const body = pattern.slice(index + 1, close);
+      if (!body) return null;
+      const negated = body.startsWith("^");
+      const items = (negated ? body.slice(1) : body);
+      const predicates = [];
+      for (let i = 0; i < items.length; i++) {
+        if (items[i + 1] === "-" && items[i + 2] !== undefined) {
+          const from = items.charCodeAt(i);
+          const to = items.charCodeAt(i + 2);
+          if (to < from) return null;
+          predicates.push(((f, t) => (c) => c >= f && c <= t)(String.fromCharCode(from), String.fromCharCode(to)));
+          i += 2;
+        } else {
+          const literal = items[i];
+          predicates.push((c) => c === literal);
+        }
+      }
+      test = (c) => {
+        const inside = predicates.some((fn) => fn(c));
+        return negated ? !inside : inside;
+      };
+      index = close + 1;
+    } else if ("?*+{}".includes(ch)) {
+      return null; // quantifier without an atom
+    } else {
+      test = (c) => c === ch;
+      index += 1;
+    }
+    let min = 1;
+    let max = 1;
+    const quant = pattern[index];
+    if (quant === "?") { min = 0; max = 1; index += 1; }
+    else if (quant === "*") { min = 0; max = Infinity; index += 1; }
+    else if (quant === "+") { min = 1; max = Infinity; index += 1; }
+    else if (quant === "{") {
+      const close = pattern.indexOf("}", index + 1);
+      if (close === -1) return null;
+      const spec = pattern.slice(index + 1, close);
+      const m = /^(\d+)(?:,(\d+))?$/.exec(spec);
+      if (!m) return null;
+      min = Number(m[1]);
+      max = m[2] === undefined ? min : Number(m[2]);
+      if (min > max || max > 100) return null;
+      index = close + 1;
+    }
+    if (pattern[index] === "?" || pattern[index] === "*" || pattern[index] === "+" || pattern[index] === "{") {
+      return null; // adjacent overlapping quantifiers
+    }
+    atoms.push({ test, min, max });
+  }
+  if (atoms.length === 0) return null;
+  return { atoms, anchoredStart, anchoredEnd };
+}
+
+function safePatternMatches(compiled, value) {
+  const text = String(value);
+  const memo = new Map();
+  const atoms = compiled.atoms;
+  const matchAt = (atomIndex, pos) => {
+    if (atomIndex === atoms.length) {
+      return compiled.anchoredEnd ? pos === text.length : true;
+    }
+    const key = atomIndex + ":" + pos;
+    if (memo.has(key)) return memo.get(key);
+    const atom = atoms[atomIndex];
+    let consumed = 0;
+    let ok = false;
+    while (consumed <= (atom.max === Infinity ? text.length - pos : atom.max)) {
+      if (consumed >= atom.min) {
+        if (matchAt(atomIndex + 1, pos + consumed)) { ok = true; break; }
+      }
+      if (pos + consumed >= text.length || !atom.test(text[pos + consumed])) break;
+      consumed += 1;
+    }
+    memo.set(key, ok);
+    return ok;
+  };
+  if (compiled.anchoredStart) return matchAt(0, 0);
+  for (let start = 0; start <= text.length; start++) {
+    if (matchAt(0, start)) return true;
+  }
+  return false;
+}
+
 function validateParamValue(paramDef, val) {
   if (val === undefined || val === null || val === "") {
     if (paramDef.required) return `Parameter '${paramDef.name}' is required.`;
     return null;
   }
 
-  // Type checks
   const type = (paramDef.type || "STRING").toUpperCase();
+  const KNOWN_TYPES = ["STRING", "TEXT", "INTEGER", "NUMERIC", "FLOAT", "BOOLEAN", "UUID", "DATE"];
+  if (!KNOWN_TYPES.includes(type)) {
+    return `Parameter '${paramDef.name}' has an unsupported type '${paramDef.type}'.`;
+  }
+  const isScalar = (v) => typeof v === "string" || (typeof v === "number" && Number.isFinite(v));
   if (type === "INTEGER") {
-    const num = Number(val);
-    if (!Number.isInteger(num) || String(val).includes(".")) {
+    if (!isScalar(val) || typeof val === "boolean") return `Parameter '${paramDef.name}' must be an integer.`;
+    const asString = typeof val === "string" ? val : String(val);
+    if (!/^-?\d+$/.test(asString) || !Number.isInteger(Number(val)) || Math.abs(Number(val)) > Number.MAX_SAFE_INTEGER) {
       return `Parameter '${paramDef.name}' must be an integer.`;
     }
   } else if (type === "NUMERIC" || type === "FLOAT") {
-    if (Number.isNaN(Number(val))) {
+    if (!isScalar(val)) return `Parameter '${paramDef.name}' must be numeric.`;
+    const num = Number(val);
+    if (Number.isNaN(num) || !Number.isFinite(num)) {
       return `Parameter '${paramDef.name}' must be numeric.`;
+    }
+  } else if (type === "BOOLEAN") {
+    const normalized = typeof val === "string" ? val.toLowerCase() : val;
+    if (![true, false, "true", "false"].includes(normalized)) {
+      return `Parameter '${paramDef.name}' must be a boolean.`;
+    }
+  } else if (type === "DATE") {
+    if (typeof val !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+      return `Parameter '${paramDef.name}' must be a valid date (YYYY-MM-DD).`;
+    }
+    const [y, m, d] = val.split("-").map(Number);
+    const date = new Date(Date.UTC(y, m - 1, d));
+    if (
+      m < 1 || m > 12 || d < 1 ||
+      date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d
+    ) {
+      return `Parameter '${paramDef.name}' must be a valid date (YYYY-MM-DD).`;
     }
   } else if (type === "UUID") {
     if (!STRICT_UUID_REGEX.test(String(val))) {
@@ -50,32 +194,41 @@ function validateParamValue(paramDef, val) {
     }
   }
 
-  // Constraints
-  if (paramDef.min !== undefined && Number(val) < Number(paramDef.min)) {
+  const numericConstraint = (value, label) => {
+    if (value === undefined) return null;
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return `Parameter '${paramDef.name}' has an invalid constraint '${label}'.`;
+    }
+    return null;
+  };
+  for (const [key, label] of [["min", "min"], ["max", "max"], ["maxLength", "maxLength"]]) {
+    const invalid = numericConstraint(paramDef[key], label);
+    if (invalid) return invalid;
+  }
+  if (paramDef.min !== undefined && Number(val) < paramDef.min) {
     return `Parameter '${paramDef.name}' must be >= ${paramDef.min}.`;
   }
-  if (paramDef.max !== undefined && Number(val) > Number(paramDef.max)) {
+  if (paramDef.max !== undefined && Number(val) > paramDef.max) {
     return `Parameter '${paramDef.name}' must be <= ${paramDef.max}.`;
   }
-  if (paramDef.maxLength !== undefined && String(val).length > Number(paramDef.maxLength)) {
+  if (paramDef.maxLength !== undefined && String(val).length > paramDef.maxLength) {
     return `Parameter '${paramDef.name}' exceeds maxLength of ${paramDef.maxLength}.`;
   }
+
   if (paramDef.pattern) {
-    if (paramDef.pattern.length > 200 || /(\+|\*)\s*(\+|\*)/.test(paramDef.pattern)) {
-      return `Parameter '${paramDef.name}' has an unsafe pattern constraint.`;
-    }
     const valStr = String(val);
     if (valStr.length > 256) {
       return `Parameter '${paramDef.name}' exceeds maximum value length of 256 characters for pattern checking.`;
     }
-    try {
-      if (!new RegExp(paramDef.pattern).test(valStr)) {
-        return `Parameter '${paramDef.name}' does not match pattern '${paramDef.pattern}'.`;
-      }
-    } catch {
-      return `Parameter '${paramDef.name}' has invalid pattern regex.`;
+    const verdict = checkSafePattern(paramDef.pattern, valStr);
+    if (verdict === "unsafe") {
+      return `Parameter '${paramDef.name}' has an unsafe pattern constraint.`;
+    }
+    if (verdict === "mismatch") {
+      return `Parameter '${paramDef.name}' does not match pattern (declared).`;
     }
   }
+
   if (Array.isArray(paramDef.enum)) {
     let compareVal;
     if (type === "INTEGER") {
@@ -83,13 +236,12 @@ function validateParamValue(paramDef, val) {
     } else if (type === "NUMERIC" || type === "FLOAT") {
       compareVal = Number(val);
     } else if (type === "BOOLEAN") {
-      compareVal = val === true || val === "true" ? true : val === false || val === "false" ? false : val;
+      compareVal = typeof val === "string" ? val.toLowerCase() === "true" : val === true;
     } else {
       compareVal = String(val);
     }
-    const match = paramDef.enum.includes(compareVal);
-    if (!match) {
-      return `Parameter '${paramDef.name}' must be one of [${paramDef.enum.join(", ")}].`;
+    if (!paramDef.enum.includes(compareVal)) {
+      return `Parameter '${paramDef.name}' must be one of the allowed values.`;
     }
   }
 
@@ -122,8 +274,51 @@ function createRateLimiter() {
   };
 }
 
-function createExecutionService({ store, identity, datasources, config = {} }) {
-  const rateLimiter = createRateLimiter();
+function createExecutionService({
+  store,
+  identity,
+  datasources,
+  config = {},
+  env = process.env,
+  paramHashKey = null,
+  sharedRateLimiter = null,
+  sharedRateLimitKey = null,
+  servingMetrics = null
+}) {
+  // A shared (PostgreSQL) limiter is used when the deployment coordinates
+  // across instances; the in-process limiter stays the single-instance path for
+  // SQLite and memory exactly as before, never as a fallback for a failed
+  // PostgreSQL decision.
+  const rateLimiter = sharedRateLimiter ? null : createRateLimiter();
+  const RATE_LIMIT_WINDOW_MS = 60000;
+
+  // Every rate-limit decision is recorded, allowed and limited alike, so
+  // `dataapi_rate_limit_hits_total` measures the limiter rather than only its
+  // refusals — an alert on the refusal ratio needs both sides of the fraction,
+  // and a binding that is never limited must still be visible as traffic.
+  // A binding id is never a label: the bounded `result` dimension is the whole
+  // point of the metric.
+  function recordRateLimitDecision(allowed) {
+    if (servingMetrics && typeof servingMetrics.recordRateLimitHit === "function") {
+      servingMetrics.recordRateLimitHit(allowed ? "allowed" : "limited");
+    }
+  }
+
+  const DEV_PARAM_HASH_KEY = "dev_param_hash_key_default_32bytes_value";
+
+  function resolveParamHashKey() {
+    if (typeof paramHashKey === "string" && paramHashKey) return paramHashKey;
+    // Only the configured environment variable name is consulted, so a server
+    // using a custom key name never falls back to the default variable.
+    const envName = config?.secrets?.paramHashKeyEnv || "DATAAPI_PARAM_HASH_KEY";
+    const value = env[envName];
+    if (value) return value;
+    if (env.DATAAPI_DEV_INSECURE === "1" || env.NODE_ENV === "test") return DEV_PARAM_HASH_KEY;
+    throw new KernelError(
+      CODES.SQLAPI_VALIDATION_FAILED,
+      `${envName} environment variable is required for execution service`
+    );
+  }
 
   return {
     async execute({
@@ -148,16 +343,31 @@ function createExecutionService({ store, identity, datasources, config = {} }) {
           throw new KernelError(CODES.SQLAPI_UNAUTHENTICATED, "Missing or invalid consumer credential", { retry: false });
         }
 
-        // Step 2: Resolve Active Release
-        activeRelease = await store.releases.getActive(apiId);
+        // Step 2: Resolve the active release of THIS environment, so a dev
+        // binding can never execute the prod release (review-06 §1).
+        activeRelease = await store.releases.getActive(apiId, environment);
         if (!activeRelease) {
           throw new KernelError(CODES.SQLAPI_NO_ACTIVE_RELEASE, `No active release found for SQL API '${apiId}'`, { retry: false });
         }
 
         // Step 3: Authorize active Access Binding (and verify not expired - E3)
-        const allBindings = await store.bindings.list({ consumerId: consumer.consumerId, apiId });
-        binding = allBindings.find((b) => b.environment === environment && !b.revokedAt);
+        // The store applies the environment filter; listing every environment
+        // and filtering here would move the same rule to a second layer.
+        const environmentBindings = await store.bindings.list({ consumerId: consumer.consumerId, apiId, environment });
+        const candidates = environmentBindings.filter((b) => !b.revokedAt);
+        // A renewal is a new binding, so an older expired record may still be
+        // in the list. Choose an unexpired one before deciding: taking the
+        // first record would let yesterday's expired binding mask today's
+        // valid replacement.
+        binding = candidates.find((b) => !bindingIsExpired(b)) || null;
         if (!binding) {
+          if (candidates.length > 0) {
+            throw new KernelError(
+              CODES.SQLAPI_FORBIDDEN,
+              `Access binding for API '${apiId}' has expired`,
+              { retry: false }
+            );
+          }
           throw new KernelError(
             CODES.SQLAPI_FORBIDDEN,
             `Consumer '${consumer.consumerName}' has no active access binding for API '${apiId}' in '${environment}'`,
@@ -165,27 +375,54 @@ function createExecutionService({ store, identity, datasources, config = {} }) {
           );
         }
 
-        if (binding.expiresAt && Date.parse(binding.expiresAt) < Date.now()) {
-          throw new KernelError(
-            CODES.SQLAPI_FORBIDDEN,
-            `Access binding for API '${apiId}' has expired`,
-            { retry: false }
-          );
-        }
-
-        // Step 4: Rate limit
+        // Step 4: Rate limit. The shared counter is keyed by binding and
+        // environment, so two instances draw from one quota; a decision the
+        // shared limiter cannot make refuses the call instead of granting it.
         const limitPerMin = Number(binding.rateLimitPerMin) || 100;
-        if (!rateLimiter.check(binding.id, limitPerMin)) {
+        if (sharedRateLimiter) {
+          const key = sharedRateLimitKey
+            ? sharedRateLimitKey({ bindingId: binding.id, environment })
+            : `${binding.id}|${environment}`;
+          const decision = await sharedRateLimiter.consume({
+            key,
+            limit: limitPerMin,
+            windowMs: RATE_LIMIT_WINDOW_MS
+          });
+          if (!decision.allowed) {
+            const retryAfterMs = Math.max(1, Number(decision.retryAfterMs) || RATE_LIMIT_WINDOW_MS);
+            recordRateLimitDecision(false);
+            throw new KernelError(CODES.SQLAPI_RATE_LIMITED, "Rate limit exceeded for this access binding", {
+              retry: true,
+              retryAfterMs,
+              retryAfterSeconds: Math.max(1, Math.ceil(retryAfterMs / 1000))
+            });
+          }
+          recordRateLimitDecision(true);
+        } else if (!rateLimiter.check(binding.id, limitPerMin)) {
+          recordRateLimitDecision(false);
           throw new KernelError(CODES.SQLAPI_RATE_LIMITED, "Rate limit exceeded for this access binding", {
             retry: true,
-            retryAfterMs: 60000
+            retryAfterMs: RATE_LIMIT_WINDOW_MS,
+            retryAfterSeconds: Math.ceil(RATE_LIMIT_WINDOW_MS / 1000)
           });
+        } else {
+          recordRateLimitDecision(true);
         }
 
         // Step 5: Validate parameters
         const declaredParams = (activeRelease.definition && activeRelease.definition.params) || [];
         const paramErrors = [];
         const cleanParams = {};
+
+        // Definition-level errors (bad type/constraints/pattern/enum) must fail
+        // even when an optional value is absent.
+        const definitionErrors = validateParamDefinitions(declaredParams);
+        if (definitionErrors.length > 0) {
+          throw new KernelError(CODES.SQLAPI_PARAM_INVALID, definitionErrors.join(" "), {
+            details: definitionErrors,
+            retry: false
+          });
+        }
 
         for (const p of declaredParams) {
           const val = params[p.name];
@@ -199,6 +436,8 @@ function createExecutionService({ store, identity, datasources, config = {} }) {
               cleanParams[p.name] = parseInt(val, 10);
             } else if (type === "NUMERIC" || type === "FLOAT") {
               cleanParams[p.name] = Number(val);
+            } else if (type === "BOOLEAN") {
+              cleanParams[p.name] = typeof val === "string" ? val.toLowerCase() === "true" : val === true;
             } else {
               cleanParams[p.name] = val;
             }
@@ -265,6 +504,21 @@ function createExecutionService({ store, identity, datasources, config = {} }) {
 
         let queryResult;
         try {
+          // R207-04: the data source's OWN environment must match the release
+          // environment. Propose-time checks are not enough: a data source whose
+          // environment was changed after the proposal must not silently serve
+          // the wrong environment's data.
+          if (datasources && typeof datasources.get === "function") {
+            const dsRecord = await datasources.get(dsId);
+            const dsEnvironment = dsRecord && dsRecord.environment ? dsRecord.environment : "prod";
+            if (dsEnvironment !== environment) {
+              throw new KernelError(
+                CODES.SQLAPI_FORBIDDEN,
+                `Data source '${dsId}' is scoped to environment '${dsEnvironment}' and cannot serve '${environment}'`,
+                { retry: false }
+              );
+            }
+          }
           queryResult = await datasources.executeQuery(dsId, {
             sql: activeRelease.definition.sql,
             params: cleanParams,
@@ -312,8 +566,9 @@ function createExecutionService({ store, identity, datasources, config = {} }) {
           bindingId: binding.id,
           apiId,
           releaseNo: activeRelease.releaseNo,
+          environment,
           channel,
-          paramHash: hmacParamHash(cleanParams),
+          paramHash: hmacParamHash(cleanParams, resolveParamHashKey()),
           fieldsReturned: fieldsToReturn,
           rowCount: projectedRows.length,
           truncated: isTruncated,
@@ -346,8 +601,9 @@ function createExecutionService({ store, identity, datasources, config = {} }) {
               bindingId: binding ? binding.id : null,
               apiId: apiId || null,
               releaseNo: activeRelease ? activeRelease.releaseNo : null,
+              environment,
               channel,
-              paramHash: hmacParamHash(params),
+              paramHash: hmacParamHash(params, resolveParamHashKey()),
               fieldsReturned: [],
               rowCount: 0,
               truncated: false,

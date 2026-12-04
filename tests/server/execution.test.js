@@ -11,6 +11,7 @@ const { createPublicationService } = require("../../src/server/publication");
 const { createDataSourceRegistry } = require("../../src/server/datasource");
 const { createExecutionService, validateParamValue } = require("../../src/server/execution");
 const { CODES, KernelError } = require("../../src/kernel/errors");
+const { ROLES } = require("../../src/kernel/roles");
 const { createMockPgAdapter } = require("../helpers/mock-datasource");
 
 async function setupSystem() {
@@ -25,7 +26,7 @@ async function setupSystem() {
 
   // 1. Register data source & seed table
   await datasources.register({ id: "pg-payments", name: "Payments DB", dialect: "postgresql" });
-  datasources.seedMockTable("pg-payments", "accounts", [
+  mockPg.seedMockTable("pg-payments", "accounts", [
     { account_id: "acc-101", customer_id: "c-1", customer_tax_id: "TAX-999", balance: "1250.50" },
     { account_id: "acc-102", customer_id: "c-2", customer_tax_id: "TAX-888", balance: "3400.00" }
   ]);
@@ -51,14 +52,14 @@ async function setupSystem() {
     ]
   };
 
-  const cand = await pub.propose({ apiId: "customer-balances", definition: def, proposedBy: { id: "alice" } });
-  await pub.activate({ candidateId: cand.candidate.id, actor: { id: "alice" } });
+  const cand = await pub.propose({ apiId: "customer-balances", definition: def, proposedBy: { id: "alice", roles: [ROLES.PLATFORM_ADMIN], team: "default" } });
+  await pub.activate({ candidateId: cand.candidate.id, actor: { id: "alice", roles: [ROLES.PLATFORM_ADMIN] } });
 
   // 3. Create consumer & issue credential
   const consumer = await identity.createConsumer({ name: "Order Service", kind: "system", team: "order-team" });
   const cred = await identity.issueConsumerCredential(consumer.id, { name: "Prod Key" });
 
-  return { store, identity, pub, datasources, execution, consumer, cred };
+  return { store, identity, pub, datasources, execution, consumer, cred, mockPg };
 }
 
 test("M4 acceptance: unauthenticated call throws SQLAPI_UNAUTHENTICATED (401)", async () => {
@@ -160,7 +161,7 @@ test("M4 acceptance: successful execution projects fields, lists omittedFields, 
 });
 
 test("E1: Missing returned column throws SQLAPI_CONTRACT_MISMATCH (500)", async () => {
-  const { store, execution, datasources, consumer, cred } = await setupSystem();
+  const { store, execution, datasources, consumer, cred, mockPg } = await setupSystem();
   await store.bindings.create({
     consumerId: consumer.id,
     apiId: "customer-balances",
@@ -169,7 +170,7 @@ test("E1: Missing returned column throws SQLAPI_CONTRACT_MISMATCH (500)", async 
   });
 
   // Re-seed table without the expected "balance" column
-  datasources.seedMockTable("pg-payments", "accounts", [
+  mockPg.seedMockTable("pg-payments", "accounts", [
     { account_id: "acc-101", customer_id: "c-1" } // balance missing!
   ]);
 

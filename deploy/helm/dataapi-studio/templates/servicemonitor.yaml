@@ -1,0 +1,31 @@
+{{- if .Values.serviceMonitor.enabled }}
+{{/*
+Requires the Prometheus Operator CRDs. The scrape is a plain bearer-token GET of
+/metrics; the reference alert rules the metric family is built for live in
+docs/ops/alert-rules-example.yml.
+*/}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "dataapi-studio.fullname" . }}
+  labels:
+    {{- include "dataapi-studio.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "dataapi-studio.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: {{ .Values.serviceMonitor.path }}
+      interval: {{ .Values.serviceMonitor.interval }}
+      scheme: {{ include "dataapi-studio.probeScheme" . | lower }}
+      {{- with .Values.serviceMonitor.tlsConfig }}
+      tlsConfig:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.secrets.metricsTokenKey }}
+      bearerTokenSecret:
+        name: {{ .Values.secrets.existingSecret }}
+        key: {{ .Values.secrets.metricsTokenKey }}
+      {{- end }}
+{{- end }}

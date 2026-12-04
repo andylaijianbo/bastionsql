@@ -47,7 +47,9 @@ function parseJson(result) {
 }
 
 test("P0-7: CLI connects to real server for propose, candidate lifecycle, and rollback", async () => {
-  const server = createStudioServer();
+  // Explicit in-memory store: the production default is PostgreSQL, so tests
+  // never rely on an implicit NODE_ENV=test fallback.
+  const server = createStudioServer({ ephemeral: true });
   const { url, close } = await server.listen(0);
 
   // Seed data source in server store

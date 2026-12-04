@@ -1,0 +1,4 @@
+# The official Python MCP SDK, pinned. Installed into this directory's own
+# virtual environment only (tools/mcp-python-client/.venv); it is never added
+# to the project's runtime dependencies.
+mcp==2.3.0

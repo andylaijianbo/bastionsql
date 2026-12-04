@@ -1,0 +1,12 @@
+# DataAPI Studio approval policy (repository default).
+#
+# This file is the version-controlled policy document. It is only loaded when a
+# deployment points `governance.approvalPolicyFile` at it; the built-in safety
+# rules are unchanged either way, and this file can only ADD approvals.
+#
+# Every policy change must reference the ADR that justifies it (R207-12). The
+# repository check (`npm run check:policy-adr`) fails when a policy file has no
+# ADR reference or names a document that does not exist.
+version: "1"
+adr: "0031"
+rules: []

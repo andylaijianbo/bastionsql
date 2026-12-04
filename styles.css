@@ -400,3 +400,14 @@ input:disabled, select:disabled, textarea:disabled { background: var(--surface-3
 
 /* ---------- Loading ---------- */
 .boot { height: 100vh; display: grid; place-items: center; color: var(--text-3); }
+
+/* ---------- Honest settings / role gates (Section 30) ---------- */
+.panel[data-settings-state] { border-left: 3px solid var(--border); }
+.panel[data-settings-state="loading"] { border-left-color: var(--accent); }
+.panel[data-settings-state="error"] { border-left-color: var(--red-line); background: var(--red-soft); }
+.panel[data-settings-state="unauthorized"],
+.panel[data-settings-state="forbidden"] { border-left-color: var(--amber-line); background: var(--amber-soft); }
+.panel[data-settings-state] .panel-body { display: grid; gap: 10px; }
+[data-role-gate] { margin-top: 4px; }
+.table [data-audit-actor] .chip + .chip { margin-left: 4px; }
+.table [data-setting] td:first-child { white-space: nowrap; }

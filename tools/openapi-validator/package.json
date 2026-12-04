@@ -1,0 +1,1 @@
+{ "name": "dataapi-openapi-validator", "private": true, "version": "1.0.0", "description": "Isolated real OpenAPI 3.1 validator for catalog tests", "dependencies": { "@seriousme/openapi-schema-validator": "2.11.0" } }

@@ -1,10 +1,18 @@
 node_modules/
 test-results/
 playwright-report/
+# The isolated tool environments under tools/ are installed per machine, never
+# part of the source tree (the pinned manifests and lock files are committed).
+# tools/helm/bin holds the downloaded helm release binary, fetched by
+# tools/helm/install.js after a checksum check and never committed.
+tools/helm/bin/
+.venv/
+__pycache__/
 .DS_Store
 Thumbs.db
 *.log
 .worktrees/
+.cache/
 apis/*/.state/lock.json
 *.sqlite
 *.sqlite-*

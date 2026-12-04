@@ -3,9 +3,26 @@ listen:
   host: "127.0.0.1"
   port: 4174
 
+# Production default: PostgreSQL. Only the *name* of the environment variable
+# that holds the connection URL is configured here; the URL and password are
+# read from the process environment at startup and are never written to this
+# file, to logs, or to the settings/readyz responses.
+#
+#   DATAAPI_STORE_PG_URL="postgresql://user:<password>@host:5432/dataapi"
+#
+# A single-node pilot that wants the embedded SQLite store selects it
+# explicitly (`type: "sqlite"` with `path:`, or `dataapi server start --db
+# <file>`); a temporary in-memory run uses `--ephemeral`. Neither is a fallback
+# for a missing PostgreSQL URL.
 store:
-  type: "sqlite"
-  path: "dataapi.sqlite"
+  type: "postgres"
+  urlEnv: "DATAAPI_STORE_PG_URL"
+  schema: "public"
+  max: 5
+  connectTimeoutMs: 10000
+  queryTimeoutMs: 30000
+  idleInTransactionTimeoutMs: 60000
+  closeTimeoutMs: 40000
 
 secrets:
   secretKeyEnv: "DATAAPI_SECRET_KEY"

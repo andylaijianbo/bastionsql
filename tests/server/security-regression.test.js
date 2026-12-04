@@ -56,7 +56,7 @@ describe("Section 8: 17 Mandatory Security Regression Tests", () => {
       name: "Default PG",
       dialect: "postgresql"
     });
-    server.datasources.seedMockTable("pg-default", "accounts", [
+    mockPg.seedMockTable("pg-default", "accounts", [
       { id: "1", name: "Alice", balance: "5000", secret_pin: "9988" },
       { id: "2", name: "Bob", balance: "3000", secret_pin: "1234" }
     ]);
@@ -67,14 +67,19 @@ describe("Section 8: 17 Mandatory Security Regression Tests", () => {
       name: "Admin",
       roles: [ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN, ROLES.REVIEWER, ROLES.DEVELOPER_OWNER]
     });
+    // A first proposal by a team-less developer owns the API under "default"
+    // (publication/index.js). Reviewers must be in that owning team at
+    // activation time, so the seeded reviewers carry it.
     await server.store.accounts.create({
       id: "dev-alice",
       name: "Developer Alice",
+      team: "default",
       roles: [ROLES.DEVELOPER_OWNER]
     });
     await server.store.accounts.create({
       id: "rev-bob",
       name: "Reviewer Bob",
+      team: "default",
       roles: [ROLES.REVIEWER]
     });
 
@@ -125,7 +130,7 @@ describe("Section 8: 17 Mandatory Security Regression Tests", () => {
       roles: [ROLES.DEVELOPER_OWNER],
       name: "Temporary Token"
     });
-    await server.identity.revokeAuthorToken(tempTok.rawToken);
+    await server.identity.revokeAuthorToken(tempTok.id);
     const resRevoked = await jsonFetch(`${baseUrl}/manage/apis`, {
       headers: { Authorization: `Bearer ${tempTok.rawToken}` }
     });
@@ -161,6 +166,7 @@ describe("Section 8: 17 Mandatory Security Regression Tests", () => {
     await server.store.accounts.create({
       id: "dual-user",
       name: "Dual Role User",
+      team: "default",
       roles: [ROLES.DEVELOPER_OWNER, ROLES.REVIEWER]
     });
     const dualTokenInfo = await server.identity.issueAuthorToken({
@@ -455,8 +461,8 @@ describe("Section 8: 17 Mandatory Security Regression Tests", () => {
     assert.equal(okRes.body.data[0].balance, undefined);
   });
 
-  // 9. binding 过期 / consumer 吊销 -> 403
-  test("9. Expired binding or revoked consumer returns 403 SQLAPI_FORBIDDEN", async () => {
+  // 9. binding 过期 / consumer 吊销 -> 拒绝
+  test("9. An expired binding is refused, an unreadable expiry is rejected, and a revoked consumer stops authenticating", async () => {
     // 9a. Expired binding
     const apiId = "api-expiry-test";
     const propRes = await jsonFetch(`${baseUrl}/manage/apis/${apiId}/candidates`, {
@@ -515,13 +521,48 @@ describe("Section 8: 17 Mandatory Security Regression Tests", () => {
     assert.equal(expRes.status, 403);
     assert.equal(expRes.body.code, CODES.SQLAPI_FORBIDDEN);
 
-    // 9b. Revoked consumer
+    // 9b. An expiry the server cannot read is refused at the write boundary.
+    // Stored verbatim it would compare as NaN and read as "never expires".
+    const unreadable = await jsonFetch(`${baseUrl}/manage/bindings`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: {
+        consumerId: "consumer-exp",
+        apiId,
+        environment: "prod",
+        allowedFields: ["id", "name"],
+        expiresAt: "next Friday"
+      }
+    });
+    assert.equal(unreadable.status, 400);
+    assert.equal(unreadable.body.code, CODES.SQLAPI_VALIDATION_FAILED);
+
+    // 9c. A valid binding authorizes the call — and is selected even though the
+    // expired binding is still in the store and sorted first.
+    await jsonFetch(`${baseUrl}/manage/bindings`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: {
+        consumerId: "consumer-exp",
+        apiId,
+        environment: "prod",
+        allowedFields: ["id", "name"]
+      }
+    });
+    const allowed = await jsonFetch(`${baseUrl}/svc/api/expiry?id=1`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(allowed.status, 200);
+
+    // 9d. Revoking the consumer withdraws every credential it owns. This must
+    // be checked on the consumer, not only on the credential: without it the
+    // call above keeps working after revocation.
     await server.store.consumers.update("consumer-exp", { revokedAt: pastDate });
     const revRes = await jsonFetch(`${baseUrl}/svc/api/expiry?id=1`, {
       headers: { Authorization: `Bearer ${token}` }
     });
-    assert.equal(revRes.status, 403);
-    assert.equal(revRes.body.code, CODES.SQLAPI_FORBIDDEN);
+    assert.equal(revRes.status, 401);
+    assert.equal(revRes.body.code, CODES.SQLAPI_UNAUTHENTICATED);
   });
 
   // 10. 注入字符串作为参数 -> 按字面量绑定

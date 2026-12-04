@@ -1,0 +1,9 @@
+# Review119：正常停止后的信号监听清理
+
+114要求只移除自己的信号handler；当前仅初始化失败/bootstrap调用dispose，成功运行收到信号后未dispose。
+
+root实际CLI main配合运行时服务fixture成功start，emit SIGTERM后等待close完成：closes1，ownSigintListeners1，ownSigtermListeners0。日志`.cache/review/root-g1-running-signal-listener-after114.log`。未向其他进程发信号，fixture无持久库；Node会自然结束，但复用CLI main的调用者留下自己的SIGINT处理器，未符合本包明确清理要求。
+
+仍114同范围：运行状态信号关闭完成（成功/失败）均移除本controller两个handler，不能removeAllListeners或删外部handler。保持初始化取消状态供待完成流程检查，dispose仅移除监听；重复信号不重复关闭。加真实main受控fixture，保留一个外部SIGINT/SIGTERM监听器，证明正常运行SIGINT/SIGTERM关闭后自己的两个监听器都清理、外部保留、自然结束；关闭失败同样清理并非零，不能吞异常。
+
+只定向新增用例一次，原17项PG启动不必因只handler清理循环全包；冻结交root完整独立回归后再107。

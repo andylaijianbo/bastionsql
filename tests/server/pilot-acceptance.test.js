@@ -47,7 +47,7 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
       dialect: "postgresql"
     });
 
-    server.datasources.seedMockTable(datasourceId, "accounts", [
+    mockPg.seedMockTable(datasourceId, "accounts", [
       {
         account_id: "ACC-CH-801",
         customer_id: "CUST-001",
@@ -336,7 +336,7 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
       method: "POST",
       headers: authorHeaders
     });
-    assert.equal(actV2Res.status, 200);
+    assert.equal(actV2Res.status, 200, `activate failed: ${JSON.stringify(actV2Res.body)}`);
     assert.equal(actV2Res.body.releaseNo, 2);
 
     // Call service to confirm Release 2 is now active
@@ -361,7 +361,7 @@ test("M7 Pilot Completion Acceptance: end-to-end governed consumption pilot", as
     assert.equal(checkRollbackRes.body.meta.release, 1);
 
     // Verify Rollback Limits: underlying database row data remains completely intact
-    const rawData = server.datasources.getMockTable(datasourceId, "accounts");
+    const rawData = mockPg.getMockTable(datasourceId, "accounts");
     assert.equal(rawData.length, 2);
     assert.equal(rawData[0].balance, "15420.75");
     assert.equal(rawData[1].balance, "450.00");

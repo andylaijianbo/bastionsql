@@ -1,0 +1,11 @@
+{
+  "candidateId": "c-1",
+  "actor": "alice",
+  "count": 3,
+  "token": "token-value",
+  "password": "hunter2",
+  "connection": "postgres://user:pw@host/db",
+  "sql": "SELECT * FROM secrets",
+  "params": { "cust_id": "1" },
+  "authorization": "authorization-value"
+}

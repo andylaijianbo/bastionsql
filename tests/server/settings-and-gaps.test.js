@@ -148,7 +148,7 @@ describe("Section 7: 16 Mandatory Review & Settings Gap Regression Tests", () =>
             { name: "ssn", type: "TEXT", permission: "Denied", description: "Social security" }
           ]
         },
-        proposedBy: { id: "dev-dan", roles: [ROLES.DEVELOPER] }
+        proposedBy: { id: "dev-dan", roles: [ROLES.PLATFORM_ADMIN] }
       });
       const candidate = candRes.candidate;
 
@@ -243,7 +243,7 @@ describe("Section 7: 16 Mandatory Review & Settings Gap Regression Tests", () =>
           params: [],
           fields: [{ name: "val", type: "INTEGER", permission: "Allowed", description: "Val" }]
         },
-        proposedBy: { id: "alice-team-a", roles: [ROLES.DEVELOPER] }
+        proposedBy: { id: "alice-team-a", roles: [ROLES.PLATFORM_ADMIN] }
       });
       const candA = candARes.candidate;
 
@@ -452,15 +452,25 @@ describe("Section 7: 16 Mandatory Review & Settings Gap Regression Tests", () =>
         roles: [ROLES.DEVELOPER]
       });
 
-      // 9a. Expired token
-      const expiredTok = await server.identity.issueAuthorToken({
-        accountId: "active-user",
+      // 9a. Expired token. R207-02: the service now refuses to MINT an
+      // already-expired token, so the expiry path is exercised with a stored
+      // row that expired after it was issued.
+      const { sha256: hashToken } = require("../../src/server/identity");
+      const tokToExpire = await server.identity.issueAuthorToken({ accountId: "active-user" });
+      await server.store.authorTokens.update(hashToken(tokToExpire.token), {
         expiresAt: new Date(Date.now() - 100000).toISOString()
       });
       const resExp = await jsonFetch(`${url}/manage/apis`, {
-        headers: { Authorization: `Bearer ${expiredTok.token}` }
+        headers: { Authorization: `Bearer ${tokToExpire.token}` }
       });
       assert.equal(resExp.status, 401);
+
+      // An explicit past expiry is refused at issue time instead of creating a
+      // credential that can never authenticate.
+      await assert.rejects(
+        () => server.identity.issueAuthorToken({ accountId: "active-user", expiresAt: new Date(Date.now() - 100000).toISOString() }),
+        /future/
+      );
 
       // 9b. Revoked token
       const tokToRevoke = await server.identity.issueAuthorToken({ accountId: "active-user" });
@@ -824,7 +834,7 @@ describe("Section 7: 16 Mandatory Review & Settings Gap Regression Tests", () =>
           params: [],
           fields: [{ name: "amt", type: "INTEGER", permission: "Allowed", description: "Amt" }]
         },
-        proposedBy: { id: "lead-alpha", roles: [ROLES.DEVELOPER_OWNER] }
+        proposedBy: { id: "lead-alpha", roles: [ROLES.DEVELOPER_OWNER], team: "alpha" }
       });
       const candAlpha = candAlphaRes.candidate;
 
@@ -844,7 +854,7 @@ describe("Section 7: 16 Mandatory Review & Settings Gap Regression Tests", () =>
           params: [],
           fields: [{ name: "stock", type: "INTEGER", permission: "Allowed", description: "Stock" }]
         },
-        proposedBy: { id: "lead-beta", roles: [ROLES.DEVELOPER_OWNER] }
+        proposedBy: { id: "lead-beta", roles: [ROLES.DEVELOPER_OWNER], team: "beta" }
       });
       const candBeta = candBetaRes.candidate;
 

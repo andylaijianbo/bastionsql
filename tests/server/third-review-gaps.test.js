@@ -184,7 +184,16 @@ describe("Section 6: 16 Third-Review Regression Tests", () => {
       headers: { Authorization: `Bearer ${aliceTok}` },
       body: {
         definition: {
-          api: { id: "alice-orders", path: "/orders", method: "GET", operation: "SELECT" },
+          api: {
+            id: "alice-orders",
+            name: "Alice Orders",
+            description: "Alice's order API",
+            path: "/orders",
+            method: "GET",
+            operation: "SELECT",
+            dataSource: "default",
+            limits: { maxRows: 10, timeoutMs: 1000 }
+          },
           sql: "SELECT 1;",
           params: [],
           fields: [{ name: "val", type: "INTEGER", permission: "Allowed" }]
@@ -516,6 +525,13 @@ describe("Section 6: 16 Third-Review Regression Tests", () => {
       }
     });
     try {
+      // A single-instance deployment now runs its scheduled jobs for real, so
+      // the retention job may purge at startup. Wait for readiness first, which
+      // is what puts the startup run behind us, and only then seed — otherwise
+      // the seeded records could be deleted by the startup purge before the
+      // explicit call below gets to count them.
+      await retServer.ready;
+
       // Seed old invocation (100 days ago) and fresh invocation (1 day ago)
       const oldDate = new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString();
       const freshDate = new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString();

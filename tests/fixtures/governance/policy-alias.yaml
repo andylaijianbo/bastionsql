@@ -1,0 +1,6 @@
+version: "1"
+sharedRole: &role reviewer
+rules:
+  - id: R2
+    requiredRole: *role
+    requiredCount: 1
