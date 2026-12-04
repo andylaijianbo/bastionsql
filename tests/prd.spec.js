@@ -243,7 +243,14 @@ test.describe("Section 6 Test 17: Studio Server 模式登录、团队隔离、40
 
     studioServer = createStudioServer({
       ephemeral: true,
-      allowedHosts: ["127.0.0.1", "localhost"]
+      allowedHosts: ["127.0.0.1", "localhost"],
+      config: {
+        session: {
+          secure: false,
+          allowInsecureLoopback: true,
+          devLoopbackHosts: ["127.0.0.1", "localhost"]
+        }
+      }
     });
     const listenRes = await studioServer.listen(0, "127.0.0.1");
     serverUrl = listenRes.url;

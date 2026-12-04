@@ -75,7 +75,10 @@ const ERROR_CATALOG = [
   { code: CODES.SQLAPI_EXECUTION_FAILED, when: "Query execution encountered an unexpected database failure" },
   { code: CODES.SQLAPI_CONTRACT_MISMATCH, when: "Query result columns do not match declared fields contract" },
   { code: CODES.SQLAPI_DEFINITION_INVALID, when: "Definition is missing required consumption fields" },
-  { code: CODES.SQLAPI_ROUTE_CONFLICT, when: "Activation conflicts with existing active route path and method" }
+  { code: CODES.SQLAPI_ROUTE_CONFLICT, when: "Activation conflicts with existing active route path and method" },
+  { code: CODES.SQLAPI_LOOP_DETECTED, when: "Identical repeated calls exceeded loop-breaker threshold within window" },
+  { code: CODES.SQLAPI_PAYLOAD_TOO_LARGE, when: "Response payload exceeds configured maxResponseBytes budget" },
+  { code: CODES.SQLAPI_APPROVAL_REQUIRED, when: "Write operation exceeds batch or risk threshold and requires human approval" }
 ];
 
 function listPackages() {
