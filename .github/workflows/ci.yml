@@ -100,6 +100,8 @@ jobs:
           set -euo pipefail
           python -m venv tools/mcp-python-client/.venv
           tools/mcp-python-client/.venv/bin/pip install --disable-pip-version-check -r tools/mcp-python-client/requirements.txt
+      - name: TypeScript typecheck
+        run: npm run typecheck
       # A policy change must reference the ADR that justifies it (R207-12).
       - name: Approval-policy ADR reference check
         run: npm run check:policy-adr
