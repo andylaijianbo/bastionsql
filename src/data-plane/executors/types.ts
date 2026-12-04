@@ -56,9 +56,24 @@ export interface DataSourceQueryRequest {
   params: Record<string, unknown>;
   timeoutMs: number;
   maxRows: number;
+  idempotencyKey?: string;
+  approvalTicketId?: string;
 }
 
 export interface DataSourceExecutorPort {
   get?(dsId: string): Promise<DataSourceRecord | null | undefined>;
   executeQuery(dsId: string, query: DataSourceQueryRequest): Promise<ExecutionOutcome>;
+  executeWrite?(dsId: string, query: DataSourceQueryRequest): Promise<ExecutionOutcome>;
+  estimateWriteRows?(dsId: string, query: Pick<DataSourceQueryRequest, "sql" | "params">): Promise<number>;
+}
+
+export interface HttpUpstreamExecutorOptions {
+  allowedHosts?: string[];
+  allowPrivateNetworks?: boolean;
+  fetchImpl?: typeof fetch;
+}
+
+export interface SqlWriteExecutorOptions {
+  datasources: DataSourceExecutorPort;
+  defaultBatchThreshold?: number;
 }

@@ -1,0 +1,75 @@
+import type { ResolveOboContextInput, ResolveOboContextResult } from "./types.ts";
+
+interface KernelErrorConstructor {
+  new (code: string, message: string, details?: Record<string, unknown>): Error & {
+    code: string;
+    traceId: string;
+    details: Record<string, unknown>;
+  };
+}
+
+const { CODES, KernelError } = require("../../kernel/errors") as {
+  CODES: Record<string, string>;
+  KernelError: KernelErrorConstructor;
+};
+
+/**
+ * Resolve On-Behalf-Of (OBO) delegation context:
+ * 1. Anti-spoofing: reject any caller parameter prefixed with `__actor_`.
+ * 2. Narrow `bindingAllowedFields` by `delegatedUser.allowedFields` if provided.
+ * 3. Inject `__actor_id` and `__actor_team` for declared `system` params when
+ *    `delegatedUser` is present.
+ */
+function resolveOboContext({
+  delegatedUser = null,
+  callerParams = {},
+  declaredParams = [],
+  bindingAllowedFields = []
+}: ResolveOboContextInput): ResolveOboContextResult {
+  const safeCallerParams: Record<string, unknown> =
+    callerParams && typeof callerParams === "object" && !Array.isArray(callerParams) ? callerParams : {};
+
+  for (const key of Object.keys(safeCallerParams)) {
+    if (key.startsWith("__actor_")) {
+      throw new KernelError(
+        CODES.SQLAPI_PARAM_INVALID,
+        `Caller parameter '${key}' is reserved and cannot be supplied directly`,
+        { param: key, retry: false }
+      );
+    }
+  }
+
+  const baseAllowed = Array.from(bindingAllowedFields || []);
+  let effectiveAllowedFields = baseAllowed;
+  if (delegatedUser && Array.isArray(delegatedUser.allowedFields)) {
+    const delegatedSet = new Set(delegatedUser.allowedFields);
+    effectiveAllowedFields = baseAllowed.filter((field) => delegatedSet.has(field));
+  }
+
+  const actorId = delegatedUser ? delegatedUser.id ?? delegatedUser.actorId ?? delegatedUser.sub ?? null : null;
+  const actorTeam = delegatedUser ? delegatedUser.team ?? null : null;
+
+  const systemParams: Record<string, unknown> = {};
+  if (delegatedUser) {
+    for (const param of declaredParams || []) {
+      if (!param || typeof param.source !== "string" || param.source.toLowerCase() !== "system") {
+        continue;
+      }
+      if (param.name === "__actor_id" && actorId !== null && actorId !== undefined) {
+        systemParams.__actor_id = actorId;
+      } else if (param.name === "__actor_team" && actorTeam !== null && actorTeam !== undefined) {
+        systemParams.__actor_team = actorTeam;
+      }
+    }
+  }
+
+  return {
+    params: { ...safeCallerParams, ...systemParams },
+    systemParams,
+    effectiveAllowedFields,
+    actorId: actorId !== null && actorId !== undefined ? String(actorId) : null,
+    actorTeam: actorTeam !== null && actorTeam !== undefined ? String(actorTeam) : null
+  };
+}
+
+module.exports = { resolveOboContext };

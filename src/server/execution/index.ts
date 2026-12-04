@@ -3,8 +3,20 @@ import type {
   CapabilityKind,
   DataSourceExecutorPort,
   EnvironmentName,
-  ExecutorRegistry
+  ExecutorRegistry,
+  HttpUpstreamExecutorOptions,
+  SqlWriteExecutorOptions
 } from "../../data-plane/executors/index.ts";
+import type {
+  DelegatedUser,
+  LoopBreaker,
+  LoopBreakerOptions,
+  MaskingFieldDefinition,
+  PayloadBudgetOptions,
+  PayloadBudgetResult,
+  ResolveOboContextInput,
+  ResolveOboContextResult
+} from "../../data-plane/guardrails/index.ts";
 
 interface KernelErrorInstance extends Error {
   code: string;
@@ -33,6 +45,10 @@ interface FieldDef {
   name: string;
   type?: string;
   permission?: string;
+  exposure?: string;
+  maskStrategy?: string;
+  masking?: string | { strategy?: string };
+  mask?: string | { strategy?: string };
   description?: string;
 }
 
@@ -49,18 +65,26 @@ interface ApiDefinitionMeta {
   environment?: EnvironmentName;
   freshness?: string;
   kind?: CapabilityKind;
+  baseUrl?: string;
+  pathTemplate?: string;
+  headers?: Record<string, string>;
+  batchThreshold?: number;
+  backend?: Record<string, unknown>;
   limits?: {
     timeoutMs?: number;
     maxRows?: number;
+    maxResponseBytes?: number;
+    batchThreshold?: number;
   };
 }
 
 export interface ApiDefinition {
   api: ApiDefinitionMeta;
-  sql: string;
+  sql?: string;
   params?: ParamDef[];
   fields?: FieldDef[];
   kind?: CapabilityKind;
+  backend?: Record<string, unknown>;
 }
 
 interface ReleaseRecord {
@@ -134,11 +158,20 @@ export interface ExecutionConfig {
   secrets?: {
     paramHashKeyEnv?: string;
   };
+  allowedHosts?: string[];
+  allowPrivateNetworks?: boolean;
+  httpUpstream?: HttpUpstreamExecutorOptions;
+  guardrails?: {
+    loopBreaker?: LoopBreakerOptions;
+  };
   limits?: {
     defaultMaxRows?: number;
     maxMaxRows?: number;
     defaultTimeoutMs?: number;
     maxTimeoutMs?: number;
+    defaultMaxResponseBytes?: number;
+    maxResponseBytes?: number;
+    defaultBatchThreshold?: number;
   };
 }
 
@@ -153,6 +186,9 @@ export interface ExecutionServiceDeps {
   sharedRateLimitKey?: ((input: { bindingId: string; environment: string }) => string) | null;
   servingMetrics?: ServingMetricsPort | null;
   executorRegistry?: ExecutorRegistry | null;
+  httpUpstream?: HttpUpstreamExecutorOptions | null;
+  sqlWrite?: { defaultBatchThreshold?: number } | null;
+  loopBreaker?: LoopBreaker | null;
 }
 
 export interface ExecuteInput {
@@ -163,6 +199,14 @@ export interface ExecuteInput {
   environment?: EnvironmentName;
   channel?: string;
   requestId?: string | null;
+  agentSessionId?: string | null;
+  maxResponseBytes?: number | null;
+  cursor?: string | null;
+  delegatedUser?: DelegatedUser | null;
+  mode?: "consume" | "dry-run";
+  idempotencyKey?: string | null;
+  approvalTicketId?: string | null;
+  estimatedRows?: number | null;
 }
 
 export interface ExecuteResult {
@@ -175,6 +219,9 @@ export interface ExecuteResult {
     omittedFields: string[];
     freshness: string;
     traceId: string;
+    byteLength: number;
+    nextCursor: string | null;
+    impactSummary?: Record<string, unknown>;
   };
 }
 
@@ -234,10 +281,67 @@ const { bindingIsExpired, withTransaction, recordAudit } = require("../support")
     details?: Record<string, unknown>
   ) => Promise<void>;
 };
-const { createExecutorRegistry, createSqlReadExecutor } = require("../../data-plane/executors") as {
+const {
+  createExecutorRegistry,
+  createSqlReadExecutor,
+  createHttpUpstreamExecutor,
+  createSqlWriteExecutor
+} = require("../../data-plane/executors") as {
   createExecutorRegistry: (executors?: CapabilityExecutor[]) => ExecutorRegistry;
   createSqlReadExecutor: (deps: { datasources: DataSourceExecutorPort }) => CapabilityExecutor;
+  createHttpUpstreamExecutor: (options?: HttpUpstreamExecutorOptions) => CapabilityExecutor;
+  createSqlWriteExecutor: (options: SqlWriteExecutorOptions) => CapabilityExecutor;
 };
+const {
+  applyFieldMasking,
+  enforcePayloadBudget,
+  createLoopBreaker,
+  resolveOboContext
+} = require("../../data-plane/guardrails") as {
+  applyFieldMasking: <TRow extends Record<string, unknown>>(
+    rows: TRow[],
+    fields?: MaskingFieldDefinition[]
+  ) => TRow[];
+  enforcePayloadBudget: <TRow = Record<string, unknown>>(
+    rows: TRow[],
+    options?: PayloadBudgetOptions
+  ) => PayloadBudgetResult<TRow>;
+  createLoopBreaker: (options?: LoopBreakerOptions) => LoopBreaker;
+  resolveOboContext: (input: ResolveOboContextInput) => ResolveOboContextResult;
+};
+
+type ErrorCategory = "agent_input" | "authz" | "guardrail" | "upstream" | "contract";
+
+function classifyErrorCategory(code: string): ErrorCategory {
+  if (
+    code === CODES.SQLAPI_PARAM_INVALID ||
+    code === CODES.SQLAPI_VALIDATION_FAILED ||
+    code === CODES.SQLAPI_SQL_REJECTED
+  ) {
+    return "agent_input";
+  }
+  if (
+    code === CODES.SQLAPI_UNAUTHENTICATED ||
+    code === CODES.SQLAPI_FORBIDDEN ||
+    code === CODES.SQLAPI_FIELD_DENIED ||
+    code === CODES.SQLAPI_NO_ACTIVE_RELEASE ||
+    code === CODES.SQLAPI_NOT_FOUND
+  ) {
+    return "authz";
+  }
+  if (
+    code === CODES.SQLAPI_RATE_LIMITED ||
+    code === CODES.SQLAPI_LOOP_DETECTED ||
+    code === CODES.SQLAPI_PAYLOAD_TOO_LARGE ||
+    code === CODES.SQLAPI_APPROVAL_REQUIRED
+  ) {
+    return "guardrail";
+  }
+  if (code === CODES.SQLAPI_CONTRACT_MISMATCH || code === CODES.SQLAPI_DEFINITION_INVALID) {
+    return "contract";
+  }
+  return "upstream";
+}
 
 const STRICT_UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
@@ -411,7 +515,10 @@ function createExecutionService({
   sharedRateLimiter = null,
   sharedRateLimitKey = null,
   servingMetrics = null,
-  executorRegistry = null
+  executorRegistry = null,
+  httpUpstream = null,
+  sqlWrite = null,
+  loopBreaker = null
 }: ExecutionServiceDeps): ExecutionService {
   // A shared (PostgreSQL) limiter is used when the deployment coordinates
   // across instances; the in-process limiter stays the single-instance path for
@@ -419,7 +526,27 @@ function createExecutionService({
   // PostgreSQL decision.
   const rateLimiter = sharedRateLimiter ? null : createRateLimiter();
   const RATE_LIMIT_WINDOW_MS = 60000;
-  const registry = executorRegistry || createExecutorRegistry([createSqlReadExecutor({ datasources })]);
+  const effectiveHttpUpstream: HttpUpstreamExecutorOptions = {
+    allowedHosts: httpUpstream?.allowedHosts ?? config?.httpUpstream?.allowedHosts ?? config?.allowedHosts ?? [],
+    allowPrivateNetworks:
+      httpUpstream?.allowPrivateNetworks ??
+      config?.httpUpstream?.allowPrivateNetworks ??
+      config?.allowPrivateNetworks ??
+      false,
+    ...((httpUpstream?.fetchImpl || config?.httpUpstream?.fetchImpl)
+      ? { fetchImpl: httpUpstream?.fetchImpl || config?.httpUpstream?.fetchImpl }
+      : {})
+  };
+  const effectiveDefaultBatchThreshold =
+    sqlWrite?.defaultBatchThreshold ?? config?.limits?.defaultBatchThreshold ?? 100;
+  const registry =
+    executorRegistry ||
+    createExecutorRegistry([
+      createSqlReadExecutor({ datasources }),
+      createHttpUpstreamExecutor(effectiveHttpUpstream),
+      createSqlWriteExecutor({ datasources, defaultBatchThreshold: effectiveDefaultBatchThreshold })
+    ]);
+  const activeLoopBreaker = loopBreaker || createLoopBreaker(config?.guardrails?.loopBreaker);
 
   // Every rate-limit decision is recorded, allowed and limited alike, so
   // `dataapi_rate_limit_hits_total` measures the limiter rather than only its
@@ -459,7 +586,15 @@ function createExecutionService({
       params = {},
       environment = "prod",
       channel = "http",
-      requestId = null
+      requestId = null,
+      agentSessionId = null,
+      maxResponseBytes = null,
+      cursor = null,
+      delegatedUser = null,
+      mode = "consume",
+      idempotencyKey = null,
+      approvalTicketId = null,
+      estimatedRows = null
     }: ExecuteInput): Promise<ExecuteResult> {
       const startTime = Date.now();
       const traceId = crypto.randomBytes(4).toString("hex");
@@ -544,14 +679,25 @@ function createExecutionService({
           recordRateLimitDecision(true);
         }
 
-        // Step 5: Validate parameters
+        // Step 5: Resolve OBO context and validate parameters
         const declaredParams = (activeRelease.definition && activeRelease.definition.params) || [];
+        const oboContext = resolveOboContext({
+          delegatedUser,
+          callerParams: params,
+          declaredParams,
+          bindingAllowedFields: binding.allowedFields || []
+        });
         const paramErrors: string[] = [];
         const cleanParams: Record<string, unknown> = {};
 
         // Definition-level errors (bad type/constraints/pattern/enum) must fail
-        // even when an optional value is absent.
-        const definitionErrors = validateParamDefinitions(declaredParams);
+        // even when an optional value is absent. System-injected OBO params are
+        // normalized before schema validation so declared `source: "system"`
+        // params still undergo type/constraint checks.
+        const schemaParams = declaredParams.map((p) =>
+          p && typeof p.source === "string" && p.source.toLowerCase() === "system" ? { ...p, source: "query" } : p
+        );
+        const definitionErrors = validateParamDefinitions(schemaParams);
         if (definitionErrors.length > 0) {
           throw new KernelError(CODES.SQLAPI_PARAM_INVALID, definitionErrors.join(" "), {
             details: definitionErrors,
@@ -560,7 +706,7 @@ function createExecutionService({
         }
 
         for (const p of declaredParams) {
-          const val = params[p.name];
+          const val = oboContext.params[p.name];
           const err = validateParamValue(p, val);
           if (err) {
             paramErrors.push(err);
@@ -579,9 +725,9 @@ function createExecutionService({
           }
         }
 
-        // Reject undeclared params
+        // Reject undeclared caller params
         const declaredNames = new Set(declaredParams.map((p) => p.name));
-        for (const k of Object.keys(params)) {
+        for (const k of Object.keys(params || {})) {
           if (!declaredNames.has(k)) {
             paramErrors.push(`Unknown parameter: '${k}'`);
           }
@@ -594,12 +740,25 @@ function createExecutionService({
           });
         }
 
-        // Step 6: Resolve fields permission (with deduplication - E5)
+        const paramHash = hmacParamHash(cleanParams, resolveParamHashKey());
+
+        // Step 5b: Loop breaker (active only when agentSessionId is provided)
+        const loopParamKey = cursor ? `${paramHash}:${cursor}` : paramHash;
+        activeLoopBreaker.check({
+          consumerId: consumer.consumerId,
+          agentSessionId,
+          apiId,
+          paramHash: loopParamKey
+        });
+
+        // Step 6: Resolve fields permission (with deduplication - E5 and OBO narrowing)
         const releaseFields = (activeRelease.definition && activeRelease.definition.fields) || [];
         const releaseAllowedNames = new Set(
-          releaseFields.filter((f) => f.permission !== "Denied").map((f) => f.name)
+          releaseFields
+            .filter((f) => f.permission !== "Denied" && f.exposure !== "deny")
+            .map((f) => f.name)
         );
-        const bindingAllowedNames = new Set(binding.allowedFields || []);
+        const bindingAllowedNames = new Set(oboContext.effectiveAllowedFields);
 
         const effectiveAllowed = new Set(
           [...releaseAllowedNames].filter((name) => bindingAllowedNames.has(name))
@@ -638,11 +797,34 @@ function createExecutionService({
           serverMaxMaxRows
         );
 
+        if (mode !== "consume" && mode !== "dry-run") {
+          throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, `Unsupported execution mode '${String(mode)}'`, {
+            retry: false
+          });
+        }
+        const effectiveMode: "consume" | "dry-run" = mode;
+        const defBackend = activeRelease.definition.backend as { kind?: CapabilityKind } | undefined;
+        const apiBackend = activeRelease.definition.api?.backend as { kind?: CapabilityKind } | undefined;
         const capabilityKind: CapabilityKind =
-          activeRelease.definition.api?.kind || activeRelease.definition.kind || "sql-read";
+          activeRelease.definition.api?.kind ||
+          activeRelease.definition.kind ||
+          defBackend?.kind ||
+          apiBackend?.kind ||
+          "sql-read";
+        const execMetadata: Record<string, unknown> = {};
+        if (idempotencyKey !== null && idempotencyKey !== undefined) {
+          execMetadata.idempotencyKey = idempotencyKey;
+        }
+        if (approvalTicketId !== null && approvalTicketId !== undefined) {
+          execMetadata.approvalTicketId = approvalTicketId;
+        }
+        if (estimatedRows !== null && estimatedRows !== undefined) {
+          execMetadata.estimatedRows = estimatedRows;
+        }
+
         const queryResult = await registry.execute({
           kind: capabilityKind,
-          mode: "consume",
+          mode: effectiveMode,
           apiId,
           environment,
           dataSourceId: dsId,
@@ -652,7 +834,9 @@ function createExecutionService({
           timeoutMs: effectiveTimeoutMs,
           maxRows: effectiveMaxRows,
           requestId,
-          traceId
+          traceId,
+          definition: activeRelease.definition as unknown as Record<string, unknown>,
+          ...(Object.keys(execMetadata).length > 0 ? { metadata: execMetadata } : {})
         });
 
         const rawRows = queryResult.rows || [];
@@ -672,7 +856,7 @@ function createExecutionService({
           }
         }
 
-        // Step 9: Project fields
+        // Step 9: Project fields, apply field masking, and enforce payload byte budget
         const projectedRows = effectiveRows.map((row) => {
           const projected: Record<string, unknown> = {};
           for (const f of fieldsToReturn) {
@@ -680,6 +864,33 @@ function createExecutionService({
           }
           return projected;
         });
+
+        const maskedRows = applyFieldMasking(projectedRows, releaseFields);
+
+        const rawMaxResponseBytes =
+          maxResponseBytes ??
+          activeRelease.definition.api?.limits?.maxResponseBytes ??
+          config.limits?.defaultMaxResponseBytes ??
+          null;
+        let effectiveMaxResponseBytes: number | null =
+          typeof rawMaxResponseBytes === "number" && Number.isFinite(rawMaxResponseBytes) && rawMaxResponseBytes > 0
+            ? rawMaxResponseBytes
+            : null;
+        if (
+          effectiveMaxResponseBytes !== null &&
+          typeof config.limits?.maxResponseBytes === "number" &&
+          Number.isFinite(config.limits.maxResponseBytes) &&
+          config.limits.maxResponseBytes > 0
+        ) {
+          effectiveMaxResponseBytes = Math.min(effectiveMaxResponseBytes, config.limits.maxResponseBytes);
+        }
+
+        const budgetResult = enforcePayloadBudget(maskedRows, {
+          maxResponseBytes: effectiveMaxResponseBytes,
+          cursor: cursor ?? undefined
+        });
+        const finalRows = budgetResult.rows;
+        const finalTruncated = isTruncated || budgetResult.truncated;
 
         const durationMs = Date.now() - startTime;
 
@@ -693,25 +904,35 @@ function createExecutionService({
           releaseNo: activeRelease.releaseNo,
           environment,
           channel,
-          paramHash: hmacParamHash(cleanParams, resolveParamHashKey()),
+          paramHash,
           fieldsReturned: fieldsToReturn,
-          rowCount: projectedRows.length,
-          truncated: isTruncated,
+          rowCount: finalRows.length,
+          truncated: finalTruncated,
           outcome: "OK",
           durationMs,
           requestId
         });
 
+        const impactSummary =
+          queryResult.metadata &&
+          typeof queryResult.metadata.impactSummary === "object" &&
+          queryResult.metadata.impactSummary !== null
+            ? (queryResult.metadata.impactSummary as Record<string, unknown>)
+            : undefined;
+
         return {
-          data: projectedRows,
+          data: finalRows,
           meta: {
             api: apiId,
             release: activeRelease.releaseNo,
-            rowCount: projectedRows.length,
-            truncated: isTruncated,
+            rowCount: finalRows.length,
+            truncated: finalTruncated,
             omittedFields,
             freshness: activeRelease.definition.api.freshness || "Replicated from primary",
-            traceId
+            traceId,
+            byteLength: budgetResult.byteLength,
+            nextCursor: budgetResult.nextCursor,
+            ...(impactSummary ? { impactSummary } : {})
           }
         };
       } catch (err: unknown) {
@@ -737,6 +958,7 @@ function createExecutionService({
               rowCount: 0,
               truncated: false,
               outcome: errorCode,
+              errorCategory: classifyErrorCategory(errorCode),
               durationMs,
               requestId
             });
@@ -792,7 +1014,7 @@ function createExecutionService({
       const effectiveEnvironment = (environment || def.api?.environment || "prod") as EnvironmentName;
 
       // Static SQL analysis: read-only check
-      const analysis = analyzeSql(def.sql, { dialect, operation: def.api?.operation || "SELECT" });
+      const analysis = analyzeSql(def.sql || "", { dialect, operation: def.api?.operation || "SELECT" });
       if (!analysis.isValid || !analysis.isReadOnly) {
         throw new KernelError(
           CODES.SQLAPI_SQL_REJECTED,
