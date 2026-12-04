@@ -152,9 +152,11 @@ test("the health check probes the endpoint the server serves, on the port it lis
   const example = yaml.parse(fs.readFileSync(path.join(REPO, "deploy", "studio-server.example.yaml"), "utf8"));
   const { config } = loadServerConfig(path.join(REPO, "deploy", "studio-server.example.yaml"), {});
   assert.equal(config.listen.port, example.listen.port);
-  // /readyz exists in the server's routes.
+  // /readyz exists in the server's ops surface wired by src/server/http/index.js.
   const http = fs.readFileSync(path.join(REPO, "src", "server", "http", "index.js"), "utf8");
-  assert.match(http, /\/readyz/);
+  const ops = fs.readFileSync(path.join(REPO, "src", "surfaces", "ops", "routes.ts"), "utf8");
+  assert.match(http, /createOps(?:Routes|Handler)|surfaces\/ops\/routes/);
+  assert.match(ops, /\/readyz/);
 });
 
 test("the Compose service keeps the posture the deployment requires", () => {
