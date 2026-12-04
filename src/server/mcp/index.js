@@ -1,4 +1,5 @@
 const { CODES, KernelError } = require("../../kernel/errors");
+const { compileCapabilityIR, projectMcpTool } = require("../../core/contract");
 const { bindingIsExpired } = require("../support");
 
 // Protocol version matrix (review-08 §1). The server negotiates one version per
@@ -72,82 +73,9 @@ function usesModernTransport(protocolVersion) {
   return MODERN_PROTOCOL_VERSIONS.has(protocolVersion);
 }
 
-function paramToJsonSchemaType(type) {
-  const t = (type || "STRING").toUpperCase();
-  if (t === "INTEGER") return "integer";
-  if (t === "NUMERIC" || t === "FLOAT") return "number";
-  if (t === "BOOLEAN") return "boolean";
-  return "string";
-}
-
 function buildToolDefinition(apiId, release, binding) {
-  const api = (release.definition && release.definition.api) || {};
-  const params = (release.definition && release.definition.params) || [];
-  const fields = (release.definition && release.definition.fields) || [];
-
-  const toolName = apiId.replace(/-/g, "_");
-  const descriptionParts = [
-    api.description || api.name || toolName,
-    api.freshness ? `Data freshness: ${api.freshness}.` : null,
-    `Max rows: ${api.limits?.maxRows || 1000}.`
-  ].filter(Boolean);
-
-  const releaseAllowedNames = new Set(
-    fields.filter((f) => f.permission === "Allowed").map((f) => f.name)
-  );
-  const bindingAllowedNames = new Set(binding.allowedFields || []);
-  const permittedFields = Array.from(releaseAllowedNames).filter((f) => bindingAllowedNames.has(f));
-
-  const properties = {};
-  const required = [];
-
-  for (const p of params) {
-    const prop = {
-      type: paramToJsonSchemaType(p.type),
-      description: p.description || p.name
-    };
-    if (p.enum && Array.isArray(p.enum)) prop.enum = p.enum;
-    if (p.min !== undefined) prop.minimum = Number(p.min);
-    if (p.max !== undefined) prop.maximum = Number(p.max);
-    if (p.maxLength !== undefined) prop.maxLength = Number(p.maxLength);
-    if (p.pattern) prop.pattern = p.pattern;
-    properties[p.name] = prop;
-
-    if (p.required) required.push(p.name);
-  }
-
-  properties.fields = {
-    type: "array",
-    description: "Optional list of fields to project. Defaults to all permitted fields.",
-    items: {
-      type: "string",
-      enum: permittedFields
-    }
-  };
-
-  return {
-    name: toolName,
-    description: descriptionParts.join(" "),
-    inputSchema: {
-      type: "object",
-      properties,
-      required
-    },
-    outputSchema: {
-      type: "object",
-      properties: {
-        data: {
-          type: "array",
-          items: {
-            type: "object"
-          }
-        },
-        meta: {
-          type: "object"
-        }
-      }
-    }
-  };
+  const ir = compileCapabilityIR(apiId, release);
+  return projectMcpTool(ir, (binding && binding.allowedFields) || []);
 }
 
 function createMcpService({ store, identity, execution }) {
