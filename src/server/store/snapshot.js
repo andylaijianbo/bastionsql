@@ -519,8 +519,8 @@ function validateSnapshotContent(collections, budgets, deadline) {
 function createExportCounter(budgets, deadline) {
   const stats = { records: 0, bytes: 0 };
   return {
-    add(record) {
-      deadline.assertAlive();
+    add(record, phase = "read") {
+      deadline.assertAlive(phase);
       stats.records += 1;
       stats.bytes += Buffer.byteLength(JSON.stringify(record), "utf8");
       if (stats.records > budgets.maxTotalRecords) {

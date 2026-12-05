@@ -1087,6 +1087,10 @@ async function main(argv = []) {
       const controller = createStartupShutdownController(serverInstance);
 
       try {
+        if (serverInstance.ready && typeof serverInstance.ready.then === "function") {
+          await serverInstance.ready;
+        }
+        if (controller.cancelledBy) throw startupCancelledError(controller.cancelledBy);
         const result = await serverInstance.identity.bootstrapAdmin({ id: adminId });
         if (flags.tokenFile) {
           fs.writeFileSync(flags.tokenFile, result.rawToken, { mode: 0o600 });
