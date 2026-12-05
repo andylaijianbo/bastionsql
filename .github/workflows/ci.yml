@@ -349,6 +349,7 @@ jobs:
             -e LDAP_TLS_CRT_FILENAME=ldap.crt \
             -e LDAP_TLS_KEY_FILENAME=ldap.key \
             -e LDAP_TLS_CA_CRT_FILENAME=ca.crt \
+            -e LDAP_TLS_VERIFY_CLIENT=never \
             -v "$PWD/.cache/ldap:/container/service/slapd/assets/certs" \
             osixia/openldap:1.5.0
       - name: Wait until that certificate verifies on the published TLS port
