@@ -77,7 +77,7 @@ function enforcePayloadBudget<TRow = Record<string, unknown>>(
     };
   }
 
-  const firstRowBytes = Buffer.byteLength(JSON.stringify([remaining[0]]), "utf8");
+  const firstRowBytes = Buffer.byteLength(JSON.stringify(remaining[0]), "utf8") + 2;
   if (firstRowBytes > maxResponseBytes) {
     throw new KernelError(
       CODES.SQLAPI_PAYLOAD_TOO_LARGE,
@@ -86,13 +86,13 @@ function enforcePayloadBudget<TRow = Record<string, unknown>>(
     );
   }
 
-  const sliced: TRow[] = [];
-  let runningBytes = 2; // "[]"
+  const sliced: TRow[] = [remaining[0]];
+  let runningBytes = firstRowBytes;
 
-  for (const row of remaining) {
-    const rowJson = JSON.stringify(row);
-    const rowBytes = Buffer.byteLength(rowJson, "utf8");
-    const nextBytes = runningBytes + rowBytes + (sliced.length > 0 ? 1 : 0);
+  for (let i = 1; i < remaining.length; i++) {
+    const row = remaining[i];
+    const rowBytes = Buffer.byteLength(JSON.stringify(row), "utf8");
+    const nextBytes = runningBytes + 1 + rowBytes;
     if (nextBytes > maxResponseBytes) {
       break;
     }
@@ -101,7 +101,7 @@ function enforcePayloadBudget<TRow = Record<string, unknown>>(
   }
 
   const truncated = sliced.length < remaining.length;
-  const byteLength = Buffer.byteLength(JSON.stringify(sliced), "utf8");
+  const byteLength = runningBytes;
   const nextCursor = truncated ? encodeCursor(offset + sliced.length) : null;
 
   return {

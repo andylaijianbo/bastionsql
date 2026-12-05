@@ -32,6 +32,7 @@ const { listPackages } = require("../../kernel/governance") as {
 
 const RUNNER_PATH = path.resolve(__dirname, "python-runner.py");
 const DEFAULT_MAX_OUTPUT_BYTES = 512 * 1024;
+const MAX_STDERR_BYTES = 16 * 1024;
 const cachedPythonByOverride = new Map<string, PythonBinarySpec>();
 
 function resolvePython3Binary(override?: string): PythonBinarySpec {
@@ -49,7 +50,6 @@ function resolvePython3Binary(override?: string): PythonBinarySpec {
   if (fs.existsSync(repoVenvPosix)) candidates.push({ command: repoVenvPosix, prefixArgs: [] });
   candidates.push({ command: "python3", prefixArgs: [] });
   if (process.platform === "win32") {
-    candidates.push({ command: "D:\\Program Files\\Python3\\python.exe", prefixArgs: [] });
     candidates.push({ command: "py", prefixArgs: ["-3"] });
   }
   candidates.push({ command: "python", prefixArgs: [] });
@@ -127,6 +127,7 @@ function runPythonSandbox({
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     let stdoutBytes = 0;
+    let stderrBytes = 0;
     let settled = false;
     let timedOut = false;
 
@@ -176,7 +177,12 @@ function runPythonSandbox({
     });
 
     child.stderr.on("data", (chunk: Buffer) => {
-      if (stderrChunks.length < 16) stderrChunks.push(chunk);
+      if (stderrBytes >= MAX_STDERR_BYTES) return;
+      const slice = stderrBytes + chunk.length > MAX_STDERR_BYTES
+        ? chunk.subarray(0, MAX_STDERR_BYTES - stderrBytes)
+        : chunk;
+      stderrBytes += slice.length;
+      stderrChunks.push(slice);
     });
 
     child.on("error", (err) => {

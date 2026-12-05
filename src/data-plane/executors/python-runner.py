@@ -85,15 +85,25 @@ BLOCKED_ATTRS = {
     "cr_frame",
     "cr_code",
     "cr_await",
+    "cr_origin",
     "ag_frame",
     "ag_code",
+    "ag_await",
     "f_globals",
     "f_locals",
     "f_builtins",
     "f_back",
+    "f_code",
+    "co_code",
+    "co_consts",
+    "tb_frame",
+    "tb_next",
+    "tb_lineno",
     "func_globals",
     "func_code",
     "func_closure",
+    "format",
+    "format_map",
 }
 
 
@@ -118,13 +128,13 @@ def validate_ast(tree, allowed_modules):
             if root in BLOCKED_MODULES or root not in allowed_modules:
                 fail("SQLAPI_SQL_REJECTED", f"Import from '{mod}' is not permitted in python-transform sandbox", 2)
         elif isinstance(node, ast.Attribute):
-            if node.attr.startswith("__") or node.attr in BLOCKED_ATTRS:
+            if node.attr.startswith("__") or node.attr.endswith("__") or node.attr in BLOCKED_ATTRS:
                 fail("SQLAPI_SQL_REJECTED", f"Attribute access '{node.attr}' is not permitted in sandbox", 2)
         elif isinstance(node, ast.Name):
-            if node.id in BLOCKED_NAMES:
+            if node.id.startswith("__") or node.id in BLOCKED_NAMES:
                 fail("SQLAPI_SQL_REJECTED", f"Identifier '{node.id}' is not permitted in sandbox", 2)
         elif isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Name) and node.func.id in BLOCKED_NAMES:
+            if isinstance(node.func, ast.Name) and (node.func.id.startswith("__") or node.func.id in BLOCKED_NAMES):
                 fail("SQLAPI_SQL_REJECTED", f"Call to '{node.func.id}' is not permitted in sandbox", 2)
 
 

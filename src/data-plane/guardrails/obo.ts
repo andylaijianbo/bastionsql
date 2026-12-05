@@ -29,8 +29,8 @@ function resolveOboContext({
   const safeCallerParams: Record<string, unknown> =
     callerParams && typeof callerParams === "object" && !Array.isArray(callerParams) ? callerParams : {};
 
-  for (const key of Object.keys(safeCallerParams)) {
-    if (key.startsWith("__actor_")) {
+  for (const key in safeCallerParams) {
+    if (Object.prototype.hasOwnProperty.call(safeCallerParams, key) && /^__actor_/i.test(key)) {
       throw new KernelError(
         CODES.SQLAPI_PARAM_INVALID,
         `Caller parameter '${key}' is reserved and cannot be supplied directly`,
@@ -39,9 +39,18 @@ function resolveOboContext({
     }
   }
 
-  const baseAllowed = Array.from(bindingAllowedFields || []);
+  const baseAllowed = Array.isArray(bindingAllowedFields) ? bindingAllowedFields : Array.from(bindingAllowedFields || []);
+  if (!delegatedUser) {
+    return {
+      params: safeCallerParams,
+      systemParams: {},
+      effectiveAllowedFields: baseAllowed,
+      actorId: null,
+      actorTeam: null
+    };
+  }
   let effectiveAllowedFields = baseAllowed;
-  if (delegatedUser && Array.isArray(delegatedUser.allowedFields)) {
+  if (Array.isArray(delegatedUser.allowedFields)) {
     const delegatedSet = new Set(delegatedUser.allowedFields);
     effectiveAllowedFields = baseAllowed.filter((field) => delegatedSet.has(field));
   }

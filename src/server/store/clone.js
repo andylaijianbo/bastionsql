@@ -13,16 +13,20 @@ function deepClone(value) {
     return set;
   }
   const clone = {};
-  for (const key of Object.keys(value)) {
-    // Plain assignment would trigger the Object.prototype `__proto__` setter
-    // for a JSON-parsed `__proto__` key, changing the prototype and dropping
-    // the field. defineProperty keeps every own key as an own data property.
-    Object.defineProperty(clone, key, {
-      value: deepClone(value[key]),
-      enumerable: true,
-      writable: true,
-      configurable: true
-    });
+  const keys = Object.keys(value);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const v = deepClone(value[key]);
+    if (key === "__proto__") {
+      Object.defineProperty(clone, key, {
+        value: v,
+        enumerable: true,
+        writable: true,
+        configurable: true
+      });
+    } else {
+      clone[key] = v;
+    }
   }
   return clone;
 }

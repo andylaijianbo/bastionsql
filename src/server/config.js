@@ -289,6 +289,25 @@ function rejectUnknownKeys(obj, validKeys, sectionName) {
   }
 }
 
+function readSection(raw, name, validKeys) {
+  const sec = raw[name] === undefined ? {} : raw[name];
+  if (sec === null || typeof sec !== "object" || Array.isArray(sec)) {
+    fail(`Configuration '${name}' must be an object`);
+  }
+  for (const key of Object.keys(sec)) {
+    if (!validKeys.has(key)) fail(`Unknown key in configuration '${name}': '${key}'`);
+  }
+  return sec;
+}
+
+function pickBoundedInts(src, prefix, boundsMap, defaults) {
+  const out = {};
+  for (const [key, bounds] of Object.entries(boundsMap)) {
+    out[key] = src[key] !== undefined ? asInteger(src[key], `${prefix}.${key}`, bounds) : defaults[key];
+  }
+  return out;
+}
+
 function asNonEmptyString(value, name) {
   if (typeof value !== "string" || value.trim() === "") {
     fail(`Configuration '${name}' must be a non-empty string`);
@@ -578,36 +597,20 @@ function normalizeServerConfig(raw = {}, env = process.env) {
           ? asStringArray(cors.allowedOrigins, "cors.allowedOrigins")
           : [...DEFAULTS.cors.allowedOrigins]
     },
-    limits: {
-      defaultMaxRows:
-        limits.defaultMaxRows !== undefined
-          ? asInteger(limits.defaultMaxRows, "limits.defaultMaxRows", { min: 1, max: 1000000 })
-          : DEFAULTS.limits.defaultMaxRows,
-      maxMaxRows:
-        limits.maxMaxRows !== undefined
-          ? asInteger(limits.maxMaxRows, "limits.maxMaxRows", { min: 1, max: 1000000 })
-          : DEFAULTS.limits.maxMaxRows,
-      defaultTimeoutMs:
-        limits.defaultTimeoutMs !== undefined
-          ? asInteger(limits.defaultTimeoutMs, "limits.defaultTimeoutMs", { min: 1, max: 3600000 })
-          : DEFAULTS.limits.defaultTimeoutMs,
-      maxTimeoutMs:
-        limits.maxTimeoutMs !== undefined
-          ? asInteger(limits.maxTimeoutMs, "limits.maxTimeoutMs", { min: 1, max: 3600000 })
-          : DEFAULTS.limits.maxTimeoutMs,
-      defaultRateLimitPerMin:
-        limits.defaultRateLimitPerMin !== undefined
-          ? asInteger(limits.defaultRateLimitPerMin, "limits.defaultRateLimitPerMin", { min: 1, max: 1000000 })
-          : DEFAULTS.limits.defaultRateLimitPerMin,
-      authFailureLimitPerMin:
-        limits.authFailureLimitPerMin !== undefined
-          ? asInteger(limits.authFailureLimitPerMin, "limits.authFailureLimitPerMin", { min: 1, max: 100000 })
-          : DEFAULTS.limits.authFailureLimitPerMin,
-      authFailureMaxBuckets:
-        limits.authFailureMaxBuckets !== undefined
-          ? asInteger(limits.authFailureMaxBuckets, "limits.authFailureMaxBuckets", { min: 1, max: 1000000 })
-          : DEFAULTS.limits.authFailureMaxBuckets
-    },
+    limits: pickBoundedInts(
+      limits,
+      "limits",
+      {
+        defaultMaxRows: { min: 1, max: 1000000 },
+        maxMaxRows: { min: 1, max: 1000000 },
+        defaultTimeoutMs: { min: 1, max: 3600000 },
+        maxTimeoutMs: { min: 1, max: 3600000 },
+        defaultRateLimitPerMin: { min: 1, max: 1000000 },
+        authFailureLimitPerMin: { min: 1, max: 100000 },
+        authFailureMaxBuckets: { min: 1, max: 1000000 }
+      },
+      DEFAULTS.limits
+    ),
     // 0 disables the corresponding purge; it must never be replaced by a
     // default through a falsy `||` fallback.
     retention: {
@@ -620,60 +623,7 @@ function normalizeServerConfig(raw = {}, env = process.env) {
           ? asNonNegativeNumber(retention.auditEventsDays, "retention.auditEventsDays")
           : DEFAULTS.retention.auditEventsDays
     },
-    cluster: {
-      poolMax:
-        cluster.poolMax !== undefined
-          ? asInteger(cluster.poolMax, "cluster.poolMax", CLUSTER_BOUNDS.poolMax)
-          : DEFAULTS.cluster.poolMax,
-      connectTimeoutMs:
-        cluster.connectTimeoutMs !== undefined
-          ? asInteger(cluster.connectTimeoutMs, "cluster.connectTimeoutMs", CLUSTER_BOUNDS.connectTimeoutMs)
-          : DEFAULTS.cluster.connectTimeoutMs,
-      statementTimeoutMs:
-        cluster.statementTimeoutMs !== undefined
-          ? asInteger(cluster.statementTimeoutMs, "cluster.statementTimeoutMs", CLUSTER_BOUNDS.statementTimeoutMs)
-          : DEFAULTS.cluster.statementTimeoutMs,
-      lockTimeoutMs:
-        cluster.lockTimeoutMs !== undefined
-          ? asInteger(cluster.lockTimeoutMs, "cluster.lockTimeoutMs", CLUSTER_BOUNDS.lockTimeoutMs)
-          : DEFAULTS.cluster.lockTimeoutMs,
-      closeTimeoutMs:
-        cluster.closeTimeoutMs !== undefined
-          ? asInteger(cluster.closeTimeoutMs, "cluster.closeTimeoutMs", CLUSTER_BOUNDS.closeTimeoutMs)
-          : DEFAULTS.cluster.closeTimeoutMs,
-      maxConcurrentJobs:
-        cluster.maxConcurrentJobs !== undefined
-          ? asInteger(cluster.maxConcurrentJobs, "cluster.maxConcurrentJobs", CLUSTER_BOUNDS.maxConcurrentJobs)
-          : DEFAULTS.cluster.maxConcurrentJobs,
-      retentionIntervalMs:
-        cluster.retentionIntervalMs !== undefined
-          ? asInteger(cluster.retentionIntervalMs, "cluster.retentionIntervalMs", CLUSTER_BOUNDS.retentionIntervalMs)
-          : DEFAULTS.cluster.retentionIntervalMs,
-      healthIntervalMs:
-        cluster.healthIntervalMs !== undefined
-          ? asInteger(cluster.healthIntervalMs, "cluster.healthIntervalMs", CLUSTER_BOUNDS.healthIntervalMs)
-          : DEFAULTS.cluster.healthIntervalMs,
-      janitorIntervalMs:
-        cluster.janitorIntervalMs !== undefined
-          ? asInteger(cluster.janitorIntervalMs, "cluster.janitorIntervalMs", CLUSTER_BOUNDS.janitorIntervalMs)
-          : DEFAULTS.cluster.janitorIntervalMs,
-      healthBatchSize:
-        cluster.healthBatchSize !== undefined
-          ? asInteger(cluster.healthBatchSize, "cluster.healthBatchSize", CLUSTER_BOUNDS.healthBatchSize)
-          : DEFAULTS.cluster.healthBatchSize,
-      healthConcurrency:
-        cluster.healthConcurrency !== undefined
-          ? asInteger(cluster.healthConcurrency, "cluster.healthConcurrency", CLUSTER_BOUNDS.healthConcurrency)
-          : DEFAULTS.cluster.healthConcurrency,
-      healthDeadlineMs:
-        cluster.healthDeadlineMs !== undefined
-          ? asInteger(cluster.healthDeadlineMs, "cluster.healthDeadlineMs", CLUSTER_BOUNDS.healthDeadlineMs)
-          : DEFAULTS.cluster.healthDeadlineMs,
-      jobDeadlineMs:
-        cluster.jobDeadlineMs !== undefined
-          ? asInteger(cluster.jobDeadlineMs, "cluster.jobDeadlineMs", CLUSTER_BOUNDS.jobDeadlineMs)
-          : DEFAULTS.cluster.jobDeadlineMs
-    },
+    cluster: pickBoundedInts(cluster, "cluster", CLUSTER_BOUNDS, DEFAULTS.cluster),
     allowedHosts:
       raw.allowedHosts !== undefined ? asStringArray(raw.allowedHosts, "allowedHosts") : [...DEFAULTS.allowedHosts],
     behindTls: raw.behindTls !== undefined ? asBoolean(raw.behindTls, "behindTls") : DEFAULTS.behindTls,
@@ -685,13 +635,7 @@ function normalizeServerConfig(raw = {}, env = process.env) {
     // Strictly validated here (R207-11) and again by the runtime, so an unknown
     // key, wrong type or out-of-range value is a startup failure.
     identity: (() => {
-      const identity = raw.identity === undefined ? {} : raw.identity;
-      if (identity === null || typeof identity !== "object" || Array.isArray(identity)) {
-        fail("Configuration 'identity' must be an object");
-      }
-      for (const key of Object.keys(identity)) {
-        if (!VALID_IDENTITY_KEYS.has(key)) fail(`Unknown key in configuration 'identity': '${key}'`);
-      }
+      const identity = readSection(raw, "identity", VALID_IDENTITY_KEYS);
       const providers = identity.providers === undefined ? [] : identity.providers;
       if (!Array.isArray(providers)) {
         fail("Configuration 'identity.providers' must be an array");
@@ -748,13 +692,7 @@ function normalizeServerConfig(raw = {}, env = process.env) {
       return normalized;
     })(),
     session: (() => {
-      const session = raw.session === undefined ? {} : raw.session;
-      if (session === null || typeof session !== "object" || Array.isArray(session)) {
-        fail("Configuration 'session' must be an object");
-      }
-      for (const key of Object.keys(session)) {
-        if (!VALID_SESSION_KEYS.has(key)) fail(`Unknown key in configuration 'session': '${key}'`);
-      }
+      const session = readSection(raw, "session", VALID_SESSION_KEYS);
       const normalized = { ...session };
       for (const key of ["idleTtlMs", "absoluteTtlMs"]) {
         if (normalized[key] !== undefined) {
@@ -784,38 +722,21 @@ function normalizeServerConfig(raw = {}, env = process.env) {
       return normalized;
     })(),
     credentials: (() => {
-      const credentials = raw.credentials === undefined ? {} : raw.credentials;
-      if (credentials === null || typeof credentials !== "object" || Array.isArray(credentials)) {
-        fail("Configuration 'credentials' must be an object");
-      }
-      for (const key of Object.keys(credentials)) {
-        if (!VALID_CREDENTIAL_KEYS.has(key)) fail(`Unknown key in configuration 'credentials': '${key}'`);
-      }
-      const defaultTtlDays =
-        credentials.defaultTtlDays === undefined
-          ? DEFAULTS.credentials.defaultTtlDays
-          : asInteger(credentials.defaultTtlDays, "credentials.defaultTtlDays", { min: 1, max: 3650 });
-      const maxTtlDays =
-        credentials.maxTtlDays === undefined
-          ? DEFAULTS.credentials.maxTtlDays
-          : asInteger(credentials.maxTtlDays, "credentials.maxTtlDays", { min: 1, max: 3650 });
+      const credentials = readSection(raw, "credentials", VALID_CREDENTIAL_KEYS);
+      const { defaultTtlDays, maxTtlDays } = pickBoundedInts(
+        credentials,
+        "credentials",
+        { defaultTtlDays: { min: 1, max: 3650 }, maxTtlDays: { min: 1, max: 3650 } },
+        DEFAULTS.credentials
+      );
       if (maxTtlDays < defaultTtlDays) {
         fail("Configuration 'credentials.maxTtlDays' must not be smaller than 'credentials.defaultTtlDays'");
       }
       return { defaultTtlDays, maxTtlDays };
     })(),
-    // Static author-token policy (review-05 §1). Machine credentials belong to
-    // explicitly-typed service accounts; a person only keeps a static token
-    // while this bounded migration window is open. Closing it (`allowPersonTokens:
-    // false`) or passing `personTokenDeadline` refuses new person tokens.
+    // Static author-token policy (review-05 §1).
     serviceTokens: (() => {
-      const serviceTokens = raw.serviceTokens === undefined ? {} : raw.serviceTokens;
-      if (serviceTokens === null || typeof serviceTokens !== "object" || Array.isArray(serviceTokens)) {
-        fail("Configuration 'serviceTokens' must be an object");
-      }
-      for (const key of Object.keys(serviceTokens)) {
-        if (!VALID_SERVICE_TOKEN_KEYS.has(key)) fail(`Unknown key in configuration 'serviceTokens': '${key}'`);
-      }
+      const serviceTokens = readSection(raw, "serviceTokens", VALID_SERVICE_TOKEN_KEYS);
       const allowPersonTokens =
         serviceTokens.allowPersonTokens === undefined
           ? DEFAULTS.serviceTokens.allowPersonTokens
@@ -827,27 +748,19 @@ function normalizeServerConfig(raw = {}, env = process.env) {
           fail("Configuration 'serviceTokens.personTokenDeadline' must be a valid ISO-8601 timestamp");
         }
       }
-      const personTokenMaxTtlDays =
-        serviceTokens.personTokenMaxTtlDays === undefined
-          ? DEFAULTS.serviceTokens.personTokenMaxTtlDays
-          : asInteger(serviceTokens.personTokenMaxTtlDays, "serviceTokens.personTokenMaxTtlDays", { min: 1, max: 3650 });
-      const serviceTokenMaxTtlDays =
-        serviceTokens.serviceTokenMaxTtlDays === undefined
-          ? DEFAULTS.serviceTokens.serviceTokenMaxTtlDays
-          : asInteger(serviceTokens.serviceTokenMaxTtlDays, "serviceTokens.serviceTokenMaxTtlDays", { min: 1, max: 3650 });
-      return { allowPersonTokens, personTokenDeadline, personTokenMaxTtlDays, serviceTokenMaxTtlDays };
+      return {
+        allowPersonTokens,
+        personTokenDeadline,
+        ...pickBoundedInts(
+          serviceTokens,
+          "serviceTokens",
+          { personTokenMaxTtlDays: { min: 1, max: 3650 }, serviceTokenMaxTtlDays: { min: 1, max: 3650 } },
+          DEFAULTS.serviceTokens
+        )
+      };
     })(),
-    // Local person accounts (ADR-0028, Phase 3 acceptance): local accounts exist
-    // for bootstrap and for the emergency administrator only, and the whole
-    // local person path can be switched off once the IdP is the only way in.
     localAccounts: (() => {
-      const localAccounts = raw.localAccounts === undefined ? {} : raw.localAccounts;
-      if (localAccounts === null || typeof localAccounts !== "object" || Array.isArray(localAccounts)) {
-        fail("Configuration 'localAccounts' must be an object");
-      }
-      for (const key of Object.keys(localAccounts)) {
-        if (!VALID_LOCAL_ACCOUNT_KEYS.has(key)) fail(`Unknown key in configuration 'localAccounts': '${key}'`);
-      }
+      const localAccounts = readSection(raw, "localAccounts", VALID_LOCAL_ACCOUNT_KEYS);
       const enabled =
         localAccounts.enabled === undefined
           ? DEFAULTS.localAccounts.enabled
@@ -874,13 +787,7 @@ function normalizeServerConfig(raw = {}, env = process.env) {
     // extent that it is a name; whether an adapter is registered under it is
     // decided when the server builds it, where the registry lives.
     tracing: (() => {
-      const tracing = raw.tracing === undefined ? {} : raw.tracing;
-      if (tracing === null || typeof tracing !== "object" || Array.isArray(tracing)) {
-        fail("Configuration 'tracing' must be an object");
-      }
-      for (const key of Object.keys(tracing)) {
-        if (!VALID_TRACING_KEYS.has(key)) fail(`Unknown key in configuration 'tracing': '${key}'`);
-      }
+      const tracing = readSection(raw, "tracing", VALID_TRACING_KEYS);
       const adapter =
         tracing.adapter === undefined
           ? DEFAULTS.tracing.adapter
@@ -890,16 +797,8 @@ function normalizeServerConfig(raw = {}, env = process.env) {
       }
       return { adapter };
     })(),
-    // Notification outbox (review-06 §3). Disabled by default: with no channel
-    // configured nothing is produced and nothing is sent.
     notifications: (() => {
-      const notifications = raw.notifications === undefined ? {} : raw.notifications;
-      if (notifications === null || typeof notifications !== "object" || Array.isArray(notifications)) {
-        fail("Configuration 'notifications' must be an object");
-      }
-      for (const key of Object.keys(notifications)) {
-        if (!VALID_NOTIFICATION_KEYS.has(key)) fail(`Unknown key in configuration 'notifications': '${key}'`);
-      }
+      const notifications = readSection(raw, "notifications", VALID_NOTIFICATION_KEYS);
       const channels = {};
       const rawChannels = notifications.channels === undefined ? {} : notifications.channels;
       if (rawChannels === null || typeof rawChannels !== "object" || Array.isArray(rawChannels)) {
@@ -955,44 +854,23 @@ function normalizeServerConfig(raw = {}, env = process.env) {
         enabled,
         channels,
         reminderChannel,
-        approvalSlaHours:
-          notifications.approvalSlaHours !== undefined
-            ? asInteger(notifications.approvalSlaHours, "notifications.approvalSlaHours", { min: 1, max: 8760 })
-            : 24,
-        credentialExpiryWarnDays:
-          notifications.credentialExpiryWarnDays !== undefined
-            ? asInteger(notifications.credentialExpiryWarnDays, "notifications.credentialExpiryWarnDays", { min: 1, max: 3650 })
-            : 14,
-        credentialUnusedWarnDays:
-          notifications.credentialUnusedWarnDays !== undefined
-            ? asInteger(notifications.credentialUnusedWarnDays, "notifications.credentialUnusedWarnDays", { min: 0, max: 3650 })
-            : 0,
-        maxAttempts:
-          notifications.maxAttempts !== undefined
-            ? asInteger(notifications.maxAttempts, "notifications.maxAttempts", { min: 1, max: 50 })
-            : 5,
-        dispatchIntervalMs:
-          notifications.dispatchIntervalMs !== undefined
-            ? asInteger(notifications.dispatchIntervalMs, "notifications.dispatchIntervalMs", { min: 1000, max: 86400000 })
-            : 300000,
-        batchLimit:
-          notifications.batchLimit !== undefined
-            ? asInteger(notifications.batchLimit, "notifications.batchLimit", { min: 1, max: 200 })
-            : 50
+        ...pickBoundedInts(
+          notifications,
+          "notifications",
+          {
+            approvalSlaHours: { min: 1, max: 8760 },
+            credentialExpiryWarnDays: { min: 1, max: 3650 },
+            credentialUnusedWarnDays: { min: 0, max: 3650 },
+            maxAttempts: { min: 1, max: 50 },
+            dispatchIntervalMs: { min: 1000, max: 86400000 },
+            batchLimit: { min: 1, max: 200 }
+          },
+          { approvalSlaHours: 24, credentialExpiryWarnDays: 14, credentialUnusedWarnDays: 0, maxAttempts: 5, dispatchIntervalMs: 300000, batchLimit: 50 }
+        )
       };
     })(),
-    // Versioned approval policy (review-06 §2). The default is no policy file,
-    // which means the built-in safety rules are used unchanged. When a path is
-    // configured the server loads that document at startup and refuses to start
-    // on an unknown key, an unknown rule id, or any other schema violation.
     governance: (() => {
-      const governance = raw.governance === undefined ? {} : raw.governance;
-      if (governance === null || typeof governance !== "object" || Array.isArray(governance)) {
-        fail("Configuration 'governance' must be an object");
-      }
-      for (const key of Object.keys(governance)) {
-        if (!VALID_GOVERNANCE_KEYS.has(key)) fail(`Unknown key in configuration 'governance': '${key}'`);
-      }
+      const governance = readSection(raw, "governance", VALID_GOVERNANCE_KEYS);
       const approvalPolicyFile =
         governance.approvalPolicyFile === undefined || governance.approvalPolicyFile === null
           ? null

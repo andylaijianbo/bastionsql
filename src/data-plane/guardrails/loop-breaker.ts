@@ -27,12 +27,18 @@ function createLoopBreaker(options: LoopBreakerOptions = {}): LoopBreaker {
     typeof options.windowMs === "number" && Number.isFinite(options.windowMs) && options.windowMs > 0
       ? Math.floor(options.windowMs)
       : 10000;
+  const maxKeys =
+    typeof (options as { maxKeys?: unknown }).maxKeys === "number" &&
+    Number.isFinite((options as { maxKeys?: number }).maxKeys) &&
+    (options as { maxKeys: number }).maxKeys > 0
+      ? Math.floor((options as { maxKeys: number }).maxKeys)
+      : 10000;
   const nowFn = typeof options.now === "function" ? options.now : () => Date.now();
 
   const history = new Map<string, number[]>();
+  let checkOps = 0;
 
   function pruneExpired(now: number): void {
-    if (history.size <= 1000) return;
     for (const [k, timestamps] of history.entries()) {
       const fresh = timestamps.filter((ts) => now - ts < windowMs);
       if (fresh.length === 0) {
@@ -43,6 +49,16 @@ function createLoopBreaker(options: LoopBreakerOptions = {}): LoopBreaker {
     }
   }
 
+  function evictOverflow(now: number): void {
+    if (history.size < maxKeys) return;
+    pruneExpired(now);
+    while (history.size >= maxKeys) {
+      const oldestKey = history.keys().next().value;
+      if (oldestKey === undefined) break;
+      history.delete(oldestKey);
+    }
+  }
+
   return {
     check({ consumerId, agentSessionId, apiId, paramHash }: LoopCheckInput): void {
       if (typeof agentSessionId !== "string" || agentSessionId.trim() === "") {
@@ -50,13 +66,17 @@ function createLoopBreaker(options: LoopBreakerOptions = {}): LoopBreaker {
       }
 
       const now = nowFn();
-      pruneExpired(now);
+      checkOps += 1;
+      if (history.size > 1000 && checkOps % 256 === 0) {
+        pruneExpired(now);
+      }
 
       const key = `${consumerId}\u0000${agentSessionId}\u0000${apiId}\u0000${paramHash}`;
-      const existing = history.get(key) || [];
-      const recent = existing.filter((ts) => now - ts < windowMs);
+      const existing = history.get(key);
+      const recent = existing ? existing.filter((ts) => now - ts < windowMs) : [];
 
       if (recent.length >= maxIdenticalCalls) {
+        history.delete(key);
         history.set(key, recent);
         throw new KernelError(
           CODES.SQLAPI_LOOP_DETECTED,
@@ -65,7 +85,9 @@ function createLoopBreaker(options: LoopBreakerOptions = {}): LoopBreaker {
         );
       }
 
+      if (!existing) evictOverflow(now);
       recent.push(now);
+      history.delete(key);
       history.set(key, recent);
     },
 

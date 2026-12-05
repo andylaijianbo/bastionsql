@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed & Optimized — Hot-Path Performance (`48x–363x`), Code Deduplication, Hardening & ADR-0041
+- **Hot-Path Optimization & Microbenchmarks (`scripts/bench/hot-paths.js`, `npm run bench`)**:
+  - `analyzeSql` (`src/kernel/sql/index.js`): Shared singleton `Parser`, 1024-entry LRU cache, and eliminated duplicate `scanSql` pass (**257x–363x** throughput gain, `407 -> 104,747–147,791 ops/sec`).
+  - `/svc/*` Routing (`src/surfaces/http-consumer/routes.ts`, SQLite/Memory `getRouteVersion()`): Replaced per-request full-store route scan with versioned `exact: Map` + pre-sorted parametric route cache (**150x** on 200 published APIs, `193 -> 28,957 ops/sec`).
+  - Execution & Store Cloning (`src/server/execution/index.ts`, `src/server/store/index.js`, `src/server/store/clone.js`, `src/core/contract/compiler.ts`, `src/kernel/safe-pattern.ts`, `src/data-plane/guardrails/`): Eliminated `O(N^2)` full-store clone on `invocations.create`, switched store CoW containers from per-key `Object.defineProperty` to direct assignment, memoized compiled release plans (`definitionHash`) and `CapabilityIR` (`WeakMap`), replaced DP `Map` with flat `Uint8Array`, and cached static assets by `mtimeMs` (`execution-hot-path`: **48.1x**, `128 -> 6,159 ops/sec`).
+- **Structural Deduplication (`sql-repositories.ts`, `app.js`, `config.js`, `transport.ts`, `execution/index.ts`)**:
+  - Unified all 15 SQL repository namespaces across PostgreSQL (`postgres.js`) and SQLite (`sqlite.js`) into `src/server/store/sql-repositories.ts` (-2,089 lines across store adapters, net -982 lines).
+  - Refactored `app.js` with shared `fetchJson`, UI primitives, and declarative `SETTINGS_TABLE_SPECS` (-40.3%, `3,530 -> 2,107` lines); slimmed `config.js` (-15.2%), `transport.ts`, and `execution/index.ts`.
+- **Security & Edge-Case Hardening (`tests/server/security-edge-cases.test.js`)**: Hardened Python sandbox AST attribute/dunder/format checks & bounded stderr, dialect-aware `scanSql` escaping & sticky dollar-tag matching, raw `Buffer` UTF-8 framing & null-prototype query params, bounded loop-breaker & rate-limiter buckets, strict write `Idempotency-Key` statement/params fingerprinting, and NUL/body conflict validation on `/svc/*`.
+- **Principal Architecture Re-evaluation ([ADR-0041](docs/adr/0041-principal-architecture-reevaluation-and-next-gen-blueprint.md))**: Documented empirical measurements and 6-axis next-generation roadmap across storage, native SQL parsers, Wasm/microVM sandboxing, push-based xDS Control->Data snapshot sync, Workbench evolution, and OpenTelemetry/CEL/KMS governance.
+
 ### Added — Native MySQL DataSource, Python Transform Sandbox, Kernel TS & OSS Polish
 - **Native Built-In MySQL DataSource (`src/server/datasource/index.js`, `src/server/execution/index.ts`)**: Added lazy built-in `mysql` dialect support via `src/server/datasource/adapters/mysql.js` alongside PostgreSQL, propagating datasource dialect through `ExecutionService.execute` and `executeDebug`.
 - **Governed `python-transform` Executor (`src/data-plane/executors/python-transform.ts`, `src/data-plane/executors/python-runner.py`)**: Implemented isolated Python 3 subprocess execution with strict AST module/builtin/dunder allowlisting, scrubbed environment, timeout (`SQLAPI_TIMEOUT`) and output-byte (`SQLAPI_PAYLOAD_TOO_LARGE`) guards, optional read-only SQL input queries, `/manage/settings` advertising, and Workbench editor wiring (`app.js`).

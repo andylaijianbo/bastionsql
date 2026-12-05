@@ -42,8 +42,17 @@ function readHexEscape(pattern: string, index: number, width: number): string | 
   return String.fromCharCode(parseInt(hex, 16));
 }
 
+const MAX_PATTERN_CACHE = 512;
+const compiledPatternCache = new Map<string, CompiledSafePattern | null>();
+
 function compileSafePattern(pattern: unknown): CompiledSafePattern | null {
   if (typeof pattern !== "string" || pattern.length === 0 || pattern.length > 100) return null;
+  if (compiledPatternCache.has(pattern)) {
+    const hit = compiledPatternCache.get(pattern) ?? null;
+    compiledPatternCache.delete(pattern);
+    compiledPatternCache.set(pattern, hit);
+    return hit;
+  }
   let index = 0;
   let anchoredStart = false;
   let anchoredEnd = false;
@@ -173,18 +182,25 @@ function compileSafePattern(pattern: unknown): CompiledSafePattern | null {
     atoms.push({ test, min, max });
   }
 
-  if (atoms.length === 0) return null;
-  return { atoms, anchoredStart, anchoredEnd };
+  const out: CompiledSafePattern | null = atoms.length === 0 ? null : { atoms, anchoredStart, anchoredEnd };
+  if (compiledPatternCache.size >= MAX_PATTERN_CACHE) {
+    const oldest = compiledPatternCache.keys().next().value;
+    if (oldest !== undefined) compiledPatternCache.delete(oldest);
+  }
+  compiledPatternCache.set(pattern, out);
+  return out;
 }
 
 function safePatternMatches(compiled: CompiledSafePattern, value: unknown): boolean {
   const text = String(value);
-  const memo = new Map<string, boolean>();
   const atoms = compiled.atoms;
+  const stride = text.length + 1;
+  const memo = new Uint8Array((atoms.length + 1) * stride);
   const matchAt = (atomIndex: number, pos: number): boolean => {
     if (atomIndex === atoms.length) return compiled.anchoredEnd ? pos === text.length : true;
-    const key = atomIndex + ":" + pos;
-    if (memo.has(key)) return memo.get(key) as boolean;
+    const cell = atomIndex * stride + pos;
+    const cached = memo[cell];
+    if (cached !== 0) return cached === 2;
     const atom = atoms[atomIndex];
     const limit = atom.max === Infinity ? text.length - pos : atom.max;
     let ok = false;
@@ -192,7 +208,7 @@ function safePatternMatches(compiled: CompiledSafePattern, value: unknown): bool
       if (consumed >= atom.min && matchAt(atomIndex + 1, pos + consumed)) { ok = true; break; }
       if (pos + consumed >= text.length || !atom.test(text[pos + consumed])) break;
     }
-    memo.set(key, ok);
+    memo[cell] = ok ? 2 : 1;
     return ok;
   };
   if (compiled.anchoredStart) return matchAt(0, 0);

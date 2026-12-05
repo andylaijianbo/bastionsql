@@ -30,6 +30,7 @@ const VALID_SIDE_EFFECTS: ReadonlySet<string> = new Set(["read", "dry-run-write"
 const VALID_ENVIRONMENTS: ReadonlySet<string> = new Set(["dev", "test", "prod"]);
 
 const WRITE_OPERATIONS: ReadonlySet<string> = new Set(["INSERT", "UPDATE", "DELETE"]);
+const IR_RELEASE_CACHE = new WeakMap<object, Map<string, CapabilityIR>>();
 
 function extractDefinition(release: ReleaseInput | null | undefined): {
   record: ReleaseRecordInput;
@@ -215,6 +216,17 @@ function compileCapabilityIR(
     throw new Error("apiId must be a non-empty string");
   }
   const normalizedApiId = apiId.trim();
+  const canCache =
+    release !== null &&
+    typeof release === "object" &&
+    options.environment === undefined &&
+    options.limits === undefined &&
+    options.remediation === undefined;
+  if (canCache) {
+    const byApi = IR_RELEASE_CACHE.get(release as object);
+    const hit = byApi?.get(normalizedApiId);
+    if (hit) return hit;
+  }
   const toolName = normalizedApiId.replace(/-/g, "_");
   const { record, definition } = extractDefinition(release);
   const api = definition.api || {};
@@ -272,6 +284,15 @@ function compileCapabilityIR(
 
   if (remediation) {
     ir.remediation = remediation;
+  }
+
+  if (canCache) {
+    let byApi = IR_RELEASE_CACHE.get(release as object);
+    if (!byApi) {
+      byApi = new Map();
+      IR_RELEASE_CACHE.set(release as object, byApi);
+    }
+    byApi.set(normalizedApiId, ir);
   }
 
   return ir;

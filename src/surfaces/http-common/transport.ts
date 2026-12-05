@@ -21,29 +21,30 @@ const STATIC_FILES: ReadonlyMap<string, { file: string; type: string }> = new Ma
 const SESSION_COOKIE_TRANSPORT_MESSAGE =
   "Session cookies are only accepted over HTTPS or from a trusted TLS-terminating proxy";
 
+const STATUS_BY_CODE: Record<string, number> = {
+  [CODES.SQLAPI_APPROVAL_STALE]: 409,
+  [CODES.SQLAPI_PUBLISH_NEEDS_APPROVAL]: 409,
+  [CODES.SQLAPI_RELEASE_BASE_STALE]: 409,
+  [CODES.SQLAPI_ROUTE_CONFLICT]: 409,
+  [CODES.SQLAPI_NOT_FOUND]: 404,
+  [CODES.SQLAPI_NO_ACTIVE_RELEASE]: 404,
+  [CODES.SQLAPI_NO_SNAPSHOT]: 404,
+  [CODES.SQLAPI_UNAUTHENTICATED]: 401,
+  [CODES.SQLAPI_FORBIDDEN]: 403,
+  [CODES.SQLAPI_SELF_APPROVAL]: 403,
+  [CODES.SQLAPI_FIELD_DENIED]: 403,
+  [CODES.SQLAPI_RATE_LIMITED]: 429,
+  [CODES.SQLAPI_LOOP_DETECTED]: 429,
+  [CODES.SQLAPI_PAYLOAD_TOO_LARGE]: 413,
+  [CODES.SQLAPI_APPROVAL_REQUIRED]: 202,
+  [CODES.SQLAPI_TIMEOUT]: 504,
+  [CODES.SQLAPI_DATASOURCE_UNAVAILABLE]: 503,
+  [CODES.SQLAPI_EXECUTION_FAILED]: 500,
+  [CODES.SQLAPI_CONTRACT_MISMATCH]: 500
+};
+
 function statusFor(code: string): number {
-  if (
-    code === CODES.SQLAPI_APPROVAL_STALE ||
-    code === CODES.SQLAPI_PUBLISH_NEEDS_APPROVAL ||
-    code === CODES.SQLAPI_RELEASE_BASE_STALE ||
-    code === CODES.SQLAPI_ROUTE_CONFLICT
-  ) {
-    return 409;
-  }
-  if (code === CODES.SQLAPI_NOT_FOUND || code === CODES.SQLAPI_NO_ACTIVE_RELEASE || code === CODES.SQLAPI_NO_SNAPSHOT) {
-    return 404;
-  }
-  if (code === CODES.SQLAPI_UNAUTHENTICATED) return 401;
-  if (code === CODES.SQLAPI_FORBIDDEN || code === CODES.SQLAPI_SELF_APPROVAL || code === CODES.SQLAPI_FIELD_DENIED) {
-    return 403;
-  }
-  if (code === CODES.SQLAPI_RATE_LIMITED || code === CODES.SQLAPI_LOOP_DETECTED) return 429;
-  if (code === CODES.SQLAPI_PAYLOAD_TOO_LARGE) return 413;
-  if (code === CODES.SQLAPI_APPROVAL_REQUIRED) return 202;
-  if (code === CODES.SQLAPI_TIMEOUT) return 504;
-  if (code === CODES.SQLAPI_DATASOURCE_UNAVAILABLE) return 503;
-  if (code === CODES.SQLAPI_EXECUTION_FAILED || code === CODES.SQLAPI_CONTRACT_MISMATCH) return 500;
-  return 400;
+  return STATUS_BY_CODE[code] ?? 400;
 }
 
 // HTTP status for the session/login-flow error vocabulary (review-50).
@@ -79,50 +80,35 @@ function decodeCheckpoint(value: unknown): Record<string, unknown> {
   return decodeBase64Json(value, "checkpoint");
 }
 
+const SESSION_STATUS_BY_CODE: Record<string, number> = {
+  AUTH_LOGIN_REQUEST_ALREADY_CLAIMED: 409,
+  AUTH_LOGIN_CODE_REPLAYED: 409,
+  AUTH_LOGIN_STATE_LIMIT_EXCEEDED: 409,
+  AUTH_LOGIN_CODE_LIMIT_EXCEEDED: 409,
+  AUTH_LOGIN_REQUEST_LIMIT_EXCEEDED: 409,
+  AUTH_LOGIN_REQUEST_NOT_APPROVED: 202,
+  AUTH_LOGIN_REQUEST_INVALID: 404,
+  AUTH_LOGIN_STATE_INVALID: 404,
+  AUTH_LOGIN_STATE_MISMATCH: 404,
+  AUTH_LOGIN_POLL_TOO_FAST: 429,
+  AUTH_LOGIN_POLL_LIMIT_EXCEEDED: 429,
+  AUTH_LOGIN_ATTEMPTS_EXCEEDED: 429,
+  AUTH_LOGIN_CANCELLED: 410,
+  AUTH_LOGIN_APPROVER_INVALID: 401,
+  AUTH_SESSION_ACCOUNT_DISABLED: 401,
+  AUTH_SESSION_REVOKED: 401,
+  AUTH_SESSION_EXPIRED: 401,
+  AUTH_SESSION_CONSUMED: 401,
+  AUTH_SESSION_WRONG_CREDENTIAL_KIND: 401,
+  AUTH_SESSION_TIMEOUT: 503,
+  AUTH_SESSION_STORE_FAILURE: 503,
+  AUTH_SESSION_AUDIT_FAILURE: 503,
+  AUTH_SESSION_CONFIG_INVALID: 500,
+  AUTH_SESSION_RECORD_INVALID: 500
+};
+
 function statusForSessionCode(code: string): number {
-  if (code === "AUTH_LOGIN_REQUEST_ALREADY_CLAIMED" || code === "AUTH_LOGIN_CODE_REPLAYED") return 409;
-  if (
-    code === "AUTH_LOGIN_STATE_LIMIT_EXCEEDED" ||
-    code === "AUTH_LOGIN_CODE_LIMIT_EXCEEDED" ||
-    code === "AUTH_LOGIN_REQUEST_LIMIT_EXCEEDED"
-  ) {
-    return 409;
-  }
-  if (code === "AUTH_LOGIN_REQUEST_NOT_APPROVED") return 202;
-  if (
-    code === "AUTH_LOGIN_REQUEST_INVALID" ||
-    code === "AUTH_LOGIN_STATE_INVALID" ||
-    code === "AUTH_LOGIN_STATE_MISMATCH"
-  ) {
-    return 404;
-  }
-  if (
-    code === "AUTH_LOGIN_POLL_TOO_FAST" ||
-    code === "AUTH_LOGIN_POLL_LIMIT_EXCEEDED" ||
-    code === "AUTH_LOGIN_ATTEMPTS_EXCEEDED"
-  ) {
-    return 429;
-  }
-  if (code === "AUTH_LOGIN_CANCELLED") return 410;
-  if (
-    code === "AUTH_LOGIN_APPROVER_INVALID" ||
-    code === "AUTH_SESSION_ACCOUNT_DISABLED" ||
-    code === "AUTH_SESSION_REVOKED" ||
-    code === "AUTH_SESSION_EXPIRED" ||
-    code === "AUTH_SESSION_CONSUMED" ||
-    code === "AUTH_SESSION_WRONG_CREDENTIAL_KIND"
-  ) {
-    return 401;
-  }
-  if (
-    code === "AUTH_SESSION_TIMEOUT" ||
-    code === "AUTH_SESSION_STORE_FAILURE" ||
-    code === "AUTH_SESSION_AUDIT_FAILURE"
-  ) {
-    return 503;
-  }
-  if (code === "AUTH_SESSION_CONFIG_INVALID" || code === "AUTH_SESSION_RECORD_INVALID") return 500;
-  return 400;
+  return SESSION_STATUS_BY_CODE[code] ?? 400;
 }
 
 function sendJson(
@@ -132,16 +118,13 @@ function sendJson(
   { allowCors = false, headers: extraHeaders = {} }: SendResponseOptions = {}
 ): void {
   const body = JSON.stringify(payload ?? null);
+  const cors = resolveCorsHeaders(undefined, { allowCors });
   const headers: HeaderMap = {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(body),
+    ...cors,
     ...extraHeaders
   };
-  if (allowCors) {
-    headers["Access-Control-Allow-Origin"] = "*";
-    headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Request-Id";
-    headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS";
-  }
   res.writeHead(status, headers);
   res.end(body);
 }
@@ -222,26 +205,36 @@ function sendError(res: ServerResponse, err: unknown, requestTraceId: string | n
 
 function readBody(req: IncomingMessage, maxBytes = 1048576): Promise<Record<string, any>> {
   return new Promise((resolve, reject) => {
-    let raw = "";
+    const chunks: Buffer[] = [];
     let byteCount = 0;
+    let settled = false;
     req.on("data", (chunk: Buffer | string) => {
-      byteCount += chunk.length;
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+      byteCount += buf.length;
       if (byteCount > maxBytes) {
+        settled = true;
         req.destroy();
         reject(new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Request body exceeds maximum allowed size of 1MB"));
         return;
       }
-      raw += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      chunks.push(buf);
     });
     req.on("end", () => {
-      if (!raw) return resolve({});
+      if (settled) return;
+      settled = true;
+      if (byteCount === 0) return resolve({});
       try {
-        resolve(JSON.parse(raw));
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
       } catch {
         reject(new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Malformed JSON body"));
       }
     });
-    req.on("error", reject);
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -411,20 +404,36 @@ function createTransportSecurityHelpers({ config, auth }: { config: any; auth: a
   };
 }
 
+function resolveCorsHeaders(
+  req: IncomingMessage | undefined,
+  { allowCors = false, config }: { allowCors?: boolean; config?: any } = {}
+): HeaderMap {
+  if (!allowCors) return {};
+  if (config) {
+    if (!config?.cors?.enabled) return {};
+    const origin = req?.headers["origin"];
+    const allowedOrigins: string[] = config.cors.allowedOrigins || [];
+    const isAllowed =
+      allowedOrigins.length === 0 || allowedOrigins.includes("*") || (typeof origin === "string" && allowedOrigins.includes(origin));
+    if (!isAllowed) return {};
+    return {
+      "Access-Control-Allow-Origin": typeof origin === "string" && origin ? origin : "*",
+      "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+      "Access-Control-Allow-Headers":
+        "Content-Type, Authorization, X-Request-Id, Idempotency-Key, X-Agent-Session-Id, X-Max-Response-Bytes, X-Approval-Ticket"
+    };
+  }
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers":
+      "Content-Type, Authorization, X-Request-Id, Idempotency-Key, X-Agent-Session-Id, X-Max-Response-Bytes, X-Approval-Ticket"
+  };
+}
+
 function createResponseSender(req: IncomingMessage, res: ServerResponse, config: any): ResponseSender {
   return (status: number, payload: unknown, { allowCors = false, headers: extraHeaders = {} }: SendResponseOptions = {}) => {
-    const corsHeaders: HeaderMap = {};
-    if (allowCors && config?.cors?.enabled) {
-      const origin = req.headers["origin"];
-      const allowedOrigins: string[] = config.cors.allowedOrigins || [];
-      const isAllowedOrigin =
-        allowedOrigins.length === 0 || allowedOrigins.includes("*") || (typeof origin === "string" && allowedOrigins.includes(origin));
-      if (isAllowedOrigin) {
-        corsHeaders["Access-Control-Allow-Origin"] = typeof origin === "string" && origin ? origin : "*";
-        corsHeaders["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Request-Id";
-        corsHeaders["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS";
-      }
-    }
+    const corsHeaders = resolveCorsHeaders(req, { allowCors, config });
     sendJson(res, status, payload, { headers: { ...corsHeaders, ...extraHeaders } });
   };
 }
@@ -437,30 +446,16 @@ function handleCorsPreflight(req: IncomingMessage, res: ServerResponse, pathname
     res.end();
     return true;
   }
-  if (config?.cors?.enabled) {
-    const origin = req.headers["origin"];
-    const allowedOrigins: string[] = config.cors.allowedOrigins || [];
-    const isAllowedOrigin =
-      allowedOrigins.length === 0 || allowedOrigins.includes("*") || (typeof origin === "string" && allowedOrigins.includes(origin));
-    if (isAllowedOrigin) {
-      res.writeHead(204, {
-        "Access-Control-Allow-Origin": typeof origin === "string" && origin ? origin : "*",
-        "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Request-Id"
-      });
-      res.end();
-      return true;
-    }
-  }
-  res.writeHead(204);
+  const corsHeaders = resolveCorsHeaders(req, { allowCors: true, config });
+  res.writeHead(204, Object.keys(corsHeaders).length > 0 ? corsHeaders : undefined);
   res.end();
   return true;
 }
 
 function parseQueryParams(reqUrl: URL): Record<string, string> {
-  const query: Record<string, string> = {};
+  const query: Record<string, string> = Object.create(null);
   for (const [key, value] of reqUrl.searchParams.entries()) {
-    if (key in query) {
+    if (Object.prototype.hasOwnProperty.call(query, key)) {
       throw new KernelError(CODES.SQLAPI_PARAM_INVALID, `Duplicate query parameter: ${key}`);
     }
     query[key] = value;
@@ -468,26 +463,36 @@ function parseQueryParams(reqUrl: URL): Record<string, string> {
   return query;
 }
 
+const staticAssetCache = new Map<string, { mtimeMs: number; body: Buffer }>();
+
 function serveStaticAsset(pathname: string, res: ServerResponse): boolean {
   const asset = STATIC_FILES.get(pathname);
   if (!asset) return false;
   const filePath = path.join(STATIC_ROOT, asset.file);
-  if (!fs.existsSync(filePath)) return false;
-  const content: Buffer = fs.readFileSync(filePath);
-  if (asset.file === "index.html") {
-    const html = content.toString("utf8").replace(
-      "<head>",
-      '<head><script>window.__DATAAPI_MODE__ = "server";</script>'
-    );
-    res.writeHead(200, {
-      "Content-Type": asset.type,
-      "Content-Length": Buffer.byteLength(html)
-    });
-    res.end(html);
-    return true;
+  let stat: import("node:fs").Stats;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    return false;
   }
-  res.writeHead(200, { "Content-Type": asset.type });
-  res.end(content);
+  const cached = staticAssetCache.get(filePath);
+  let body: Buffer;
+  if (cached && cached.mtimeMs === stat.mtimeMs) {
+    body = cached.body;
+  } else {
+    const raw: Buffer = fs.readFileSync(filePath);
+    if (asset.file === "index.html") {
+      body = Buffer.from(
+        raw.toString("utf8").replace("<head>", '<head><script>window.__DATAAPI_MODE__ = "server";</script>'),
+        "utf8"
+      );
+    } else {
+      body = raw;
+    }
+    staticAssetCache.set(filePath, { mtimeMs: stat.mtimeMs, body });
+  }
+  res.writeHead(200, { "Content-Type": asset.type, "Content-Length": body.length });
+  res.end(body);
   return true;
 }
 

@@ -420,7 +420,7 @@ function validateParamValue(paramDef: ParamDef, val: unknown): string | null {
       return `Parameter '${paramDef.name}' must be a valid date (YYYY-MM-DD).`;
     }
   } else if (type === "UUID") {
-    if (!STRICT_UUID_REGEX.test(String(val))) {
+    if (typeof val !== "string" || !STRICT_UUID_REGEX.test(val)) {
       return `Parameter '${paramDef.name}' must be a valid UUID.`;
     }
   }
@@ -440,11 +440,17 @@ function validateParamValue(paramDef: ParamDef, val: unknown): string | null {
     const invalid = numericConstraint(paramDef[key], label);
     if (invalid) return invalid;
   }
-  if (paramDef.min !== undefined && Number(val) < paramDef.min) {
-    return `Parameter '${paramDef.name}' must be >= ${paramDef.min}.`;
-  }
-  if (paramDef.max !== undefined && Number(val) > paramDef.max) {
-    return `Parameter '${paramDef.name}' must be <= ${paramDef.max}.`;
+  if (paramDef.min !== undefined || paramDef.max !== undefined) {
+    const numVal = Number(val);
+    if (!Number.isFinite(numVal)) {
+      return `Parameter '${paramDef.name}' must be numeric for min/max comparison.`;
+    }
+    if (paramDef.min !== undefined && numVal < paramDef.min) {
+      return `Parameter '${paramDef.name}' must be >= ${paramDef.min}.`;
+    }
+    if (paramDef.max !== undefined && numVal > paramDef.max) {
+      return `Parameter '${paramDef.name}' must be <= ${paramDef.max}.`;
+    }
   }
   if (paramDef.maxLength !== undefined && String(val).length > paramDef.maxLength) {
     return `Parameter '${paramDef.name}' exceeds maxLength of ${paramDef.maxLength}.`;
@@ -483,8 +489,8 @@ function validateParamValue(paramDef: ParamDef, val: unknown): string | null {
   return null;
 }
 
-function createRateLimiter(): { check(bindingId: string, limitPerMin?: number): boolean } {
-  // Fixed window rate limiter per minute per binding
+function createRateLimiter(maxBuckets = 10000): { check(bindingId: string, limitPerMin?: number): boolean } {
+  // Bounded fixed window rate limiter per minute per binding
   const windows = new Map<string, { count: number; windowStart: number }>();
 
   return {
@@ -492,7 +498,20 @@ function createRateLimiter(): { check(bindingId: string, limitPerMin?: number): 
       const now = Date.now();
       let b = windows.get(bindingId);
       if (!b) {
+        if (windows.size >= maxBuckets) {
+          for (const [k, entry] of windows) {
+            if (now - entry.windowStart >= 60000) windows.delete(k);
+          }
+          while (windows.size >= maxBuckets) {
+            const oldestKey = windows.keys().next().value;
+            if (oldestKey === undefined) break;
+            windows.delete(oldestKey);
+          }
+        }
         b = { count: 0, windowStart: now };
+        windows.set(bindingId, b);
+      } else {
+        windows.delete(bindingId);
         windows.set(bindingId, b);
       }
       const elapsedMs = now - b.windowStart;
@@ -580,6 +599,85 @@ function createExecutionService({
       CODES.SQLAPI_VALIDATION_FAILED,
       `${envName} environment variable is required for execution service`
     );
+  }
+  const fixedParamHashKey = typeof paramHashKey === "string" && paramHashKey ? paramHashKey : null;
+
+  function resolveCapabilityKind(definition: ApiDefinition | null | undefined): CapabilityKind {
+    const defBackend = definition?.backend as { kind?: CapabilityKind } | undefined;
+    const apiBackend = definition?.api?.backend as { kind?: CapabilityKind } | undefined;
+    return definition?.api?.kind || definition?.kind || defBackend?.kind || apiBackend?.kind || "sql-read";
+  }
+
+  function clampBoundedPositiveInt(raw: unknown, fallback: number, minVal: number, maxVal: number): number {
+    const n = Number(raw);
+    const base = !Number.isNaN(n) && n > 0 ? Math.floor(n) : fallback;
+    return Math.min(maxVal, Math.max(minVal, base));
+  }
+
+  function projectRows(
+    rows: Record<string, unknown>[],
+    allowedKeys: string[] | null,
+    deniedKeys: Set<string> | null
+  ): Record<string, unknown>[] {
+    return rows.map((row) => {
+      const projected: Record<string, unknown> = {};
+      if (allowedKeys) {
+        for (const f of allowedKeys) projected[f] = row[f] !== undefined ? row[f] : null;
+      } else {
+        for (const [k, v] of Object.entries(row)) {
+          if (!deniedKeys || !deniedKeys.has(k)) projected[k] = v;
+        }
+      }
+      return projected;
+    });
+  }
+
+  interface CompiledReleasePlan {
+    definitionErrors: string[];
+    declaredNames: Set<string>;
+    releaseAllowedNames: Set<string>;
+    allReleaseFieldNames: string[];
+    capabilityKind: CapabilityKind;
+  }
+  const releasePlanCache = new WeakMap<object, CompiledReleasePlan>();
+  const releasePlanHashCache = new Map<string, CompiledReleasePlan>();
+  function buildReleasePlan(definition: ApiDefinition): CompiledReleasePlan {
+    const declaredParams = definition.params || [];
+    const schemaParams = declaredParams.map((p) =>
+      p && typeof p.source === "string" && p.source.toLowerCase() === "system" ? { ...p, source: "query" } : p
+    );
+    const releaseFields = definition.fields || [];
+    return {
+      definitionErrors: validateParamDefinitions(schemaParams),
+      declaredNames: new Set(declaredParams.map((p) => p.name)),
+      releaseAllowedNames: new Set(
+        releaseFields.filter((f) => f.permission !== "Denied" && f.exposure !== "deny").map((f) => f.name)
+      ),
+      allReleaseFieldNames: releaseFields.map((f) => f.name),
+      capabilityKind: resolveCapabilityKind(definition)
+    };
+  }
+  function getReleasePlan(apiId: string, environment: string, release: ReleaseRecord): CompiledReleasePlan | null {
+    const definition = release?.definition;
+    if (!definition) return null;
+    const hash = (release as unknown as { definitionHash?: unknown }).definitionHash;
+    if (typeof hash === "string" && hash) {
+      const key = `${apiId}\u0000${environment}\u0000${release.releaseNo}\u0000${hash}`;
+      const hit = releasePlanHashCache.get(key);
+      if (hit) return hit;
+      const plan = buildReleasePlan(definition);
+      if (releasePlanHashCache.size >= 512) {
+        const oldest = releasePlanHashCache.keys().next().value;
+        if (oldest !== undefined) releasePlanHashCache.delete(oldest);
+      }
+      releasePlanHashCache.set(key, plan);
+      return plan;
+    }
+    const cached = releasePlanCache.get(definition as unknown as object);
+    if (cached) return cached;
+    const plan = buildReleasePlan(definition);
+    releasePlanCache.set(definition as unknown as object, plan);
+    return plan;
   }
 
   return {
@@ -687,6 +785,7 @@ function createExecutionService({
 
         // Step 5: Resolve OBO context and validate parameters
         const declaredParams = (activeRelease.definition && activeRelease.definition.params) || [];
+        const releasePlan = getReleasePlan(apiId, environment, activeRelease);
         const oboContext = resolveOboContext({
           delegatedUser,
           callerParams: params,
@@ -697,13 +796,8 @@ function createExecutionService({
         const cleanParams: Record<string, unknown> = {};
 
         // Definition-level errors (bad type/constraints/pattern/enum) must fail
-        // even when an optional value is absent. System-injected OBO params are
-        // normalized before schema validation so declared `source: "system"`
-        // params still undergo type/constraint checks.
-        const schemaParams = declaredParams.map((p) =>
-          p && typeof p.source === "string" && p.source.toLowerCase() === "system" ? { ...p, source: "query" } : p
-        );
-        const definitionErrors = validateParamDefinitions(schemaParams);
+        // even when an optional value is absent.
+        const definitionErrors = releasePlan ? releasePlan.definitionErrors : validateParamDefinitions(declaredParams);
         if (definitionErrors.length > 0) {
           throw new KernelError(CODES.SQLAPI_PARAM_INVALID, definitionErrors.join(" "), {
             details: definitionErrors,
@@ -712,11 +806,13 @@ function createExecutionService({
         }
 
         for (const p of declaredParams) {
-          const val = oboContext.params[p.name];
+          const val = Object.prototype.hasOwnProperty.call(oboContext.params, p.name)
+            ? oboContext.params[p.name]
+            : undefined;
           const err = validateParamValue(p, val);
           if (err) {
             paramErrors.push(err);
-          } else if (val !== undefined) {
+          } else if (val !== undefined && val !== null && val !== "") {
             // Type-cast for clean parameter object
             const type = (p.type || "STRING").toUpperCase();
             if (type === "INTEGER") {
@@ -732,7 +828,7 @@ function createExecutionService({
         }
 
         // Reject undeclared caller params
-        const declaredNames = new Set(declaredParams.map((p) => p.name));
+        const declaredNames = releasePlan ? releasePlan.declaredNames : new Set(declaredParams.map((p) => p.name));
         for (const k of Object.keys(params || {})) {
           if (!declaredNames.has(k)) {
             paramErrors.push(`Unknown parameter: '${k}'`);
@@ -746,7 +842,7 @@ function createExecutionService({
           });
         }
 
-        const paramHash = hmacParamHash(cleanParams, resolveParamHashKey());
+        const paramHash = hmacParamHash(cleanParams, fixedParamHashKey || resolveParamHashKey());
 
         // Step 5b: Loop breaker (active only when agentSessionId is provided)
         const loopParamKey = cursor ? `${paramHash}:${cursor}` : paramHash;
@@ -759,11 +855,13 @@ function createExecutionService({
 
         // Step 6: Resolve fields permission (with deduplication - E5 and OBO narrowing)
         const releaseFields = (activeRelease.definition && activeRelease.definition.fields) || [];
-        const releaseAllowedNames = new Set(
-          releaseFields
-            .filter((f) => f.permission !== "Denied" && f.exposure !== "deny")
-            .map((f) => f.name)
-        );
+        const releaseAllowedNames = releasePlan
+          ? releasePlan.releaseAllowedNames
+          : new Set(
+              releaseFields
+                .filter((f) => f.permission !== "Denied" && f.exposure !== "deny")
+                .map((f) => f.name)
+            );
         const bindingAllowedNames = new Set(oboContext.effectiveAllowedFields);
 
         const effectiveAllowed = new Set(
@@ -785,7 +883,9 @@ function createExecutionService({
           fieldsToReturn = Array.from(effectiveAllowed);
         }
 
-        const omittedFields = releaseFields.map((f) => f.name).filter((f) => !fieldsToReturn.includes(f));
+        const allNames = releasePlan ? releasePlan.allReleaseFieldNames : releaseFields.map((f) => f.name);
+        const fieldsToReturnSet = new Set(fieldsToReturn);
+        const omittedFields = allNames.filter((f) => !fieldsToReturnSet.has(f));
 
         // Step 7: Execute capability through ExecutorRegistry (capped by server limits per N7)
         const dsId = activeRelease.definition.api.dataSource || activeRelease.definition.api.source || "default";
@@ -794,12 +894,16 @@ function createExecutionService({
         const serverDefaultTimeoutMs = config.limits?.defaultTimeoutMs ?? 3000;
         const serverMaxTimeoutMs = config.limits?.maxTimeoutMs ?? 5000;
 
-        const effectiveTimeoutMs = Math.min(
-          Number(activeRelease.definition.api.limits?.timeoutMs) || serverDefaultTimeoutMs,
+        const effectiveTimeoutMs = clampBoundedPositiveInt(
+          activeRelease.definition.api.limits?.timeoutMs,
+          serverDefaultTimeoutMs,
+          1,
           serverMaxTimeoutMs
         );
-        const effectiveMaxRows = Math.min(
-          Number(activeRelease.definition.api.limits?.maxRows) || serverDefaultMaxRows,
+        const effectiveMaxRows = clampBoundedPositiveInt(
+          activeRelease.definition.api.limits?.maxRows,
+          serverDefaultMaxRows,
+          1,
           serverMaxMaxRows
         );
 
@@ -809,14 +913,9 @@ function createExecutionService({
           });
         }
         const effectiveMode: "consume" | "dry-run" = mode;
-        const defBackend = activeRelease.definition.backend as { kind?: CapabilityKind } | undefined;
-        const apiBackend = activeRelease.definition.api?.backend as { kind?: CapabilityKind } | undefined;
-        const capabilityKind: CapabilityKind =
-          activeRelease.definition.api?.kind ||
-          activeRelease.definition.kind ||
-          defBackend?.kind ||
-          apiBackend?.kind ||
-          "sql-read";
+        const capabilityKind: CapabilityKind = releasePlan
+          ? releasePlan.capabilityKind
+          : resolveCapabilityKind(activeRelease.definition);
         const execMetadata: Record<string, unknown> = {};
         if (idempotencyKey !== null && idempotencyKey !== undefined) {
           execMetadata.idempotencyKey = idempotencyKey;
@@ -865,13 +964,7 @@ function createExecutionService({
         }
 
         // Step 9: Project fields, apply field masking, and enforce payload byte budget
-        const projectedRows = effectiveRows.map((row) => {
-          const projected: Record<string, unknown> = {};
-          for (const f of fieldsToReturn) {
-            projected[f] = row[f] !== undefined ? row[f] : null;
-          }
-          return projected;
-        });
+        const projectedRows = projectRows(effectiveRows, fieldsToReturn, null);
 
         const maskedRows = applyFieldMasking(projectedRows, releaseFields);
 
@@ -1022,10 +1115,7 @@ function createExecutionService({
       const dialect = def.api?.dialect || dsRecord?.dialect || "postgresql";
       const effectiveEnvironment = (environment || def.api?.environment || "prod") as EnvironmentName;
 
-      const defBackend = def.backend as { kind?: CapabilityKind } | undefined;
-      const apiBackend = def.api?.backend as { kind?: CapabilityKind } | undefined;
-      const capabilityKind: CapabilityKind =
-        def.api?.kind || def.kind || defBackend?.kind || apiBackend?.kind || "sql-read";
+      const capabilityKind = resolveCapabilityKind(def);
 
       if (capabilityKind === "sql-read" || (capabilityKind === "python-transform" && typeof def.sql === "string" && def.sql.trim() !== "")) {
         // Static SQL analysis: read-only check
@@ -1041,24 +1131,8 @@ function createExecutionService({
       // Server-side limits: respect config.limits (N7)
       const serverDebugMaxRows = Math.min(config.limits?.defaultMaxRows ?? 100, config.limits?.maxMaxRows ?? 100);
       const serverDebugTimeoutMs = Math.min(config.limits?.defaultTimeoutMs ?? 3000, config.limits?.maxTimeoutMs ?? 5000);
-      const requestedMaxRows = Number(maxRows);
-      const effectiveMaxRows = Math.min(
-        serverDebugMaxRows,
-        Math.max(
-          1,
-          !Number.isNaN(requestedMaxRows) && requestedMaxRows > 0 ? Math.floor(requestedMaxRows) : serverDebugMaxRows
-        )
-      );
-      const requestedTimeout = Number(timeoutMs);
-      const effectiveTimeoutMs = Math.min(
-        serverDebugTimeoutMs,
-        Math.max(
-          10,
-          !Number.isNaN(requestedTimeout) && requestedTimeout > 0
-            ? Math.floor(requestedTimeout)
-            : serverDebugTimeoutMs
-        )
-      );
+      const effectiveMaxRows = clampBoundedPositiveInt(maxRows, serverDebugMaxRows, 1, serverDebugMaxRows);
+      const effectiveTimeoutMs = clampBoundedPositiveInt(timeoutMs, serverDebugTimeoutMs, 10, serverDebugTimeoutMs);
 
       // Field permissions
       const declaredFields = def.fields || [];
@@ -1098,15 +1172,7 @@ function createExecutionService({
       const durationMs = Date.now() - startTime;
 
       // Filter denied fields out of rows
-      const filteredRows = (execRes.rows || []).map((row) => {
-        const clean: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(row)) {
-          if (!deniedFieldNames.has(k)) {
-            clean[k] = v;
-          }
-        }
-        return clean;
-      });
+      const filteredRows = projectRows(execRes.rows || [], null, deniedFieldNames);
 
       const omittedFields = Array.from(deniedFieldNames);
 

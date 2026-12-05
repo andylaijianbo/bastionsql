@@ -76,13 +76,9 @@ function cloneState(state) {
   const clone = {};
   for (const [key, container] of Object.entries(state)) {
     if (container instanceof Map) {
-      const map = new Map();
-      for (const [entryKey, entryValue] of container) {
-        map.set(entryKey, deepClone(entryValue));
-      }
-      clone[key] = map;
+      clone[key] = new Map(container);
     } else if (Array.isArray(container)) {
-      clone[key] = container.map(deepClone);
+      clone[key] = container.slice();
     } else {
       clone[key] = deepClone(container);
     }
@@ -112,6 +108,7 @@ function createMemoryStore(options = {}) {
   const auditChain = auditKeySource === null ? null : createAuditStoreChain({ hmacKey: deriveAuditChainKey(auditKeySource) });
   let committed = createMemoryState();
   let tail = Promise.resolve();
+  let routeVersion = 1;
 
   function enqueue(fn) {
     const run = tail.then(fn, fn);
@@ -147,10 +144,24 @@ function createMemoryStore(options = {}) {
     return Boolean(activeContext());
   }
 
-  // Serializes every write against a deep snapshot of the whole store so that
-  // concurrent requests can never observe or clobber each other's changes.
+  // Serializes every write against a shallow CoW snapshot of the store so that
+  // concurrent requests never clobber each other without deep-cloning untouched collections.
   async function mutate(fn, deadline) {
     if (inTransaction()) return fn(currentState());
+    if (!deadline) {
+      return enqueue(async () => {
+        const draft = cloneState(committed);
+        const ctx = { state: draft, finished: false };
+        let result;
+        try {
+          result = await asyncLocal.run(ctx, () => fn(draft));
+        } finally {
+          ctx.finished = true;
+        }
+        committed = draft;
+        return result;
+      });
+    }
     return enqueueBounded(async () => {
       const draft = cloneState(committed);
       const ctx = { state: draft, finished: false };
@@ -193,6 +204,9 @@ function createMemoryStore(options = {}) {
   const store = {
     kind: "memory",
     transaction,
+    getRouteVersion() {
+      return routeVersion;
+    },
 
     apis: {
       async get(id) {
@@ -204,6 +218,7 @@ function createMemoryStore(options = {}) {
           const existing = state.apis.get(api.id) || {};
           const merged = { ...existing, ...api, updatedAt: new Date().toISOString() };
           state.apis.set(api.id, merged);
+          routeVersion += 1;
           return deepClone(merged);
         });
       },
@@ -297,6 +312,7 @@ function createMemoryStore(options = {}) {
           }
           const item = { ...release, activatedAt: release.activatedAt || new Date().toISOString() };
           state.releases.set(key, item);
+          routeVersion += 1;
           return deepClone(item);
         });
       },
@@ -343,6 +359,7 @@ function createMemoryStore(options = {}) {
             at: event.at || new Date().toISOString()
           };
           state.activations.push(item);
+          routeVersion += 1;
           return deepClone(item);
         });
       },
@@ -409,7 +426,7 @@ function createMemoryStore(options = {}) {
         return mutate((state) => {
           const item = state.credentials.get(id);
           if (!item) return false;
-          item.revokedAt = new Date().toISOString();
+          state.credentials.set(id, { ...item, revokedAt: new Date().toISOString() });
           return true;
         });
       },
@@ -461,10 +478,18 @@ function createMemoryStore(options = {}) {
 
     invocations: {
       async create(record) {
-        return mutate((state) => {
+        if (inTransaction()) {
+          return mutate((state) => {
+            const id = record.id || `inv_${crypto.randomBytes(8).toString("hex")}`;
+            const item = { ...record, id, at: record.at || new Date().toISOString() };
+            state.invocations.push(item);
+            return deepClone(item);
+          });
+        }
+        return enqueue(() => {
           const id = record.id || `inv_${crypto.randomBytes(8).toString("hex")}`;
           const item = { ...record, id, at: record.at || new Date().toISOString() };
-          state.invocations.push(item);
+          committed.invocations.push(item);
           return deepClone(item);
         });
       },
@@ -650,7 +675,7 @@ function createMemoryStore(options = {}) {
         return mutate((state) => {
           for (const [hash, item] of state.authorTokens.entries()) {
             if (item.id === idOrHash || hash === idOrHash) {
-              item.revokedAt = new Date().toISOString();
+              state.authorTokens.set(hash, { ...item, revokedAt: new Date().toISOString() });
               return true;
             }
           }
@@ -978,6 +1003,7 @@ function createMemoryStore(options = {}) {
       state.accounts = new Map(clone.accounts.map((item) => [item.id, item]));
       state.authorTokens = new Map(clone.authorTokens.map((item) => [item.tokenHash, item]));
       state.auditEvents = clone.auditEvents;
+      routeVersion += 1;
       return { imported: countSnapshotRecords(payload) };
     }, deadline);
   };

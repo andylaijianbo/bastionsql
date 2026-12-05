@@ -72,7 +72,7 @@ function applyFieldMasking<TRow extends Record<string, unknown>>(
   }
 
   if (maskedColumns.size === 0) {
-    return rows.map((row) => ({ ...row }));
+    return rows.slice();
   }
 
   return rows.map((row) => {

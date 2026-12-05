@@ -61,14 +61,38 @@ function escapeRegex(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const MAX_ROUTE_CACHE = 1024;
+const compileRouteCache = new Map();
+const specificityCache = new Map();
+
 function compileRoute(apiPath) {
+  if (typeof apiPath === "string" && compileRouteCache.has(apiPath)) {
+    const hit = compileRouteCache.get(apiPath);
+    compileRouteCache.delete(apiPath);
+    compileRouteCache.set(apiPath, hit);
+    return hit;
+  }
   const parsed = parseRoutePath(apiPath);
-  if (!parsed.valid) return null;
-  const parts = parsed.segments.map((segment) => (segment.type === "param" ? "([^/]+)" : escapeRegex(segment.value)));
-  return {
-    regex: new RegExp("^/" + parts.join("/") + "$"),
-    paramNames: parsed.paramNames
-  };
+  const compiled = !parsed.valid
+    ? null
+    : {
+        regex: new RegExp(
+          "^/" +
+            parsed.segments
+              .map((segment) => (segment.type === "param" ? "([^/]+)" : escapeRegex(segment.value)))
+              .join("/") +
+            "$"
+        ),
+        paramNames: parsed.paramNames
+      };
+  if (typeof apiPath === "string") {
+    if (compileRouteCache.size >= MAX_ROUTE_CACHE) {
+      const oldest = compileRouteCache.keys().next().value;
+      if (oldest !== undefined) compileRouteCache.delete(oldest);
+    }
+    compileRouteCache.set(apiPath, compiled);
+  }
+  return compiled;
 }
 
 // Matches a real request path and decodes captured parameters. Invalid percent
@@ -89,7 +113,7 @@ function matchRoute(apiPath, pathname) {
     } catch {
       return { matched: false, invalidEncoding: true };
     }
-    if (value.includes("/") || value.includes("\\")) {
+    if (value.includes("\0") || value.includes("/") || value.includes("\\")) {
       return { matched: false, invalidParam: true };
     }
     Object.defineProperty(params, compiled.paramNames[index], {
@@ -122,10 +146,19 @@ function routesConflict(a, b) {
 // Higher score = more specific match. Static segments beat parameters, so the
 // runtime never relies on list order to pick a winner.
 function routeSpecificity(apiPath) {
+  if (typeof apiPath === "string" && specificityCache.has(apiPath)) {
+    return specificityCache.get(apiPath);
+  }
   const parsed = parseRoutePath(apiPath);
-  if (!parsed.valid) return 0;
-  const statics = parsed.segments.filter((s) => s.type === "static").length;
-  return statics * 1000 + parsed.segments.length;
+  const score = !parsed.valid ? 0 : parsed.segments.filter((s) => s.type === "static").length * 1000 + parsed.segments.length;
+  if (typeof apiPath === "string") {
+    if (specificityCache.size >= MAX_ROUTE_CACHE) {
+      const oldest = specificityCache.keys().next().value;
+      if (oldest !== undefined) specificityCache.delete(oldest);
+    }
+    specificityCache.set(apiPath, score);
+  }
+  return score;
 }
 
 module.exports = {

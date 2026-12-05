@@ -3,7 +3,7 @@
 import type { RequestContext } from "../http-common/types.ts";
 
 const { CODES, KernelError } = require("../../kernel/errors");
-const { routeSpecificity } = require("../../server/route");
+const { canonicalMethod, compileRoute, matchRoute, routeSpecificity } = require("../../server/route");
 const { createConsumerCatalogService } = require("../../server/catalog/service-from-store");
 const { createOpenApiValidator } = require("../../server/catalog/validator");
 const { bindingIsExpired } = require("../../server/support");
@@ -30,11 +30,88 @@ type SvcRouteMatch = {
   specificity: number;
 };
 
+type CompiledRouteEntry = {
+  api: any;
+  release: any;
+  apiPath: string;
+  method: string;
+  specificity: number;
+  compiled: { regex: RegExp; paramNames: string[] } | null;
+  hasParams: boolean;
+};
+
+function matchCompiledRoute(
+  entry: CompiledRouteEntry,
+  pathname: string
+): { matched: boolean; params: Record<string, string>; invalidEncoding?: boolean; invalidParam?: boolean; invalidRoute?: boolean } {
+  const compiled = entry.compiled || compileRoute(entry.apiPath);
+  if (!compiled) return { matched: false, params: {}, invalidRoute: true };
+  if (compiled.paramNames.length === 0) {
+    return pathname === entry.apiPath ? { matched: true, params: {} } : { matched: false, params: {} };
+  }
+  return matchRoute(entry.apiPath, pathname);
+}
+
 function createHttpConsumerHandler({ store, identity, execution, config, openApiValidator }: HttpConsumerDeps) {
   // Real OpenAPI validator (R207-08). It is created lazily and only loaded when
   // the /svc/.../_openapi endpoint is actually used, so a deployment that never
   // serves documents does not pay for it.
   const openApiValidatorInstance = openApiValidator || createOpenApiValidator({});
+  let cachedRouteVersion = -1;
+  let cachedByEnv = new Map<string, Map<string, { exact: Map<string, CompiledRouteEntry>; param: CompiledRouteEntry[] }>>();
+
+  async function getEnvMethodTable(environment: string, method: string) {
+    const version = typeof store?.getRouteVersion === "function" ? store.getRouteVersion() : -1;
+    if (version >= 0 && version !== cachedRouteVersion) {
+      cachedRouteVersion = version;
+      cachedByEnv = new Map();
+    }
+    if (version >= 0) {
+      let byMethod = cachedByEnv.get(environment);
+      if (!byMethod) {
+        const allApis: any[] = await store.apis.list();
+        const releases = await Promise.all(allApis.map((a) => store.releases.getActive(a.id, environment)));
+        byMethod = new Map();
+        for (let i = 0; i < allApis.length; i++) {
+          const api = allApis[i];
+          const rel = releases[i];
+          const apiDef = rel?.definition?.api;
+          if (!apiDef?.path) continue;
+          const apiPath = apiDef.path;
+          const apiMethod = canonicalMethod(apiDef.method || "GET");
+          const compiled = compileRoute(apiPath);
+          const entry: CompiledRouteEntry = {
+            api,
+            release: rel,
+            apiPath,
+            method: apiMethod,
+            specificity: routeSpecificity(apiPath),
+            compiled,
+            hasParams: Boolean(compiled && compiled.paramNames.length > 0)
+          };
+          let bucket = byMethod.get(apiMethod);
+          if (!bucket) {
+            bucket = { exact: new Map(), param: [] };
+            byMethod.set(apiMethod, bucket);
+          }
+          if (!entry.hasParams && compiled) {
+            if (!bucket.exact.has(apiPath)) bucket.exact.set(apiPath, entry);
+          } else {
+            bucket.param.push(entry);
+          }
+        }
+        for (const bucket of byMethod.values()) {
+          bucket.param.sort((left, right) => {
+            if (right.specificity !== left.specificity) return right.specificity - left.specificity;
+            return String(left.api.id).localeCompare(String(right.api.id));
+          });
+        }
+        cachedByEnv.set(environment, byMethod);
+      }
+      return byMethod.get(method) || null;
+    }
+    return null;
+  }
 
   return async function handleHttpConsumerRequest(ctx: RequestContext): Promise<boolean> {
     const { req, reqUrl, pathname, query, sendResponse } = ctx;
@@ -149,13 +226,45 @@ function createHttpConsumerHandler({ store, identity, execution, config, openApi
     }
 
     // Match published route path to active API release with URL template
-    // matching (H1). Routes are collected per environment: the legacy
-    // interpretation is prod, and the explicit `/svc/{env}/...` form is
-    // only accepted when that environment actually has a matching release.
-    const allApis: any[] = await store.apis.list();
+    // matching (H1). Uses compiled O(1)/pre-sorted per-env tables when the
+    // store exposes monotonic getRouteVersion(), falling back to live scan for
+    // custom stores.
+    let allApisCache: any[] | null = null;
     async function collectSvcMatches(environment: string, targetPath: string): Promise<SvcRouteMatch[]> {
+      const table = await getEnvMethodTable(environment, req.method || "GET");
+      if (table) {
+        const exactHit = table.exact.get(targetPath);
+        if (exactHit) {
+          return [{
+            api: exactHit.api,
+            release: exactHit.release,
+            params: {},
+            specificity: exactHit.specificity
+          }];
+        }
+        for (const entry of table.param) {
+          const routeMatch = matchCompiledRoute(entry, targetPath);
+          if (routeMatch.invalidEncoding || routeMatch.invalidParam) {
+            throw new KernelError(
+              CODES.SQLAPI_VALIDATION_FAILED,
+              "Request path contains an invalid or encoded path separator"
+            );
+          }
+          if (routeMatch.matched) {
+            return [{
+              api: entry.api,
+              release: entry.release,
+              params: routeMatch.params,
+              specificity: entry.specificity
+            }];
+          }
+        }
+        return [];
+      }
+
+      const apis = allApisCache || (allApisCache = await store.apis.list());
       const found: SvcRouteMatch[] = [];
-      for (const a of allApis) {
+      for (const a of apis) {
         const rel = await store.releases.getActive(a.id, environment);
         if (rel && rel.definition && rel.definition.api) {
           const apiPath = rel.definition.api.path;
@@ -213,15 +322,29 @@ function createHttpConsumerHandler({ store, identity, execution, config, openApi
       }
       inputParams = { ...query };
     } else {
-      inputParams = await readBody(req);
+      const parsedBody = await readBody(req);
+      if (!parsedBody || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+        throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Request body must be a JSON object");
+      }
+      inputParams = { ...parsedBody };
     }
 
-    // Path parameters never silently override query fields of the same name.
+    // Path parameters never silently override query or conflicting body fields of the same name.
     for (const key of Object.keys(pathParams)) {
       if (Object.prototype.hasOwnProperty.call(query, key) && req.method === "GET") {
         throw new KernelError(
           CODES.SQLAPI_VALIDATION_FAILED,
           `Path parameter '${key}' must not also be supplied in the query string`
+        );
+      }
+      if (
+        req.method !== "GET" &&
+        Object.prototype.hasOwnProperty.call(inputParams, key) &&
+        String(inputParams[key]) !== String(pathParams[key])
+      ) {
+        throw new KernelError(
+          CODES.SQLAPI_VALIDATION_FAILED,
+          `Path parameter '${key}' conflicts with body parameter '${key}'`
         );
       }
     }
@@ -236,6 +359,23 @@ function createHttpConsumerHandler({ store, identity, execution, config, openApi
       requestedFields = inputParams.fields;
     }
     delete inputParams.fields;
+
+    const declaredParamNames = new Set(
+      Array.isArray(matchedRelease.definition?.params)
+        ? matchedRelease.definition.params.map((p: any) => p?.name).filter(Boolean)
+        : []
+    );
+    let execMode: "consume" | "dry-run" = "consume";
+    if (query.mode === "dry-run" && !declaredParamNames.has("mode")) {
+      execMode = "dry-run";
+      delete inputParams.mode;
+    }
+
+    const rawIdemHeader = req.headers["idempotency-key"];
+    const headerIdem = typeof rawIdemHeader === "string" && rawIdemHeader.trim() ? rawIdemHeader.trim() : undefined;
+    const rawTicketHeader = req.headers["x-approval-ticket"];
+    const headerTicket =
+      typeof rawTicketHeader === "string" && rawTicketHeader.trim() ? rawTicketHeader.trim() : undefined;
 
     const agentSessionId = extractAgentSessionId(req);
     const maxResponseBytes = extractMaxResponseBytes(req);
@@ -252,6 +392,9 @@ function createHttpConsumerHandler({ store, identity, execution, config, openApi
       environment: svcEnvironment,
       channel: "http",
       requestId,
+      mode: execMode,
+      ...(headerIdem !== undefined ? { idempotencyKey: headerIdem } : {}),
+      ...(headerTicket !== undefined ? { approvalTicketId: headerTicket } : {}),
       ...(agentSessionId !== undefined ? { agentSessionId } : {}),
       ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
       ...(cursor !== null ? { cursor } : {})

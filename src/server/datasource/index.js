@@ -1125,8 +1125,9 @@ function createDataSourceRegistry(store, options = {}) {
       const values = bindWriteParams(paramMap, params);
 
       const normalizedIdem = typeof idempotencyKey === "string" ? idempotencyKey.trim() : "";
+      const idemFingerprint = normalizedIdem ? `${driverSql}\u0000${JSON.stringify(values)}` : undefined;
       if (normalizedIdem) {
-        const cached = writeIdempotency.get(dsId, normalizedIdem);
+        const cached = writeIdempotency.get(dsId, normalizedIdem, idemFingerprint);
         if (cached) return cached;
       }
 
@@ -1156,7 +1157,7 @@ function createDataSourceRegistry(store, options = {}) {
           }
         };
         if (normalizedIdem) {
-          writeIdempotency.set(dsId, normalizedIdem, outcome);
+          writeIdempotency.set(dsId, normalizedIdem, outcome, idemFingerprint);
         }
         return outcome;
       } catch (pgErr) {

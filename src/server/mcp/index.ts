@@ -324,20 +324,29 @@ function createMcpService({ store, identity, execution, config = {} }: McpServic
     toolset: string | string[] | null | undefined
   ): Promise<BoundEntry[]> {
     const bindings = await store.bindings.list({ consumerId, environment });
-    const entries: BoundEntry[] = [];
+    const eligible: McpBindingRecord[] = [];
     const seenApiIds = new Set<string>();
 
     for (const binding of bindings) {
-      if (binding.revokedAt) continue;
-      if (bindingIsExpired(binding)) continue;
-      if (seenApiIds.has(binding.apiId)) continue;
-
-      const activeRelease = await store.releases.getActive(binding.apiId, environment);
-      if (!activeRelease) continue;
-
+      if (binding.revokedAt || bindingIsExpired(binding) || seenApiIds.has(binding.apiId)) continue;
       seenApiIds.add(binding.apiId);
-      const apiRecord =
-        store.apis && typeof store.apis.get === "function" ? await store.apis.get(binding.apiId) : null;
+      eligible.push(binding);
+    }
+
+    const canGetApi = Boolean(store.apis && typeof store.apis.get === "function");
+    const resolved = await Promise.all(
+      eligible.map(async (binding) => {
+        const [activeRelease, apiRecord] = await Promise.all([
+          store.releases.getActive(binding.apiId, environment),
+          canGetApi ? store.apis!.get(binding.apiId) : Promise.resolve(null)
+        ]);
+        return { binding, activeRelease, apiRecord };
+      })
+    );
+
+    const entries: BoundEntry[] = [];
+    for (const { binding, activeRelease, apiRecord } of resolved) {
+      if (!activeRelease) continue;
       const defApi = extractReleaseApiMeta(activeRelease);
       const rawDomain = defApi.domain ?? defApi.group ?? apiRecord?.domain ?? null;
       const domain = typeof rawDomain === "string" && rawDomain.trim() ? rawDomain.trim() : null;

@@ -714,8 +714,9 @@ function createMysqlAdapter(options = {}) {
     const prepared = prepareMysqlWriteQuery(sql, params);
     const dsCacheKey = (ds && ds.id) || "mysql";
     const normalizedIdem = typeof idempotencyKey === "string" ? idempotencyKey.trim() : "";
+    const idemFingerprint = normalizedIdem ? `${prepared.driverSql}\u0000${JSON.stringify(prepared.values)}` : undefined;
     if (normalizedIdem) {
-      const cached = writeIdempotency.get(dsCacheKey, normalizedIdem);
+      const cached = writeIdempotency.get(dsCacheKey, normalizedIdem, idemFingerprint);
       if (cached) return cached;
     }
 
@@ -755,7 +756,7 @@ function createMysqlAdapter(options = {}) {
         }
       };
       if (normalizedIdem) {
-        writeIdempotency.set(dsCacheKey, normalizedIdem, outcome);
+        writeIdempotency.set(dsCacheKey, normalizedIdem, outcome, idemFingerprint);
       }
       return outcome;
     } catch (err) {

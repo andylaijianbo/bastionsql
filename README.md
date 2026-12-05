@@ -202,6 +202,9 @@ npm run check:policy-adr
 # Unit & deploy-artifact tests (kernel, cli, server, deploy)
 npm run test:unit
 
+# Hot-path microbenchmarks (SQL AST analysis, route matching, execution pipeline)
+npm run bench
+
 # Agentic platform end-to-end tests (Authoring MCP, Consumer MCP SDK, Control/Data split)
 npm run test:e2e
 
@@ -235,6 +238,7 @@ node scripts/supply-chain/run.js --main-only --audit-registry https://registry.n
   - [ADR-0038](docs/adr/0038-unified-capability-ir-and-executor-spi.md) — Unified Capability IR and Executor SPI
   - [ADR-0039](docs/adr/0039-studio-server-single-authority-and-typescript-migration.md) — Studio Server single authority and Node 22 erasable TypeScript migration
   - [ADR-0040](docs/adr/0040-agentic-discovery-authoring-mcp-and-guardrails.md) — Progressive MCP discovery, Authoring MCP (`/mcp-author`), OBO, runtime guardrails, and extended executors
+  - [ADR-0041](docs/adr/0041-principal-architecture-reevaluation-and-next-gen-blueprint.md) — Principal architecture re-evaluation, hot-path optimization benchmarks (`48x–363x`), repository unification, and next-gen blueprint
 
 ---
 

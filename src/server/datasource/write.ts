@@ -30,16 +30,30 @@ const { CODES, KernelError } = require("../../kernel/errors") as {
   CODES: Record<string, string>;
   KernelError: KernelErrorConstructor;
 };
-const { analyzeSql } = require("../../kernel/sql") as {
+const { analyzeSql, scanSql } = require("../../kernel/sql") as {
   analyzeSql: (sql: string, options?: { dialect?: string; operation?: string }) => SqlAnalysis;
+  scanSql: (sql: string, dialect?: string) => Array<{ type: string; value: string }>;
 };
 
 /**
  * Strip at most one trailing semicolon outside string literals or comments
  * and validate that the SQL contains a single valid DML statement.
  */
-function stripTrailingSemicolon(sql: string): string {
-  return String(sql || "").trim().replace(/;\s*$/, "").trim();
+function stripTrailingSemicolon(sql: string, dialect = "postgresql"): string {
+  const raw = String(sql || "").trim();
+  if (!raw) return "";
+  const segments = scanSql(raw, dialect);
+  let idx = segments.length - 1;
+  while (idx >= 0 && (segments[idx].type === "comment" || (segments[idx].type === "code" && !segments[idx].value.trim()))) {
+    idx--;
+  }
+  if (idx >= 0 && segments[idx].type === "code") {
+    const updated = segments[idx].value.replace(/;\s*$/, "");
+    if (updated !== segments[idx].value) {
+      segments[idx] = { ...segments[idx], value: updated };
+    }
+  }
+  return segments.map((s) => s.value).join("").trim();
 }
 
 /**
@@ -58,7 +72,7 @@ function validateSingleWriteSql(sql: unknown, dialect = "postgresql"): { sql: st
     });
   }
 
-  const normalizedSql = stripTrailingSemicolon(trimmed);
+  const normalizedSql = stripTrailingSemicolon(trimmed, dialect);
   const analysis = analyzeSql(normalizedSql, { dialect });
   if (!analysis || analysis.isValid !== true) {
     throw new KernelError(
@@ -201,6 +215,7 @@ function extractMysqlExplainRows(explainResult: unknown): number {
 
 interface IdempotencyEntry {
   expiresAt: number;
+  fingerprint: string | null;
   outcome: ExecutionOutcome;
 }
 
@@ -211,23 +226,24 @@ export interface WriteIdempotencyCacheOptions {
 }
 
 export interface WriteIdempotencyCache {
-  get: (dsId: string, key: string) => ExecutionOutcome | null;
-  set: (dsId: string, key: string, outcome: ExecutionOutcome) => void;
+  get: (dsId: string, key: string, fingerprint?: string) => ExecutionOutcome | null;
+  set: (dsId: string, key: string, outcome: ExecutionOutcome, fingerprint?: string) => void;
   size: () => number;
   clear: () => void;
 }
 
 /**
- * Bounded in-memory write idempotency replay cache keyed by `${dsId}:${idempotencyKey}`.
+ * Bounded in-memory write idempotency replay cache keyed by `${dsId}\0${idempotencyKey}`.
  */
 function createWriteIdempotencyCache(options: WriteIdempotencyCacheOptions = {}): WriteIdempotencyCache {
   const maxEntries = Math.max(1, options.maxEntries ?? 1000);
   const ttlMs = Math.max(1, options.ttlMs ?? 300_000);
   const now = options.now ?? (() => Date.now());
   const entries = new Map<string, IdempotencyEntry>();
+  let writesSincePrune = 0;
 
   function cacheKey(dsId: string, key: string): string {
-    return `${dsId}:${key}`;
+    return `${dsId}\u0000${key}`;
   }
 
   function pruneExpired(currentTime: number): void {
@@ -239,7 +255,7 @@ function createWriteIdempotencyCache(options: WriteIdempotencyCacheOptions = {})
   }
 
   return {
-    get(dsId: string, key: string): ExecutionOutcome | null {
+    get(dsId: string, key: string, fingerprint?: string): ExecutionOutcome | null {
       const k = String(key || "").trim();
       if (!k) return null;
       const fullKey = cacheKey(dsId, k);
@@ -249,6 +265,13 @@ function createWriteIdempotencyCache(options: WriteIdempotencyCacheOptions = {})
       if (entry.expiresAt <= currentTime) {
         entries.delete(fullKey);
         return null;
+      }
+      if (fingerprint !== undefined && entry.fingerprint !== null && entry.fingerprint !== fingerprint) {
+        throw new KernelError(
+          CODES.SQLAPI_VALIDATION_FAILED,
+          "Idempotency-Key reuse with different SQL or parameters is not permitted",
+          { retry: false }
+        );
       }
       // Refresh LRU insertion order.
       entries.delete(fullKey);
@@ -264,11 +287,15 @@ function createWriteIdempotencyCache(options: WriteIdempotencyCacheOptions = {})
       };
     },
 
-    set(dsId: string, key: string, outcome: ExecutionOutcome): void {
+    set(dsId: string, key: string, outcome: ExecutionOutcome, fingerprint?: string): void {
       const k = String(key || "").trim();
       if (!k) return;
       const currentTime = now();
-      pruneExpired(currentTime);
+      writesSincePrune += 1;
+      if (entries.size >= maxEntries || writesSincePrune >= 128) {
+        writesSincePrune = 0;
+        pruneExpired(currentTime);
+      }
       const fullKey = cacheKey(dsId, k);
       if (entries.has(fullKey)) {
         entries.delete(fullKey);
@@ -288,6 +315,7 @@ function createWriteIdempotencyCache(options: WriteIdempotencyCacheOptions = {})
       };
       entries.set(fullKey, {
         expiresAt: currentTime + ttlMs,
+        fingerprint: fingerprint ?? null,
         outcome: storedOutcome
       });
     },
