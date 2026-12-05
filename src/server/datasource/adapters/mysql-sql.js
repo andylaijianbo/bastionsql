@@ -10,6 +10,7 @@
 
 const { CODES, KernelError } = require("../../../kernel/errors");
 const { analyzeSql, rewritePlaceholders } = require("../../../kernel/sql");
+const { validateSingleWriteSql, bindWriteParams } = require("../write.ts");
 
 function sqlRejected(message) {
   return new KernelError(CODES.SQLAPI_SQL_REJECTED, message);
@@ -198,8 +199,27 @@ function buildBoundedMysqlQuery(driverSql, values, maxRows) {
   return { boundedSql, boundedValues: [...values, maxRows + 1] };
 }
 
+// Validates a MySQL single-statement write (INSERT/UPDATE/DELETE) and returns
+// the normalized driver SQL with `?` placeholders plus ordered parameter values.
+function prepareMysqlWriteQuery(sql, params = {}) {
+  const scanned = scanMysqlSql(sql);
+  if (scanned.error) throw sqlRejected(`SQL is not a valid single statement: ${scanned.error}`);
+  if (scanned.statements > 1) throw sqlRejected("Multiple statements are not allowed");
+  if (scanned.statements === 0) throw sqlRejected("SQL must contain one statement");
+  if (scanned.executableComment) throw sqlRejected("Executable version comments are not allowed");
+  if (scanned.intoFile) throw sqlRejected("INTO OUTFILE/DUMPFILE is not allowed");
+  if (scanned.intoUserVariable) throw sqlRejected("User variable writes are not allowed");
+  if (scanned.loadFile) throw sqlRejected("File access functions are not allowed");
+
+  const validated = validateSingleWriteSql(sql, "mysql");
+  const { sql: driverSql, paramMap } = rewritePlaceholders(validated.sql, "mysql");
+  const values = bindWriteParams(paramMap, params);
+  return { driverSql, paramMap, values, statementType: validated.statementType };
+}
+
 module.exports = {
   scanMysqlSql,
   prepareMysqlReadOnlyQuery,
+  prepareMysqlWriteQuery,
   buildBoundedMysqlQuery
 };

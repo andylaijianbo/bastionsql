@@ -16,3 +16,4 @@ Thumbs.db
 apis/*/.state/lock.json
 *.sqlite
 *.sqlite-*
+output/

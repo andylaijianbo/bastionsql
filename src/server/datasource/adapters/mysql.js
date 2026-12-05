@@ -12,7 +12,8 @@ const crypto = require("node:crypto");
 const { CODES, KernelError } = require("../../../kernel/errors");
 const { pinConnection, withTimeout, StageTimeoutError } = require("../net");
 const { validateHost } = require("../index");
-const { prepareMysqlReadOnlyQuery, buildBoundedMysqlQuery } = require("./mysql-sql");
+const { prepareMysqlReadOnlyQuery, prepareMysqlWriteQuery, buildBoundedMysqlQuery } = require("./mysql-sql");
+const { extractMysqlExplainRows, createWriteIdempotencyCache } = require("../write.ts");
 
 const ALLOWED_CONNECTION_KEYS = new Set(["host", "port", "database", "user", "password", "ssl", "connectionString"]);
 const ALLOWED_SSL_KEYS = new Set(["ca", "cert", "key", "rejectUnauthorized"]);
@@ -265,6 +266,7 @@ function createMysqlAdapter(options = {}) {
   const pools = new Map();
   const pendingEnds = new Set();
   const closeFailures = new Map();
+  const writeIdempotency = createWriteIdempotencyCache();
   let closed = false;
   let closePromise = null;
 
@@ -614,6 +616,174 @@ function createMysqlAdapter(options = {}) {
     }
   }
 
+  async function checkoutMysqlConn(ds, timeoutMs, deadlineAt) {
+    const connection = normalizeMysqlConnection(ds && ds.connection !== undefined ? ds.connection : ds, config);
+    const pinned = await resolvePinned(connection, deadlineAt);
+    if (pinned.error) throw timeoutError(timeoutMs);
+    assertOpen();
+    const pool = await poolFor(pinned.config);
+
+    let conn = null;
+    let checkout = null;
+    try {
+      conn = await stage(
+        () => {
+          checkout = pool.getConnection();
+          return checkout;
+        },
+        deadlineAt,
+        timeoutMs
+      );
+      if (pinned.config.ssl !== undefined) assertTlsIdentity(conn, pinned.config);
+      return conn;
+    } catch (err) {
+      if (checkout) checkout.then((late) => late.destroy()).catch(() => {});
+      if (err instanceof StageTimeoutError || err.code === "DATAAPI_STAGE_TIMEOUT") throw timeoutError(timeoutMs);
+      throw err instanceof KernelError ? err : unavailableError("Cannot connect to the data source");
+    }
+  }
+
+  async function estimateWriteRows(ds, queryOptions = {}) {
+    assertOpen();
+    const { sql, params = {}, timeoutMs = 3000 } = queryOptions;
+    if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+      throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "timeoutMs must be a positive integer");
+    }
+    const prepared = prepareMysqlWriteQuery(sql, params);
+    const deadlineAt = config.now() + timeoutMs;
+    const conn = await checkoutMysqlConn(ds, timeoutMs, deadlineAt);
+    let destroy = false;
+    try {
+      await stage(
+        () => conn.query(`SET SESSION max_execution_time = ${Math.max(1, Math.floor(timeoutMs))}`),
+        deadlineAt,
+        timeoutMs
+      );
+      // MySQL rejects `EXPLAIN FORMAT=JSON <DML>` inside `START TRANSACTION READ ONLY`,
+      // so run EXPLAIN inside a rollback-only transaction boundary.
+      await stage(() => conn.query("START TRANSACTION"), deadlineAt, timeoutMs);
+      const [rows] = await stage(
+        () => conn.query(`EXPLAIN FORMAT=JSON ${prepared.driverSql}`, prepared.values),
+        deadlineAt,
+        timeoutMs
+      );
+      await stage(() => conn.query("ROLLBACK"), deadlineAt, timeoutMs);
+      return extractMysqlExplainRows(rows);
+    } catch (err) {
+      const timedOut = err instanceof StageTimeoutError || err.code === "DATAAPI_STAGE_TIMEOUT";
+      if (timedOut) {
+        destroy = true;
+        throw timeoutError(timeoutMs);
+      }
+      if (err instanceof KernelError) {
+        destroy = true;
+        throw err;
+      }
+      destroy = true;
+      try {
+        await stage(() => conn.query("ROLLBACK"), deadlineAt, timeoutMs);
+        destroy = false;
+      } catch {
+        destroy = true;
+      }
+      throw mapDriverError(err, timeoutMs);
+    } finally {
+      if (conn) {
+        if (destroy) conn.destroy();
+        else conn.release();
+      }
+    }
+  }
+
+  async function executeWrite(ds, queryOptions = {}) {
+    assertOpen();
+    const {
+      sql,
+      params = {},
+      timeoutMs = 3000,
+      maxRows = 1000,
+      idempotencyKey = "",
+      approvalTicketId = ""
+    } = queryOptions;
+    if (!Number.isInteger(maxRows) || maxRows <= 0) {
+      throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "maxRows must be a positive integer");
+    }
+    if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+      throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "timeoutMs must be a positive integer");
+    }
+    const prepared = prepareMysqlWriteQuery(sql, params);
+    const dsCacheKey = (ds && ds.id) || "mysql";
+    const normalizedIdem = typeof idempotencyKey === "string" ? idempotencyKey.trim() : "";
+    if (normalizedIdem) {
+      const cached = writeIdempotency.get(dsCacheKey, normalizedIdem);
+      if (cached) return cached;
+    }
+
+    const deadlineAt = config.now() + timeoutMs;
+    const conn = await checkoutMysqlConn(ds, timeoutMs, deadlineAt);
+    let destroy = false;
+    try {
+      await stage(
+        () => conn.query(`SET SESSION max_execution_time = ${Math.max(1, Math.floor(timeoutMs))}`),
+        deadlineAt,
+        timeoutMs
+      );
+      await stage(() => conn.query("START TRANSACTION"), deadlineAt, timeoutMs);
+      const [driverResult] = await stage(() => conn.query(prepared.driverSql, prepared.values), deadlineAt, timeoutMs);
+      await stage(() => conn.query("COMMIT"), deadlineAt, timeoutMs);
+
+      const allRows = Array.isArray(driverResult) ? driverResult : [];
+      const truncated = allRows.length > maxRows;
+      const rows = truncated ? allRows.slice(0, maxRows) : allRows;
+      const affected =
+        driverResult && typeof driverResult === "object" && !Array.isArray(driverResult) && typeof driverResult.affectedRows === "number"
+          ? driverResult.affectedRows
+          : rows.length;
+      const outcome = {
+        rows,
+        rowCount: affected,
+        truncated,
+        driverSql: prepared.driverSql,
+        metadata: {
+          idempotencyKey: normalizedIdem || null,
+          approvalTicketId: typeof approvalTicketId === "string" && approvalTicketId.trim() ? approvalTicketId.trim() : null,
+          insertId:
+            driverResult && typeof driverResult === "object" && !Array.isArray(driverResult) && driverResult.insertId !== undefined
+              ? driverResult.insertId
+              : null,
+          replayed: false
+        }
+      };
+      if (normalizedIdem) {
+        writeIdempotency.set(dsCacheKey, normalizedIdem, outcome);
+      }
+      return outcome;
+    } catch (err) {
+      const timedOut = err instanceof StageTimeoutError || err.code === "DATAAPI_STAGE_TIMEOUT";
+      if (timedOut) {
+        destroy = true;
+        throw timeoutError(timeoutMs);
+      }
+      if (err instanceof KernelError) {
+        destroy = true;
+        throw err;
+      }
+      destroy = true;
+      try {
+        await stage(() => conn.query("ROLLBACK"), deadlineAt, timeoutMs);
+        destroy = false;
+      } catch {
+        destroy = true;
+      }
+      throw mapDriverError(err, timeoutMs);
+    } finally {
+      if (conn) {
+        if (destroy) conn.destroy();
+        else conn.release();
+      }
+    }
+  }
+
   function close() {
     if (closePromise) return closePromise;
     closed = true;
@@ -658,6 +828,8 @@ function createMysqlAdapter(options = {}) {
     dialect: "mysql",
     testConnection,
     executeQuery,
+    estimateWriteRows,
+    executeWrite,
     close,
     stats() {
       return { pools: pools.size, pendingEnds: pendingEnds.size, closeFailures: closeFailures.size, closed };

@@ -106,6 +106,8 @@ jobs:
       - name: Approval-policy ADR reference check
         run: npm run check:policy-adr
       - run: npm run test:unit
+      - name: Agentic Platform E2E suite
+        run: npm run test:e2e
 
   container:
     name: Container build and readiness smoke (Docker)

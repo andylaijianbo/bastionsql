@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — Transactional Writes, GitOps Sync, Agentic UI & Split-Plane Deployment
+- **Transactional SQL Writes (`src/server/datasource/write.ts`, `src/server/datasource/index.js`, `src/server/datasource/adapters/mysql.js`)**: Implemented real PostgreSQL and MySQL `estimateWriteRows` (`EXPLAIN (FORMAT JSON)` / `EXPLAIN FORMAT=JSON`) and transactional `executeWrite` (`BEGIN`/`COMMIT`/`ROLLBACK` with bounded write idempotency replay cache), keeping `executeQuery` strictly read-only.
+- **CLI GitOps Sync (`src/cli/sync.ts`, `src/cli/dataapi.js`)**: Added `dataapi pull`, `dataapi push`, and `dataapi sync` (`--dry-run`, `--apply`, `--prefer server|local`, `--include-candidates`, `--api`).
+- **Web Workbench Agentic UI (`app.js`, `styles.css`, `src/surfaces/http-manage/audit-ops.ts`)**: Exposed `role` and `agentic` endpoint/guardrail status on `GET /manage/settings`; added Agentic capability authoring (`sql-read` / `sql-write` / `http-upstream`, `toolset`, `maxResponseBytes`, `batchThreshold`, OBO toggle, upstream template), Inspector MCP IR preview, and Debug Progressive Discovery hints.
+- **Kernel TypeScript Primitives (`src/kernel/*.ts`)**: Migrated `roles`, `slug`, `hash`, and `errors` to strict erasable Node 22 TypeScript behind CommonJS bridges.
+- **Helm Split Planes & CI E2E (`deploy/helm/dataapi-studio/`, `.github/workflows/ci.yml`)**: Added `config.role` and `splitPlanes.enabled` dual-Deployment templates to the Helm chart and wired `npm run test:e2e` into CI.
+
 ### Added — Agentic API Platform Phase 2: Consumer MCP Discovery, Resources & Remediation
 - **Agent Error Remediation (`src/core/errors/`)**: Added `buildAgentRemediation(code, details)` providing structured `{ code, retryable, action, remediationHint, details }` guidance for platform error codes (`SQLAPI_PARAM_INVALID`, `SQLAPI_FIELD_DENIED`, `SQLAPI_RATE_LIMITED`, `SQLAPI_NO_ACTIVE_RELEASE`, `SQLAPI_FORBIDDEN`, `SQLAPI_TIMEOUT`, `SQLAPI_LOOP_DETECTED`, `SQLAPI_PAYLOAD_TOO_LARGE`, `SQLAPI_APPROVAL_REQUIRED`, `SQLAPI_EXECUTION_FAILED`).
 - **Capability Discovery & MCP Resources (`src/data-plane/discovery/`)**: Implemented `discoverCapabilities`, `describeCapability`, `listCatalogResources`, and `readCatalogResource` serving `dataapi://catalog/summary` and `dataapi://apis/{apiId}/contract` strictly scoped to active, unexpired consumer Access Bindings.

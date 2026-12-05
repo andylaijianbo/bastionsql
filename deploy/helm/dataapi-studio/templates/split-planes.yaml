@@ -1,0 +1,210 @@
+{{- if .Values.splitPlanes.enabled }}
+{{- $root := . -}}
+{{- range $plane := list "control" "data" }}
+{{- $planeCfg := index $root.Values.splitPlanes $plane -}}
+{{- $port := int (default $root.Values.service.port $planeCfg.servicePort) -}}
+{{- $replicas := int (default $root.Values.replicaCount $planeCfg.replicaCount) -}}
+{{- $configYaml := include "dataapi-studio.configWithRole" (dict "root" $root "role" $plane "port" $port) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "dataapi-studio.fullname" $root }}-{{ $plane }}-config
+  labels:
+    {{- include "dataapi-studio.selectorLabels" $root | nindent 4 }}
+    app.kubernetes.io/version: {{ $root.Chart.AppVersion | quote }}
+    app.kubernetes.io/component: {{ $plane }}-plane
+    app.kubernetes.io/managed-by: {{ $root.Release.Service }}
+    helm.sh/chart: {{ include "dataapi-studio.chart" $root }}
+data:
+  studio-server.yaml: |
+    {{- $configYaml | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "dataapi-studio.fullname" $root }}-{{ $plane }}
+  labels:
+    {{- include "dataapi-studio.selectorLabels" $root | nindent 4 }}
+    app.kubernetes.io/version: {{ $root.Chart.AppVersion | quote }}
+    app.kubernetes.io/component: {{ $plane }}-plane
+    app.kubernetes.io/managed-by: {{ $root.Release.Service }}
+    helm.sh/chart: {{ include "dataapi-studio.chart" $root }}
+spec:
+  replicas: {{ $replicas }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "dataapi-studio.selectorLabels" $root | nindent 6 }}
+      app.kubernetes.io/component: {{ $plane }}-plane
+  template:
+    metadata:
+      labels:
+        {{- include "dataapi-studio.selectorLabels" $root | nindent 8 }}
+        app.kubernetes.io/version: {{ $root.Chart.AppVersion | quote }}
+        app.kubernetes.io/component: {{ $plane }}-plane
+        app.kubernetes.io/managed-by: {{ $root.Release.Service }}
+        helm.sh/chart: {{ include "dataapi-studio.chart" $root }}
+        {{- with $root.Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ $configYaml | sha256sum }}
+        {{- with $root.Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "dataapi-studio.serviceAccountName" $root }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ $root.Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml $root.Values.podSecurityContext | nindent 8 }}
+      {{- with $root.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: server
+          image: "{{ $root.Values.image.repository }}:{{ $root.Values.image.tag }}"
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          command: ["node", "src/cli/bin.js"]
+          args: ["server", "start", "--config", "/etc/dataapi/studio-server.yaml", "--role", "{{ $plane }}"]
+          ports:
+            - name: http
+              containerPort: {{ $port }}
+              protocol: TCP
+          env:
+            - name: {{ $root.Values.secrets.secretKeyKey }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $root.Values.secrets.existingSecret }}
+                  key: {{ $root.Values.secrets.secretKeyKey }}
+            - name: {{ $root.Values.secrets.paramHashKeyKey }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $root.Values.secrets.existingSecret }}
+                  key: {{ $root.Values.secrets.paramHashKeyKey }}
+            - name: {{ $root.Values.store.urlEnv }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $root.Values.secrets.existingSecret }}
+                  key: {{ $root.Values.secrets.storeUrlKey }}
+            {{- if $root.Values.bootstrapAdminId }}
+            - name: DATAAPI_BOOTSTRAP_ADMIN
+              value: {{ $root.Values.bootstrapAdminId | quote }}
+            {{- end }}
+            {{- if $root.Values.secrets.metricsTokenKey }}
+            - name: DATAAPI_METRICS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $root.Values.secrets.existingSecret }}
+                  key: {{ $root.Values.secrets.metricsTokenKey }}
+            {{- end }}
+            {{- with $root.Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dataapi
+              readOnly: true
+            - name: tmp
+              mountPath: {{ $root.Values.tmpDir }}
+            {{- if $root.Values.tls.enabled }}
+            - name: tls
+              mountPath: {{ $root.Values.tls.mountPath }}
+              readOnly: true
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: {{ $root.Values.probes.readiness.path }}
+              port: http
+              scheme: {{ include "dataapi-studio.probeScheme" $root }}
+            initialDelaySeconds: {{ $root.Values.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ $root.Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ $root.Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ $root.Values.probes.readiness.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: {{ $root.Values.probes.liveness.path }}
+              port: http
+              scheme: {{ include "dataapi-studio.probeScheme" $root }}
+            initialDelaySeconds: {{ $root.Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ $root.Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ $root.Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ $root.Values.probes.liveness.failureThreshold }}
+          startupProbe:
+            httpGet:
+              path: {{ $root.Values.probes.startup.path }}
+              port: http
+              scheme: {{ include "dataapi-studio.probeScheme" $root }}
+            periodSeconds: {{ $root.Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ $root.Values.probes.startup.failureThreshold }}
+          resources:
+            {{- toYaml $root.Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml $root.Values.containerSecurityContext | nindent 12 }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "dataapi-studio.fullname" $root }}-{{ $plane }}-config
+            defaultMode: 0440
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ $root.Values.tmpDirSizeLimit }}
+        {{- if $root.Values.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ $root.Values.tls.existingSecret }}
+            defaultMode: 0440
+        {{- end }}
+      {{- with $root.Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $root.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $root.Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $root.Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $root.Values.priorityClassName }}
+      priorityClassName: {{ $root.Values.priorityClassName }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "dataapi-studio.fullname" $root }}-{{ $plane }}
+  labels:
+    {{- include "dataapi-studio.selectorLabels" $root | nindent 4 }}
+    app.kubernetes.io/version: {{ $root.Chart.AppVersion | quote }}
+    app.kubernetes.io/component: {{ $plane }}-plane
+    app.kubernetes.io/managed-by: {{ $root.Release.Service }}
+    helm.sh/chart: {{ include "dataapi-studio.chart" $root }}
+  {{- with $root.Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $root.Values.service.type }}
+  ports:
+    - name: http
+      port: {{ $port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "dataapi-studio.selectorLabels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $plane }}-plane
+{{ end }}
+{{- end }}

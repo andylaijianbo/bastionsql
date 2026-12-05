@@ -411,3 +411,9 @@ input:disabled, select:disabled, textarea:disabled { background: var(--surface-3
 [data-role-gate] { margin-top: 4px; }
 .table [data-audit-actor] .chip + .chip { margin-left: 4px; }
 .table [data-setting] td:first-child { white-space: nowrap; }
+.agentic-hint {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 10px 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-line); background: var(--accent-soft);
+  color: var(--text-2); font-size: 12.5px; line-height: 1.5;
+}

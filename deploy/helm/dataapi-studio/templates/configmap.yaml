@@ -1,3 +1,4 @@
+{{- if not .Values.splitPlanes.enabled }}
 {{/*
 The server configuration file. It contains no secret value: every credential is
 referenced by the *name* of an environment variable, and the Deployment supplies
@@ -12,3 +13,4 @@ metadata:
 data:
   studio-server.yaml: |
     {{- include "dataapi-studio.config" . | nindent 4 }}
+{{- end }}

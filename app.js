@@ -708,6 +708,11 @@ const Store = {
         method: def.api?.method || "GET",
         operation: def.api?.operation || "SELECT",
         source: def.api?.dataSource || "default",
+        kind: def.api?.kind || (def.api?.upstream ? "http-upstream" : "sql-read"),
+        toolset: def.api?.toolset || "",
+        upstream: def.api?.upstream ? { method: def.api.upstream.method || "GET", url: def.api.upstream.url || "" } : { method: "GET", url: "" },
+        limits: def.api?.limits ? { ...def.api.limits } : {},
+        agentic: def.api?.agentic ? { ...def.api.agentic } : {},
         sql: def.sql || "",
         params: def.params || [],
         fields: def.fields || [],
@@ -1134,6 +1139,13 @@ const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 const OPERATIONS = ["SELECT", "INSERT", "UPDATE", "DELETE"];
 const PARAM_TYPES = ["UUID", "TEXT", "INTEGER", "NUMERIC", "DATE", "TIMESTAMP"];
 const FIELD_TYPES = ["UUID", "TEXT", "NUMERIC", "INTEGER", "TIMESTAMP", "DATE"];
+const CAPABILITY_KINDS = ["sql-read", "sql-write", "http-upstream"];
+const kindLabels = {
+  "sql-read": "只读 SQL 查询 (sql-read)",
+  "sql-write": "受控 SQL 写入 (sql-write)",
+  "http-upstream": "受控 HTTP 上游 (http-upstream)"
+};
+const UPSTREAM_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
 /* ---------- Pure helpers ---------- */
 
@@ -1149,6 +1161,7 @@ function emptySelected() {
   return {
     id: "", group: "", name: "", method: "GET", operation: "SELECT", path: "", status: "Draft",
     owner: "", source: "", schema: "", security: "", cache: "No cache", risk: "Low", version: 1,
+    kind: "sql-read", toolset: "", upstream: { method: "GET", url: "" }, limits: {}, agentic: { oboEnabled: true },
     sql: "", params: [], fields: [],
     review: { approved: false, changesRequested: false, scheduled: false, publishedAt: null },
     audit: [], versionHistory: [], snapshots: [], lock: null
@@ -1194,6 +1207,11 @@ function flattenLoaded(id, loaded) {
     schema: api.schema,
     security: api.security,
     cache: api.cache,
+    kind: api.kind || (api.upstream ? "http-upstream" : "sql-read"),
+    toolset: api.toolset || "",
+    upstream: api.upstream ? { method: api.upstream.method || "GET", url: api.upstream.url || "" } : { method: "GET", url: "" },
+    limits: api.limits ? { ...api.limits } : {},
+    agentic: api.agentic ? { ...api.agentic } : { oboEnabled: true },
     risk: loaded && loaded.risk,
     version: review.version,
     sql: (loaded && loaded.sql) || "",
@@ -1242,20 +1260,36 @@ function lockIsActive(lock) {
 }
 
 function definitionBody(api) {
+  const apiMeta = {
+    id: api.id,
+    name: api.name,
+    method: api.method,
+    operation: api.operation,
+    path: api.path,
+    owner: api.owner,
+    group: api.group,
+    source: api.source,
+    schema: api.schema,
+    security: api.security,
+    cache: api.cache
+  };
+  if (api.kind && api.kind !== "sql-read") apiMeta.kind = api.kind;
+  else if (api.kind === "sql-read") apiMeta.kind = "sql-read";
+  if (api.toolset) apiMeta.toolset = api.toolset;
+  if (api.kind === "http-upstream" || (api.upstream && api.upstream.url)) {
+    apiMeta.upstream = {
+      method: (api.upstream && api.upstream.method) || "GET",
+      url: (api.upstream && api.upstream.url) || ""
+    };
+  }
+  if (api.limits && (api.limits.maxResponseBytes || api.limits.batchThreshold)) {
+    apiMeta.limits = { ...api.limits };
+  }
+  if (api.agentic && api.agentic.oboEnabled !== undefined) {
+    apiMeta.agentic = { ...api.agentic };
+  }
   return {
-    api: {
-      id: api.id,
-      name: api.name,
-      method: api.method,
-      operation: api.operation,
-      path: api.path,
-      owner: api.owner,
-      group: api.group,
-      source: api.source,
-      schema: api.schema,
-      security: api.security,
-      cache: api.cache
-    },
+    api: apiMeta,
     sql: api.sql,
     params: api.params,
     fields: api.fields
@@ -1935,6 +1969,28 @@ function renderAuthor(api) {
         </div>
       </section>
 
+      <section class="panel" data-agentic-config="true">
+        <div class="panel-head"><h2>Agentic 能力与运行护栏</h2><span class="tiny">编译至 CapabilityIR · 同步到 /mcp 工具契约</span></div>
+        <div class="panel-body stack">
+          <div class="config-grid">
+            <label class="field"><span>能力类型</span><select id="capabilityKindSelect" aria-label="能力类型" ${disabled}>${options(CAPABILITY_KINDS, api.kind || "sql-read", kindLabels)}</select></label>
+            <label class="field"><span>工具域 (Toolset)</span><input id="toolsetInput" class="mono" aria-label="工具域 (Toolset)" placeholder="例如 commerce-orders" value="${escapeHtml(api.toolset || "")}" ${disabled} /></label>
+            <label class="field"><span>响应字节预算</span><input id="maxResponseBytesInput" type="number" min="256" aria-label="响应字节预算" placeholder="默认 65536" value="${escapeHtml(api.limits?.maxResponseBytes ?? "")}" ${disabled} /></label>
+            <label class="field"><span>OBO 委派上下文</span><span class="row" style="padding-top:6px;"><input id="oboEnabledCheckbox" type="checkbox" aria-label="启用 OBO 委派上下文" ${api.agentic?.oboEnabled === false ? "" : "checked"} ${disabled} /><span class="tiny">按最终用户身份二次收敛字段权限</span></span></label>
+          </div>
+          ${(api.kind || "sql-read") === "http-upstream" ? `
+          <div class="basics">
+            <label class="field"><span>上游方法</span><select id="upstreamMethodSelect" aria-label="上游方法" ${disabled}>${options(UPSTREAM_METHODS, api.upstream?.method || "GET")}</select></label>
+            <label class="field" style="grid-column: span 3;"><span>上游 URL</span><input id="upstreamUrlInput" class="mono" aria-label="上游 URL" placeholder="https://internal.example.com/v1/items/{id}" value="${escapeHtml(api.upstream?.url || "")}" ${disabled} /></label>
+          </div>` : ""}
+          ${(api.kind || "sql-read") === "sql-write" ? `
+          <div class="basics">
+            <label class="field"><span>批量审批阈值</span><input id="batchThresholdInput" type="number" min="1" aria-label="批量审批阈值" placeholder="默认 100" value="${escapeHtml(api.limits?.batchThreshold ?? "")}" ${disabled} /></label>
+            <div class="tiny muted" style="grid-column: span 3; align-self: end;">受控写入强制校验 <code>idempotencyKey</code>，超过预估影响行阈值需提供 <code>approvalTicketId</code>；支持 <code>mode=dry-run</code> 影响预估。</div>
+          </div>` : ""}
+        </div>
+      </section>
+
       <section class="panel">
         <div class="panel-head"><h2>SQL</h2><span class="tiny">query.sql · 参数使用 :name 绑定</span></div>
         <div class="sql-editor-wrap">
@@ -1992,6 +2048,14 @@ function renderInspector(api) {
           ${fields.map((field, index) => `<div class="perm-row"><span class="mono">${escapeHtml(field.name)}</span><button class="perm-toggle ${escapeHtml(field.permission)}" data-toggle-permission="${index}" type="button" ${disabledAttr(locked)}>${permissionLabels[field.permission] || field.permission}</button></div>`).join("") || `<div class="empty">没有字段。</div>`}
         </div>
       </div>
+      <div class="insp-section" data-inspector="capability-ir">
+        <div class="insp-head"><h3>Agentic MCP 契约</h3><span class="chip blue">${escapeHtml(api.kind || "sql-read")}</span></div>
+        <div class="stack" style="gap:6px;">
+          <div class="row"><span class="tiny muted">工具名</span><span class="mono">${escapeHtml(String(api.id || "").replace(/-/g, "_") || "-")}</span></div>
+          <div class="row"><span class="tiny muted">副作用</span><span class="chip ${(api.kind || "sql-read") === "sql-write" ? "amber" : "green"}">${(api.kind || "sql-read") === "sql-write" ? "write (需幂等键)" : "read-only"}</span></div>
+          ${api.toolset ? `<div class="row"><span class="tiny muted">Toolset</span><span class="chip gray">${escapeHtml(api.toolset)}</span></div>` : ""}
+        </div>
+      </div>
       <div class="insp-section">
         <div class="insp-head"><h3>验证</h3><span class="${Store.validation.status === "Passed" ? "check" : "warn"}">${validationLabels[Store.validation.status]}</span></div>
         ${Store.validation.messages.length ? `<ul class="reason-list">${Store.validation.messages.map((message) => `<li class="warn">${icon("alert", "sm")}<span class="muted">${escapeHtml(message)}</span></li>`).join("")}</ul>` : ""}
@@ -2009,9 +2073,12 @@ function renderDebug(api) {
   const fields = (api.fields || []).filter((field) => field.permission === "Allowed");
   const rows = state.resultRows || [];
   const statusClass = state.status === "200 OK" ? "check" : state.status === "Blocked" ? "danger-text" : "subtle";
+  const kind = api.kind || "sql-read";
+  const toolName = String(api.id || "").replace(/-/g, "_");
   return `
     <div class="tab-content">
       <div class="notice">${icon("info", "sm")}<div><strong>示例数据</strong>：本地调试不连接数据源，只验证定义并按字段类型生成样例行。真实执行将在服务端调试上线后提供（ADR-0024）。</div></div>
+      <div class="agentic-hint" data-agentic-debug-hint="true">${icon("wand", "sm")}<div><strong>MCP Progressive Discovery</strong>：生产 /mcp 支持通过 <code>dataapi_discover_apis</code> → <code>dataapi_describe_api(toolName="${escapeHtml(toolName)}")</code> → <code>dataapi_invoke_api</code> 调用${kind === "sql-write" ? `；当前为 <span class="chip amber">sql-write · dry-run 预览</span> 模式` : ""}。</div></div>
       <div class="debug-grid">
         <section class="panel">
           <div class="panel-head"><h2>请求</h2>${methodBadge(api.method)}</div>
@@ -2505,6 +2572,7 @@ function renderSettings() {
             <thead><tr><th>配置项</th><th>生效值</th><th>说明</th></tr></thead>
             <tbody>
               <tr data-setting="environment"><td class="mono">运行环境</td><td>${missingValue(s.environment)}</td><td class="muted">服务器配置的部署环境名</td></tr>
+              <tr data-setting="role"><td class="mono">服务角色 (role)</td><td class="mono">${missingValue(s.role)}</td><td class="muted">all / control（控制面）/ data（数据面）</td></tr>
               <tr data-setting="storeType"><td class="mono">持久化存储</td><td><span class="chip blue">${missingValue(storeType)}</span></td><td class="muted">${escapeHtml(storeTypeNote(storeType))}</td></tr>
               <tr data-setting="configSource"><td class="mono">配置来源</td><td class="mono">${missingValue(s.configSource)}</td><td class="muted">生效配置来源</td></tr>
               <tr data-setting="listen"><td class="mono">监听地址</td><td class="mono">${missingText(listen.host)}:${missingText(listen.port)}</td><td class="muted">allowInsecureHttp：${optionalBoolText(listen.allowInsecureHttp)}</td></tr>
@@ -2528,6 +2596,18 @@ function renderSettings() {
           </table>
         </section>
         ${renderEnforcedPolicy(s)}
+        <section class="panel wide" data-settings-panel="agentic">
+          <div class="panel-head"><div class="head-left"><h2>Agentic 平台端点与运行护栏</h2><span class="chip blue">MCP + Guardrails</span></div><span class="tiny">只展示服务器返回的能力开关状态</span></div>
+          <table class="table">
+            <thead><tr><th>能力模块</th><th>状态 / 端点</th><th>说明</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">消费侧 MCP (/mcp)</td><td>${s.agentic ? `${optionalBoolChip(s.agentic.consumerMcpEnabled)} <span class="mono tiny">${escapeHtml(s.agentic.consumerMcpPath || "/mcp")}</span>` : '<span class="muted">未提供</span>'}</td><td class="muted">Progressive Discovery、Resources 与结构化自愈错误</td></tr>
+              <tr><td class="mono">研发侧 MCP (/mcp-author)</td><td>${s.agentic ? `${optionalBoolChip(s.agentic.authoringMcpEnabled)} <span class="mono tiny">${escapeHtml(s.agentic.authoringMcpPath || "/mcp-author")}</span>` : '<span class="muted">未提供</span>'}</td><td class="muted">仅限研发/管理员凭据；禁止 AI 直接审批、激活或回滚</td></tr>
+              <tr><td class="mono">运行护栏 (Guardrails)</td><td>${s.agentic?.guardrails ? `LoopBreaker: ${optionalBoolText(s.agentic.guardrails.loopBreaker)} · 字节预算: ${optionalBoolText(s.agentic.guardrails.payloadBudget)} · OBO: ${optionalBoolText(s.agentic.guardrails.oboDelegation)}` : '<span class="muted">未提供</span>'}</td><td class="muted">防死循环熔断、响应体积封顶与代表用户字段交集</td></tr>
+              <tr><td class="mono">支持的能力类型</td><td class="mono">${s.agentic?.supportedKinds ? escapeHtml(s.agentic.supportedKinds.join(", ")) : '<span class="muted">未提供</span>'}</td><td class="muted">由 CapabilityExecutor SPI 闭环派发</td></tr>
+            </tbody>
+          </table>
+        </section>
         ${renderServiceTokenPolicy(s)}
         ${renderDeviceConfirm()}
       `;
@@ -3102,6 +3182,48 @@ function bindEditableFields() {
       Store.updateApi({ [key]: event.target.value });
       render();
     }));
+  $("#capabilityKindSelect")?.addEventListener("change", (event) => {
+    Store.updateApi({ kind: event.target.value });
+    render();
+  });
+  $("#toolsetInput")?.addEventListener("input", (event) => {
+    Store.updateApi({ toolset: event.target.value.trim() });
+  });
+  $("#maxResponseBytesInput")?.addEventListener("input", (event) => {
+    const raw = event.target.value.trim();
+    const nextLimits = { ...(Store.selectedApi.limits || {}) };
+    if (raw === "") delete nextLimits.maxResponseBytes;
+    else {
+      const n = Number(raw);
+      if (Number.isFinite(n) && n > 0) nextLimits.maxResponseBytes = Math.floor(n);
+    }
+    Store.updateApi({ limits: nextLimits });
+  });
+  $("#batchThresholdInput")?.addEventListener("input", (event) => {
+    const raw = event.target.value.trim();
+    const nextLimits = { ...(Store.selectedApi.limits || {}) };
+    if (raw === "") delete nextLimits.batchThreshold;
+    else {
+      const n = Number(raw);
+      if (Number.isFinite(n) && n >= 1) nextLimits.batchThreshold = Math.floor(n);
+    }
+    Store.updateApi({ limits: nextLimits });
+  });
+  $("#oboEnabledCheckbox")?.addEventListener("change", (event) => {
+    Store.updateApi({
+      agentic: { ...(Store.selectedApi.agentic || {}), oboEnabled: Boolean(event.target.checked) }
+    });
+  });
+  $("#upstreamMethodSelect")?.addEventListener("change", (event) => {
+    Store.updateApi({
+      upstream: { ...(Store.selectedApi.upstream || {}), method: event.target.value }
+    });
+  });
+  $("#upstreamUrlInput")?.addEventListener("input", (event) => {
+    Store.updateApi({
+      upstream: { ...(Store.selectedApi.upstream || {}), url: event.target.value.trim() }
+    });
+  });
   $("#sqlEditor")?.addEventListener("input", (event) => {
     Store.updateApi({ sql: event.target.value });
     $("#sqlHighlight").innerHTML = highlightSql(event.target.value);

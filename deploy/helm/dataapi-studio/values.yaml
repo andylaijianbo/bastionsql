@@ -19,6 +19,17 @@ replicaCount: 2
 nameOverride: ""
 fullnameOverride: ""
 
+# Split Control Plane (/auth, /manage, /mcp-author) and Data Plane (/svc, /mcp)
+# Deployments backed by shared PostgreSQL state and LISTEN/NOTIFY coordination.
+splitPlanes:
+  enabled: false
+  control:
+    replicaCount: 2
+    servicePort: 4174
+  data:
+    replicaCount: 2
+    servicePort: 4174
+
 serviceAccount:
   create: true
   name: ""
@@ -127,6 +138,7 @@ store:
 # enabled; a plaintext listener is only rendered as an explicit proxy-mode
 # opt-in (see `tls` and `trustedProxies`).
 config:
+  role: all
   environment: prod
   listen:
     host: 0.0.0.0

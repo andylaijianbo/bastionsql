@@ -3,6 +3,12 @@ const { CODES, KernelError } = require("../../kernel/errors");
 const { rewritePlaceholders } = require("../../kernel/sql");
 const { withTransaction, recordAudit, auditActor } = require("../support");
 const { pinConnection, withTimeout, StageTimeoutError } = require("./net");
+const {
+  validateSingleWriteSql,
+  bindWriteParams,
+  extractPgExplainRows,
+  createWriteIdempotencyCache
+} = require("./write.ts");
 
 const ALLOWED_CONNECTION_KEYS = new Set(["host", "port", "database", "user", "password", "ssl"]);
 const ALLOWED_SSL_KEYS = new Set(["ca", "cert", "key", "servername", "rejectUnauthorized"]);
@@ -272,6 +278,7 @@ function createDataSourceRegistry(store, options = {}) {
     options.isDevInsecure !== undefined ? Boolean(options.isDevInsecure) : process.env.DATAAPI_DEV_INSECURE === "1";
 
   const pgPools = new Map();
+  const writeIdempotency = createWriteIdempotencyCache();
   const pendingEnds = new Map();
   const poolClosed = new WeakSet();
   const tempPools = new Set();
@@ -386,6 +393,48 @@ function createDataSourceRegistry(store, options = {}) {
     pool.on("error", () => {});
     pgPools.set(dsId, { pool, fingerprint });
     return pool;
+  }
+
+  async function checkoutPgClientForDs(dsId, ds) {
+    if (!ds) {
+      throw new KernelError(
+        CODES.SQLAPI_DATASOURCE_UNAVAILABLE,
+        `Data source '${dsId}' is not registered or unavailable`,
+        { retry: true }
+      );
+    }
+    if (ds.status === "unavailable") {
+      throw new KernelError(
+        CODES.SQLAPI_DATASOURCE_UNAVAILABLE,
+        `Data source '${dsId}' is currently unavailable`,
+        { retry: true }
+      );
+    }
+    const hasRealPgConn = Boolean(ds?.connection && (ds.connection.connectionString || ds.connection.host));
+    if (!hasRealPgConn) {
+      throw new KernelError(
+        CODES.SQLAPI_DATASOURCE_UNAVAILABLE,
+        `Data source '${dsId}' has no active connection configured`,
+        { retry: true }
+      );
+    }
+    const connConfig = (await resolvePinned(ds.connection)).config;
+    assertOpen();
+    const pool = getPgPool(dsId, connConfig);
+    let client;
+    let pendingCheckout = null;
+    try {
+      pendingCheckout = pool.connect();
+      client = await withTimeout(pendingCheckout, budgets.connect, "checkout");
+      return client;
+    } catch {
+      if (pendingCheckout) {
+        pendingCheckout.then((late) => late.release(true)).catch(() => {});
+      }
+      throw new KernelError(CODES.SQLAPI_DATASOURCE_UNAVAILABLE, `Cannot connect to data source '${dsId}'`, {
+        retry: true
+      });
+    }
   }
 
   return {
@@ -918,6 +967,150 @@ function createDataSourceRegistry(store, options = {}) {
           });
         }
         throw new KernelError(CODES.SQLAPI_EXECUTION_FAILED, "Database query execution failed");
+      } finally {
+        client.release(destroyClient);
+      }
+    },
+
+    async estimateWriteRows(dsId, { sql, params = {}, timeoutMs = 3000 } = {}) {
+      if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+        throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "timeoutMs must be a positive integer");
+      }
+      const ds = await store.datasources.get(dsId);
+      const dialect = ds?.dialect || "postgresql";
+      const adapter = datasourceAdapters[dialect];
+      if (adapter && ds && typeof adapter.estimateWriteRows === "function") {
+        assertOpen();
+        return adapter.estimateWriteRows(ds, { sql, params, timeoutMs });
+      }
+      if (dialect !== "postgresql") {
+        throw new KernelError(CODES.SQLAPI_SQL_REJECTED, `Unsupported dialect '${dialect}'`);
+      }
+
+      const validated = validateSingleWriteSql(sql, "postgresql");
+      const { sql: driverSql, paramMap } = rewritePlaceholders(validated.sql, "postgresql");
+      const values = bindWriteParams(paramMap, params);
+      const client = await checkoutPgClientForDs(dsId, ds);
+
+      let destroyClient = false;
+      try {
+        await withTimeout(
+          client.query("BEGIN READ ONLY; SET LOCAL default_transaction_read_only = on;"),
+          budgets.stage,
+          "begin"
+        );
+        const safeTimeout = Math.max(1, timeoutMs);
+        await withTimeout(client.query(`SET LOCAL statement_timeout = ${safeTimeout};`), budgets.stage, "set timeout");
+        const explainSql = `EXPLAIN (FORMAT JSON) ${driverSql}`;
+        const pgRes = await withTimeout(client.query(explainSql, values), timeoutMs + budgets.querySlack, "explain");
+        await withTimeout(client.query("COMMIT;"), budgets.stage, "commit");
+        return extractPgExplainRows(pgRes.rows);
+      } catch (pgErr) {
+        if (pgErr instanceof StageTimeoutError || pgErr?.code === "DATAAPI_STAGE_TIMEOUT") {
+          destroyClient = true;
+        }
+        if (destroyClient) {
+          throw new KernelError(CODES.SQLAPI_TIMEOUT, `Query execution exceeded timeout limit of ${timeoutMs} ms`, {
+            retry: true
+          });
+        }
+        try {
+          await withTimeout(client.query("ROLLBACK;"), budgets.rollback, "rollback");
+        } catch {
+          destroyClient = true;
+        }
+        if (pgErr instanceof KernelError) throw pgErr;
+        if (pgErr.code === "57014" || /timeout|canceling statement/i.test(pgErr.message)) {
+          throw new KernelError(CODES.SQLAPI_TIMEOUT, `Query execution exceeded timeout limit of ${timeoutMs} ms`, {
+            retry: true
+          });
+        }
+        throw new KernelError(CODES.SQLAPI_EXECUTION_FAILED, "Database write estimation failed");
+      } finally {
+        client.release(destroyClient);
+      }
+    },
+
+    async executeWrite(dsId, { sql, params = {}, timeoutMs = 3000, maxRows = 1000, idempotencyKey = "", approvalTicketId = "" } = {}) {
+      if (!Number.isInteger(maxRows) || maxRows <= 0) {
+        throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "maxRows must be a positive integer");
+      }
+      if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+        throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "timeoutMs must be a positive integer");
+      }
+      const ds = await store.datasources.get(dsId);
+      const dialect = ds?.dialect || "postgresql";
+      const adapter = datasourceAdapters[dialect];
+      if (adapter && ds && typeof adapter.executeWrite === "function") {
+        assertOpen();
+        return adapter.executeWrite(ds, { sql, params, timeoutMs, maxRows, idempotencyKey, approvalTicketId });
+      }
+      if (dialect !== "postgresql") {
+        throw new KernelError(CODES.SQLAPI_SQL_REJECTED, `Unsupported dialect '${dialect}'`);
+      }
+
+      const validated = validateSingleWriteSql(sql, "postgresql");
+      const { sql: driverSql, paramMap } = rewritePlaceholders(validated.sql, "postgresql");
+      const values = bindWriteParams(paramMap, params);
+
+      const normalizedIdem = typeof idempotencyKey === "string" ? idempotencyKey.trim() : "";
+      if (normalizedIdem) {
+        const cached = writeIdempotency.get(dsId, normalizedIdem);
+        if (cached) return cached;
+      }
+
+      const client = await checkoutPgClientForDs(dsId, ds);
+
+      let destroyClient = false;
+      try {
+        await withTimeout(client.query("BEGIN;"), budgets.stage, "begin");
+        const safeTimeout = Math.max(1, timeoutMs);
+        await withTimeout(client.query(`SET LOCAL statement_timeout = ${safeTimeout};`), budgets.stage, "set timeout");
+        const pgRes = await withTimeout(client.query(driverSql, values), timeoutMs + budgets.querySlack, "write");
+        await withTimeout(client.query("COMMIT;"), budgets.stage, "commit");
+
+        const allRows = Array.isArray(pgRes.rows) ? pgRes.rows : [];
+        const truncated = allRows.length > maxRows;
+        const rows = truncated ? allRows.slice(0, maxRows) : allRows;
+        const rowCount = typeof pgRes.rowCount === "number" ? pgRes.rowCount : rows.length;
+        const outcome = {
+          rows,
+          rowCount,
+          truncated,
+          driverSql,
+          metadata: {
+            idempotencyKey: normalizedIdem || null,
+            approvalTicketId: typeof approvalTicketId === "string" && approvalTicketId.trim() ? approvalTicketId.trim() : null,
+            replayed: false
+          }
+        };
+        if (normalizedIdem) {
+          writeIdempotency.set(dsId, normalizedIdem, outcome);
+        }
+        return outcome;
+      } catch (pgErr) {
+        if (pgErr instanceof StageTimeoutError || pgErr?.code === "DATAAPI_STAGE_TIMEOUT") {
+          destroyClient = true;
+        }
+        if (destroyClient) {
+          throw new KernelError(CODES.SQLAPI_TIMEOUT, `Write execution exceeded timeout limit of ${timeoutMs} ms`, {
+            retry: true
+          });
+        }
+        try {
+          await withTimeout(client.query("ROLLBACK;"), budgets.rollback, "rollback");
+        } catch {
+          destroyClient = true;
+        }
+        if (pgErr instanceof KernelError) throw pgErr;
+        if (pgErr.code === "57014" || /timeout|canceling statement/i.test(pgErr.message)) {
+          throw new KernelError(CODES.SQLAPI_TIMEOUT, `Write execution exceeded timeout limit of ${timeoutMs} ms`, {
+            retry: true
+          });
+        }
+        throw new KernelError(CODES.SQLAPI_EXECUTION_FAILED, "Database write execution failed", {
+          sqlState: pgErr.code || null
+        });
       } finally {
         client.release(destroyClient);
       }

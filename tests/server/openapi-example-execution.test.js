@@ -264,7 +264,52 @@ test("the published example runs: its URL, method, path, query and headers reach
         }
         env.no_proxy = "127.0.0.1,localhost";
         env.NO_PROXY = env.no_proxy;
-        const child = spawn("bash", ["-c", command], { env });
+        const gitBash = "C:\\Program Files\\Git\\bin\\bash.exe";
+        let child;
+        if (process.platform === "win32" && !require("node:fs").existsSync(gitBash)) {
+          // On Windows without Git Bash, `bash` resolves to WSL2 whose loopback
+          // namespace is isolated from Windows host processes; parse the real
+          // curl invocation and run native `curl.exe` directly instead.
+          const lines = command
+            .replace(/\r\n/g, "\n")
+            .split("\n")
+            .filter((line) => !line.trimStart().startsWith("#"))
+            .join("\n")
+            .replace(/\\\n/g, " ");
+          const tokens = [];
+          let cur = "";
+          let quote = null;
+          let hasToken = false;
+          for (let i = 0; i < lines.length; i += 1) {
+            const ch = lines[i];
+            if (quote) {
+              if (ch === quote) quote = null;
+              else cur += ch;
+              continue;
+            }
+            if (ch === "'" || ch === '"') {
+              quote = ch;
+              hasToken = true;
+              continue;
+            }
+            if (/\s/.test(ch)) {
+              if (hasToken) {
+                tokens.push(cur);
+                cur = "";
+                hasToken = false;
+              }
+              continue;
+            }
+            cur += ch;
+            hasToken = true;
+          }
+          if (hasToken) tokens.push(cur);
+          const args = tokens[0] === "curl" ? tokens.slice(1) : tokens;
+          child = spawn("curl.exe", args, { env, windowsHide: true });
+        } else {
+          const bashBin = process.platform === "win32" ? gitBash : "bash";
+          child = spawn(bashBin, ["-c", command], { env });
+        }
         let stdout = "";
         let stderr = "";
         child.stdout.setEncoding("utf8");

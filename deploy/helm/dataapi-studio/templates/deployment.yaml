@@ -1,3 +1,4 @@
+{{- if not .Values.splitPlanes.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -186,3 +187,4 @@ spec:
       {{- if .Values.priorityClassName }}
       priorityClassName: {{ .Values.priorityClassName }}
       {{- end }}
+{{- end }}

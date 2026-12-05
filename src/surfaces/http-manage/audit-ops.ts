@@ -327,6 +327,20 @@ function createAuditOpsManageHandler({
       requireAuthorization(actor, "settings.read");
       sendJson(res, 200, {
         environment: config?.environment || "prod",
+        role: config?.role || "all",
+        agentic: {
+          consumerMcpEnabled: (config?.role || "all") !== "control",
+          consumerMcpPath: "/mcp",
+          authoringMcpEnabled: (config?.role || "all") !== "data",
+          authoringMcpPath: "/mcp-author",
+          progressiveDiscovery: true,
+          guardrails: {
+            loopBreaker: true,
+            payloadBudget: true,
+            oboDelegation: true
+          },
+          supportedKinds: ["sql-read", "sql-write", "http-upstream"]
+        },
         storeType: store.kind || "memory",
         // Real store facts, never a hostname or connection detail.
         storeSchemaVersion: typeof store.schemaVersion === "number" ? store.schemaVersion : null,

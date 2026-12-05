@@ -1,0 +1,59 @@
+const crypto = require("node:crypto") as typeof import("node:crypto");
+
+const CODES = {
+  SQLAPI_VALIDATION_FAILED: "SQLAPI_VALIDATION_FAILED",
+  SQLAPI_LOCK_HELD: "SQLAPI_LOCK_HELD",
+  SQLAPI_LOCK_REQUIRED: "SQLAPI_LOCK_REQUIRED",
+  SQLAPI_LOCK_STALE: "SQLAPI_LOCK_STALE",
+  SQLAPI_FIELD_DENIED: "SQLAPI_FIELD_DENIED",
+  SQLAPI_PUBLISH_NEEDS_APPROVAL: "SQLAPI_PUBLISH_NEEDS_APPROVAL",
+  SQLAPI_NOT_FOUND: "SQLAPI_NOT_FOUND",
+  SQLAPI_STATE_CORRUPT: "SQLAPI_STATE_CORRUPT",
+  SQLAPI_NO_SNAPSHOT: "SQLAPI_NO_SNAPSHOT",
+  SQLAPI_APPROVAL_STALE: "SQLAPI_APPROVAL_STALE",
+  SQLAPI_SELF_APPROVAL: "SQLAPI_SELF_APPROVAL",
+  SQLAPI_RELEASE_BASE_STALE: "SQLAPI_RELEASE_BASE_STALE",
+  SQLAPI_UNAUTHENTICATED: "SQLAPI_UNAUTHENTICATED",
+  SQLAPI_FORBIDDEN: "SQLAPI_FORBIDDEN",
+  SQLAPI_PARAM_INVALID: "SQLAPI_PARAM_INVALID",
+  SQLAPI_SQL_REJECTED: "SQLAPI_SQL_REJECTED",
+  SQLAPI_NO_ACTIVE_RELEASE: "SQLAPI_NO_ACTIVE_RELEASE",
+  SQLAPI_RATE_LIMITED: "SQLAPI_RATE_LIMITED",
+  SQLAPI_TIMEOUT: "SQLAPI_TIMEOUT",
+  SQLAPI_DATASOURCE_UNAVAILABLE: "SQLAPI_DATASOURCE_UNAVAILABLE",
+  SQLAPI_EXECUTION_FAILED: "SQLAPI_EXECUTION_FAILED",
+  SQLAPI_CONTRACT_MISMATCH: "SQLAPI_CONTRACT_MISMATCH",
+  SQLAPI_DEFINITION_INVALID: "SQLAPI_DEFINITION_INVALID",
+  SQLAPI_ROUTE_CONFLICT: "SQLAPI_ROUTE_CONFLICT",
+  SQLAPI_LOOP_DETECTED: "SQLAPI_LOOP_DETECTED",
+  SQLAPI_PAYLOAD_TOO_LARGE: "SQLAPI_PAYLOAD_TOO_LARGE",
+  SQLAPI_APPROVAL_REQUIRED: "SQLAPI_APPROVAL_REQUIRED"
+} as const;
+
+export type ErrorCode = (typeof CODES)[keyof typeof CODES];
+
+export interface KernelErrorJson {
+  code: string;
+  message: string;
+  traceId: string;
+  details: Record<string, unknown>;
+}
+
+class KernelError extends Error {
+  code: string;
+  traceId: string;
+  details: Record<string, unknown>;
+
+  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
+    super(message);
+    this.code = code;
+    this.traceId = crypto.randomBytes(4).toString("hex");
+    this.details = details;
+  }
+
+  toJSON(): KernelErrorJson {
+    return { code: this.code, message: this.message, traceId: this.traceId, details: this.details };
+  }
+}
+
+module.exports = { CODES, KernelError };

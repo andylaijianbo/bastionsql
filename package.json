@@ -1,24 +1,37 @@
 {
-  "name": "dataapi-studio-prototype",
+  "name": "dataapi-studio",
   "version": "1.0.0",
-  "description": "",
+  "description": "Enterprise Governed Agentic API Platform — compile SQL and upstream capabilities into versioned HTTP APIs and MCP tools with guardrails and tamper-evident audit chains.",
   "main": "app.js",
   "scripts": {
     "test": "npm run test:unit && playwright test",
     "test:unit": "node --test \"tests/kernel/**/*.test.js\" \"tests/cli/**/*.test.js\" \"tests/server/**/*.test.js\" \"tests/deploy/**/*.test.js\"",
+    "test:e2e": "node --test \"tests/e2e/**/*.test.js\"",
     "test:integration": "node scripts/run-pg-tests.js --strict-env",
     "test:postgres": "node scripts/run-pg-tests.js",
     "drill:deploy": "node scripts/deploy-drill.js",
     "supply-chain": "node scripts/supply-chain/run.js",
     "check:policy-adr": "node scripts/check-policy-adr.js",
     "typecheck": "tsc --noEmit",
-    "serve": "node src/cli/bin.js serve --port 4173"
+    "start": "node src/cli/bin.js server start",
+    "serve": "node src/cli/bin.js server start --ephemeral --allow-insecure-http --port 4174"
   },
   "engines": {
     "node": ">=22.0.0"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "data-api",
+    "mcp",
+    "model-context-protocol",
+    "agentic-ai",
+    "sql-api",
+    "governance",
+    "openapi",
+    "postgresql",
+    "mysql",
+    "typescript"
+  ],
+  "author": "DataAPI Studio Contributors",
   "license": "ISC",
   "type": "commonjs",
   "bin": {

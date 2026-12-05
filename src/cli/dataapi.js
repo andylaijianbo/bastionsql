@@ -35,7 +35,9 @@ const VALUE_FLAGS = new Set([
   "account",
   "ttl-days",
   "ip-allowlist",
-  "role"
+  "role",
+  "prefer",
+  "api"
 ]);
 
 function wantsJson(argv) {
@@ -46,7 +48,8 @@ function parseArgs(argv) {
   const flags = {
     json: false,
     params: [],
-    fields: []
+    fields: [],
+    apis: []
   };
   const positionals = [];
 
@@ -85,6 +88,18 @@ function parseArgs(argv) {
       flags.allowInsecureHttp = true;
       continue;
     }
+    if (name === "dry-run") {
+      flags.dryRun = true;
+      continue;
+    }
+    if (name === "apply") {
+      flags.apply = true;
+      continue;
+    }
+    if (name === "include-candidates") {
+      flags.includeCandidates = true;
+      continue;
+    }
     if (!VALUE_FLAGS.has(name)) {
       throw new Error(`Unknown option --${name}`);
     }
@@ -101,7 +116,12 @@ function parseArgs(argv) {
     }
     if (name === "param") flags.params.push(value);
     else if (name === "field") flags.fields.push(value);
-    else if (name === "token-file") {
+    else if (name === "api") {
+      for (const item of String(value).split(",")) {
+        const trimmed = item.trim();
+        if (trimmed) flags.apis.push(trimmed);
+      }
+    } else if (name === "token-file") {
       flags.tokenFile = value;
       flags["token-file"] = value;
     } else flags[name] = value;
@@ -1154,6 +1174,62 @@ async function main(argv = []) {
       try {
         await runAuditCommand(positionals, flags, workspace, json);
         process.exit(process.exitCode || 0);
+      } catch (err) {
+        if (err instanceof KernelError) {
+          writeStdout(json ? JSON.stringify(err.toJSON()) : `${err.code}: ${err.message}`);
+        } else {
+          const message = err && err.message ? err.message : String(err);
+          if (json) writeStdout(JSON.stringify({ message }));
+          else writeStderr(message);
+        }
+        process.exit(1);
+      }
+    }
+
+    if (positionals[0] === "pull" || positionals[0] === "push" || positionals[0] === "sync") {
+      try {
+        const { pullFromServer, pushToServer, syncWorkspace } = require("./sync.ts");
+        const { server, token } = resolveServerAndToken(workspace, flags);
+        const apiIds = flags.apis.length ? flags.apis : positionals.slice(1).filter(Boolean);
+        let result;
+        if (positionals[0] === "pull") {
+          result = await pullFromServer({
+            manageRequest,
+            server,
+            token,
+            workspace,
+            apiIds,
+            includeCandidates: Boolean(flags.includeCandidates),
+            dryRun: Boolean(flags.dryRun)
+          });
+        } else if (positionals[0] === "push") {
+          result = await pushToServer({
+            manageRequest,
+            server,
+            token,
+            workspace,
+            apiIds,
+            dryRun: Boolean(flags.dryRun)
+          });
+        } else {
+          if (flags.prefer !== undefined && flags.prefer !== "server" && flags.prefer !== "local") {
+            throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "--prefer must be 'server' or 'local'");
+          }
+          result = await syncWorkspace({
+            manageRequest,
+            server,
+            token,
+            workspace,
+            apiIds,
+            includeCandidates: Boolean(flags.includeCandidates),
+            dryRun: Boolean(flags.dryRun),
+            apply: Boolean(flags.apply),
+            prefer: flags.prefer
+          });
+        }
+        writeStdout(json ? JSON.stringify(result, null, 2) : formatHuman(result));
+        const hasErrors = Array.isArray(result?.errors) && result.errors.length > 0;
+        process.exit(hasErrors ? 1 : 0);
       } catch (err) {
         if (err instanceof KernelError) {
           writeStdout(json ? JSON.stringify(err.toJSON()) : `${err.code}: ${err.message}`);

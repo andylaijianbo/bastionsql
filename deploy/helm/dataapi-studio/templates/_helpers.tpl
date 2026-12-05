@@ -58,9 +58,16 @@ startup: the store section is assembled here (from `store`), and everything else
 comes from `config` verbatim.
 */}}
 {{- define "dataapi-studio.config" -}}
+{{- $role := default "all" .Values.config.role -}}
+{{- if not (has $role (list "all" "control" "data")) -}}
+{{- fail (printf "values are unsatisfiable: unknown role %q; use 'all', 'control' or 'data'." $role) -}}
+{{- end -}}
 {{- $store := deepCopy .Values.store -}}
 {{- if not (has $store.type (list "postgres" "sqlite" "memory")) -}}
 {{- fail (printf "values are unsatisfiable: unknown store.type %q; use 'postgres', 'sqlite' or 'memory'." $store.type) -}}
+{{- end -}}
+{{- if and .Values.splitPlanes .Values.splitPlanes.enabled (ne $store.type "postgres") -}}
+{{- fail (printf "values are unsatisfiable: splitPlanes requires store.type 'postgres' for shared coordination, got %q." $store.type) -}}
 {{- end -}}
 {{/* A file-backed or in-memory store is a single-instance fallback: two
      replicas would be two writers over one file (ADR-0026) or two independent
@@ -124,6 +131,7 @@ comes from `config` verbatim.
 {{- $storeBody = dict "type" "sqlite" "path" $store.sqlitePath -}}
 {{- end -}}
 {{- $config := deepCopy .Values.config -}}
+{{- $_ := set $config "role" $role -}}
 {{- $_ := set $config "listen" $listen -}}
 {{- $_ := set $config "store" $storeBody -}}
 {{/* The Deployment injects the secret values under the names configured here.
@@ -134,4 +142,17 @@ comes from `config` verbatim.
 {{- $_ := set $secrets "paramHashKeyEnv" .Values.secrets.paramHashKeyKey -}}
 {{- $_ := set $config "secrets" $secrets -}}
 {{- toYaml $config -}}
+{{- end -}}
+
+{{- define "dataapi-studio.configWithRole" -}}
+{{- $root := .root -}}
+{{- $role := default "all" .role -}}
+{{- $port := int (default $root.Values.service.port .port) -}}
+{{- if not (has $role (list "all" "control" "data")) -}}
+{{- fail (printf "values are unsatisfiable: unknown role %q; use 'all', 'control' or 'data'." $role) -}}
+{{- end -}}
+{{- $cfg := include "dataapi-studio.config" $root | fromYaml -}}
+{{- $_ := set $cfg "role" $role -}}
+{{- $_ := set $cfg.listen "port" $port -}}
+{{- toYaml $cfg -}}
 {{- end -}}

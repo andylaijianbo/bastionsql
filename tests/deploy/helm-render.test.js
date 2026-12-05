@@ -384,3 +384,61 @@ test("an emergency-only local account that is not an emergency admin is refused"
     }
   );
 });
+
+test("config.role renders control or data single role and refuses invalid roles", () => {
+  for (const role of ["control", "data"]) {
+    const rendered = template(["--set", `config.role=${role}`]);
+    const config = normalizeServerConfig(yaml.parse(configText(rendered)), {});
+    assert.equal(config.role, role);
+  }
+  assert.throws(
+    () => template(["--set", "config.role=invalid-role"]),
+    (error) => {
+      const text = `${error.stderr || ""}${error.stdout || ""}${error.message}`;
+      assert.match(text, /unknown role/);
+      return true;
+    }
+  );
+});
+
+test("splitPlanes.enabled=true renders separate control and data Deployments, Services, and ConfigMaps on PostgreSQL", () => {
+  const rendered = template([
+    "--set",
+    "splitPlanes.enabled=true",
+    "--set",
+    "splitPlanes.control.replicaCount=2",
+    "--set",
+    "splitPlanes.data.replicaCount=4"
+  ]);
+  const docs = documents(rendered);
+  const deployments = docs.filter((d) => d.kind === "Deployment");
+  const services = docs.filter((d) => d.kind === "Service");
+  const configMaps = docs.filter((d) => d.kind === "ConfigMap");
+
+  assert.equal(deployments.length, 2);
+  assert.equal(services.length, 2);
+  assert.equal(configMaps.length, 2);
+
+  const controlDep = deployments.find((d) => d.metadata.name.endsWith("-control"));
+  const dataDep = deployments.find((d) => d.metadata.name.endsWith("-data"));
+  assert.ok(controlDep);
+  assert.ok(dataDep);
+  assert.equal(controlDep.spec.replicas, 2);
+  assert.equal(dataDep.spec.replicas, 4);
+
+  for (const cm of configMaps) {
+    const cfg = normalizeServerConfig(yaml.parse(cm.data["studio-server.yaml"]), {});
+    const expectedRole = cm.metadata.name.endsWith("-control-config") ? "control" : "data";
+    assert.equal(cfg.role, expectedRole);
+    assert.equal(cfg.store.type, "postgres");
+  }
+
+  assert.throws(
+    () => template(["--set", "splitPlanes.enabled=true", "--set", "store.type=sqlite", "--set", "replicaCount=1"]),
+    (error) => {
+      const text = `${error.stderr || ""}${error.stdout || ""}${error.message}`;
+      assert.match(text, /splitPlanes requires store\.type 'postgres'/);
+      return true;
+    }
+  );
+});

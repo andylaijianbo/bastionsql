@@ -165,7 +165,7 @@ node src/cli/bin.js server start --config studio-server.yaml --role=all
 
 Container and Kubernetes deployment artifacts are included under `deploy/`:
 - Docker image & Compose stack: [deploy/Dockerfile](deploy/Dockerfile) and [deploy/docker-compose.yml](deploy/docker-compose.yml)
-- Helm chart: [deploy/helm/dataapi-studio/README.md](deploy/helm/dataapi-studio/README.md)
+- Helm chart (supports single-role `--set config.role=control|data` or dual-plane `--set splitPlanes.enabled=true`): [deploy/helm/dataapi-studio/README.md](deploy/helm/dataapi-studio/README.md)
 - Store migration, backup, and restore CLI: [docs/store-tools-migrate-backup-restore.md](docs/store-tools-migrate-backup-restore.md)
 
 ---
@@ -179,6 +179,7 @@ Invoke via `npx dataapi <command>` or `node src/cli/bin.js <command>` (`--json` 
 | **Server** | `server start [--config --role all\|control\|data --port --host --db --ephemeral]`, `server bootstrap [--admin --token-file]` | Start Studio Server or bootstrap initial `platform-admin` |
 | **Auth** | `login [--server]`, `logout`, `whoami` | Device-code CLI sign-in storing `0600` token |
 | **API Lifecycle** | `api list\|show\|init\|save\|validate\|debug\|diff`, `api propose <id>`, `api approve <cid>`, `api activate <cid>`, `api rollback <id> [--to N]` | Draft local Definition Files (`apis/<id>/`), validate, debug, and sync with Studio Server |
+| **GitOps Sync** | `pull [--include-candidates --dry-run]`, `push [--dry-run]`, `sync [--apply --prefer server\|local --api id]` | Bidirectional workspace synchronization against Studio Server releases and candidates |
 | **Candidates** | `candidate list [--state]`, `candidate show <cid>`, `candidate approve <cid>`, `candidate activate <cid>` | Inspect, approve, and activate immutable Server Candidates |
 | **Edit Locks** | `lock acquire\|renew\|release\|break\|status <id>` | Manage exclusive Workspace Edit Lock leases |
 | **Governance** | `gov packages\|policies\|errors` | Inspect approved Python package registry, policy defaults, and error codes |
@@ -200,6 +201,9 @@ npm run check:policy-adr
 
 # Unit & deploy-artifact tests (kernel, cli, server, deploy)
 npm run test:unit
+
+# Agentic platform end-to-end tests (Authoring MCP, Consumer MCP SDK, Control/Data split)
+npm run test:e2e
 
 # End-to-end Playwright workbench suite
 npx playwright test

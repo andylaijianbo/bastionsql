@@ -1,3 +1,5 @@
 * text=auto
 apis/** text eol=lf
 studio.yaml text eol=lf
+.github/workflows/*.yml text eol=lf
+*.sh text eol=lf

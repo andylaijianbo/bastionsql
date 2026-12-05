@@ -1302,3 +1302,64 @@ test.describe("Section 6 Test 19: 调用统计按 API / 消费者 / 结果聚合
     await context.close();
   });
 });
+
+test.describe("Agentic 平台工作台能力", () => {
+  test("① 编写页支持 Agentic 能力类型、Toolset、字节预算、OBO 配置持久化与 IR 预览", async ({ page }) => {
+    await openApp(page);
+    await openApi(page, "获取客户余额", "编写");
+
+    await expect(page.locator('[data-agentic-config="true"]')).toBeVisible();
+    await page.locator("#capabilityKindSelect").selectOption("http-upstream");
+    await expect(page.locator("#upstreamUrlInput")).toBeVisible();
+    await page.locator("#upstreamMethodSelect").selectOption("POST");
+    await page.locator("#upstreamUrlInput").fill("https://crm.internal.example/v1/accounts/{customer_id}");
+    await page.locator("#toolsetInput").fill("commerce-crm");
+    await page.locator("#maxResponseBytesInput").fill("32768");
+    await page.locator("#oboEnabledCheckbox").uncheck();
+
+    await expect(page.locator('[data-inspector="capability-ir"]')).toContainText("http-upstream");
+    await expect(page.locator('[data-inspector="capability-ir"]')).toContainText("customer_balances");
+
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(page.locator(".statusbar")).toContainText("所有修改已保存");
+    await expect(page.locator('[data-inspector="capability-ir"]')).toContainText("commerce-crm");
+
+    await page.reload();
+    await openApi(page, "获取客户余额", "编写");
+    await expect(page.locator("#capabilityKindSelect")).toHaveValue("http-upstream");
+    await expect(page.locator("#upstreamMethodSelect")).toHaveValue("POST");
+    await expect(page.locator("#upstreamUrlInput")).toHaveValue("https://crm.internal.example/v1/accounts/{customer_id}");
+    await expect(page.locator("#toolsetInput")).toHaveValue("commerce-crm");
+    await expect(page.locator("#maxResponseBytesInput")).toHaveValue("32768");
+    await expect(page.locator("#oboEnabledCheckbox")).not.toBeChecked();
+
+    await openTab(page, "调试");
+    await expect(page.locator('[data-agentic-debug-hint="true"]')).toContainText("dataapi_describe_api");
+    await expect(page.locator('[data-agentic-debug-hint="true"]')).toContainText("customer_balances");
+  });
+
+  test("② 服务器模式系统状态页如实展示 role、/mcp、/mcp-author 与运行护栏", async ({ browser }) => {
+    process.env.DATAAPI_PARAM_HASH_KEY = "test_param_hash_key_strictly_32_bytes";
+    process.env.DATAAPI_SECRET_KEY = "test_secret_key_strictly_32_bytes_value";
+    const srv = createStudioServer({ ephemeral: true, allowedHosts: ["127.0.0.1", "localhost"] });
+    const listen = await srv.listen(0, "127.0.0.1");
+    const token = (await srv.identity.bootstrapAdmin({ id: "agentic-admin", name: "Agentic Admin" })).rawToken;
+
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    try {
+      await loginWithToken(page, listen.url, token);
+      await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "设置", exact: true }).click();
+
+      await expect(page.locator('[data-setting="role"]')).toContainText("all");
+      const agenticPanel = page.locator('[data-settings-panel="agentic"]');
+      await expect(agenticPanel).toBeVisible();
+      await expect(agenticPanel).toContainText("/mcp");
+      await expect(agenticPanel).toContainText("/mcp-author");
+      await expect(agenticPanel).toContainText("sql-read, sql-write, http-upstream");
+    } finally {
+      await context.close();
+      await srv.close();
+    }
+  });
+});

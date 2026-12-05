@@ -45,11 +45,11 @@ function runBlocks(name) {
 // Actions interpolates `${{ ... }}` before the shell sees the line, so the
 // shell's view of a run block is the block with those replaced.
 function asShellSees(script) {
-  return script.replace(/\$\{\{[^}]*\}\}/g, "interpolation");
+  return script.replace(/\r\n/g, "\n").replace(/\$\{\{[^}]*\}\}/g, "interpolation");
 }
 
 function shellCheck(script) {
-  return spawnSync("bash", ["-n", "-c", asShellSees(script)], { encoding: "utf8" });
+  return spawnSync("bash", ["-n", "-s"], { input: asShellSees(script), encoding: "utf8" });
 }
 
 test("the CI workflow parses and every job declares a runner and runnable steps", () => {
