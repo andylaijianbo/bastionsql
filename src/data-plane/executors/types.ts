@@ -77,3 +77,10 @@ export interface SqlWriteExecutorOptions {
   datasources: DataSourceExecutorPort;
   defaultBatchThreshold?: number;
 }
+
+export interface PythonTransformExecutorOptions {
+  datasources?: DataSourceExecutorPort;
+  pythonBin?: string;
+  allowedPackages?: string[];
+  maxOutputBytes?: number;
+}

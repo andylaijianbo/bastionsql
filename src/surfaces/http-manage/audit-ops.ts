@@ -339,7 +339,7 @@ function createAuditOpsManageHandler({
             payloadBudget: true,
             oboDelegation: true
           },
-          supportedKinds: ["sql-read", "sql-write", "http-upstream"]
+          supportedKinds: ["sql-read", "sql-write", "http-upstream", "python-transform"]
         },
         storeType: store.kind || "memory",
         // Real store facts, never a hostname or connection detail.

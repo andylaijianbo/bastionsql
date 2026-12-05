@@ -5,6 +5,7 @@ import type {
   EnvironmentName,
   ExecutorRegistry,
   HttpUpstreamExecutorOptions,
+  PythonTransformExecutorOptions,
   SqlWriteExecutorOptions
 } from "../../data-plane/executors/index.ts";
 import type {
@@ -187,6 +188,7 @@ export interface ExecutionServiceDeps {
   servingMetrics?: ServingMetricsPort | null;
   executorRegistry?: ExecutorRegistry | null;
   httpUpstream?: HttpUpstreamExecutorOptions | null;
+  pythonTransform?: PythonTransformExecutorOptions | null;
   sqlWrite?: { defaultBatchThreshold?: number } | null;
   loopBreaker?: LoopBreaker | null;
 }
@@ -285,12 +287,14 @@ const {
   createExecutorRegistry,
   createSqlReadExecutor,
   createHttpUpstreamExecutor,
-  createSqlWriteExecutor
+  createSqlWriteExecutor,
+  createPythonTransformExecutor
 } = require("../../data-plane/executors") as {
   createExecutorRegistry: (executors?: CapabilityExecutor[]) => ExecutorRegistry;
   createSqlReadExecutor: (deps: { datasources: DataSourceExecutorPort }) => CapabilityExecutor;
   createHttpUpstreamExecutor: (options?: HttpUpstreamExecutorOptions) => CapabilityExecutor;
   createSqlWriteExecutor: (options: SqlWriteExecutorOptions) => CapabilityExecutor;
+  createPythonTransformExecutor: (options?: PythonTransformExecutorOptions) => CapabilityExecutor;
 };
 const {
   applyFieldMasking,
@@ -517,6 +521,7 @@ function createExecutionService({
   servingMetrics = null,
   executorRegistry = null,
   httpUpstream = null,
+  pythonTransform = null,
   sqlWrite = null,
   loopBreaker = null
 }: ExecutionServiceDeps): ExecutionService {
@@ -544,7 +549,8 @@ function createExecutionService({
     createExecutorRegistry([
       createSqlReadExecutor({ datasources }),
       createHttpUpstreamExecutor(effectiveHttpUpstream),
-      createSqlWriteExecutor({ datasources, defaultBatchThreshold: effectiveDefaultBatchThreshold })
+      createSqlWriteExecutor({ datasources, defaultBatchThreshold: effectiveDefaultBatchThreshold }),
+      createPythonTransformExecutor({ datasources, ...(pythonTransform || {}) })
     ]);
   const activeLoopBreaker = loopBreaker || createLoopBreaker(config?.guardrails?.loopBreaker);
 
@@ -822,6 +828,8 @@ function createExecutionService({
           execMetadata.estimatedRows = estimatedRows;
         }
 
+        const dsRecord = typeof datasources?.get === "function" ? await datasources.get(dsId).catch(() => null) : null;
+        const effectiveDialect = activeRelease.definition.api?.dialect || dsRecord?.dialect || "postgresql";
         const queryResult = await registry.execute({
           kind: capabilityKind,
           mode: effectiveMode,
@@ -829,7 +837,7 @@ function createExecutionService({
           environment,
           dataSourceId: dsId,
           sql: activeRelease.definition.sql,
-          dialect: activeRelease.definition.api?.dialect || "postgresql",
+          dialect: effectiveDialect,
           params: cleanParams,
           timeoutMs: effectiveTimeoutMs,
           maxRows: effectiveMaxRows,
@@ -1009,17 +1017,25 @@ function createExecutionService({
         );
       }
 
-      const dialect = def.api?.dialect || "postgresql";
       const dsId = def.api?.dataSource || def.api?.source || "default";
+      const dsRecord = typeof datasources?.get === "function" ? await datasources.get(dsId).catch(() => null) : null;
+      const dialect = def.api?.dialect || dsRecord?.dialect || "postgresql";
       const effectiveEnvironment = (environment || def.api?.environment || "prod") as EnvironmentName;
 
-      // Static SQL analysis: read-only check
-      const analysis = analyzeSql(def.sql || "", { dialect, operation: def.api?.operation || "SELECT" });
-      if (!analysis.isValid || !analysis.isReadOnly) {
-        throw new KernelError(
-          CODES.SQLAPI_SQL_REJECTED,
-          "Debug SQL must be a valid read-only query without write side-effects"
-        );
+      const defBackend = def.backend as { kind?: CapabilityKind } | undefined;
+      const apiBackend = def.api?.backend as { kind?: CapabilityKind } | undefined;
+      const capabilityKind: CapabilityKind =
+        def.api?.kind || def.kind || defBackend?.kind || apiBackend?.kind || "sql-read";
+
+      if (capabilityKind === "sql-read" || (capabilityKind === "python-transform" && typeof def.sql === "string" && def.sql.trim() !== "")) {
+        // Static SQL analysis: read-only check
+        const analysis = analyzeSql(def.sql || "", { dialect, operation: def.api?.operation || "SELECT" });
+        if (!analysis.isValid || !analysis.isReadOnly) {
+          throw new KernelError(
+            CODES.SQLAPI_SQL_REJECTED,
+            "Debug SQL must be a valid read-only query without write side-effects"
+          );
+        }
       }
 
       // Server-side limits: respect config.limits (N7)
@@ -1066,7 +1082,7 @@ function createExecutionService({
       const safeParams = params || {};
       const startTime = Date.now();
       const execRes = await registry.execute({
-        kind: "sql-read",
+        kind: capabilityKind,
         mode: "debug",
         apiId,
         environment: effectiveEnvironment,
@@ -1076,7 +1092,8 @@ function createExecutionService({
         params: safeParams,
         timeoutMs: effectiveTimeoutMs,
         maxRows: effectiveMaxRows,
-        requestId
+        requestId,
+        definition: def as unknown as Record<string, unknown>
       });
       const durationMs = Date.now() - startTime;
 

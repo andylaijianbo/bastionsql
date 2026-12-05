@@ -109,17 +109,21 @@ flowchart LR
   REG -->|kind = sql-read| SQLR["sql-read Executor (Env Parity + Read-Only Query)"]
   REG -->|kind = sql-write| SQLW["sql-write Executor (Dry-Run + Idempotency + Batch Gate)"]
   REG -->|kind = http-upstream| HTTPUP["http-upstream Executor (SSRF Check + Timeout + Slice)"]
-  REG -->|kind = python-transform| PY["python-transform (Reserved SPI Slot)"]
+  REG -->|kind = python-transform| PY["python-transform Executor (AST Guard + Python 3 Subprocess)"]
 
   SQLR --> DS["DataSourceRegistry (PG / MySQL)"]
   SQLW --> DS
   HTTPUP --> NET["SSRF Guard (src/server/datasource/net.js)"]
+  PY --> DS
+  PY --> PYPROC["Python 3 Sandbox (python-runner.py)"]
 ```
 
 - **Fail-Closed Dispatch**: Unrecognized `CapabilityKind` values throw an error instead of falling back to raw SQL execution.
-- **Environment Parity**: `sql-read` and `sql-write` verify that the target datasource's configured `environment` matches the execution environment (`dev`, `test`, `prod`).
+- **Native PostgreSQL & MySQL Drivers**: `DataSourceRegistry` natively manages both `postgresql` (`pg`) and `mysql` (`mysql2`) connections, lazily initializing dialect adapters with SSRF host validation, connection pooling, read-only query guarantees (`sql-read`), and transactional `BEGIN`/`COMMIT`/`ROLLBACK` writes (`sql-write`).
+- **Environment Parity**: `sql-read`, `sql-write`, and SQL-backed `python-transform` verify that the target datasource's configured `environment` matches the execution environment (`dev`, `test`, `prod`).
 - **Write Safety (`sql-write`)**: `mode: "dry-run"` returns `rows: []` with `metadata.impactSummary` without mutating data; `mode: "consume"` requires `idempotencyKey` and throws `SQLAPI_APPROVAL_REQUIRED` if `estimatedRows > batchThreshold` without an `approvalTicketId`.
 - **Upstream Safety (`http-upstream`)**: Substitutes `{param}`/`:param` placeholders with `encodeURIComponent`, validates host/IP via [src/server/datasource/net.js](../src/server/datasource/net.js) (blocking link-local and cloud metadata `169.254.169.254` / `fd00:ec2::254`), enforces `AbortSignal.timeout(timeoutMs)`, and bounds returned rows to `maxRows`.
+- **Python Sandbox (`python-transform`)**: Parses user `transform(rows, params)` code via Python `ast` in [src/data-plane/executors/python-runner.py](../src/data-plane/executors/python-runner.py), enforces a strict module/builtin allowlist (`math`, `statistics`, `decimal`, `datetime`, `json`, `re`, `itertools`, `functools`, `collections`, plus approved `allowedPackages`), blocks dunder/frame/IO escapes, scrubs environment variables (`PYTHONNOUSERSITE=1`, no `DATAAPI_*` secrets), kills on `timeoutMs`, and bounds output via `maxOutputBytes` and `maxRows`.
 
 ---
 

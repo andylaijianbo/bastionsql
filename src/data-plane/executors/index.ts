@@ -10,6 +10,7 @@ import type {
   ExecutionOutcome,
   ExecutorRegistry,
   HttpUpstreamExecutorOptions,
+  PythonTransformExecutorOptions,
   SqlWriteExecutorOptions
 } from "./types.ts";
 
@@ -25,6 +26,7 @@ export type {
   ExecutionOutcome,
   ExecutorRegistry,
   HttpUpstreamExecutorOptions,
+  PythonTransformExecutorOptions,
   SqlWriteExecutorOptions
 };
 
@@ -36,6 +38,10 @@ const { createHttpUpstreamExecutor } = require("./http-upstream.ts") as {
 };
 const { createSqlWriteExecutor } = require("./sql-write.ts") as {
   createSqlWriteExecutor: (options: SqlWriteExecutorOptions) => CapabilityExecutor;
+};
+const { createPythonTransformExecutor, resolvePython3Binary } = require("./python-transform.ts") as {
+  createPythonTransformExecutor: (options?: PythonTransformExecutorOptions) => CapabilityExecutor;
+  resolvePython3Binary: (override?: string) => { command: string; prefixArgs: string[] };
 };
 const { createExecutorRegistry, DEFAULT_CAPABILITY_KIND } = require("./registry.ts") as {
   createExecutorRegistry: (
@@ -51,6 +57,8 @@ module.exports = {
   createSqlReadExecutor,
   createHttpUpstreamExecutor,
   createSqlWriteExecutor,
+  createPythonTransformExecutor,
+  resolvePython3Binary,
   createExecutorRegistry,
   DEFAULT_CAPABILITY_KIND
 };

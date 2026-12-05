@@ -35,7 +35,7 @@ const REPO = path.resolve(__dirname, "..", "..");
 const CHART = path.join(REPO, "deploy", "helm", "dataapi-studio");
 
 function readChart(relative) {
-  return fs.readFileSync(path.join(CHART, relative), "utf8");
+  return fs.readFileSync(path.join(CHART, relative), "utf8").replace(/\r\n/g, "\n");
 }
 
 function chartValues() {

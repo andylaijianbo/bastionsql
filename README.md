@@ -10,7 +10,7 @@
 - **Dual MCP Surfaces (`/mcp` + `/mcp-author`)**:
   - **Consumer MCP (`/mcp`)**: Supports MCP protocol revisions `2026-07-28` through `2024-11-05`, progressive discovery (`dataapi_discover_apis`, `dataapi_describe_api`, `dataapi_invoke_api`), MCP Resources (`dataapi://catalog/summary`, `dataapi://apis/{apiId}/contract`), `toolset` domain filtering, and structured error remediation hints ([ADR-0040](docs/adr/0040-agentic-discovery-authoring-mcp-and-guardrails.md)).
   - **Authoring MCP (`/mcp-author`)**: Author-token-only surface for schema introspection, definition validation, server debug runs, and candidate proposals — explicitly rejecting `dapi_` consumer credentials and never exposing `approve`, `activate`, or `rollback`.
-- **Pluggable Data Plane Executor SPI (`src/data-plane/executors/`)**: Dispatches through `ExecutorRegistry` across `sql-read` (PostgreSQL / MySQL, environment-parity checked, read-only), `sql-write` (`dry-run` impact summary, `idempotencyKey`, and `batchThreshold` approval gating), and `http-upstream` (SSRF-guarded URL templates, bounded timeouts, and row limits).
+- **Pluggable Data Plane Executor SPI (`src/data-plane/executors/`)**: Dispatches through `ExecutorRegistry` across `sql-read` (native PostgreSQL / MySQL drivers, environment-parity checked, read-only), `sql-write` (transactional PG/MySQL with `dry-run` impact summary, `idempotencyKey`, and `batchThreshold` approval gating), `http-upstream` (SSRF-guarded URL templates, bounded timeouts, and row limits), and `python-transform` (AST-guarded, process-isolated Python 3 sandbox transforming SQL rows or standalone inputs).
 - **Agent Runtime Guardrails (`src/data-plane/guardrails/`)**: Field-level `Allowed` / `Denied` / `mask` (`redact`, `partial`, `hash`) enforcement, byte-budgeted cursor pagination (`maxResponseBytes` + `cursor`), per-session loop breaking (`SQLAPI_LOOP_DETECTED`), and On-Behalf-Of (OBO) delegation with `__actor_` anti-spoofing.
 - **Control / Data Plane Isolation (`--role=control|data|all`)**: Deploy unified instances or split Control Plane (`/manage/*`, `/auth/*`, `/mcp-author`, Workbench UI) from Data Plane (`/svc/*`, `/mcp`) backed by PostgreSQL shared coordination and a `LISTEN/NOTIFY` `EventBus` ([ADR-0027](docs/adr/0027-postgresql-shared-coordination.md), [ADR-0039](docs/adr/0039-studio-server-single-authority-and-typescript-migration.md)).
 - **Enterprise Governance & Security**: Exclusive Workspace Edit Locks, dialect-aware SQL AST safety checks (`node-sql-parser`), non-self-approval with distinct reviewers, immutable environment-scoped releases (`dev` / `test` / `prod`), LDAP/LDAPS / Feishu / WeCom / device-code auth, versioned envelope key rotation, and an HMAC-chained audit log with external checkpoints.
@@ -164,7 +164,7 @@ node src/cli/bin.js server start --config studio-server.yaml --role=all
 ```
 
 Container and Kubernetes deployment artifacts are included under `deploy/`:
-- Docker image & Compose stack: [deploy/Dockerfile](deploy/Dockerfile) and [deploy/docker-compose.yml](deploy/docker-compose.yml)
+- Docker image & Compose stacks: [deploy/Dockerfile](deploy/Dockerfile), single-host [deploy/docker-compose.yml](deploy/docker-compose.yml), and split Control/Data plane [deploy/docker-compose.split.yml](deploy/docker-compose.split.yml)
 - Helm chart (supports single-role `--set config.role=control|data` or dual-plane `--set splitPlanes.enabled=true`): [deploy/helm/dataapi-studio/README.md](deploy/helm/dataapi-studio/README.md)
 - Store migration, backup, and restore CLI: [docs/store-tools-migrate-backup-restore.md](docs/store-tools-migrate-backup-restore.md)
 
@@ -223,7 +223,7 @@ node scripts/supply-chain/run.js --main-only --audit-registry https://registry.n
 ## Documentation & ADR Index
 
 - **Architecture & Domain**: [docs/architecture.md](docs/architecture.md) · [CONTEXT.md](CONTEXT.md) · [PRD.md](PRD.md)
-- **Governance & Community**: [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [LICENSE](LICENSE)
+- **Governance & Community**: [CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [LICENSE](LICENSE)
 - **Security & Operations**: [docs/security/threat-model.md](docs/security/threat-model.md) · [docs/security/supply-chain-threat-model.md](docs/security/supply-chain-threat-model.md) · [docs/server-startup.md](docs/server-startup.md) · [docs/ops/deployment.md](docs/ops/deployment.md) · [docs/testing-postgres.md](docs/testing-postgres.md) · [docs/testing-mysql.md](docs/testing-mysql.md)
 - **Agent Skills**: [skills/author-sql-api/SKILL.md](skills/author-sql-api/SKILL.md) · [skills/debug-run/SKILL.md](skills/debug-run/SKILL.md) · [skills/publish-review/SKILL.md](skills/publish-review/SKILL.md) · [skills/governed-consumption/SKILL.md](skills/governed-consumption/SKILL.md)
 - **Key Architecture Decision Records (`docs/adr/`)**:

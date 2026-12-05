@@ -10,6 +10,7 @@ const {
   createWriteIdempotencyCache
 } = require("./write.ts");
 
+const SUPPORTED_DIALECTS = new Set(["postgresql", "mysql"]);
 const ALLOWED_CONNECTION_KEYS = new Set(["host", "port", "database", "user", "password", "ssl"]);
 const ALLOWED_SSL_KEYS = new Set(["ca", "cert", "key", "servername", "rejectUnauthorized"]);
 
@@ -278,6 +279,23 @@ function createDataSourceRegistry(store, options = {}) {
     options.isDevInsecure !== undefined ? Boolean(options.isDevInsecure) : process.env.DATAAPI_DEV_INSECURE === "1";
 
   const pgPools = new Map();
+  let ownedMysqlAdapter = null;
+  function getAdapter(dialect) {
+    if (datasourceAdapters[dialect]) return datasourceAdapters[dialect];
+    if (dialect === "mysql") {
+      if (!ownedMysqlAdapter) {
+        // Lazy require avoids circular load with adapters/mysql importing validateHost.
+        const { createMysqlAdapter } = require("./adapters/mysql");
+        ownedMysqlAdapter = createMysqlAdapter({
+          allowedHosts,
+          isDevInsecure,
+          ...(dnsResolver ? { resolver: dnsResolver } : {})
+        });
+      }
+      return ownedMysqlAdapter;
+    }
+    return null;
+  }
   const writeIdempotency = createWriteIdempotencyCache();
   const pendingEnds = new Map();
   const poolClosed = new WeakSet();
@@ -494,9 +512,10 @@ function createDataSourceRegistry(store, options = {}) {
           throw new KernelError(CODES.SQLAPI_NOT_FOUND, `Data source '${dsIdOrConn}' not found`);
         }
         const dialect = ds.dialect || "postgresql";
-        if (datasourceAdapters[dialect]) {
+        const adapter = getAdapter(dialect);
+        if (adapter) {
           assertOpen();
-          return datasourceAdapters[dialect].testConnection(ds, roundOptions);
+          return adapter.testConnection(ds, roundOptions);
         }
         const overBeforeResolve = roundOver();
         if (overBeforeResolve) return { ok: false, error: overBeforeResolve };
@@ -512,6 +531,11 @@ function createDataSourceRegistry(store, options = {}) {
           return { ok: false, error: "unreachable" };
         }
       } else {
+        if (dsIdOrConn && typeof dsIdOrConn === "object" && dsIdOrConn.dialect === "mysql") {
+          const adapter = getAdapter("mysql");
+          assertOpen();
+          return adapter.testConnection({ connection: dsIdOrConn }, roundOptions);
+        }
         const overBeforeResolve = roundOver();
         if (overBeforeResolve) return { ok: false, error: overBeforeResolve };
         try {
@@ -604,27 +628,37 @@ function createDataSourceRegistry(store, options = {}) {
     async register({ id, name, dialect = "postgresql", connection = {}, environment = "prod", actor = null }) {
       assertOpen();
       if (!id) throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Data source id is required");
-      if (dialect !== "postgresql") {
+      if (!SUPPORTED_DIALECTS.has(dialect)) {
         throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, `Dialect '${dialect}' is currently unsupported`);
       }
       // A data source belongs to exactly one environment (review-06 §1).
       const normalizedEnvironment = requireEnvironment(environment);
 
-      const hasAdapter = Boolean(datasourceAdapters[dialect]);
-      const validatedConnection = normalizeAndValidateConnection(connection, allowedHosts, isDevInsecure, hasAdapter);
+      const hasInjectedAdapter = Boolean(datasourceAdapters[dialect]);
+      let validatedConnection;
+      if (dialect === "mysql" && !hasInjectedAdapter) {
+        const { normalizeMysqlConnection } = require("./adapters/mysql");
+        validatedConnection = normalizeMysqlConnection(connection, {
+          allowedHosts,
+          isDevInsecure
+        });
+      } else {
+        validatedConnection = normalizeAndValidateConnection(connection, allowedHosts, isDevInsecure, hasInjectedAdapter);
+      }
       // The original hostname is persisted so every later use re-resolves it;
       // IP pinning happens only at connect time.
       const resolvedConnection = validatedConnection;
-      if (!hasAdapter) {
+      if (dialect === "postgresql" && !hasInjectedAdapter) {
         // Reject a bad target up front even though the original name is stored.
         await resolvePinned(validatedConnection);
       }
       assertOpen(); // the registry may have closed while DNS/probe ran
 
       let status = "unavailable";
-      if (datasourceAdapters[dialect]) {
+      const adapter = getAdapter(dialect);
+      if (adapter) {
         try {
-          const testRes = await datasourceAdapters[dialect].testConnection({ connection: validatedConnection });
+          const testRes = await adapter.testConnection({ connection: validatedConnection });
           if (testRes?.ok) status = "connected";
         } catch {}
       } else if (resolvedConnection && (resolvedConnection.host || resolvedConnection.database)) {
@@ -677,9 +711,15 @@ function createDataSourceRegistry(store, options = {}) {
         allowedPatch.environment = requestedEnvironment;
       }
       if (patch.connection !== undefined) {
-        const hasAdapter = Boolean(datasourceAdapters[existing.dialect]);
-        const normalized = normalizeAndValidateConnection(patch.connection, allowedHosts, isDevInsecure, hasAdapter);
-        if (!hasAdapter) {
+        const hasInjectedAdapter = Boolean(datasourceAdapters[existing.dialect]);
+        let normalized;
+        if (existing.dialect === "mysql" && !hasInjectedAdapter) {
+          const { normalizeMysqlConnection } = require("./adapters/mysql");
+          normalized = normalizeMysqlConnection(patch.connection, { allowedHosts, isDevInsecure });
+        } else {
+          normalized = normalizeAndValidateConnection(patch.connection, allowedHosts, isDevInsecure, hasInjectedAdapter);
+        }
+        if (existing.dialect === "postgresql" && !hasInjectedAdapter) {
           await resolvePinned(normalized);
         }
         assertOpen(); // the registry may have closed while DNS/probe ran
@@ -688,9 +728,10 @@ function createDataSourceRegistry(store, options = {}) {
 
       let status = existing.status;
       if (allowedPatch.connection) {
-        if (datasourceAdapters[existing.dialect]) {
+        const adapter = getAdapter(existing.dialect);
+        if (adapter) {
           try {
-            const testRes = await datasourceAdapters[existing.dialect].testConnection({ connection: allowedPatch.connection });
+            const testRes = await adapter.testConnection({ connection: allowedPatch.connection });
             status = testRes?.ok ? "connected" : "unavailable";
           } catch {
             status = "unavailable";
@@ -812,12 +853,28 @@ function createDataSourceRegistry(store, options = {}) {
           ])
         );
         const attempts = pools.map((pool) => retirePool(pool));
+        if (ownedMysqlAdapter) {
+          const mysqlRef = ownedMysqlAdapter;
+          attempts.push(
+            mysqlRef.close().then(() => {
+              if (ownedMysqlAdapter === mysqlRef) ownedMysqlAdapter = null;
+              return true;
+            })
+          );
+        }
         const settled = await withTimeout(Promise.all(attempts), budgets.close, "registry close")
           .then(() => true)
           .catch(() => false);
         // Re-check after the wait: new tasks must not have created pools while
         // closing, and every retired pool must actually be gone.
-        if (!settled || pgPools.size > 0 || tempPools.size > 0 || pendingEnds.size > 0 || closeFailures.size > 0) {
+        if (
+          !settled ||
+          pgPools.size > 0 ||
+          tempPools.size > 0 ||
+          pendingEnds.size > 0 ||
+          closeFailures.size > 0 ||
+          ownedMysqlAdapter !== null
+        ) {
           closePromise = null; // allow a retry
           throw new KernelError(
             CODES.SQLAPI_DATASOURCE_UNAVAILABLE,
@@ -839,14 +896,8 @@ function createDataSourceRegistry(store, options = {}) {
       }
       const ds = await store.datasources.get(dsId);
       const dialect = ds?.dialect || "postgresql";
-      if (dialect !== "postgresql") {
+      if (!SUPPORTED_DIALECTS.has(dialect)) {
         throw new KernelError(CODES.SQLAPI_SQL_REJECTED, `Unsupported dialect '${dialect}'`);
-      }
-
-      const adapter = datasourceAdapters[dialect];
-      if (adapter && ds) {
-        assertOpen();
-        return adapter.executeQuery(ds || { id: dsId, dialect }, { sql, params, timeoutMs, maxRows });
       }
 
       if (!ds) {
@@ -863,6 +914,12 @@ function createDataSourceRegistry(store, options = {}) {
           `Data source '${dsId}' is currently unavailable`,
           { retry: true }
         );
+      }
+
+      const adapter = getAdapter(dialect);
+      if (adapter) {
+        assertOpen();
+        return adapter.executeQuery(ds, { sql, params, timeoutMs, maxRows });
       }
 
       if (/^\s*(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE)\b/i.test(sql.trim())) {
@@ -978,13 +1035,20 @@ function createDataSourceRegistry(store, options = {}) {
       }
       const ds = await store.datasources.get(dsId);
       const dialect = ds?.dialect || "postgresql";
-      const adapter = datasourceAdapters[dialect];
+      if (!SUPPORTED_DIALECTS.has(dialect)) {
+        throw new KernelError(CODES.SQLAPI_SQL_REJECTED, `Unsupported dialect '${dialect}'`);
+      }
+      const adapter = getAdapter(dialect);
       if (adapter && ds && typeof adapter.estimateWriteRows === "function") {
+        if (ds.status === "unavailable") {
+          throw new KernelError(
+            CODES.SQLAPI_DATASOURCE_UNAVAILABLE,
+            `Data source '${dsId}' is currently unavailable`,
+            { retry: true }
+          );
+        }
         assertOpen();
         return adapter.estimateWriteRows(ds, { sql, params, timeoutMs });
-      }
-      if (dialect !== "postgresql") {
-        throw new KernelError(CODES.SQLAPI_SQL_REJECTED, `Unsupported dialect '${dialect}'`);
       }
 
       const validated = validateSingleWriteSql(sql, "postgresql");
@@ -1040,13 +1104,20 @@ function createDataSourceRegistry(store, options = {}) {
       }
       const ds = await store.datasources.get(dsId);
       const dialect = ds?.dialect || "postgresql";
-      const adapter = datasourceAdapters[dialect];
+      if (!SUPPORTED_DIALECTS.has(dialect)) {
+        throw new KernelError(CODES.SQLAPI_SQL_REJECTED, `Unsupported dialect '${dialect}'`);
+      }
+      const adapter = getAdapter(dialect);
       if (adapter && ds && typeof adapter.executeWrite === "function") {
+        if (ds.status === "unavailable") {
+          throw new KernelError(
+            CODES.SQLAPI_DATASOURCE_UNAVAILABLE,
+            `Data source '${dsId}' is currently unavailable`,
+            { retry: true }
+          );
+        }
         assertOpen();
         return adapter.executeWrite(ds, { sql, params, timeoutMs, maxRows, idempotencyKey, approvalTicketId });
-      }
-      if (dialect !== "postgresql") {
-        throw new KernelError(CODES.SQLAPI_SQL_REJECTED, `Unsupported dialect '${dialect}'`);
       }
 
       const validated = validateSingleWriteSql(sql, "postgresql");

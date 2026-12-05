@@ -1356,7 +1356,7 @@ test.describe("Agentic 平台工作台能力", () => {
       await expect(agenticPanel).toBeVisible();
       await expect(agenticPanel).toContainText("/mcp");
       await expect(agenticPanel).toContainText("/mcp-author");
-      await expect(agenticPanel).toContainText("sql-read, sql-write, http-upstream");
+      await expect(agenticPanel).toContainText("sql-read, sql-write, http-upstream, python-transform");
     } finally {
       await context.close();
       await srv.close();

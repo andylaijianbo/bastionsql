@@ -1,0 +1,26 @@
+name: Feature Request
+description: Propose a new capability, executor, governance guardrail, or developer workflow improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Use Case
+      description: What workflow or governance requirement is hard or impossible today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design
+      description: Describe the expected CLI flags, API/MCP contract, or guardrail behavior.
+    validations:
+      required: true
+  - type: checkboxes
+    id: governance
+    attributes:
+      label: Security & Governance Considerations
+      options:
+        - label: Involves credential, authorization (`ACTIONS`), or executor sandboxing changes
+        - label: Adds or modifies an ADR under `docs/adr/`

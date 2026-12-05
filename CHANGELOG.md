@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — Native MySQL DataSource, Python Transform Sandbox, Kernel TS & OSS Polish
+- **Native Built-In MySQL DataSource (`src/server/datasource/index.js`, `src/server/execution/index.ts`)**: Added lazy built-in `mysql` dialect support via `src/server/datasource/adapters/mysql.js` alongside PostgreSQL, propagating datasource dialect through `ExecutionService.execute` and `executeDebug`.
+- **Governed `python-transform` Executor (`src/data-plane/executors/python-transform.ts`, `src/data-plane/executors/python-runner.py`)**: Implemented isolated Python 3 subprocess execution with strict AST module/builtin/dunder allowlisting, scrubbed environment, timeout (`SQLAPI_TIMEOUT`) and output-byte (`SQLAPI_PAYLOAD_TOO_LARGE`) guards, optional read-only SQL input queries, `/manage/settings` advertising, and Workbench editor wiring (`app.js`).
+- **Complete Top-Level Kernel TypeScript Migration (`src/kernel/*.ts`)**: Migrated `bundle`, `governance`, `param-schema`, `risk`, `safe-pattern`, and `index` to strict erasable Node 22 TypeScript behind CommonJS `.js` bridges.
+- **Open-Source Community & Split-Plane Compose (`CODE_OF_CONDUCT.md`, `.github/`, `deploy/docker-compose.split.yml`)**: Added Contributor Covenant v2.1 Code of Conduct, structured GitHub Issue/PR templates, and a dual-plane (`control` + `data` + PostgreSQL 16) Docker Compose deployment stack.
+
 ### Added — Transactional Writes, GitOps Sync, Agentic UI & Split-Plane Deployment
 - **Transactional SQL Writes (`src/server/datasource/write.ts`, `src/server/datasource/index.js`, `src/server/datasource/adapters/mysql.js`)**: Implemented real PostgreSQL and MySQL `estimateWriteRows` (`EXPLAIN (FORMAT JSON)` / `EXPLAIN FORMAT=JSON`) and transactional `executeWrite` (`BEGIN`/`COMMIT`/`ROLLBACK` with bounded write idempotency replay cache), keeping `executeQuery` strictly read-only.
 - **CLI GitOps Sync (`src/cli/sync.ts`, `src/cli/dataapi.js`)**: Added `dataapi pull`, `dataapi push`, and `dataapi sync` (`--dry-run`, `--apply`, `--prefer server|local`, `--include-candidates`, `--api`).

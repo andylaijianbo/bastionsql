@@ -711,6 +711,7 @@ const Store = {
         kind: def.api?.kind || (def.api?.upstream ? "http-upstream" : "sql-read"),
         toolset: def.api?.toolset || "",
         upstream: def.api?.upstream ? { method: def.api.upstream.method || "GET", url: def.api.upstream.url || "" } : { method: "GET", url: "" },
+        python: def.api?.python || def.python || "",
         limits: def.api?.limits ? { ...def.api.limits } : {},
         agentic: def.api?.agentic ? { ...def.api.agentic } : {},
         sql: def.sql || "",
@@ -1139,11 +1140,12 @@ const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 const OPERATIONS = ["SELECT", "INSERT", "UPDATE", "DELETE"];
 const PARAM_TYPES = ["UUID", "TEXT", "INTEGER", "NUMERIC", "DATE", "TIMESTAMP"];
 const FIELD_TYPES = ["UUID", "TEXT", "NUMERIC", "INTEGER", "TIMESTAMP", "DATE"];
-const CAPABILITY_KINDS = ["sql-read", "sql-write", "http-upstream"];
+const CAPABILITY_KINDS = ["sql-read", "sql-write", "http-upstream", "python-transform"];
 const kindLabels = {
   "sql-read": "只读 SQL 查询 (sql-read)",
   "sql-write": "受控 SQL 写入 (sql-write)",
-  "http-upstream": "受控 HTTP 上游 (http-upstream)"
+  "http-upstream": "受控 HTTP 上游 (http-upstream)",
+  "python-transform": "受控 Python 转换 (python-transform)"
 };
 const UPSTREAM_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
@@ -1161,7 +1163,7 @@ function emptySelected() {
   return {
     id: "", group: "", name: "", method: "GET", operation: "SELECT", path: "", status: "Draft",
     owner: "", source: "", schema: "", security: "", cache: "No cache", risk: "Low", version: 1,
-    kind: "sql-read", toolset: "", upstream: { method: "GET", url: "" }, limits: {}, agentic: { oboEnabled: true },
+    kind: "sql-read", toolset: "", upstream: { method: "GET", url: "" }, python: "", limits: {}, agentic: { oboEnabled: true },
     sql: "", params: [], fields: [],
     review: { approved: false, changesRequested: false, scheduled: false, publishedAt: null },
     audit: [], versionHistory: [], snapshots: [], lock: null
@@ -1210,6 +1212,7 @@ function flattenLoaded(id, loaded) {
     kind: api.kind || (api.upstream ? "http-upstream" : "sql-read"),
     toolset: api.toolset || "",
     upstream: api.upstream ? { method: api.upstream.method || "GET", url: api.upstream.url || "" } : { method: "GET", url: "" },
+    python: api.python || loaded?.python || "",
     limits: api.limits ? { ...api.limits } : {},
     agentic: api.agentic ? { ...api.agentic } : { oboEnabled: true },
     risk: loaded && loaded.risk,
@@ -1281,6 +1284,9 @@ function definitionBody(api) {
       method: (api.upstream && api.upstream.method) || "GET",
       url: (api.upstream && api.upstream.url) || ""
     };
+  }
+  if (api.kind === "python-transform" || api.python) {
+    apiMeta.python = api.python || "";
   }
   if (api.limits && (api.limits.maxResponseBytes || api.limits.batchThreshold)) {
     apiMeta.limits = { ...api.limits };
@@ -1988,6 +1994,11 @@ function renderAuthor(api) {
             <label class="field"><span>批量审批阈值</span><input id="batchThresholdInput" type="number" min="1" aria-label="批量审批阈值" placeholder="默认 100" value="${escapeHtml(api.limits?.batchThreshold ?? "")}" ${disabled} /></label>
             <div class="tiny muted" style="grid-column: span 3; align-self: end;">受控写入强制校验 <code>idempotencyKey</code>，超过预估影响行阈值需提供 <code>approvalTicketId</code>；支持 <code>mode=dry-run</code> 影响预估。</div>
           </div>` : ""}
+          ${(api.kind || "sql-read") === "python-transform" ? `
+          <label class="field">
+            <span>Python 转换脚本（需定义 <code>def transform(rows, params):</code>，AST 导入白名单 + 子进程隔离执行）</span>
+            <textarea id="pythonScriptEditor" class="mono" rows="5" aria-label="Python 转换脚本" spellcheck="false" placeholder="def transform(rows, params):&#10;    return rows" ${disabled}>${escapeHtml(api.python || "")}</textarea>
+          </label>` : ""}
         </div>
       </section>
 
@@ -3223,6 +3234,9 @@ function bindEditableFields() {
     Store.updateApi({
       upstream: { ...(Store.selectedApi.upstream || {}), url: event.target.value.trim() }
     });
+  });
+  $("#pythonScriptEditor")?.addEventListener("input", (event) => {
+    Store.updateApi({ python: event.target.value });
   });
   $("#sqlEditor")?.addEventListener("input", (event) => {
     Store.updateApi({ sql: event.target.value });
