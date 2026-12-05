@@ -1362,4 +1362,43 @@ test.describe("Agentic 平台工作台能力", () => {
       await srv.close();
     }
   });
+
+  test("③ 工作台命令面板、调试 JSON/代码片段、差异过滤、错误码搜索与表单控件排版正常", async ({ page }) => {
+    await openApp(page);
+
+    // 1. Ctrl+K Command Palette opens, filters and navigates to Inventory Adjustment
+    await page.keyboard.press("Control+k");
+    await expect(page.locator("#cmdInput")).toBeVisible();
+    await page.locator("#cmdInput").fill("库存调整");
+    await page.locator("#cmdResults button", { hasText: "库存调整" }).click();
+    await expect(page.locator(".api-title-row h1")).toHaveText("库存调整");
+
+    // 2. Review diff filter toggle
+    await openTab(page, "发布评审");
+    await page.locator("#toggleDiffOnlyBtn").click();
+    await expect(page.locator("#toggleDiffOnlyBtn")).toHaveText("查看全部");
+
+    // 3. Author checkbox (16x16, not stretched) & multi-line python-transform textarea
+    await openTab(page, "编写");
+    const oboBox = await page.locator("#oboEnabledCheckbox").boundingBox();
+    expect(oboBox.width).toBeLessThanOrEqual(24);
+    expect(oboBox.height).toBeLessThanOrEqual(24);
+    await page.locator("#capabilityKindSelect").selectOption("python-transform");
+    const pyBox = await page.locator("#pythonScriptEditor").boundingBox();
+    expect(pyBox.height).toBeGreaterThanOrEqual(80);
+
+    // 4. Debug JSON view toggle & MCP snippet tab
+    await openTab(page, "调试");
+    await page.locator("#runDebugBtn").click();
+    await page.locator('[data-debug-view="json"]').click();
+    await expect(page.locator("#debugJsonPre")).toContainText("[");
+    await page.locator('[data-snippet-tab="mcp"]').click();
+    await expect(page.locator("#debugSnippetPre")).toContainText("dataapi_invoke_api");
+
+    // 5. Governance live error code filter
+    await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "治理", exact: true }).click();
+    await page.locator("#errorCodeSearch").fill("LOOP_DETECTED");
+    await expect(page.locator("#errorCodeRows tr")).toHaveCount(1);
+    await expect(page.locator("#errorCodeRows")).toContainText("SQLAPI_LOOP_DETECTED");
+  });
 });

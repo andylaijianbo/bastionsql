@@ -54,6 +54,13 @@ const Store = {
   errorCodes: [],
   govError: false,
   candidates: [],
+  debugView: "table", // table | json
+  debugSnippetTab: "curl", // curl | mcp
+  diffOnlyChanged: false,
+  govSearch: "",
+  cmdOpen: false,
+  cmdQuery: "",
+  cmdIndex: 0,
   // Session generation: every login/logout bumps it so a response that starts
   // under one account can never be written into another account's view.
   sessionGeneration: 0,
@@ -1513,13 +1520,136 @@ function icon(name, cls = "") {
 
 /* ---------- Actions ---------- */
 
-async function copyResult() {
+async function copyText(text, okMessage = "已复制到剪贴板") {
   try {
-    await navigator.clipboard.writeText(JSON.stringify(Store.debugState.resultRows || [], null, 2));
-    return "结果已复制";
+    await navigator.clipboard.writeText(String(text || ""));
+    return okMessage;
   } catch {
     return "复制失败：浏览器拒绝访问剪贴板";
   }
+}
+
+async function copyResult() {
+  return copyText(JSON.stringify(Store.debugState.resultRows || [], null, 2), "结果已复制");
+}
+
+function buildDebugCurl(api) {
+  const origin = typeof window !== "undefined" && window.location ? window.location.origin : "http://127.0.0.1:4174";
+  const method = String(api.method || "GET").toUpperCase();
+  const params = Array.isArray(api.params) ? api.params : [];
+  let pathTemplate = String(api.path || "/v1/example");
+  const queryParts = [];
+  const bodyObj = {};
+  for (const p of params) {
+    const name = String(p.name || "").trim();
+    if (!name) continue;
+    const val = p.example !== undefined && p.example !== "" ? String(p.example) : `<${name}>`;
+    const src = String(p.source || "Query").toLowerCase();
+    if (src === "path") {
+      pathTemplate = pathTemplate.replace(`{${name}}`, encodeURIComponent(val));
+    } else if (src === "body" && method !== "GET") {
+      bodyObj[name] = p.example ?? val;
+    } else {
+      queryParts.push(`${encodeURIComponent(name)}=${encodeURIComponent(val)}`);
+    }
+  }
+  const qs = queryParts.length ? `?${queryParts.join("&")}` : "";
+  const url = `${origin}/svc${pathTemplate.startsWith("/") ? pathTemplate : `/${pathTemplate}`}${qs}`;
+  if (method === "GET") {
+    return `curl -H "Authorization: Bearer <consumerSecret>" \\\n  "${url}"`;
+  }
+  const payload = JSON.stringify(bodyObj, null, 2);
+  return `curl -X ${method} -H "Authorization: Bearer <consumerSecret>" \\\n  -H "Content-Type: application/json" \\\n  -d '${payload}' \\\n  "${url}"`;
+}
+
+function buildDebugMcpSnippet(api) {
+  const toolName = String(api.id || "example_api").replace(/-/g, "_");
+  const args = {};
+  for (const p of Array.isArray(api.params) ? api.params : []) {
+    const name = String(p.name || "").trim();
+    if (!name) continue;
+    args[name] = p.example !== undefined && p.example !== "" ? p.example : `<${name}>`;
+  }
+  return JSON.stringify(
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "dataapi_invoke_api",
+        arguments: {
+          toolName,
+          params: args
+        }
+      }
+    },
+    null,
+    2
+  );
+}
+
+function renderErrorCodeRows(queryText = Store.govSearch) {
+  const needle = String(queryText || "").trim().toLowerCase();
+  const rows = (Store.errorCodes || []).filter((row) => {
+    if (!needle) return true;
+    return `${row.code} ${row.when}`.toLowerCase().includes(needle);
+  });
+  return rows.length
+    ? rows.map((row) => `<tr><td class="mono">${escapeHtml(row.code)}</td><td class="muted">${escapeHtml(row.when)}</td></tr>`).join("")
+    : `<tr><td colspan="2" class="empty">没有匹配的错误码。</td></tr>`;
+}
+
+function buildCommandItems(queryText = Store.cmdQuery) {
+  const needle = String(queryText || "").trim().toLowerCase();
+  const items = [
+    { kind: "page", section: "workbench", title: "前往工作台", meta: "首页概览与待办" },
+    { kind: "page", section: "apis", title: "浏览 API 目录", meta: "全部 SQL & Agentic API" },
+    { kind: "page", section: "governance", title: "查看治理目录", meta: "错误码、策略与白名单" },
+    { kind: "page", section: "settings", title: "系统设置与运维", meta: "环境状态、数据源与审计" },
+    { kind: "new-api", title: "新建 SQL API", meta: "创建草稿并打开编辑器" },
+    ...(Store.apis || []).map((api) => ({
+      kind: "api",
+      apiId: api.id,
+      title: api.name || api.id,
+      meta: `${api.method || "GET"} ${api.path || ""} · ${api.kind || "sql-read"}`
+    }))
+  ];
+  return items.filter((item) => !needle || `${item.title} ${item.meta} ${item.apiId || ""}`.toLowerCase().includes(needle)).slice(0, 14);
+}
+
+function renderCommandResults(items) {
+  if (!items.length) return `<div class="empty">没有匹配的页面或 API。</div>`;
+  const activeIdx = Math.min(Math.max(0, Store.cmdIndex), items.length - 1);
+  return items
+    .map(
+      (item, idx) => `
+        <button class="cmd-item ${idx === activeIdx ? "active" : ""}" data-cmd-index="${idx}" type="button">
+          <span><strong>${escapeHtml(item.title)}</strong></span>
+          <span class="cmd-meta mono">${escapeHtml(item.meta)}</span>
+        </button>`
+    )
+    .join("");
+}
+
+function renderCommandPalette() {
+  if (!Store.cmdOpen) return "";
+  const items = buildCommandItems(Store.cmdQuery);
+  return `
+    <div class="cmd-backdrop" id="cmdBackdrop" role="dialog" aria-modal="true" aria-label="快速命令面板">
+      <div class="cmd-dialog">
+        <div class="cmd-input-row">
+          ${icon("search", "sm")}
+          <input id="cmdInput" type="search" placeholder="搜索 API 名称 / 路由 / 页面或输入新建…" value="${escapeHtml(Store.cmdQuery)}" autocomplete="off" />
+          <span class="cmd-kbd">ESC</span>
+        </div>
+        <div class="cmd-list" id="cmdResults">${renderCommandResults(items)}</div>
+        <div class="cmd-foot">
+          <span>↑↓ 选择 · Enter 确认跳转</span>
+          <span>Ctrl+S 保存当前编写草稿</span>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function downloadResult() {
@@ -1583,11 +1713,13 @@ function renderTopbar() {
       <div class="brand">
         <span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg></span>
         <span class="brand-name">DataAPI Studio</span>
+        <span class="brand-pill">Agentic</span>
       </div>
       <nav class="nav" aria-label="主导航">
         ${nav.map(([key, label, ico, extra]) => `<button class="nav-item ${activeTop === key ? "active" : ""}" data-section="${key}" type="button">${icon(ico, "sm")}<span>${label}</span>${extra}</button>`).join("")}
       </nav>
       <div class="topbar-right">
+        <button class="cmd-trigger" id="openCmdBtn" type="button" title="搜索与快速跳转 (Ctrl+K)">${icon("search", "sm")}<span>搜索 / 跳转</span><span class="cmd-kbd">Ctrl K</span></button>
         <span class="mode-badge ${badge.cls}" title="${badge.title}"><span class="dot"></span>${badge.text}</span>
         <span class="actor-chip" title="当前操作者"><span class="avatar">${escapeHtml(actor.slice(0, 2))}</span><span>${escapeHtml(actor)}</span></span>
         ${isServer && !Store.needsLogin ? `<button class="btn ghost sm" id="logoutBtn" type="button" style="margin-left:8px;" title="退出登录">退出</button>` : ""}
@@ -1734,12 +1866,13 @@ function renderWorkbench() {
   const candidatesRead = Store.readState.candidates;
   const auditRead = Store.readState.audit;
   const kpis = [
-    ["SQL API", apis.length],
-    ["草稿", count("Draft")],
-    ["评审中", count("Review")],
-    ["已发布", count("Published")],
-    ["高风险", apis.filter((api) => api.risk === "High").length]
+    ["all", "blue", "SQL API", apis.length],
+    ["draft", "gray", "草稿", count("Draft")],
+    ["review", "amber", "评审中", count("Review")],
+    ["published", "green", "已发布", count("Published")],
+    ["high", "red", "高风险", apis.filter((api) => api.risk === "High").length]
   ];
+  const origin = typeof window !== "undefined" && window.location ? window.location.origin : "http://127.0.0.1:4174";
   return `
     <div class="page"><div class="page-inner">
       <div class="page-head">
@@ -1747,9 +1880,12 @@ function renderWorkbench() {
           <h1>工作台</h1>
           <p>${escapeHtml(Store.actor || "当前操作者")}，这里是需要你处理的评审、持有的编辑锁和最近的发布记录。</p>
         </div>
-        <button class="btn" data-section="apis" type="button">${icon("list", "sm")}浏览全部 API</button>
+        <div class="row">
+          <button class="btn primary" id="workbenchNewApiBtn" type="button">${icon("plus", "sm")}快速新建</button>
+          <button class="btn" data-section="apis" type="button">${icon("list", "sm")}浏览全部 API</button>
+        </div>
       </div>
-      <div class="kpis">${kpis.map(([label, value]) => `<div class="kpi"><span>${label}</span><strong>${value}</strong></div>`).join("")}</div>
+      <div class="kpis">${kpis.map(([filterKey, tone, label, value]) => `<button class="kpi clickable ${tone}" data-kpi-filter="${filterKey}" type="button"><span>${label}</span><strong>${value}</strong></button>`).join("")}</div>
       <div class="columns">
         <section class="panel">
           <div class="panel-head"><div class="head-left">${icon("review", "sm")}<h2>待我审的</h2></div><span class="chip gray">${pending.length}</span></div>
@@ -1776,6 +1912,36 @@ function renderWorkbench() {
             </button></li>`).join("")}</ul>` : `<div class="empty">还没有发布记录。</div>`}
         </section>
       </div>
+      <section class="panel">
+        <div class="panel-head">
+          <div class="head-left">${icon("wand", "sm")}<h2>Agentic 接入与协议入口</h2><span class="chip blue">CapabilityIR + Dual MCP</span></div>
+          <button class="btn sm" data-copy-text="node src/cli/bin.js sync --dry-run" data-copy-label="GitOps 命令" type="button">${icon("copy", "sm")}复制 CLI Sync</button>
+        </div>
+        <div class="panel-body">
+          <div class="quickstart-grid">
+            <div class="endpoint-card">
+              <div class="ep-top"><code>/svc/*</code><span class="chip green">HTTP 数据面</span></div>
+              <p>受最小字段交集、OBO 委派与响应预算护栏保护的消费侧路由。</p>
+            </div>
+            <div class="endpoint-card">
+              <div class="ep-top"><code>/svc/_openapi</code><span class="chip blue">OpenAPI 3.1</span></div>
+              <p>按消费者当前有效 Access Binding 动态裁剪生成的只读/写入契约。</p>
+            </div>
+            <div class="endpoint-card">
+              <div class="ep-top"><code>/mcp</code><span class="chip blue">Consumer MCP</span></div>
+              <p>Progressive Discovery、Resources 与可自愈结构化错误提示。</p>
+            </div>
+            <div class="endpoint-card">
+              <div class="ep-top"><code>/mcp-author</code><span class="chip amber">Authoring MCP</span></div>
+              <p>专供研发 Agent 探查表结构、校验与发起候选提案；严禁代审批/上线。</p>
+            </div>
+          </div>
+          <div class="row wrap tiny muted" style="margin-top:10px;justify-content:space-between;">
+            <span>支持能力后端：<span class="mono">sql-read</span>（PG/MySQL） · <span class="mono">sql-write</span> · <span class="mono">http-upstream</span> · <span class="mono">python-transform</span></span>
+            <span class="mono">${escapeHtml(origin)}</span>
+          </div>
+        </div>
+      </section>
     </div></div>
   `;
 }
@@ -1800,7 +1966,7 @@ function renderRail() {
           <button class="rail-item ${item.id === Store.selectedId && Store.section === "api" ? "active" : ""}" data-open-api="${escapeHtml(item.id)}" type="button">
             <span class="rail-name">${escapeHtml(item.name)}</span>
             <span class="status-dot ${escapeHtml(item.status)}" title="${escapeHtml(statusLabels[item.status] || item.status)}"></span>
-            <span class="rail-path">${methodBadge(item.method)}<span>${escapeHtml(item.path)}</span></span>
+            <span class="rail-path">${methodBadge(item.method)}<span>${escapeHtml(item.path)}</span>${item.kind && item.kind !== "sql-read" ? `<span class="subtle">· ${escapeHtml(item.kind)}</span>` : ""}</span>
           </button>`).join("") || `<div class="empty">没有匹配的 API。</div>`}
       </div>
       <div class="rail-foot">${Store.dirty ? `<span class="warn">有未保存修改</span>` : "所有修改已保存"}</div>
@@ -1819,12 +1985,13 @@ function renderCatalog() {
       <section class="panel">
         ${readFailed(apisRead) ? readFailurePanel(apisRead, "apis") : visible.length ? `
         <table class="table clickable">
-          <thead><tr><th>名称</th><th>路由</th><th>操作</th><th>状态</th><th>风险</th><th>负责人</th><th>编辑锁</th><th class="number">版本</th></tr></thead>
+          <thead><tr><th>名称</th><th>路由</th><th>能力 / MCP</th><th>操作</th><th>状态</th><th>风险</th><th>负责人</th><th>编辑锁</th><th class="number">版本</th></tr></thead>
           <tbody>
             ${visible.map((api) => `
               <tr data-open-row="${escapeHtml(api.id)}" tabindex="0">
                 <td><strong>${escapeHtml(api.name)}</strong><div class="tiny mono">${escapeHtml(api.id)}</div></td>
                 <td><div class="row">${methodBadge(api.method)}<span class="mono">${escapeHtml(api.path)}</span></div></td>
+                <td><span class="chip ${api.kind && api.kind !== "sql-read" ? "blue" : "gray"}">${escapeHtml(api.kind || "sql-read")}</span><div class="tiny mono">${escapeHtml(String(api.id || "").replace(/-/g, "_"))}</div></td>
                 <td class="mono">${escapeHtml(api.operation)}</td>
                 <td>${statusChip(api.status)}</td>
                 <td>${riskChip(api.risk)}</td>
@@ -1982,7 +2149,7 @@ function renderAuthor(api) {
             <label class="field"><span>能力类型</span><select id="capabilityKindSelect" aria-label="能力类型" ${disabled}>${options(CAPABILITY_KINDS, api.kind || "sql-read", kindLabels)}</select></label>
             <label class="field"><span>工具域 (Toolset)</span><input id="toolsetInput" class="mono" aria-label="工具域 (Toolset)" placeholder="例如 commerce-orders" value="${escapeHtml(api.toolset || "")}" ${disabled} /></label>
             <label class="field"><span>响应字节预算</span><input id="maxResponseBytesInput" type="number" min="256" aria-label="响应字节预算" placeholder="默认 65536" value="${escapeHtml(api.limits?.maxResponseBytes ?? "")}" ${disabled} /></label>
-            <label class="field"><span>OBO 委派上下文</span><span class="row" style="padding-top:6px;"><input id="oboEnabledCheckbox" type="checkbox" aria-label="启用 OBO 委派上下文" ${api.agentic?.oboEnabled === false ? "" : "checked"} ${disabled} /><span class="tiny">按最终用户身份二次收敛字段权限</span></span></label>
+            <div class="field"><span>OBO 委派上下文</span><label class="checkbox-row"><input id="oboEnabledCheckbox" type="checkbox" aria-label="启用 OBO 委派上下文" ${api.agentic?.oboEnabled === false ? "" : "checked"} ${disabled} /><span>按最终用户身份二次收敛字段权限</span></label></div>
           </div>
           ${(api.kind || "sql-read") === "http-upstream" ? `
           <div class="basics">
@@ -1997,7 +2164,7 @@ function renderAuthor(api) {
           ${(api.kind || "sql-read") === "python-transform" ? `
           <label class="field">
             <span>Python 转换脚本（需定义 <code>def transform(rows, params):</code>，AST 导入白名单 + 子进程隔离执行）</span>
-            <textarea id="pythonScriptEditor" class="mono" rows="5" aria-label="Python 转换脚本" spellcheck="false" placeholder="def transform(rows, params):&#10;    return rows" ${disabled}>${escapeHtml(api.python || "")}</textarea>
+            <textarea id="pythonScriptEditor" class="mono" rows="6" aria-label="Python 转换脚本" spellcheck="false" placeholder="def transform(rows, params):&#10;    return rows" ${disabled}>${escapeHtml(api.python || "")}</textarea>
           </label>` : ""}
         </div>
       </section>
@@ -2064,7 +2231,9 @@ function renderInspector(api) {
         <div class="stack" style="gap:6px;">
           <div class="row"><span class="tiny muted">工具名</span><span class="mono">${escapeHtml(String(api.id || "").replace(/-/g, "_") || "-")}</span></div>
           <div class="row"><span class="tiny muted">副作用</span><span class="chip ${(api.kind || "sql-read") === "sql-write" ? "amber" : "green"}">${(api.kind || "sql-read") === "sql-write" ? "write (需幂等键)" : "read-only"}</span></div>
+          <div class="row"><span class="tiny muted">契约覆盖</span><span class="tiny mono">${(api.params || []).length} 参数 · ${allowed}/${fields.length} 字段</span></div>
           ${api.toolset ? `<div class="row"><span class="tiny muted">Toolset</span><span class="chip gray">${escapeHtml(api.toolset)}</span></div>` : ""}
+          <button class="btn sm block" data-copy-text="${escapeHtml(buildDebugMcpSnippet(api))}" data-copy-label="MCP tools/call 模板" type="button">${icon("copy", "sm")}复制 MCP tools/call</button>
         </div>
       </div>
       <div class="insp-section">
@@ -2086,9 +2255,13 @@ function renderDebug(api) {
   const statusClass = state.status === "200 OK" ? "check" : state.status === "Blocked" ? "danger-text" : "subtle";
   const kind = api.kind || "sql-read";
   const toolName = String(api.id || "").replace(/-/g, "_");
+  const isServer = Store.session.mode === "server";
+  const snippetText = Store.debugSnippetTab === "mcp" ? buildDebugMcpSnippet(api) : buildDebugCurl(api);
   return `
     <div class="tab-content">
-      <div class="notice">${icon("info", "sm")}<div><strong>示例数据</strong>：本地调试不连接数据源，只验证定义并按字段类型生成样例行。真实执行将在服务端调试上线后提供（ADR-0024）。</div></div>
+      ${isServer
+        ? `<div class="notice info">${icon("info", "sm")}<div><strong>服务端调试</strong>：通过统一 ExecutionService.executeDebug 执行参数校验、字段交集与护栏策略。</div></div>`
+        : `<div class="notice">${icon("info", "sm")}<div><strong>示例数据</strong>：本地调试不连接数据源，只验证定义并按字段类型生成样例行。真实执行将在服务端调试中接入数据面（ADR-0024）。</div></div>`}
       <div class="agentic-hint" data-agentic-debug-hint="true">${icon("wand", "sm")}<div><strong>MCP Progressive Discovery</strong>：生产 /mcp 支持通过 <code>dataapi_discover_apis</code> → <code>dataapi_describe_api(toolName="${escapeHtml(toolName)}")</code> → <code>dataapi_invoke_api</code> 调用${kind === "sql-write" ? `；当前为 <span class="chip amber">sql-write · dry-run 预览</span> 模式` : ""}。</div></div>
       <div class="debug-grid">
         <section class="panel">
@@ -2104,6 +2277,10 @@ function renderDebug(api) {
         <section class="panel debug-result">
           <div class="panel-head"><h2>结果</h2>
             <div class="row">
+              <div class="view-toggle" role="tablist" aria-label="结果视图">
+                <button class="${Store.debugView === "table" ? "active" : ""}" data-debug-view="table" type="button">表格</button>
+                <button class="${Store.debugView === "json" ? "active" : ""}" data-debug-view="json" type="button">JSON</button>
+              </div>
               <button class="btn sm" data-action="copy-result" type="button" ${rows.length ? "" : "disabled"}>${icon("copy", "sm")}复制</button>
               <button class="btn sm" data-action="download" type="button" ${rows.length ? "" : "disabled"}>${icon("download", "sm")}下载</button>
             </div>
@@ -2114,11 +2291,28 @@ function renderDebug(api) {
             <div class="stat"><span>行数</span><strong>${escapeHtml(state.rows)}</strong></div>
             <div class="stat"><span>缓存</span><strong>${escapeHtml(state.cache)}</strong></div>
           </div>
-          ${rows.length ? `<div class="result-scroll"><table class="table compact"><thead><tr>${fields.map((field) => `<th class="${field.type === "NUMERIC" || field.type === "INTEGER" ? "number" : ""}">${escapeHtml(field.name)}</th>`).join("")}</tr></thead><tbody>
-            ${rows.map((row) => `<tr>${fields.map((field) => `<td class="${field.type === "NUMERIC" || field.type === "INTEGER" ? "number" : ""}">${escapeHtml(row[field.name] ?? "")}</td>`).join("")}</tr>`).join("")}
-          </tbody></table></div>` : `<div class="empty">${state.status === "Blocked" ? "调试被阻止，请先修复验证问题。" : "填写参数后运行调试，结果会显示在这里。"}</div>`}
+          ${rows.length
+            ? Store.debugView === "json"
+              ? `<pre class="json-pre mono" id="debugJsonPre">${escapeHtml(JSON.stringify(rows, null, 2))}</pre>`
+              : `<div class="result-scroll"><table class="table compact"><thead><tr>${fields.map((field) => `<th class="${field.type === "NUMERIC" || field.type === "INTEGER" ? "number" : ""}">${escapeHtml(field.name)}</th>`).join("")}</tr></thead><tbody>
+                  ${rows.map((row) => `<tr>${fields.map((field) => `<td class="${field.type === "NUMERIC" || field.type === "INTEGER" ? "number" : ""}">${escapeHtml(row[field.name] ?? "")}</td>`).join("")}</tr>`).join("")}
+                </tbody></table></div>`
+            : `<div class="empty">${state.status === "Blocked" ? "调试被阻止，请先修复验证问题。" : "填写参数后运行调试，结果会显示在这里。"}</div>`}
         </section>
       </div>
+      <section class="panel">
+        <div class="panel-head">
+          <div class="head-left"><h2>调用代码片段</h2><span class="tiny">可直接用于终端或 Agent 调试</span></div>
+          <div class="row">
+            <div class="view-toggle" role="tablist" aria-label="代码片段格式">
+              <button class="${Store.debugSnippetTab === "curl" ? "active" : ""}" data-snippet-tab="curl" type="button">cURL</button>
+              <button class="${Store.debugSnippetTab === "mcp" ? "active" : ""}" data-snippet-tab="mcp" type="button">MCP tools/call</button>
+            </div>
+            <button class="btn sm" data-copy-text="${escapeHtml(snippetText)}" data-copy-label="调用代码片段" type="button">${icon("copy", "sm")}复制代码</button>
+          </div>
+        </div>
+        <pre class="snippet-pre mono" id="debugSnippetPre">${escapeHtml(snippetText)}</pre>
+      </section>
     </div>
   `;
 }
@@ -2209,7 +2403,7 @@ function renderReview(api) {
         <div class="stack">
           <section class="panel">
             <div class="panel-head"><h2>变更摘要</h2>${riskChip(risk)}
-              <label class="tiny" style="margin-left:auto;display:flex;align-items:center;gap:6px;">环境
+              <label class="tiny env-picker"><span>环境</span>
                 <select id="environmentSelect" class="mono">
                   ${["dev", "test", "prod"]
                     .map((env) => `<option value="${env}"${Store.environment === env ? " selected" : ""}>${env}</option>`)
@@ -2220,9 +2414,17 @@ function renderReview(api) {
             <div class="panel-body"><p class="muted">路由 <span class="mono">${escapeHtml(api.path)}</span> 使用 <span class="mono">${escapeHtml(api.operation)}</span>。当前有 ${(api.fields || []).length} 个回传字段、${(api.params || []).length} 个参数、${(api.fields || []).filter((field) => field.permission === "Denied").length} 个拒绝字段。${escapeHtml(approvalText)}</p></div>
           </section>
           <section class="panel">
-            <div class="panel-head"><h2>版本差异</h2><span class="tiny">${diffBaseLabel(api, previous, changed)}</span></div>
+            <div class="panel-head">
+              <div class="head-left"><h2>版本差异</h2><span class="tiny">${diffBaseLabel(api, previous, changed)}</span></div>
+              <button class="btn sm ${Store.diffOnlyChanged ? "primary" : ""}" id="toggleDiffOnlyBtn" type="button">${Store.diffOnlyChanged ? "查看全部" : `仅看变更 (${changed})`}</button>
+            </div>
             <table class="table diff-table"><thead><tr><th>项目</th><th>上一版本</th><th>当前草稿</th></tr></thead><tbody>
-              ${diffRows.map((row) => `<tr class="${row.changed ? "changed" : ""}"><td>${row.label}</td><td>${escapeHtml(row.before)}</td><td>${escapeHtml(row.after)}</td></tr>`).join("")}
+              ${(() => {
+                const visibleRows = Store.diffOnlyChanged ? diffRows.filter((row) => row.changed) : diffRows;
+                return visibleRows.length
+                  ? visibleRows.map((row) => `<tr class="${row.changed ? "changed" : ""}"><td>${row.label}</td><td>${escapeHtml(row.before)}</td><td>${escapeHtml(row.after)}</td></tr>`).join("")
+                  : `<tr><td colspan="3" class="empty">当前草稿与基线版本无差异。</td></tr>`;
+              })()}
             </tbody></table>
           </section>
           ${renderApprovalPolicy()}
@@ -2255,7 +2457,9 @@ function renderReview(api) {
                 </div>` : `<div class="tiny muted" data-role-gate="publish">当前角色无发布权限（需要 developer-owner / api-admin / platform-admin）。</div>`}
             </div>
           </section>
-          <div class="notice">${icon("alert", "sm")}<div>本地模式下审批只是一个标记，未绑定内容哈希与审批人身份。服务端模式将改为审批记录（ADR-0019）。</div></div>
+          ${Store.session.mode === "server"
+            ? `<div class="notice info">${icon("shield", "sm")}<div>服务端审批记录已绑定候选内容哈希与审批人身份，禁止自审与过期哈希发布（ADR-0019）。</div></div>`
+            : `<div class="notice">${icon("alert", "sm")}<div>本地模式下审批只是一个标记，未绑定内容哈希与审批人身份。服务端模式将改为审批记录（ADR-0019）。</div></div>`}
         </div>
       </div>
     </div>
@@ -2309,9 +2513,12 @@ function renderGovernance() {
       <div class="notice">${icon("info", "sm")}<div>标为 <strong>“参考 · 本版本未执行”</strong> 的目录描述目标策略，当前版本不会由平台强制执行。只有标为 <strong>“已执行”</strong> 的条目由 Studio Kernel 实际返回（ADR-0024）。</div></div>
       <div class="gov-grid">
         <section class="panel wide">
-          <div class="panel-head"><div class="head-left"><h2>统一错误码</h2><span class="chip green">${icon("check", "sm")}已执行</span></div><span class="tiny">失败必须返回明确代码与 traceId</span></div>
-          ${Store.govError ? unavailable : `<table class="table"><thead><tr><th>代码</th><th>何时</th></tr></thead><tbody>
-            ${(Store.errorCodes || []).map((row) => `<tr><td class="mono">${escapeHtml(row.code)}</td><td class="muted">${escapeHtml(row.when)}</td></tr>`).join("") || `<tr><td colspan="2" class="empty">暂无错误码。</td></tr>`}
+          <div class="panel-head">
+            <div class="head-left"><h2>统一错误码</h2><span class="chip green">${icon("check", "sm")}已执行</span><span class="tiny">失败必须返回明确代码与 traceId</span></div>
+            <input class="inline-search mono" id="errorCodeSearch" type="search" placeholder="筛选错误码或说明…" aria-label="筛选错误码" value="${escapeHtml(Store.govSearch)}" />
+          </div>
+          ${Store.govError ? unavailable : `<table class="table"><thead><tr><th>代码</th><th>何时</th></tr></thead><tbody id="errorCodeRows">
+            ${renderErrorCodeRows()}
           </tbody></table>`}
         </section>
         <div class="wide">${renderApprovalPolicy()}</div>
@@ -2846,9 +3053,10 @@ function renderLoginCard() {
   const redirectProviders = providers.filter((p) => p.flow !== "password");
   const providerForm = passwordProviders.length
     ? `
-        <div class="panel" style="margin-top:20px;padding:20px;border:1px solid var(--border);border-radius:var(--radius);">
-          <h3 style="margin:0 0 4px 0;font-size:15px;">企业身份登录</h3>
-          <p class="muted tiny" style="margin:0 0 12px 0;">使用企业目录账号登录，会话由服务器签发。</p>
+        <div class="login-divider">或通过企业目录登录</div>
+        <div class="stack" style="gap:10px;">
+          <h3 style="margin:0;font-size:14px;">企业身份登录</h3>
+          <p class="muted tiny">使用企业目录账号登录，会话由服务器签发。</p>
           <form id="providerLoginForm" style="display:flex;flex-direction:column;gap:10px;">
             ${
               passwordProviders.length > 1
@@ -2857,39 +3065,46 @@ function renderLoginCard() {
                     .join("")}</select></label>`
                 : `<input type="hidden" id="providerSelect" value="${escapeHtml(passwordProviders[0].id)}" />`
             }
-            <label class="field"><span>用户名</span><input id="providerUsername" autocomplete="username" required style="width:100%;height:38px;padding:0 12px;border:1px solid var(--border);border-radius:var(--radius);" /></label>
-            <label class="field"><span>密码</span><input type="password" id="providerPassword" autocomplete="current-password" required style="width:100%;height:38px;padding:0 12px;border:1px solid var(--border);border-radius:var(--radius);" /></label>
+            <label class="field"><span>用户名</span><input id="providerUsername" autocomplete="username" required style="height:36px;" /></label>
+            <label class="field"><span>密码</span><input type="password" id="providerPassword" autocomplete="current-password" required style="height:36px;" /></label>
             <button class="btn primary" type="submit" style="width:100%;height:38px;">企业账号登录</button>
           </form>
         </div>`
     : redirectProviders.length
       ? `
-        <div class="panel" style="margin-top:20px;padding:20px;border:1px solid var(--border);border-radius:var(--radius);">
-          <h3 style="margin:0 0 12px 0;font-size:15px;">企业身份登录</h3>
+        <div class="login-divider">或通过企业 SSO 登录</div>
+        <div class="stack" style="gap:8px;">
+          <h3 style="margin:0;font-size:14px;">企业身份登录</h3>
           ${redirectProviders
             .map((p) => `<button class="btn" type="button" data-provider-start="${escapeHtml(p.id)}" style="width:100%;height:38px;">使用 ${escapeHtml(p.id)} 登录</button>`)
             .join("")}
         </div>`
       : "";
   return `
-    <div class="page" style="display:flex;align-items:center;justify-content:center;min-height:80vh;">
-      <div class="panel" style="max-width:440px;width:100%;padding:32px;">
-        <div style="text-align:center;margin-bottom:24px;">
-          <div style="width:48px;height:48px;border-radius:12px;background:var(--blue, #2563eb);color:#fff;display:inline-flex;align-items:center;justify-content:center;margin:0 auto 12px auto;">
-            ${icon("lock", "lg")}
+    <div class="login-page">
+      <div class="login-card">
+        <div style="text-align:center;margin-bottom:22px;">
+          <div class="login-mark">
+            ${icon("lock")}
           </div>
           <h2>DataAPI Studio Server 登录</h2>
-          <p class="muted" style="margin-top:8px;">请输入 Author Token (以 dpat_ 开头) 访问平台服务</p>
+          <p class="muted" style="margin-top:6px;">请输入 Author Token (以 dpat_ 开头) 访问平台服务</p>
         </div>
-        <form id="loginForm" style="display:flex;flex-direction:column;gap:16px;">
+        <form id="loginForm" style="display:flex;flex-direction:column;gap:14px;">
           <label class="field">
             <span>Author Token</span>
-            <input type="password" id="loginTokenInput" placeholder="dpat_..." class="mono" required autofocus style="width:100%;height:38px;padding:0 12px;border:1px solid var(--border);border-radius:var(--radius);font-family:var(--mono);" />
+            <div class="row" style="gap:6px;">
+              <input type="password" id="loginTokenInput" placeholder="dpat_..." class="mono" required autofocus style="height:36px;" />
+              <button class="btn sm" id="toggleLoginTokenBtn" type="button" aria-label="切换 Token 显示" style="height:36px;">显示</button>
+            </div>
           </label>
           <button class="btn primary" type="submit" style="width:100%;height:38px;">登录工作台</button>
         </form>
         ${providerForm}
-        ${Store.loginError ? `<div class="muted" style="margin-top:12px;color:var(--red,#dc2626);">${escapeHtml(Store.loginError)}</div>` : ""}
+        ${Store.loginError ? `<div class="notice" style="margin-top:14px;">${icon("alert", "sm")}<div>${escapeHtml(Store.loginError)}</div></div>` : ""}
+        <div class="tiny muted" style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);text-align:center;">
+          CLI 设备码登录：<span class="mono">dataapi login --server &lt;url&gt;</span>
+        </div>
       </div>
     </div>
   `;
@@ -2908,7 +3123,7 @@ function renderBody() {
 function render() {
   const scroll = $(".main-scroll")?.scrollTop ?? $(".page")?.scrollTop ?? 0;
   const sameView = render.lastView === `${Store.section}:${Store.selectedId}:${Store.tab}`;
-  $("#app").innerHTML = `<div class="app">${renderTopbar()}<div class="body">${renderBody()}</div></div>`;
+  $("#app").innerHTML = `<div class="app">${renderTopbar()}<div class="body">${renderBody()}</div>${renderCommandPalette()}</div>`;
   render.lastView = `${Store.section}:${Store.selectedId}:${Store.tab}`;
   if (sameView) {
     const scroller = $(".main-scroll") || $(".page");
@@ -2916,13 +3131,20 @@ function render() {
   }
   autosizeSql();
   bindActions();
+  if (Store.cmdOpen) {
+    const cmdInput = $("#cmdInput");
+    if (cmdInput) {
+      cmdInput.focus();
+      cmdInput.setSelectionRange(cmdInput.value.length, cmdInput.value.length);
+    }
+  }
 }
 
 function autosizeSql() {
   const editor = $("#sqlEditor");
   if (!editor) return;
   editor.style.height = "auto";
-  editor.style.height = `${Math.max(240, editor.scrollHeight)}px`;
+  editor.style.height = `${Math.max(200, editor.scrollHeight)}px`;
 }
 
 async function run(task) {
@@ -2938,12 +3160,22 @@ async function run(task) {
 function bindActions() {
   bindLoginActions();
   bindNavigation();
+  bindCommandPalette();
   bindApiActions();
   bindEditableFields();
   bindSettingsActions();
 }
 
 function bindLoginActions() {
+  $("#toggleLoginTokenBtn")?.addEventListener("click", () => {
+    const input = $("#loginTokenInput");
+    const btn = $("#toggleLoginTokenBtn");
+    if (!input || !btn) return;
+    const isPassword = input.type === "password";
+    input.type = isPassword ? "text" : "password";
+    btn.textContent = isPassword ? "隐藏" : "显示";
+    input.focus();
+  });
   $("#loginForm")?.addEventListener("submit", (e) => {
     e.preventDefault();
     run(async () => {
@@ -3121,10 +3353,103 @@ function bindNavigation() {
       input.setSelectionRange(input.value.length, input.value.length);
     }
   });
+  $("#workbenchNewApiBtn")?.addEventListener("click", () => run(async () => {
+    await Store.createApi();
+    return "新建 SQL API 已创建";
+  }));
   $("#newApiBtn")?.addEventListener("click", () => run(async () => {
     await Store.createApi();
     return "新建 SQL API 已创建";
   }));
+  $$("[data-kpi-filter]").forEach((button) => button.addEventListener("click", () => run(async () => {
+    await Store.flushIfDirty();
+    const target = button.dataset.kpiFilter;
+    Store.filter = ["all", "draft", "review", "published"].includes(target) ? target : "all";
+    Store.goSection("apis");
+  })));
+  $$("[data-copy-text]").forEach((button) => button.addEventListener("click", () => {
+    const label = button.dataset.copyLabel || "内容";
+    copyText(button.dataset.copyText || "", `${label}已复制`).then((msg) => showToast(msg));
+  }));
+  $("#errorCodeSearch")?.addEventListener("input", (event) => {
+    Store.govSearch = event.target.value;
+    const tbody = $("#errorCodeRows");
+    if (tbody) tbody.innerHTML = renderErrorCodeRows(Store.govSearch);
+  });
+}
+
+function executeCommandItem(item) {
+  if (!item) return;
+  Store.cmdOpen = false;
+  Store.cmdQuery = "";
+  Store.cmdIndex = 0;
+  if (item.kind === "page") {
+    run(async () => {
+      await Store.flushIfDirty();
+      Store.goSection(item.section);
+    });
+  } else if (item.kind === "new-api") {
+    run(async () => {
+      await Store.createApi();
+      return "新建 SQL API 已创建";
+    });
+  } else if (item.kind === "api") {
+    run(() => Store.openApi(item.apiId, "overview"));
+  }
+}
+
+function bindCommandPalette() {
+  $("#openCmdBtn")?.addEventListener("click", () => {
+    Store.cmdOpen = true;
+    Store.cmdQuery = "";
+    Store.cmdIndex = 0;
+    render();
+  });
+  $("#cmdBackdrop")?.addEventListener("click", (event) => {
+    if (event.target.id === "cmdBackdrop") {
+      Store.cmdOpen = false;
+      render();
+    }
+  });
+  const bindResultClicks = () => {
+    $$("[data-cmd-index]").forEach((button) => button.addEventListener("click", () => {
+      const items = buildCommandItems(Store.cmdQuery);
+      executeCommandItem(items[Number(button.dataset.cmdIndex)]);
+    }));
+  };
+  bindResultClicks();
+  $("#cmdInput")?.addEventListener("input", (event) => {
+    Store.cmdQuery = event.target.value;
+    Store.cmdIndex = 0;
+    const list = $("#cmdResults");
+    if (list) {
+      list.innerHTML = renderCommandResults(buildCommandItems(Store.cmdQuery));
+      bindResultClicks();
+    }
+  });
+  $("#cmdInput")?.addEventListener("keydown", (event) => {
+    const items = buildCommandItems(Store.cmdQuery);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (!items.length) return;
+      Store.cmdIndex = (Store.cmdIndex + 1) % items.length;
+      const list = $("#cmdResults");
+      if (list) { list.innerHTML = renderCommandResults(items); bindResultClicks(); }
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!items.length) return;
+      Store.cmdIndex = (Store.cmdIndex - 1 + items.length) % items.length;
+      const list = $("#cmdResults");
+      if (list) { list.innerHTML = renderCommandResults(items); bindResultClicks(); }
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      executeCommandItem(items[Math.min(Math.max(0, Store.cmdIndex), Math.max(0, items.length - 1))]);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      Store.cmdOpen = false;
+      render();
+    }
+  });
 }
 
 function bindApiActions() {
@@ -3165,6 +3490,18 @@ function bindApiActions() {
     const field = Store.selectedApi.fields[Number(button.dataset.togglePermission)];
     field.permission = field.permission === "Allowed" ? "Denied" : "Allowed";
     Store.markDirty();
+    render();
+  }));
+  $("#toggleDiffOnlyBtn")?.addEventListener("click", () => {
+    Store.diffOnlyChanged = !Store.diffOnlyChanged;
+    render();
+  });
+  $$("[data-debug-view]").forEach((button) => button.addEventListener("click", () => {
+    Store.debugView = button.dataset.debugView;
+    render();
+  }));
+  $$("[data-snippet-tab]").forEach((button) => button.addEventListener("click", () => {
+    Store.debugSnippetTab = button.dataset.snippetTab;
     render();
   }));
   $("#runDebugBtn")?.addEventListener("click", () => run(() => Store.runDebug()));
@@ -3265,6 +3602,20 @@ function bindEditableFields() {
     if (input.tagName === "SELECT") input.addEventListener("change", () => render());
   });
   document.onkeydown = (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !Store.needsLogin) {
+      event.preventDefault();
+      Store.cmdOpen = !Store.cmdOpen;
+      Store.cmdQuery = "";
+      Store.cmdIndex = 0;
+      render();
+      return;
+    }
+    if (event.key === "Escape" && Store.cmdOpen) {
+      event.preventDefault();
+      Store.cmdOpen = false;
+      render();
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && Store.section === "api") {
       event.preventDefault();
       run(() => Store.save());
