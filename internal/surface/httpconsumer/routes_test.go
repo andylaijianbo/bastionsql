@@ -1,0 +1,225 @@
+package httpconsumer_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/bastionsql/bastionsql/internal/contract"
+	"github.com/bastionsql/bastionsql/internal/engine"
+	"github.com/bastionsql/bastionsql/internal/engine/datasource"
+	"github.com/bastionsql/bastionsql/internal/engine/executor"
+	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/params"
+	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
+	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/bastionsql/bastionsql/internal/store/crypto"
+	"github.com/bastionsql/bastionsql/internal/store/migrations"
+	"github.com/bastionsql/bastionsql/internal/store/sqlite"
+	"github.com/bastionsql/bastionsql/internal/surface/httpconsumer"
+	"github.com/go-chi/chi/v5"
+	_ "modernc.org/sqlite"
+)
+
+func setupConsumerHTTPFixture(t *testing.T) (chi.Router, string, string, string, string) {
+	t.Helper()
+	ctx := context.Background()
+	kr, _ := crypto.NewKeyRing("k1", []byte("http-consumer-secret-32-bytes!!!"))
+	st, err := sqlite.NewStore(ctx, ":memory:", migrations.FS, kr, []byte("http-consumer-hmac-32-bytes-len!"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	bizDB, err := sql.Open("sqlite", "file:httpconsumer_biz?mode=memory&cache=shared")
+	if err != nil {
+		t.Fatalf("open biz sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = bizDB.Close() })
+
+	if _, err := bizDB.Exec(`
+		CREATE TABLE orders (order_id TEXT PRIMARY KEY, department TEXT, region TEXT, status TEXT, amount REAL, internal_margin REAL);
+		INSERT INTO orders VALUES
+			('ord-1', 'sales', 'cn-east', 'paid', 100.0, 0.3),
+			('ord-2', 'sales', 'cn-east', 'paid', 200.0, 0.2),
+			('ord-3', 'finance', 'us-west', 'paid', 300.0, 0.4);
+	`); err != nil {
+		t.Fatalf("seed bizDB: %v", err)
+	}
+
+	_ = st.UpsertDatasource(ctx, store.DatasourceRecord{
+		ID: "demo-db", Name: "Demo DB", Dialect: "sqlite", Environment: "prod", Status: "connected",
+	}, store.DatasourceConnection{RawPath: ":memory:"})
+
+	an, _ := sqlast.NewAnalyzer(128, 2)
+	guard := datasource.NewNetGuard([]string{"127.0.0.1"}, true)
+	dsReg := datasource.NewRegistry(st, guard)
+	dsReg.RegisterSQLiteDB("demo-db", bizDB)
+	t.Cleanup(func() { _ = dsReg.Close() })
+
+	execReg := executor.NewRegistry(executor.NewSQLReadExecutor(dsReg, an))
+	execSvc := engine.NewExecutionService(st, execReg, nil, nil, []byte("param-key"))
+
+	// Seed 2 APIs
+	ordersDef := contract.APIDefinition{
+		API: contract.APIMeta{
+			ID: "commerce-orders", Name: "Orders", Kind: contract.KindSQLRead, Method: "GET", Path: "/v1/orders", DataSource: "demo-db",
+			Pagination: &contract.PaginationConfig{Mode: "keyset", OrderBy: []contract.OrderBySpec{{Column: "order_id", Direction: "ASC"}}, DefaultPageSize: 1, MaxPageSize: 10},
+			Limits:     contract.LimitsConfig{TimeoutMs: 3000, MaxRows: 10},
+		},
+		SQL:    "SELECT order_id, status, amount, internal_margin FROM orders WHERE status = :status",
+		Params: []params.ParamDef{{Name: "status", Type: "TEXT", Source: "Query", Required: true}},
+		Fields: []contract.FieldDef{
+			{Name: "order_id", Type: "TEXT", Permission: contract.FieldAllowed},
+			{Name: "status", Type: "TEXT", Permission: contract.FieldAllowed},
+			{Name: "amount", Type: "NUMERIC", Permission: contract.FieldAllowed},
+			{Name: "internal_margin", Type: "NUMERIC", Permission: contract.FieldDenied},
+		},
+	}
+	ordersJSON, _ := json.Marshal(ordersDef)
+	_ = st.CreateRelease(ctx, store.ReleaseRecord{APIID: "commerce-orders", ReleaseNo: 1, Environment: "prod", DefinitionJSON: ordersJSON, DefinitionHash: "h1", CreatedBy: "admin"})
+
+	regDef := contract.APIDefinition{
+		API: contract.APIMeta{
+			ID: "regional-orders", Name: "Regional Orders", Kind: contract.KindSQLRead, Method: "GET", Path: "/v1/regional-orders", DataSource: "demo-db",
+			Agentic: &contract.AgenticConfig{OBOEnabled: true, OBORequired: true, RowScope: &contract.RowScopeSpec{DepartmentColumn: "department", RegionColumn: "region"}},
+		},
+		SQL: "SELECT order_id, department, region, amount FROM orders",
+		Fields: []contract.FieldDef{
+			{Name: "order_id", Type: "TEXT", Permission: contract.FieldAllowed},
+			{Name: "department", Type: "TEXT", Permission: contract.FieldAllowed},
+			{Name: "region", Type: "TEXT", Permission: contract.FieldAllowed},
+			{Name: "amount", Type: "NUMERIC", Permission: contract.FieldAllowed},
+		},
+	}
+	regJSON, _ := json.Marshal(regDef)
+	_ = st.CreateRelease(ctx, store.ReleaseRecord{APIID: "regional-orders", ReleaseNo: 1, Environment: "prod", DefinitionJSON: regJSON, DefinitionHash: "h2", CreatedBy: "admin"})
+
+	// Seed Alice & Bob OBO accounts
+	aliceTok := "bsql_a_alice_demo_tok"
+	bobTok := "bsql_a_bob_demo_tok"
+	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "alice", Name: "Alice", Roles: []string{"developer-owner"}, Department: "sales", Region: "cn-east", Status: "active"})
+	_ = st.CreateAuthorToken(ctx, store.AuthorTokenRecord{ID: "at-1", AccountID: "alice", Name: "Alice", Prefix: "bsql_a_alice", TokenHash: hash.SHA256Hex([]byte(aliceTok))})
+	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "bob", Name: "Bob", Roles: []string{"developer-owner"}, Department: "finance", Region: "us-west", Status: "active"})
+	_ = st.CreateAuthorToken(ctx, store.AuthorTokenRecord{ID: "at-2", AccountID: "bob", Name: "Bob", Prefix: "bsql_a_bob", TokenHash: hash.SHA256Hex([]byte(bobTok))})
+
+	// Seed full-access demo-ai-assistant & restricted demo-orders-reader
+	fullSecret := "bsql_c_ai_assistant_secret"
+	_ = st.UpsertConsumer(ctx, store.ConsumerRecord{ID: "demo-ai-assistant", Name: "AI Assistant", Kind: "agent", Status: "active"})
+	_ = st.CreateConsumerCredential(ctx, store.ConsumerCredentialRecord{ID: "cc-1", ConsumerID: "demo-ai-assistant", Name: "k1", Prefix: "bsql_c_ai", SecretHash: hash.SHA256Hex([]byte(fullSecret))})
+	_ = st.UpsertBinding(ctx, store.AccessBindingRecord{ID: "b-1", ConsumerID: "demo-ai-assistant", APIID: "commerce-orders", Environment: "prod", AllowedFields: []string{"order_id", "status", "amount"}, RateLimitPerMin: 120, ApprovedBy: "admin"})
+	_ = st.UpsertBinding(ctx, store.AccessBindingRecord{ID: "b-2", ConsumerID: "demo-ai-assistant", APIID: "regional-orders", Environment: "prod", AllowedFields: []string{"order_id", "department", "region", "amount"}, RateLimitPerMin: 120, ApprovedBy: "admin"})
+
+	readerSecret := "bsql_c_orders_reader_secret"
+	_ = st.UpsertConsumer(ctx, store.ConsumerRecord{ID: "demo-orders-reader", Name: "Orders Reader", Kind: "system", Status: "active"})
+	_ = st.CreateConsumerCredential(ctx, store.ConsumerCredentialRecord{ID: "cc-2", ConsumerID: "demo-orders-reader", Name: "k2", Prefix: "bsql_c_ord", SecretHash: hash.SHA256Hex([]byte(readerSecret))})
+	_ = st.UpsertBinding(ctx, store.AccessBindingRecord{ID: "b-3", ConsumerID: "demo-orders-reader", APIID: "commerce-orders", Environment: "prod", AllowedFields: []string{"order_id", "status", "amount"}, RateLimitPerMin: 120, ApprovedBy: "admin"})
+
+	h, err := httpconsumer.NewHandler(ctx, st, execSvc, "http://127.0.0.1:4174")
+	if err != nil {
+		t.Fatalf("httpconsumer.NewHandler: %v", err)
+	}
+	r := chi.NewRouter()
+	h.Mount(r)
+	return r, fullSecret, readerSecret, aliceTok, bobTok
+}
+
+func TestHTTPConsumerKeysetOpenAPIOBOAndBoundaries(t *testing.T) {
+	r, fullSecret, readerSecret, aliceTok, bobTok := setupConsumerHTTPFixture(t)
+
+	// 1. Keyset pagination + Denied field hidden
+	req1 := httptest.NewRequest(http.MethodGet, "/svc/v1/orders?status=paid", nil)
+	req1.Header.Set("Authorization", "Bearer "+fullSecret)
+	rec1 := httptest.NewRecorder()
+	r.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /svc/v1/orders, got %d: %s", rec1.Code, rec1.Body.String())
+	}
+	var p1 struct {
+		Data []map[string]any `json:"data"`
+		Meta struct {
+			NextCursor    string   `json:"nextCursor"`
+			Truncated     bool     `json:"truncated"`
+			OmittedFields []string `json:"omittedFields"`
+		} `json:"meta"`
+	}
+	_ = json.Unmarshal(rec1.Body.Bytes(), &p1)
+	if len(p1.Data) != 1 || p1.Data[0]["order_id"] != "ord-1" || p1.Meta.NextCursor == "" || !p1.Meta.Truncated {
+		t.Fatalf("unexpected page 1: %#v", p1)
+	}
+	if _, leaked := p1.Data[0]["internal_margin"]; leaked {
+		t.Fatal("internal_margin leaked into data row")
+	}
+	if len(p1.Meta.OmittedFields) != 1 || p1.Meta.OmittedFields[0] != "internal_margin" {
+		t.Fatalf("expected omittedFields=[internal_margin], got %v", p1.Meta.OmittedFields)
+	}
+
+	// Follow keyset cursor to page 2
+	req2 := httptest.NewRequest(http.MethodGet, "/svc/v1/orders?status=paid&cursor="+p1.Meta.NextCursor, nil)
+	req2.Header.Set("Authorization", "Bearer "+fullSecret)
+	rec2 := httptest.NewRecorder()
+	r.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("expected 200 on page 2, got %d", rec2.Code)
+	}
+	var p2 struct {
+		Data []map[string]any `json:"data"`
+	}
+	_ = json.Unmarshal(rec2.Body.Bytes(), &p2)
+	if len(p2.Data) != 1 || p2.Data[0]["order_id"] != "ord-2" {
+		t.Fatalf("expected ord-2 on page 2, got %#v", p2.Data)
+	}
+
+	// 2. Restricted consumer OpenAPI scoping
+	reqOapi := httptest.NewRequest(http.MethodGet, "/svc/_openapi", nil)
+	reqOapi.Header.Set("Authorization", "Bearer "+readerSecret)
+	recOapi := httptest.NewRecorder()
+	r.ServeHTTP(recOapi, reqOapi)
+	if recOapi.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /svc/_openapi, got %d", recOapi.Code)
+	}
+	if !strings.Contains(recOapi.Body.String(), "/v1/orders") || strings.Contains(recOapi.Body.String(), "/v1/regional-orders") {
+		t.Fatalf("OpenAPI scoping failed: %s", recOapi.Body.String())
+	}
+
+	// Restricted consumer calling /svc/v1/regional-orders even with Alice token -> 403
+	reqForb := httptest.NewRequest(http.MethodGet, "/svc/v1/regional-orders", nil)
+	reqForb.Header.Set("Authorization", "Bearer "+readerSecret)
+	reqForb.Header.Set("X-Delegated-User-Token", aliceTok)
+	recForb := httptest.NewRecorder()
+	r.ServeHTTP(recForb, reqForb)
+	if recForb.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for restricted consumer, got %d", recForb.Code)
+	}
+
+	// 3. OBO without token -> 401; Alice -> sales/cn-east; Bob -> finance/us-west
+	reqNoOBO := httptest.NewRequest(http.MethodGet, "/svc/v1/regional-orders", nil)
+	reqNoOBO.Header.Set("Authorization", "Bearer "+fullSecret)
+	recNoOBO := httptest.NewRecorder()
+	r.ServeHTTP(recNoOBO, reqNoOBO)
+	if recNoOBO.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 BASTION_OBO_REQUIRED, got %d", recNoOBO.Code)
+	}
+
+	reqAlice := httptest.NewRequest(http.MethodGet, "/svc/v1/regional-orders", nil)
+	reqAlice.Header.Set("Authorization", "Bearer "+fullSecret)
+	reqAlice.Header.Set("X-Delegated-User-Token", aliceTok)
+	recAlice := httptest.NewRecorder()
+	r.ServeHTTP(recAlice, reqAlice)
+	if recAlice.Code != http.StatusOK || strings.Contains(recAlice.Body.String(), "us-west") || !strings.Contains(recAlice.Body.String(), "cn-east") {
+		t.Fatalf("unexpected Alice OBO response (%d): %s", recAlice.Code, recAlice.Body.String())
+	}
+
+	reqBob := httptest.NewRequest(http.MethodGet, "/svc/v1/regional-orders", nil)
+	reqBob.Header.Set("Authorization", "Bearer "+fullSecret)
+	reqBob.Header.Set("X-Delegated-User-Token", bobTok)
+	recBob := httptest.NewRecorder()
+	r.ServeHTTP(recBob, reqBob)
+	if recBob.Code != http.StatusOK || strings.Contains(recBob.Body.String(), "cn-east") || !strings.Contains(recBob.Body.String(), "us-west") {
+		t.Fatalf("unexpected Bob OBO response (%d): %s", recBob.Code, recBob.Body.String())
+	}
+}

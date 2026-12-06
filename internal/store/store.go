@@ -40,14 +40,14 @@ type DatasourceRecord struct {
 
 // DatasourceConnection holds decrypted connection attributes (never logged or returned to untrusted callers).
 type DatasourceConnection struct {
-	ConnectionString string            `json:"connectionString,omitempty"`
-	Host             string            `json:"host,omitempty"`
-	Port             int               `json:"port,omitempty"`
-	Database         string            `json:"database,omitempty"`
-	User             string            `json:"user,omitempty"`
-	Password         string            `json:"password,omitempty"`
-	SSL              *DatasourceSSL    `json:"ssl,omitempty"`
-	RawPath          string            `json:"path,omitempty"` // Used by demo/local SQLite datasources
+	ConnectionString string         `json:"connectionString,omitempty"`
+	Host             string         `json:"host,omitempty"`
+	Port             int            `json:"port,omitempty"`
+	Database         string         `json:"database,omitempty"`
+	User             string         `json:"user,omitempty"`
+	Password         string         `json:"password,omitempty"`
+	SSL              *DatasourceSSL `json:"ssl,omitempty"`
+	RawPath          string         `json:"path,omitempty"` // Used by demo/local SQLite datasources
 }
 
 type DatasourceSSL struct {
@@ -84,6 +84,110 @@ type ReleaseRecord struct {
 	CreatedAt      time.Time       `json:"createdAt"`
 }
 
+// ConsumerRecord represents an API consumer (AI Agent or internal application).
+type ConsumerRecord struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Kind      string     `json:"kind"`
+	Team      string     `json:"team,omitempty"`
+	Status    string     `json:"status"`
+	RevokedAt *time.Time `json:"revokedAt,omitempty"`
+	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt time.Time  `json:"updatedAt"`
+}
+
+// ConsumerCredentialRecord holds a hashed bsql_c_* consumer secret.
+type ConsumerCredentialRecord struct {
+	ID         string     `json:"id"`
+	ConsumerID string     `json:"consumerId"`
+	Name       string     `json:"name"`
+	Prefix     string     `json:"prefix"`
+	SecretHash string     `json:"-"`
+	RevokedAt  *time.Time `json:"revokedAt,omitempty"`
+	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
+	CreatedAt  time.Time  `json:"createdAt"`
+}
+
+// AccountRecord represents a human user or service identity (including OBO end-users).
+type AccountRecord struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Kind         string    `json:"kind"`
+	Roles        []string  `json:"roles"`
+	Team         string    `json:"team,omitempty"`
+	Department   string    `json:"department,omitempty"`
+	Region       string    `json:"region,omitempty"`
+	Status       string    `json:"status"`
+	PasswordHash string    `json:"-"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+// AuthorTokenRecord holds a hashed bsql_a_* author/delegated user token.
+type AuthorTokenRecord struct {
+	ID        string     `json:"id"`
+	AccountID string     `json:"accountId"`
+	Name      string     `json:"name"`
+	Prefix    string     `json:"prefix"`
+	TokenHash string     `json:"-"`
+	RevokedAt *time.Time `json:"revokedAt,omitempty"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	CreatedAt time.Time  `json:"createdAt"`
+}
+
+// AccessBindingRecord grants a consumer permission to execute one API in one environment.
+type AccessBindingRecord struct {
+	ID              string     `json:"id"`
+	ConsumerID      string     `json:"consumerId"`
+	APIID           string     `json:"apiId"`
+	Environment     string     `json:"environment"`
+	AllowedFields   []string   `json:"allowedFields"`
+	RateLimitPerMin int        `json:"rateLimitPerMin"`
+	ApprovedBy      string     `json:"approvedBy"`
+	RevokedAt       *time.Time `json:"revokedAt,omitempty"`
+	ExpiresAt       *time.Time `json:"expiresAt,omitempty"`
+	CreatedAt       time.Time  `json:"createdAt"`
+}
+
+type BindingFilter struct {
+	ConsumerID  string
+	APIID       string
+	Environment string
+}
+
+// WriteTicketRecord represents an approved batch write authorization ticket (bsql_wtk_*).
+type WriteTicketRecord struct {
+	ID               string     `json:"id"`
+	APIID            string     `json:"apiId"`
+	Environment      string     `json:"environment"`
+	MaxEstimatedRows int        `json:"maxEstimatedRows"`
+	RequestedBy      string     `json:"requestedBy"`
+	ApprovedBy       string     `json:"approvedBy"`
+	Reason           string     `json:"reason"`
+	ExpiresAt        *time.Time `json:"expiresAt,omitempty"`
+	ConsumedAt       *time.Time `json:"consumedAt,omitempty"`
+	CreatedAt        time.Time  `json:"createdAt"`
+}
+
+// InvocationRecord logs one API consumption or debug invocation (never stores result data or credentials).
+type InvocationRecord struct {
+	ID             string    `json:"id"`
+	ConsumerID     string    `json:"consumerId,omitempty"`
+	BindingID      string    `json:"bindingId,omitempty"`
+	APIID          string    `json:"apiId"`
+	ReleaseNo      int       `json:"releaseNo"`
+	Environment    string    `json:"environment"`
+	Channel        string    `json:"channel"`
+	Outcome        string    `json:"outcome"`
+	ErrorCode      string    `json:"errorCode,omitempty"`
+	DurationMs     int       `json:"durationMs"`
+	RowCount       int       `json:"rowCount"`
+	ReturnedFields []string  `json:"returnedFields"`
+	ParamHash      string    `json:"paramHash"`
+	TraceID        string    `json:"traceId"`
+	CreatedAt      time.Time `json:"createdAt"`
+}
+
 // Store defines the metadata persistence boundary shared by SQLite and PostgreSQL 16 backends.
 type Store interface {
 	Dialect() string
@@ -99,6 +203,28 @@ type Store interface {
 
 	CreateRelease(ctx context.Context, rel ReleaseRecord) error
 	GetActiveRelease(ctx context.Context, apiID, env string) (*ReleaseRecord, error)
+	ListActiveReleases(ctx context.Context) ([]ReleaseRecord, error)
+
+	UpsertConsumer(ctx context.Context, c ConsumerRecord) error
+	GetConsumer(ctx context.Context, id string) (*ConsumerRecord, error)
+	CreateConsumerCredential(ctx context.Context, cred ConsumerCredentialRecord) error
+	AuthenticateConsumerBySecretHash(ctx context.Context, secretHash string) (*ConsumerRecord, error)
+
+	UpsertAccount(ctx context.Context, acc AccountRecord) error
+	GetAccount(ctx context.Context, id string) (*AccountRecord, error)
+	CreateAuthorToken(ctx context.Context, tok AuthorTokenRecord) error
+	AuthenticateAuthorByTokenHash(ctx context.Context, tokenHash string) (*AccountRecord, error)
+
+	UpsertBinding(ctx context.Context, b AccessBindingRecord) error
+	GetBinding(ctx context.Context, consumerID, apiID, env string) (*AccessBindingRecord, error)
+	ListBindings(ctx context.Context, filter BindingFilter) ([]AccessBindingRecord, error)
+
+	CreateWriteTicket(ctx context.Context, ticket WriteTicketRecord) error
+	GetWriteTicket(ctx context.Context, id string) (*WriteTicketRecord, error)
+	ConsumeWriteTicket(ctx context.Context, id string) error
+
+	RecordInvocation(ctx context.Context, inv InvocationRecord) error
+	ListInvocations(ctx context.Context, apiID string, limit int) ([]InvocationRecord, error)
 
 	AppendAudit(ctx context.Context, ev audit.Event) (audit.Event, error)
 	ListAuditEvents(ctx context.Context, limit int) ([]audit.Event, error)
