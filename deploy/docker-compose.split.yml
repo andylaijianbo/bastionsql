@@ -19,13 +19,13 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "4174:4174"
+      - "${BASTION_CONTROL_PORT:-4174}:4174"
     environment:
       BASTION_ROLE: control
       BASTION_LISTEN_ADDR: "0.0.0.0:4174"
       BASTION_STORE_DIALECT: postgresql
       BASTION_PG_URL: postgres://bastionsql:${POSTGRES_PASSWORD:-bastionsql_change_me}@postgres:5432/bastionsql?sslmode=disable
-      BASTION_DATA_PLANE_URL: http://localhost:4175
+      BASTION_DATA_PLANE_URL: http://localhost:${BASTION_DATA_PORT:-4175}
       BASTION_MASTER_KEY: ${BASTION_MASTER_KEY:?Set BASTION_MASTER_KEY}
       BASTION_AUDIT_HMAC_KEY: ${BASTION_AUDIT_HMAC_KEY:?Set BASTION_AUDIT_HMAC_KEY}
     command: ["server"]
@@ -38,7 +38,7 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "4175:4175"
+      - "${BASTION_DATA_PORT:-4175}:4175"
     environment:
       BASTION_ROLE: data
       BASTION_LISTEN_ADDR: "0.0.0.0:4175"
@@ -48,7 +48,7 @@ services:
       BASTION_AUDIT_HMAC_KEY: ${BASTION_AUDIT_HMAC_KEY:?Set BASTION_AUDIT_HMAC_KEY}
     command: ["server"]
     healthcheck:
-      test: ["/bastionsql", "healthcheck", "--url", "http://127.0.0.1:4175/readyz"]
+      test: ["CMD", "/bastionsql", "healthcheck", "--url", "http://127.0.0.1:4175/readyz"]
       interval: 15s
       timeout: 3s
       retries: 3

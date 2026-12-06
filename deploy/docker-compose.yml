@@ -32,7 +32,7 @@ services:
       BASTION_PARAM_HASH_KEY: ${BASTION_PARAM_HASH_KEY:-demo-param-hash-key-change-me}
     command: ["server"]
     healthcheck:
-      test: ["/bastionsql", "healthcheck", "--url", "http://127.0.0.1:4174/readyz"]
+      test: ["CMD", "/bastionsql", "healthcheck", "--url", "http://127.0.0.1:4174/readyz"]
       interval: 15s
       timeout: 3s
       retries: 3

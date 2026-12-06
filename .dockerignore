@@ -1,0 +1,15 @@
+.git/
+node_modules/
+web/node_modules/
+web/dist/
+tests/interop/node/node_modules/
+tests/interop/python/.venv/
+tools/helm/bin/
+dist/
+output/
+test-results/
+playwright-report/
+*.db
+*.sqlite
+*.sqlite-*
+*.log
