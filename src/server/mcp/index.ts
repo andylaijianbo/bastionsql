@@ -53,6 +53,7 @@ export interface McpExecuteInput {
   agentSessionId?: string;
   maxResponseBytes?: number;
   cursor?: string;
+  delegatedUser?: Record<string, unknown> | null;
 }
 
 export interface McpExecutionPort {
@@ -92,6 +93,7 @@ export interface HandleMessageInput {
   agentSessionId?: string;
   maxResponseBytes?: number;
   progressiveThreshold?: number;
+  delegatedUser?: Record<string, unknown> | null;
 }
 
 interface KernelErrorConstructor {
@@ -385,7 +387,8 @@ function createMcpService({ store, identity, execution, config = {} }: McpServic
       toolset = null,
       agentSessionId = undefined,
       maxResponseBytes = undefined,
-      progressiveThreshold = undefined
+      progressiveThreshold = undefined,
+      delegatedUser = null
     }: HandleMessageInput) {
       const consumer = await identity.authenticateConsumer(credentialToken);
       if (!consumer) {
@@ -625,7 +628,8 @@ function createMcpService({ store, identity, execution, config = {} }: McpServic
               channel: "mcp",
               ...(agentSessionId !== undefined ? { agentSessionId } : {}),
               ...(invokeMaxBytes !== undefined ? { maxResponseBytes: invokeMaxBytes } : {}),
-              ...(invokeCursor !== undefined ? { cursor: invokeCursor } : {})
+              ...(invokeCursor !== undefined ? { cursor: invokeCursor } : {}),
+              ...(delegatedUser ? { delegatedUser } : {})
             });
             return toolSuccess(execResult);
           }
@@ -650,7 +654,8 @@ function createMcpService({ store, identity, execution, config = {} }: McpServic
             channel: "mcp",
             ...(agentSessionId !== undefined ? { agentSessionId } : {}),
             ...(effectiveMaxBytes !== undefined ? { maxResponseBytes: effectiveMaxBytes } : {}),
-            ...(typeof argCursor === "string" ? { cursor: argCursor } : {})
+            ...(typeof argCursor === "string" ? { cursor: argCursor } : {}),
+            ...(delegatedUser ? { delegatedUser } : {})
           });
 
           return toolSuccess(execResult);

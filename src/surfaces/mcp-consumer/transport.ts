@@ -13,6 +13,7 @@ const {
   extractAgentSessionId,
   extractMaxResponseBytes
 } = require("../http-common/transport.ts");
+const { resolveVerifiedDelegatedUser } = require("../http-common/obo-auth.ts");
 
 type McpStream = {
   res: ServerResponse;
@@ -47,6 +48,8 @@ type McpTransportDeps = {
   mcp: any;
   config: any;
   publishChange: ((payload: { type: string; consumerId: string | null }) => void) | null;
+  auth?: any;
+  cookieSessionTransportAllowed?: ((req: IncomingMessage) => boolean) | null;
 };
 
 const MCP_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -66,7 +69,9 @@ function createMcpTransport({
   identity,
   mcp,
   config,
-  publishChange
+  publishChange,
+  auth = null,
+  cookieSessionTransportAllowed = null
 }: McpTransportDeps): McpTransportController {
   // -------------------------------------------------------------------------
   // MCP session transport (review-08 §2). One session binds exactly one
@@ -559,6 +564,13 @@ function createMcpTransport({
         : null;
     const agentSessionId = extractAgentSessionId(req);
     const maxResponseBytes = extractMaxResponseBytes(req);
+    const delegatedUser = await resolveVerifiedDelegatedUser({
+      req,
+      auth,
+      identity,
+      store,
+      cookieSessionTransportAllowed
+    });
 
     const handleOptions = {
       credentialToken: token,
@@ -568,7 +580,8 @@ function createMcpTransport({
       ...(discoveryMode !== undefined ? { discoveryMode } : {}),
       ...(toolset !== null ? { toolset } : {}),
       ...(agentSessionId !== undefined ? { agentSessionId } : {}),
-      ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {})
+      ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
+      ...(delegatedUser ? { delegatedUser } : {})
     };
 
     if (isNotification) {

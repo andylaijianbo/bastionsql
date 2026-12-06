@@ -71,6 +71,14 @@ interface ApiDefinitionMeta {
   headers?: Record<string, string>;
   batchThreshold?: number;
   backend?: Record<string, unknown>;
+  agentic?: {
+    oboEnabled?: boolean;
+    oboRequired?: boolean;
+    rowScope?: {
+      departmentColumn?: string | null;
+      regionColumn?: string | null;
+    } | null;
+  };
   limits?: {
     timeoutMs?: number;
     maxRows?: number;
@@ -608,6 +616,33 @@ function createExecutionService({
     return definition?.api?.kind || definition?.kind || defBackend?.kind || apiBackend?.kind || "sql-read";
   }
 
+const SAFE_SQL_COLUMN_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function stripTrailingSqlSemicolon(sql: string): string {
+  return String(sql || "").trim().replace(/;\s*$/, "").trim();
+}
+
+function applyDeclarativeRowScope(
+  baseSql: string,
+  rowScope: { departmentColumn?: string | null; regionColumn?: string | null } | null,
+  oboContext: ResolveOboContextResult,
+  cleanParams: Record<string, unknown>
+): string {
+  if (!rowScope || !baseSql) return baseSql;
+  const clauses: string[] = [];
+  if (rowScope.departmentColumn && SAFE_SQL_COLUMN_REGEX.test(rowScope.departmentColumn)) {
+    clauses.push(`${rowScope.departmentColumn} = :__actor_department`);
+    cleanParams.__actor_department = oboContext.actorDepartment;
+  }
+  if (rowScope.regionColumn && SAFE_SQL_COLUMN_REGEX.test(rowScope.regionColumn)) {
+    clauses.push(`${rowScope.regionColumn} = :__actor_region`);
+    cleanParams.__actor_region = oboContext.actorRegion;
+  }
+  if (clauses.length === 0) return baseSql;
+  const stripped = stripTrailingSqlSemicolon(baseSql);
+  return `SELECT * FROM (${stripped}) AS __dataapi_rls WHERE ${clauses.join(" AND ")}`;
+}
+
   function clampBoundedPositiveInt(raw: unknown, fallback: number, minVal: number, maxVal: number): number {
     const n = Number(raw);
     const base = !Number.isNaN(n) && n > 0 ? Math.floor(n) : fallback;
@@ -705,6 +740,9 @@ function createExecutionService({
       let consumer: ConsumerIdentity | null | undefined = null;
       let binding: BindingRecord | null = null;
       let activeRelease: ReleaseRecord | null | undefined = null;
+      let verifiedActorId: string | null = null;
+      let verifiedActorDepartment: string | null = null;
+      let verifiedActorRegion: string | null = null;
 
       try {
         // Step 1: Authenticate consumer credential
@@ -792,6 +830,37 @@ function createExecutionService({
           declaredParams,
           bindingAllowedFields: binding.allowedFields || []
         });
+        verifiedActorId = oboContext.actorId;
+        verifiedActorDepartment = oboContext.actorDepartment;
+        verifiedActorRegion = oboContext.actorRegion;
+
+        const agenticConfig = activeRelease.definition?.api?.agentic || {};
+        const rowScope = agenticConfig.rowScope || null;
+        const hasRowScope = Boolean(rowScope && (rowScope.departmentColumn || rowScope.regionColumn));
+        const hasRequiredSystemParam = declaredParams.some(
+          (p) => p && typeof p.source === "string" && p.source.toLowerCase() === "system" && Boolean(p.required)
+        );
+        const oboRequired = agenticConfig.oboRequired === true || hasRequiredSystemParam || hasRowScope;
+        if (oboRequired && !delegatedUser) {
+          throw new KernelError(
+            CODES.SQLAPI_UNAUTHENTICATED,
+            "Verified delegated user identity is required for this OBO-scoped API",
+            { retry: false }
+          );
+        }
+        if (rowScope?.departmentColumn && !oboContext.actorDepartment) {
+          throw new KernelError(CODES.SQLAPI_FORBIDDEN, "Delegated user lacks required department scope", {
+            scope: "department",
+            retry: false
+          });
+        }
+        if (rowScope?.regionColumn && !oboContext.actorRegion) {
+          throw new KernelError(CODES.SQLAPI_FORBIDDEN, "Delegated user lacks required region scope", {
+            scope: "region",
+            retry: false
+          });
+        }
+
         const paramErrors: string[] = [];
         const cleanParams: Record<string, unknown> = {};
 
@@ -806,9 +875,17 @@ function createExecutionService({
         }
 
         for (const p of declaredParams) {
+          const isSystemParam = typeof p.source === "string" && p.source.toLowerCase() === "system";
           const val = Object.prototype.hasOwnProperty.call(oboContext.params, p.name)
             ? oboContext.params[p.name]
             : undefined;
+          if (isSystemParam && Boolean(p.required) && (val === undefined || val === null || val === "")) {
+            throw new KernelError(
+              CODES.SQLAPI_FORBIDDEN,
+              `Delegated user lacks required scope attribute for '${p.name}'`,
+              { param: p.name, retry: false }
+            );
+          }
           const err = validateParamValue(p, val);
           if (err) {
             paramErrors.push(err);
@@ -929,13 +1006,17 @@ function createExecutionService({
 
         const dsRecord = typeof datasources?.get === "function" ? await datasources.get(dsId).catch(() => null) : null;
         const effectiveDialect = activeRelease.definition.api?.dialect || dsRecord?.dialect || "postgresql";
+        const effectiveSql =
+          capabilityKind === "sql-read" && hasRowScope && activeRelease.definition.sql
+            ? applyDeclarativeRowScope(activeRelease.definition.sql, rowScope, oboContext, cleanParams)
+            : activeRelease.definition.sql;
         const queryResult = await registry.execute({
           kind: capabilityKind,
           mode: effectiveMode,
           apiId,
           environment,
           dataSourceId: dsId,
-          sql: activeRelease.definition.sql,
+          sql: effectiveSql,
           dialect: effectiveDialect,
           params: cleanParams,
           timeoutMs: effectiveTimeoutMs,
@@ -1011,7 +1092,10 @@ function createExecutionService({
           truncated: finalTruncated,
           outcome: "OK",
           durationMs,
-          requestId
+          requestId,
+          ...(verifiedActorId !== null ? { delegatedUserId: verifiedActorId } : {}),
+          ...(verifiedActorDepartment !== null ? { delegatedDepartment: verifiedActorDepartment } : {}),
+          ...(verifiedActorRegion !== null ? { delegatedRegion: verifiedActorRegion } : {})
         });
 
         const impactSummary =
@@ -1061,7 +1145,10 @@ function createExecutionService({
               outcome: errorCode,
               errorCategory: classifyErrorCategory(errorCode),
               durationMs,
-              requestId
+              requestId,
+              ...(verifiedActorId !== null ? { delegatedUserId: verifiedActorId } : {}),
+              ...(verifiedActorDepartment !== null ? { delegatedDepartment: verifiedActorDepartment } : {}),
+              ...(verifiedActorRegion !== null ? { delegatedRegion: verifiedActorRegion } : {})
             });
           } catch (auditErr) {
             console.error("Failed to write invocation record:", auditErr);

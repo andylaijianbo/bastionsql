@@ -14,6 +14,7 @@ const {
   extractMaxResponseBytes,
   matchRouteTemplate
 } = require("../http-common/transport.ts");
+const { resolveVerifiedDelegatedUser } = require("../http-common/obo-auth.ts");
 
 type HttpConsumerDeps = {
   store: any;
@@ -21,6 +22,8 @@ type HttpConsumerDeps = {
   execution: any;
   config: any;
   openApiValidator: any;
+  auth?: any;
+  cookieSessionTransportAllowed?: ((req: any) => boolean) | null;
 };
 
 type SvcRouteMatch = {
@@ -52,7 +55,15 @@ function matchCompiledRoute(
   return matchRoute(entry.apiPath, pathname);
 }
 
-function createHttpConsumerHandler({ store, identity, execution, config, openApiValidator }: HttpConsumerDeps) {
+function createHttpConsumerHandler({
+  store,
+  identity,
+  execution,
+  config,
+  openApiValidator,
+  auth = null,
+  cookieSessionTransportAllowed = null
+}: HttpConsumerDeps) {
   // Real OpenAPI validator (R207-08). It is created lazily and only loaded when
   // the /svc/.../_openapi endpoint is actually used, so a deployment that never
   // serves documents does not pay for it.
@@ -384,6 +395,14 @@ function createHttpConsumerHandler({ store, identity, execution, config, openApi
     const cursor = urlCursor !== null ? urlCursor : bodyCursor;
     delete inputParams.cursor;
 
+    const delegatedUser = await resolveVerifiedDelegatedUser({
+      req,
+      auth,
+      identity,
+      store,
+      cookieSessionTransportAllowed
+    });
+
     const execResult = await execution.execute({
       credentialToken: token,
       apiId: matchedRelease.apiId,
@@ -397,7 +416,8 @@ function createHttpConsumerHandler({ store, identity, execution, config, openApi
       ...(headerTicket !== undefined ? { approvalTicketId: headerTicket } : {}),
       ...(agentSessionId !== undefined ? { agentSessionId } : {}),
       ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
-      ...(cursor !== null ? { cursor } : {})
+      ...(cursor !== null ? { cursor } : {}),
+      ...(delegatedUser ? { delegatedUser } : {})
     });
 
     sendResponse(200, execResult, { allowCors: true });

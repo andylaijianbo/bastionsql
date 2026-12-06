@@ -19,6 +19,7 @@ export interface ParamDefinitionInput {
 
 const KNOWN_TYPES = ["STRING", "TEXT", "INTEGER", "NUMERIC", "FLOAT", "BOOLEAN", "UUID", "DATE"];
 const PARAM_SOURCES = new Set(["path", "query", "body"]);
+const RESERVED_SYSTEM_PARAMS = new Set(["__actor_id", "__actor_team", "__actor_department", "__actor_region"]);
 
 // Pure definition validator shared by definition checks (propose) and runtime.
 // Returns a list of stable error strings; never echoes user values.
@@ -41,8 +42,12 @@ function validateParamDefinitions(params: unknown): string[] {
     seen.add(name);
     const type = String(param.type || "STRING").toUpperCase();
     if (!KNOWN_TYPES.includes(type)) errors.push(`param '${name}' has an unsupported type`);
-    if (param.source !== undefined && !PARAM_SOURCES.has(String(param.source).toLowerCase())) {
-      errors.push(`param '${name}' has an unsupported source`);
+    if (param.source !== undefined) {
+      const normalizedSource = String(param.source).toLowerCase();
+      const allowedSystem = normalizedSource === "system" && RESERVED_SYSTEM_PARAMS.has(name);
+      if (!PARAM_SOURCES.has(normalizedSource) && !allowedSystem) {
+        errors.push(`param '${name}' has an unsupported source`);
+      }
     }
     if (param.required !== undefined && typeof param.required !== "boolean") {
       errors.push(`param '${name}' has an invalid required flag`);

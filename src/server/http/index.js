@@ -104,9 +104,25 @@ function createStudioServerApp(deps) {
     registerAuthFailure: middleware.registerAuthFailure,
     SESSION_COOKIE_TRANSPORT_MESSAGE: transport.SESSION_COOKIE_TRANSPORT_MESSAGE
   });
-  const mcpTransport = createMcpTransport({ store, identity, mcp, config, publishChange });
+  const mcpTransport = createMcpTransport({
+    store,
+    identity,
+    mcp,
+    config,
+    publishChange,
+    auth,
+    cookieSessionTransportAllowed: transport.cookieSessionTransportAllowed
+  });
   const authoringMcpTransport = authoringMcp ? createAuthoringMcpTransport({ authoringMcp, config, middleware, trustedClientIp: transport.trustedClientIp }) : null;
-  const handleHttpConsumerRequest = createHttpConsumerHandler({ store, identity, execution, config, openApiValidator });
+  const handleHttpConsumerRequest = createHttpConsumerHandler({
+    store,
+    identity,
+    execution,
+    config,
+    openApiValidator,
+    auth,
+    cookieSessionTransportAllowed: transport.cookieSessionTransportAllowed
+  });
   const handleManageRequest = createManageHandler({
     store,
     identity,

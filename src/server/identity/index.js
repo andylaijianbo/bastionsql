@@ -22,6 +22,46 @@ const ACCOUNT_KINDS = Object.freeze(["person", "service"]);
 const DEFAULT_SERVICE_TTL_DAYS = 90;
 const MAX_SERVICE_TTL_DAYS = 365;
 const DEFAULT_PERSON_MIGRATION_TTL_DAYS = 30;
+const OBO_SCOPE_PREFIX = "obo.scope.";
+
+function normalizeAccountScope(raw = {}) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Account scope must be a plain object");
+  }
+  const allowedKeys = new Set(["department", "region", "allowedFields"]);
+  for (const key of Object.keys(raw)) {
+    if (!allowedKeys.has(key)) {
+      throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, `Unsupported account scope field '${key}'`);
+    }
+  }
+  const normStr = (val, label) => {
+    if (val === undefined || val === null || val === "") return null;
+    if (typeof val !== "string" || val.trim().length > 128) {
+      throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, `Account scope '${label}' must be a string <= 128 chars`);
+    }
+    return val.trim();
+  };
+  let allowedFields = null;
+  if (raw.allowedFields !== undefined && raw.allowedFields !== null) {
+    if (!Array.isArray(raw.allowedFields)) {
+      throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Account scope 'allowedFields' must be an array of strings");
+    }
+    const clean = [];
+    for (const item of raw.allowedFields) {
+      if (typeof item !== "string" || !item.trim()) {
+        throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Account scope 'allowedFields' entries must be non-empty strings");
+      }
+      const trimmed = item.trim();
+      if (!clean.includes(trimmed)) clean.push(trimmed);
+    }
+    allowedFields = clean;
+  }
+  return {
+    department: normStr(raw.department, "department"),
+    region: normStr(raw.region, "region"),
+    allowedFields
+  };
+}
 
 function normalizeServiceTokenPolicy(options = {}) {
   const policy = options.serviceTokens || {};
@@ -206,7 +246,18 @@ function createIdentityService(store, options = {}) {
       };
     },
 
-    async createAccount({ id, name, kind = "person", roles = [ROLES.DEVELOPER_OWNER], team = "default", status = "active", actor = null }) {
+    async createAccount({
+      id,
+      name,
+      kind = "person",
+      roles = [ROLES.DEVELOPER_OWNER],
+      team = "default",
+      status = "active",
+      department = undefined,
+      region = undefined,
+      allowedFields = undefined,
+      actor = null
+    }) {
       if (!id) {
         throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Account id is required");
       }
@@ -221,6 +272,14 @@ function createIdentityService(store, options = {}) {
           throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, `Invalid role '${r}'. Allowed roles: ${VALID_ROLES.join(", ")}`);
         }
       }
+      const hasInlineScope = department !== undefined || region !== undefined || allowedFields !== undefined;
+      const normalizedScope = hasInlineScope
+        ? normalizeAccountScope({
+            ...(department !== undefined ? { department } : {}),
+            ...(region !== undefined ? { region } : {}),
+            ...(allowedFields !== undefined ? { allowedFields } : {})
+          })
+        : null;
       const who = auditActor(actor, { id: "system" });
       return withTransaction(store, async () => {
         const existing = await store.accounts.get(id);
@@ -228,6 +287,12 @@ function createIdentityService(store, options = {}) {
           throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, `Account '${id}' already exists`);
         }
         const created = await store.accounts.create({ id, name, kind, roles, team, status });
+        if (normalizedScope && store && store.meta && typeof store.meta.set === "function") {
+          await store.meta.set(OBO_SCOPE_PREFIX + created.id, {
+            ...normalizedScope,
+            updatedAt: new Date().toISOString()
+          });
+        }
         await recordAudit(store, who, "account.create", "account", created.id, `Created account ${created.id}`, {
           id,
           name,
@@ -235,7 +300,50 @@ function createIdentityService(store, options = {}) {
           roles,
           team
         });
-        return created;
+        return normalizedScope ? { ...created, ...normalizedScope } : created;
+      });
+    },
+
+    async getAccountScope(accountId) {
+      if (!accountId) {
+        throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Account id is required");
+      }
+      const account = await store.accounts.get(accountId);
+      if (!account) {
+        throw new KernelError(CODES.SQLAPI_NOT_FOUND, `Account '${accountId}' not found`);
+      }
+      const stored =
+        store && store.meta && typeof store.meta.get === "function"
+          ? await store.meta.get(OBO_SCOPE_PREFIX + accountId)
+          : null;
+      return {
+        accountId,
+        department: stored && stored.department !== undefined ? stored.department : null,
+        region: stored && stored.region !== undefined ? stored.region : null,
+        allowedFields: stored && Array.isArray(stored.allowedFields) ? stored.allowedFields : null
+      };
+    },
+
+    async setAccountScope(accountId, scope, actor = null) {
+      if (!accountId) {
+        throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Account id is required");
+      }
+      const normalized = normalizeAccountScope(scope || {});
+      const who = auditActor(actor, { id: "system" });
+      return withTransaction(store, async () => {
+        const account = await store.accounts.get(accountId);
+        if (!account) {
+          throw new KernelError(CODES.SQLAPI_NOT_FOUND, `Account '${accountId}' not found`);
+        }
+        if (!store || !store.meta || typeof store.meta.set !== "function") {
+          throw new KernelError(CODES.SQLAPI_VALIDATION_FAILED, "Store does not support metadata persistence for account scope");
+        }
+        await store.meta.set(OBO_SCOPE_PREFIX + accountId, {
+          ...normalized,
+          updatedAt: new Date().toISOString()
+        });
+        await recordAudit(store, who, "account.scope.update", "account", accountId, `Updated OBO scope for account ${accountId}`, normalized);
+        return { accountId, ...normalized };
       });
     },
 
@@ -320,11 +428,29 @@ function createIdentityService(store, options = {}) {
         }
 
         const updated = await store.accounts.update(id, allowedPatch);
+        const hasScopePatch =
+          patch.department !== undefined || patch.region !== undefined || patch.allowedFields !== undefined;
+        let savedScope = null;
+        if (hasScopePatch && store && store.meta && typeof store.meta.set === "function") {
+          const prev = (await store.meta.get(OBO_SCOPE_PREFIX + id)) || {};
+          savedScope = normalizeAccountScope({
+            department: patch.department !== undefined ? patch.department : prev.department ?? null,
+            region: patch.region !== undefined ? patch.region : prev.region ?? null,
+            allowedFields: patch.allowedFields !== undefined ? patch.allowedFields : prev.allowedFields ?? null
+          });
+          await store.meta.set(OBO_SCOPE_PREFIX + id, {
+            ...savedScope,
+            updatedAt: new Date().toISOString()
+          });
+        }
         const who = auditActor(actor, { id: actor?.id || "system" });
         await recordAudit(store, who, "account.update", "account", id, `Updated account ${id}`, {
-          modifiedFields: Object.keys(allowedPatch)
+          modifiedFields: [
+            ...Object.keys(allowedPatch),
+            ...(savedScope ? ["scope"] : [])
+          ]
         });
-        return updated;
+        return savedScope ? { ...updated, ...savedScope } : updated;
       });
     },
 

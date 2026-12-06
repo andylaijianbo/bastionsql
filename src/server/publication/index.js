@@ -22,6 +22,8 @@ const { compileSafePattern } = require("../../kernel/safe-pattern");
 const { validateParamDefinitions } = require("../../kernel/param-schema");
 
 const API_ID_REGEX = /^[a-z0-9][a-z0-9-]{2,63}$/;
+const SAFE_SQL_COLUMN_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const RESERVED_SYSTEM_PARAMS = new Set(["__actor_id", "__actor_team", "__actor_department", "__actor_region"]);
 
 // Environment is a first-class attribute (review-06 §1). A candidate carries
 // one environment; an approval records the environment it was granted for, so a
@@ -131,7 +133,8 @@ function validateConsumable(definition, { store, config } = {}) {
       for (const param of declaredParams) {
         if (param && param.source !== undefined) {
           const source = typeof param.source === "string" ? param.source.toLowerCase() : param.source;
-          if (!PARAM_SOURCES.has(source)) {
+          const allowedSystem = source === "system" && RESERVED_SYSTEM_PARAMS.has(param.name);
+          if (!PARAM_SOURCES.has(source) && !allowedSystem) {
             missing.push(`params '${param.name}' source must be one of: path, query, body`);
           }
         }
@@ -150,6 +153,32 @@ function validateConsumable(definition, { store, config } = {}) {
         if (param && typeof param.source === "string" && param.source.toLowerCase() === "path") {
           if (!parsedPath.paramNames.includes(param.name)) {
             missing.push(`params '${param.name}' declares source 'path' but is not present in api.path`);
+          }
+        }
+      }
+    }
+  }
+  if (api.agentic !== undefined && api.agentic !== null) {
+    if (typeof api.agentic !== "object" || Array.isArray(api.agentic)) {
+      missing.push("api.agentic (must be an object)");
+    } else if (api.agentic.rowScope !== undefined && api.agentic.rowScope !== null) {
+      const rs = api.agentic.rowScope;
+      if (typeof rs !== "object" || Array.isArray(rs)) {
+        missing.push("api.agentic.rowScope (must be an object)");
+      } else {
+        for (const key of Object.keys(rs)) {
+          if (!["departmentColumn", "regionColumn"].includes(key)) {
+            missing.push(`api.agentic.rowScope unsupported key '${key}'`);
+          }
+        }
+        if (rs.departmentColumn !== undefined && rs.departmentColumn !== null && rs.departmentColumn !== "") {
+          if (typeof rs.departmentColumn !== "string" || !SAFE_SQL_COLUMN_REGEX.test(rs.departmentColumn)) {
+            missing.push("api.agentic.rowScope.departmentColumn (must be a safe SQL identifier)");
+          }
+        }
+        if (rs.regionColumn !== undefined && rs.regionColumn !== null && rs.regionColumn !== "") {
+          if (typeof rs.regionColumn !== "string" || !SAFE_SQL_COLUMN_REGEX.test(rs.regionColumn)) {
+            missing.push("api.agentic.rowScope.regionColumn (must be a safe SQL identifier)");
           }
         }
       }

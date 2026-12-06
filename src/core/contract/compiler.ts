@@ -275,7 +275,9 @@ function compileCapabilityIR(
     releaseNo: typeof record.releaseNo === "number" ? record.releaseNo : null,
     definitionHash: typeof record.definitionHash === "string" ? record.definitionHash : null,
     route: { method, path },
-    params: rawParams.map((p) => normalizeParam(p, pathParamNames, method)),
+    params: rawParams
+      .filter((p) => !(p && typeof p.source === "string" && p.source.trim().toLowerCase() === "system"))
+      .map((p) => normalizeParam(p, pathParamNames, method)),
     fields: rawFields.map((f) => normalizeField(f)),
     freshness,
     limits: normalizeLimits(api.limits, options.limits),

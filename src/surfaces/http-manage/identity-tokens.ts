@@ -74,22 +74,43 @@ function createIdentityTokensManageHandler({ store, identity, auth, requireAutho
     // S3: Accounts Management (/manage/accounts)
     if (resource === "accounts") {
       requireAuthorization(actor, "accounts.manage");
-      if (!resourceId && req.method === "GET") {
+      if (!resourceId && !subAction && req.method === "GET") {
         const list = await identity.listAccounts();
         sendJson(res, 200, list);
         return true;
       }
-      if (!resourceId && req.method === "POST") {
+      if (!resourceId && !subAction && req.method === "POST") {
         const body = await readBody(req);
-        const { id, name, roles, team, status } = body;
-        const created = await identity.createAccount({ id, name, roles, team, status, actor });
+        const { id, name, roles, team, status, department, region, allowedFields } = body;
+        const created = await identity.createAccount({
+          id,
+          name,
+          roles,
+          team,
+          status,
+          department,
+          region,
+          allowedFields,
+          actor
+        });
         sendJson(res, 200, created);
         return true;
       }
-      if (resourceId && req.method === "PATCH") {
+      if (resourceId && !subAction && req.method === "PATCH") {
         const patch = await readBody(req);
         const updated = await identity.updateAccount(resourceId, patch, actor);
         sendJson(res, 200, updated);
+        return true;
+      }
+      if (resourceId && subAction === "scope" && req.method === "GET") {
+        const scope = await identity.getAccountScope(resourceId);
+        sendJson(res, 200, scope);
+        return true;
+      }
+      if (resourceId && subAction === "scope" && req.method === "PUT") {
+        const body = await readBody(req);
+        const updatedScope = await identity.setAccountScope(resourceId, body, actor);
+        sendJson(res, 200, updatedScope);
         return true;
       }
     }

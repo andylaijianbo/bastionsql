@@ -46,7 +46,9 @@ function resolveOboContext({
       systemParams: {},
       effectiveAllowedFields: baseAllowed,
       actorId: null,
-      actorTeam: null
+      actorTeam: null,
+      actorDepartment: null,
+      actorRegion: null
     };
   }
   let effectiveAllowedFields = baseAllowed;
@@ -57,6 +59,8 @@ function resolveOboContext({
 
   const actorId = delegatedUser ? delegatedUser.id ?? delegatedUser.actorId ?? delegatedUser.sub ?? null : null;
   const actorTeam = delegatedUser ? delegatedUser.team ?? null : null;
+  const actorDepartment = delegatedUser ? (delegatedUser.department ?? delegatedUser.team ?? null) : null;
+  const actorRegion = delegatedUser ? delegatedUser.region ?? null : null;
 
   const systemParams: Record<string, unknown> = {};
   if (delegatedUser) {
@@ -68,6 +72,10 @@ function resolveOboContext({
         systemParams.__actor_id = actorId;
       } else if (param.name === "__actor_team" && actorTeam !== null && actorTeam !== undefined) {
         systemParams.__actor_team = actorTeam;
+      } else if (param.name === "__actor_department" && actorDepartment !== null && actorDepartment !== undefined) {
+        systemParams.__actor_department = actorDepartment;
+      } else if (param.name === "__actor_region" && actorRegion !== null && actorRegion !== undefined) {
+        systemParams.__actor_region = actorRegion;
       }
     }
   }
@@ -77,7 +85,9 @@ function resolveOboContext({
     systemParams,
     effectiveAllowedFields,
     actorId: actorId !== null && actorId !== undefined ? String(actorId) : null,
-    actorTeam: actorTeam !== null && actorTeam !== undefined ? String(actorTeam) : null
+    actorTeam: actorTeam !== null && actorTeam !== undefined ? String(actorTeam) : null,
+    actorDepartment: actorDepartment !== null && actorDepartment !== undefined ? String(actorDepartment) : null,
+    actorRegion: actorRegion !== null && actorRegion !== undefined ? String(actorRegion) : null
   };
 }
 

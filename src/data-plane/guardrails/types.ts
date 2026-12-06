@@ -46,7 +46,11 @@ export interface DelegatedUser {
   actorId?: string;
   sub?: string;
   team?: string | null;
+  department?: string | null;
+  region?: string | null;
+  roles?: string[];
   allowedFields?: string[] | null;
+  verified?: boolean;
 }
 
 export interface OboParamDefinition {
@@ -68,4 +72,6 @@ export interface ResolveOboContextResult {
   effectiveAllowedFields: string[];
   actorId: string | null;
   actorTeam: string | null;
+  actorDepartment: string | null;
+  actorRegion: string | null;
 }
