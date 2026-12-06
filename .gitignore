@@ -17,3 +17,9 @@ apis/*/.state/lock.json
 *.sqlite
 *.sqlite-*
 output/
+# Go & React (go-v1)
+/bastionsql
+/bastionsql.exe
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep

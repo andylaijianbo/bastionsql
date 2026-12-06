@@ -1,8 +1,8 @@
-name: CI
+name: CI (BastionSQL Go + React)
 
 on:
   push:
-    branches: ["**"]
+    branches: ["go-v1", "main", "master"]
   pull_request:
 
 concurrency:
@@ -10,379 +10,99 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  browser:
-    name: Workbench (Playwright, all roles)
+  build-and-standalone-smoke:
+    name: Build (CGO_ENABLED=0) & Empty-Dir Standalone Smoke
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-      - run: npm ci
-      - name: Install the browser used by the workbench suite
-        run: npx playwright install --with-deps chromium
-      - run: npx playwright test
 
-  deploy-drill:
-    name: Deploy / upgrade / backup / restore drill (no containers)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
-      - run: npm ci
-      - name: Clean start, upgrade restart, backup and restore
-        run: npm run drill:deploy
+          cache-dependency-path: web/package-lock.json
 
-  supply-chain:
-    name: Supply chain (lock consistency, SBOM, official-registry audit)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-      - run: npm ci
-      # `npm sbom` reads the installed dependency tree, and the inventory covers
-      # every tools/* package. Installing only the validator left the other
-      # three failing with ESBOMPROBLEMS, which run.js reports as exit 3.
-      - run: node tools/openapi-validator/install.js
-      - run: node tools/dockerfile/install.js
-      - run: node tools/ldap-directory/install.js
-      - run: node tools/mcp-client/install.js
-      # The audit API is not implemented by every mirror, so CI points the audit
-      # at the official registry explicitly. Exit 2 (findings) and 3 (tooling or
-      # lock failure) both fail the job: a missing audit is never a green run.
-      - name: Supply-chain report and dependency audit
-        run: npm run supply-chain -- --audit-registry https://registry.npmjs.org/
-
-  unit:
-    name: Unit tests (kernel, cli, server)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-      - run: npm ci
-      - name: Install the isolated OpenAPI catalog validator
-        run: node tools/openapi-validator/install.js
-      # The deployment checks parse the real Dockerfile with the pinned parser
-      # and render the real chart with the pinned Helm release. Both are
-      # installed into their own directories, neither touches the project's
-      # dependencies, and both suites fail rather than skip without them.
-      - name: Install the isolated Dockerfile parser
-        run: node tools/dockerfile/install.js
-      - name: Install the pinned Helm release (checksum-verified)
-        run: node tools/helm/install.js
-      # tests/server/ldap-in-process-directory.test.js is part of this job's
-      # `tests/server/**` glob and starts the in-process LDAPS directory, so the
-      # directory implementation has to be installed here too.
-      - name: Install the isolated LDAP directory
-        run: node tools/ldap-directory/install.js
-      - name: Install the pinned MCP SDK used as the standard interop client
-        run: node tools/mcp-client/install.js
-      # The second official interop client is the pin from
-      # tools/mcp-python-client/requirements.txt, installed into that
-      # directory's own virtual environment. Without it
-      # tests/server/mcp-python-sdk-interop.test.js fails rather than skips, so
-      # this step is what makes the unit job a real two-implementation check.
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install the pinned official Python MCP SDK
+      - name: Install and build React 19 workbench
         run: |
-          set -euo pipefail
-          python -m venv tools/mcp-python-client/.venv
-          tools/mcp-python-client/.venv/bin/pip install --disable-pip-version-check -r tools/mcp-python-client/requirements.txt
-      - name: TypeScript typecheck
-        run: npm run typecheck
-      # A policy change must reference the ADR that justifies it (R207-12).
-      - name: Approval-policy ADR reference check
-        run: npm run check:policy-adr
-      - run: npm run test:unit
-      - name: Agentic Platform E2E suite
-        run: npm run test:e2e
+          npm --prefix web ci
+          npm --prefix web run typecheck
+          npm --prefix web run build
+          if find web/dist -name '*.map' | grep -q .; then
+            echo "ERROR: sourcemap files leaked into web/dist"
+            exit 1
+          fi
 
-  container:
-    name: Container build and readiness smoke (Docker)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      # The deployment checks that do not need a daemon run here as well as in
-      # the unit job, next to the build they describe: `helm lint`/`template`
-      # on the real chart, and the Dockerfile parsed as instructions. The build
-      # below is still the gate — these only make a failure readable before it.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-go@v5
         with:
-          node-version: "22"
-          cache: npm
-      - run: npm ci
-      - name: Install the isolated Dockerfile parser
-        run: node tools/dockerfile/install.js
-      - name: Install the pinned Helm release (checksum-verified)
-        run: node tools/helm/install.js
-      - name: Render the chart and inspect the image definition
-        run: node --test tests/deploy/helm-render.test.js tests/deploy/dockerfile.test.js
-      - name: Build the deployment image
-        run: docker build -f deploy/Dockerfile -t dataapi-studio:ci .
-      - name: Run the image against a SQLite store and probe /readyz
-        run: |
-          set -euo pipefail
-          cat > /tmp/studio-server.yaml <<'YAML'
-          environment: prod
-          listen:
-            host: 0.0.0.0
-            port: 4174
-            allowInsecureHttp: true
-          store:
-            type: sqlite
-            path: /data/dataapi.sqlite
-          secrets:
-            secretKeyEnv: DATAAPI_SECRET_KEY
-            paramHashKeyEnv: DATAAPI_PARAM_HASH_KEY
-          allowedHosts: ["127.0.0.1", "localhost"]
-          YAML
-          docker run -d --name dataapi-ci \
-            -p 4174:4174 \
-            -e DATAAPI_SECRET_KEY=ci-secret-key-strictly-32-bytes-ok \
-            -e DATAAPI_PARAM_HASH_KEY=ci-param-hash-key-strictly-32-bytes \
-            -v /tmp/studio-server.yaml:/etc/dataapi/studio-server.yaml:ro \
-            dataapi-studio:ci
-          for attempt in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:4174/readyz >/tmp/readyz.json; then
-              cat /tmp/readyz.json
-              docker rm -f dataapi-ci >/dev/null
-              exit 0
-            fi
-            sleep 2
-          done
-          docker logs dataapi-ci || true
-          docker rm -f dataapi-ci >/dev/null || true
-          echo "the container did not become ready"; exit 1
+          go-version: "1.26.x"
 
-  postgres-service:
-    name: Real PostgreSQL integration (service container)
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16-alpine
+      - name: Run pure-Go unit tests (CGO_ENABLED=0)
         env:
-          POSTGRES_USER: testuser
-          POSTGRES_PASSWORD: testpassword
-          POSTGRES_DB: dataapi_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U testuser -d dataapi_test"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 15
-    env:
-      DATAAPI_TEST_PG_URL: postgresql://testuser:testpassword@127.0.0.1:5432/dataapi_test
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-      - run: npm ci
-      - name: Run integration suite against the PostgreSQL service
-        run: npm run test:integration
+          CGO_ENABLED: "0"
+        run: go test -v ./...
 
-  postgres-embedded:
-    name: Real PostgreSQL integration (embedded binaries)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-      - run: npm ci
-      - name: Self-contained embedded PostgreSQL run
-        run: npm run test:postgres
-      - name: Runner cleans up when terminated during startup (real SIGTERM)
-        run: |
-          set -euo pipefail
-          node scripts/run-pg-tests.js --embedded tests/integration/should-not-run.test.js > /tmp/pg-runner-signal.log 2>&1 &
-          runner_pid=$!
-          sleep 2
-          kill -TERM "$runner_pid"
-          set +e
-          wait "$runner_pid"
-          exit_code=$?
-          set -e
-          cat /tmp/pg-runner-signal.log
-          test "$exit_code" = "143" || { echo "expected exit 143, got $exit_code"; exit 1; }
-          leftovers=$(find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'dataapi-pg-test-*' | wc -l)
-          test "$leftovers" = "0" || { echo "leftover temp dirs: $leftovers"; exit 1; }
-
-  mysql-integration:
-    name: Real MySQL integration (SQL service + TLS fixture)
-    runs-on: ubuntu-latest
-    services:
-      mysql:
-        image: mysql:8.4.11
+      - name: Build static single binary (CGO_ENABLED=0)
         env:
-          MYSQL_ROOT_PASSWORD: rootpassword
-          MYSQL_DATABASE: dataapi_test
-          MYSQL_USER: dataapi
-          MYSQL_PASSWORD: testpassword
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd "mysqladmin ping -h 127.0.0.1 -u dataapi -ptestpassword --silent"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-    env:
-      DATAAPI_TEST_MYSQL_URL: mysql://dataapi:testpassword@127.0.0.1:3306/dataapi_test
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-      - run: npm ci
-      - name: Run the real MySQL SQL safety suite against the service container
-        run: node scripts/run-mysql-tests.js --strict-env tests/integration/mysql-datasource-security.test.js
-      # The TLS fixture is a second real mysqld because the SQL service cannot be
-      # told to require secure transport or to use the checked-in certificate.
-      # Its flags are the container *command*, never `options`: `options` is
-      # passed to `docker create`, where mysqld flags make service creation
-      # fail. The certificate comes from the checkout that already ran above.
-      - name: Start the real TLS fixture server (checked-in certificate)
+          CGO_ENABLED: "0"
         run: |
-          set -euo pipefail
-          docker run -d --name dataapi-mysql-tls \
-            -e MYSQL_ROOT_PASSWORD=rootpassword \
-            -e MYSQL_DATABASE=dataapi_test \
-            -e MYSQL_USER=dataapi \
-            -e MYSQL_PASSWORD=testpassword \
-            -p 3307:3306 \
-            -v "$PWD/tests/fixtures/mysql/tls:/certs:ro" \
-            mysql:8.4.11 \
-            --ssl-ca=/certs/ca.pem \
-            --ssl-cert=/certs/server-cert.pem \
-            --ssl-key=/certs/server-key.pem \
-            --require-secure-transport=ON
-          # The health probe has to negotiate TLS itself: the server refuses
-          # plaintext sessions, so a bare TCP probe could never report ready.
-          for attempt in $(seq 1 60); do
-            if docker exec dataapi-mysql-tls \
-              mysqladmin ping -h 127.0.0.1 -u dataapi -ptestpassword --ssl-mode=REQUIRED --silent; then
-              echo "TLS fixture server ready"
-              exit 0
-            fi
-            sleep 2
-          done
-          docker logs dataapi-mysql-tls || true
-          echo "TLS fixture server did not become ready"; exit 1
-      # The protocol fixture probes `SELECT 1 AS id`, so this job creates no
-      # table and cannot pass only because a bootstrap step created one.
-      # The certificate is issued for DNS:localhost; the published port is
-      # reached at the explicit 127.0.0.1 address so no resolver order can send
-      # the socket to a name that is not listening here.
-      - name: Run the real TLS identity protocol suite
-        env:
-          DATAAPI_TEST_MYSQL_TLS_URL: mysql://dataapi:testpassword@localhost:3307/dataapi_test
-          DATAAPI_TEST_MYSQL_TLS_CA_FILE: tests/fixtures/mysql/tls/ca.pem
-          DATAAPI_TEST_MYSQL_TLS_ADDRESS: 127.0.0.1
-        run: node --test tests/fixtures/mysql/protocol-tls.test.js
-      - name: Remove only this job's TLS fixture container
-        if: always()
-        run: docker rm -f dataapi-mysql-tls || true
+          go build -trimpath -ldflags="-s -w" -o bastionsql ./cmd/bastionsql
+          size_bytes=$(stat -c%s ./bastionsql)
+          max_bytes=$((48 * 1024 * 1024))
+          echo "Binary size: ${size_bytes} bytes (limit: ${max_bytes})"
+          if [ "${size_bytes}" -gt "${max_bytes}" ]; then
+            echo "ERROR: binary exceeds 48MB limit"
+            exit 1
+          fi
 
-  # The roadmap's real-bind gate (Phase 3 acceptance, review-05 §4): the LDAP
-  # provider against a real directory, not a scripted client or a protocol
-  # fixture. This job has never been executed — the authoring environment has no
-  # container engine — so treat its first run as part of the gate: the image,
-  # the mounted certificate and the administrator entry are recorded here in
-  # full, and the container log is printed whenever the suite fails.
-  openldap:
-    name: Real OpenLDAP bind (LDAPS directory)
+      - name: Verify standalone binary in empty temp directory
+        run: |
+          set -euo pipefail
+          tmp_dir=$(mktemp -d)
+          cp ./bastionsql "${tmp_dir}/bastionsql"
+          chmod +x "${tmp_dir}/bastionsql"
+          cd "${tmp_dir}"
+          ./bastionsql demo --host 127.0.0.1 --port 14174 > demo.log 2>&1 &
+          demo_pid=$!
+          trap 'kill "${demo_pid}" >/dev/null 2>&1 || true; rm -rf "${tmp_dir}"' EXIT
+
+          for _ in $(seq 1 30); do
+            if ./bastionsql healthcheck --url http://127.0.0.1:14174/readyz --timeout 1s >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+          ./bastionsql healthcheck --url http://127.0.0.1:14174/readyz
+          curl -fsS http://127.0.0.1:14174/readyz | grep -q '"adr":"0031"'
+          html=$(curl -fsS http://127.0.0.1:14174/)
+          echo "${html}" | grep -q "BastionSQL"
+          for asset in $(echo "${html}" | grep -oE '/assets/[^"'\'']+\.(js|css)' | sort -u); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:14174${asset}")
+            echo "GET ${asset} -> ${code}"
+            [ "${code}" = "200" ]
+          done
+
+  test-race:
+    name: Race Detector Tests (CGO_ENABLED=1)
     runs-on: ubuntu-latest
-    env:
-      DATAAPI_TEST_LDAP_URL: ldaps://localhost:1636
-      DATAAPI_TEST_LDAP_ADMIN_DN: cn=admin,dc=dataapi,dc=test
-      DATAAPI_TEST_LDAP_ADMIN_PASSWORD: dataapi-directory-password
-      DATAAPI_TEST_LDAP_BASE_DN: dc=dataapi,dc=test
-      DATAAPI_TEST_LDAP_CA_FILE: .cache/ldap/ca.pem
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Stage the checked-in certificate for the directory
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build embedded web assets for Go embed
         run: |
-          set -euo pipefail
-          # The certificate is the one the MySQL TLS job already uses
-          # (CN=localhost, SAN DNS:localhost, signed by tests/fixtures/mysql/tls
-          # /ca.pem), so no new key material enters the repository and no
-          # verification is disabled anywhere in this job.
-          #
-          # osixia takes ownership of its certificate directory, so the mount is
-          # a copy this job owns and the checkout is left untouched. The
-          # filenames are the image's documented ones for supplying your own
-          # certificates.
-          install -d -m 0755 .cache/ldap
-          install -m 0644 tests/fixtures/mysql/tls/ca.pem .cache/ldap/ca.pem
-          install -m 0644 tests/fixtures/mysql/tls/ca.pem .cache/ldap/ca.crt
-          install -m 0644 tests/fixtures/mysql/tls/server-cert.pem .cache/ldap/ldap.crt
-          install -m 0600 tests/fixtures/mysql/tls/server-key.pem .cache/ldap/ldap.key
-      - name: Start the directory with that certificate
-        run: |
-          set -euo pipefail
-          docker run -d --name dataapi-openldap \
-            -p 1636:636 \
-            -e LDAP_DOMAIN=dataapi.test \
-            -e LDAP_BASE_DN="$DATAAPI_TEST_LDAP_BASE_DN" \
-            -e LDAP_ADMIN_USERNAME=admin \
-            -e LDAP_ADMIN_PASSWORD="$DATAAPI_TEST_LDAP_ADMIN_PASSWORD" \
-            -e LDAP_TLS_CRT_FILENAME=ldap.crt \
-            -e LDAP_TLS_KEY_FILENAME=ldap.key \
-            -e LDAP_TLS_CA_CRT_FILENAME=ca.crt \
-            -e LDAP_TLS_VERIFY_CLIENT=never \
-            -v "$PWD/.cache/ldap:/container/service/slapd/assets/certs" \
-            osixia/openldap:1.5.0
-      - name: Wait until that certificate verifies on the published TLS port
-        run: |
-          set -euo pipefail
-          # The probe checks what the suite's client will check: the chain
-          # against the staged CA, and the hostname the client dials (the
-          # published port is reached at the explicit 127.0.0.1 address, so no
-          # resolver order can send it to a name that is not listening here).
-          # It is a handshake probe, not a readiness one: the suite waits for an
-          # administrator bind itself, and that is the probe that decides.
-          for attempt in $(seq 1 60); do
-            if openssl s_client -connect 127.0.0.1:1636 -servername localhost \
-                 -verify_hostname localhost -CAfile .cache/ldap/ca.pem \
-                 -verify_return_error </dev/null 2>&1 | grep -q "Verify return code: 0"; then
-              echo "the directory certificate verifies on 127.0.0.1:1636"
-              exit 0
-            fi
-            sleep 2
-          done
-          docker logs dataapi-openldap || true
-          echo "the TLS endpoint never verified"; exit 1
-      # Not part of any database runner: it needs a directory, and neither
-      # runner provides one (tests/test-runner-selection/selection.test.js keeps
-      # that true). Bind, refusal, group-change and injection are asserted
-      # against the server's own answers.
-      - name: Real bind, refusal, group change and injection
-        run: node --test tests/ldap/openldap-real-bind.test.js
-      - name: The directory's own log, when the suite failed
-        if: failure()
-        run: docker logs dataapi-openldap || true
-      - name: Remove only this job's directory container
-        if: always()
-        run: docker rm -f dataapi-openldap || true
+          npm --prefix web ci
+          npm --prefix web run build
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+
+      - name: Run Go test suite with -race (CGO_ENABLED=1)
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -v ./...
