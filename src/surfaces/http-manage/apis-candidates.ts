@@ -4,6 +4,8 @@ import type { ManageRequestContext } from "../http-common/types.ts";
 
 const { CODES, KernelError } = require("../../kernel/errors");
 const { ROLES } = require("../../kernel/roles");
+const { analyzeSql, validateConsumptionSql } = require("../../kernel/sql");
+const { validateParamDefinitions } = require("../../kernel/param-schema");
 const {
   isApiVisibleToActor,
   checkRole,
@@ -33,6 +35,7 @@ function createApisCandidatesManageHandler({
   writeTickets = null,
   eventBus = null,
   execution,
+  datasources = null,
   config,
   broadcastToolsChangedByApi
 }: ApisCandidatesDeps) {
@@ -43,6 +46,89 @@ function createApisCandidatesManageHandler({
   }
   return async function handleApisCandidatesManage(ctx: ManageRequestContext): Promise<boolean> {
     const { req, res, query, sendResponse, resource, resourceId, subAction, actor, requestTraceId } = ctx;
+
+    // POST /manage/validate — stateless authoring validation + SQL parameter/column inference
+    if (resource === "validate" && !resourceId && req.method === "POST") {
+      checkRole(actor, [ROLES.DEVELOPER_OWNER, ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN], "validating definitions");
+      const body = await readBody(req);
+      const def =
+        body && body.definition && typeof body.definition === "object" && !Array.isArray(body.definition)
+          ? body.definition
+          : body && typeof body === "object" && !Array.isArray(body)
+            ? body
+            : {};
+      const apiMeta = def.api && typeof def.api === "object" && !Array.isArray(def.api) ? def.api : {};
+      const sql = typeof def.sql === "string" ? def.sql : "";
+      const paramsList = Array.isArray(def.params) ? def.params : [];
+      const fieldsList = Array.isArray(def.fields) ? def.fields : [];
+      const kind = String(apiMeta.kind || (apiMeta.upstream || apiMeta.backend ? "http-upstream" : "sql-read"));
+      const operation = String(apiMeta.operation || (kind === "sql-write" ? "UPDATE" : "SELECT")).toUpperCase();
+
+      const messages: string[] = [];
+      let inferred = {
+        placeholders: [] as string[],
+        outputColumns: [] as string[],
+        outputColumnsResolved: false,
+        statementType: operation,
+        hasWildcard: false,
+        isReadOnly: kind !== "sql-write"
+      };
+
+      const paramErrors = validateParamDefinitions(paramsList);
+      messages.push(...paramErrors);
+
+      if (kind === "http-upstream") {
+        const rawUrl = apiMeta.upstream?.url || apiMeta.backend?.baseUrl || "";
+        if (!rawUrl || !/^https?:\/\//i.test(String(rawUrl).trim())) {
+          messages.push("http-upstream 需要配置有效的 HTTP(S) 上游 URL。");
+        }
+      } else if (kind === "python-transform") {
+        const script = typeof apiMeta.python === "string" ? apiMeta.python : typeof def.python === "string" ? def.python : "";
+        if (!script.trim() || !/\bdef\s+transform\s*\(/.test(script)) {
+          messages.push("python-transform 需要定义 def transform(rows, params): 函数。");
+        }
+      } else {
+        let dialect = typeof apiMeta.dialect === "string" && apiMeta.dialect ? apiMeta.dialect : "";
+        if (!dialect && typeof apiMeta.dataSource === "string" && apiMeta.dataSource && datasources?.get) {
+          const ds = await datasources.get(apiMeta.dataSource);
+          if (ds && typeof ds.dialect === "string" && ds.dialect) dialect = ds.dialect;
+        }
+        if (!dialect) dialect = "postgresql";
+        const analysis = analyzeSql(sql, { dialect, operation });
+        inferred = {
+          placeholders: Array.isArray(analysis?.placeholders) ? analysis.placeholders : [],
+          outputColumns: Array.isArray(analysis?.outputColumns) ? analysis.outputColumns : [],
+          outputColumnsResolved: Boolean(analysis?.outputColumnsResolved),
+          statementType: String(analysis?.statementType || operation),
+          hasWildcard: Boolean(analysis?.hasWildcard),
+          isReadOnly: Boolean(analysis?.isReadOnly)
+        };
+        if (kind === "sql-write" || ["INSERT", "UPDATE", "DELETE"].includes(operation)) {
+          if (!sql.trim()) messages.push("SQL 必填。");
+          else if (!analysis?.isValid) messages.push(analysis?.error || "SQL 解析失败。");
+          else if (analysis?.isMultiple) messages.push("仅允许执行单个 SQL 语句。");
+          else {
+            const declaredSet = new Set(paramsList.map((p: any) => p?.name).filter(Boolean));
+            for (const ph of inferred.placeholders) {
+              if (!declaredSet.has(ph)) messages.push(`未声明的参数占位符: :${ph}`);
+            }
+          }
+        } else {
+          const sqlRes = validateConsumptionSql(sql, { dialect, operation, params: paramsList, fields: fieldsList });
+          messages.push(...(sqlRes.errors || []));
+        }
+      }
+
+      const uniqueMessages = Array.from(new Set(messages));
+      const valid = uniqueMessages.length === 0;
+      sendJson(res, 200, {
+        status: valid ? "Passed" : "Failed",
+        valid,
+        messages: uniqueMessages,
+        inferred
+      });
+      return true;
+    }
 
     // GET /manage/apis (A2, A4)
     if (resource === "apis" && !resourceId && req.method === "GET") {

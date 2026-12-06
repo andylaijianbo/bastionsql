@@ -1083,6 +1083,39 @@ async function main(argv = []) {
       return;
     }
 
+    if (positionals[0] === "demo") {
+      const { startDemoServer } = require("../demo/demo-server");
+      const port = flags.port !== undefined ? Number(flags.port) : 4174;
+      const host = flags.host || "127.0.0.1";
+      const demo = await startDemoServer({ host, port, quiet: Boolean(json) });
+      if (json) {
+        writeStdout(
+          JSON.stringify({
+            url: demo.url,
+            adminToken: demo.adminToken,
+            reviewerToken: demo.reviewerToken,
+            aliceToken: demo.aliceToken,
+            bobToken: demo.bobToken,
+            consumerId: demo.consumerId,
+            consumerSecret: demo.consumerSecret
+          })
+        );
+      }
+      let closing = false;
+      const shutdown = async () => {
+        if (closing) return;
+        closing = true;
+        try {
+          await demo.close();
+        } finally {
+          process.exit(0);
+        }
+      };
+      process.on("SIGINT", shutdown);
+      process.on("SIGTERM", shutdown);
+      return;
+    }
+
     if (positionals[0] === "server" && positionals[1] === "bootstrap") {
       const { createStudioServer } = require("../server");
       const { loadServerConfig, normalizeServerConfig } = require("../server/config");

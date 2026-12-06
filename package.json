@@ -15,7 +15,8 @@
     "bench": "node scripts/bench/hot-paths.js",
     "typecheck": "tsc --noEmit",
     "start": "node src/cli/bin.js server start",
-    "serve": "node src/cli/bin.js server start --ephemeral --allow-insecure-http --port 4174"
+    "serve": "node src/cli/bin.js server start --ephemeral --allow-insecure-http --port 4174",
+    "demo": "node src/cli/bin.js demo"
   },
   "engines": {
     "node": ">=22.0.0"
