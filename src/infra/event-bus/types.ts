@@ -38,12 +38,33 @@ export interface ToolsChangedEvent {
   timestamp?: string;
 }
 
+export interface CandidateUpdatedEvent {
+  type: "candidate.updated";
+  apiId: string;
+  candidateId?: string;
+  state?: string;
+  environment?: string;
+  action?: string;
+  timestamp?: string;
+}
+
+export interface WriteTicketUpdatedEvent {
+  type: "write.ticket.updated";
+  apiId: string;
+  ticketId?: string;
+  environment?: string;
+  action?: "issued" | "revoked";
+  timestamp?: string;
+}
+
 export type DomainEvent =
   | ReleaseActivatedEvent
   | BindingChangedEvent
   | CredentialRevokedEvent
   | PolicyUpdatedEvent
-  | ToolsChangedEvent;
+  | ToolsChangedEvent
+  | CandidateUpdatedEvent
+  | WriteTicketUpdatedEvent;
 
 export type DomainEventType = DomainEvent["type"];
 

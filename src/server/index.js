@@ -1620,6 +1620,7 @@ function createStudioServer(options = {}) {
         // responses, so `close()` alone would wait for them until the force
         // timer instead of draining the ordinary in-flight requests.
         if (typeof app.closeMcpStreams === "function") app.closeMcpStreams();
+        if (typeof app.closeManageStreams === "function") app.closeManageStreams();
         app.close(done);
         if (typeof app.closeIdleConnections === "function") app.closeIdleConnections();
         forceTimer = setTimeout(() => {

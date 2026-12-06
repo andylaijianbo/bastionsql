@@ -9,6 +9,7 @@ const { sendJson, readBody } = require("../http-common/transport.ts");
 type ConsumersBindingsDeps = {
   store: any;
   identity: any;
+  eventBus?: any;
   requireAuthorization: MiddlewareHelpers["requireAuthorization"];
   broadcastToolsChanged: (consumerId?: string | null) => void;
 };
@@ -16,9 +17,15 @@ type ConsumersBindingsDeps = {
 function createConsumersBindingsManageHandler({
   store,
   identity,
+  eventBus = null,
   requireAuthorization,
   broadcastToolsChanged
 }: ConsumersBindingsDeps) {
+  function emitDomainEvent(event: Record<string, unknown>) {
+    if (eventBus && typeof eventBus.publish === "function") {
+      Promise.resolve(eventBus.publish({ ...event, timestamp: new Date().toISOString() })).catch(() => {});
+    }
+  }
   return async function handleConsumersBindingsManage(ctx: ManageRequestContext): Promise<boolean> {
     const { req, res, query, parts, resource, resourceId, subAction, actor } = ctx;
 
@@ -161,6 +168,14 @@ function createConsumersBindingsManageHandler({
         });
         // A new binding changes this consumer's tools/list.
         broadcastToolsChanged(created.consumerId);
+        emitDomainEvent({
+          type: "binding.changed",
+          consumerId: created.consumerId,
+          apiId: created.apiId,
+          bindingId: created.id,
+          environment: created.environment,
+          action: "created"
+        });
         sendJson(res, 200, created);
         return true;
       }
@@ -176,7 +191,17 @@ function createConsumersBindingsManageHandler({
         await recordAudit(store, actor, "binding.revoke", "binding", resourceId, `Revoked binding ${resourceId}`);
       });
       const revokedBinding = await store.bindings.get(resourceId);
-      if (revokedBinding) broadcastToolsChanged(revokedBinding.consumerId);
+      if (revokedBinding) {
+        broadcastToolsChanged(revokedBinding.consumerId);
+        emitDomainEvent({
+          type: "binding.changed",
+          consumerId: revokedBinding.consumerId,
+          apiId: revokedBinding.apiId,
+          bindingId: revokedBinding.id,
+          environment: revokedBinding.environment,
+          action: "revoked"
+        });
+      }
       sendJson(res, 200, { revoked: true, bindingId: resourceId });
       return true;
     }

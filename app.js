@@ -335,6 +335,61 @@ const Store = {
     }
     return data.authorizeUrl;
   },
+  eventStreamAbort: null,
+  eventStreamRefreshTimer: null,
+  connectEventStream() {
+    if (this.session.mode !== "server" || this.needsLogin || typeof fetch !== "function" || typeof AbortController !== "function") return;
+    if (this.eventStreamAbort) return;
+    const ctrl = new AbortController();
+    this.eventStreamAbort = ctrl;
+    const generation = this.sessionGeneration;
+    const headers = this.authToken ? { Authorization: `Bearer ${this.authToken}` } : {};
+    (async () => {
+      try {
+        const res = await fetch("/manage/events", { headers, credentials: "same-origin", signal: ctrl.signal });
+        if (!res.ok || !res.body || typeof res.body.getReader !== "function") return;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        while (!ctrl.signal.aborted && this.isCurrentSession(generation)) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let sepIdx;
+          while ((sepIdx = buf.indexOf("\n\n")) !== -1) {
+            const frame = buf.slice(0, sepIdx);
+            buf = buf.slice(sepIdx + 2);
+            if (/^event:\s*domain$/m.test(frame)) {
+              if (this.eventStreamRefreshTimer) clearTimeout(this.eventStreamRefreshTimer);
+              this.eventStreamRefreshTimer = setTimeout(() => {
+                this.eventStreamRefreshTimer = null;
+                if (!this.isCurrentSession(generation) || this.needsLogin) return;
+                if (this.dirty) {
+                  showToast("检测到远端变更，保存或刷新后可查看最新状态");
+                } else {
+                  this.refresh().then(() => render()).catch(() => {});
+                }
+              }, 300);
+            }
+          }
+        }
+      } catch {
+        // Silent teardown on logout/navigation/abort
+      } finally {
+        if (this.eventStreamAbort === ctrl) this.eventStreamAbort = null;
+      }
+    })();
+  },
+  disconnectEventStream() {
+    if (this.eventStreamRefreshTimer) {
+      clearTimeout(this.eventStreamRefreshTimer);
+      this.eventStreamRefreshTimer = null;
+    }
+    if (this.eventStreamAbort) {
+      try { this.eventStreamAbort.abort(); } catch {}
+      this.eventStreamAbort = null;
+    }
+  },
   async sessionLogout() {
     const csrf = this.csrfToken || csrfFromCookie();
     await fetch("/manage/auth/logout", {
@@ -2198,10 +2253,12 @@ function bindActions() {
       await Store.detectMode();
       if (Store.needsLogin) throw new Error("Author Token 无效或已被吊销 (401 Unauthorized)");
       await Store.refresh();
+      Store.connectEventStream();
       return "登录成功";
     });
   });
   on("#logoutBtn", "click", () => run(async () => {
+    Store.disconnectEventStream();
     if (!Store.authToken) await Store.sessionLogout();
     Store.authToken = ""; Store.newSession(); persistToken("");
     Store.needsLogin = true;
@@ -2223,6 +2280,7 @@ function bindActions() {
         throw new Error("登录未建立会话，请重试");
       }
       await Store.refresh();
+      Store.connectEventStream();
       return "登录成功";
     });
   });
@@ -2456,8 +2514,10 @@ async function start() {
   } catch {}
   try {
     await Store.detectMode();
-    if (!Store.needsLogin) await Store.refresh();
-    else await Store.loadProviders();
+    if (!Store.needsLogin) {
+      await Store.refresh();
+      Store.connectEventStream();
+    } else await Store.loadProviders();
   } catch (error) { showToast(Store.fail(error)); }
   render();
 }

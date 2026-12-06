@@ -105,6 +105,14 @@ function createApisCandidatesManageHandler({
         actor,
         proposedVia: "manage_api"
       });
+      emitDomainEvent({
+        type: "candidate.updated",
+        apiId: resourceId,
+        candidateId: result?.candidate?.id,
+        state: result?.candidate?.state,
+        environment: result?.candidate?.environment || "prod",
+        action: "propose"
+      });
       sendJson(res, 200, result);
       return true;
     }
@@ -244,6 +252,14 @@ function createApisCandidatesManageHandler({
         decision: "approve",
         comment: body.comment || ""
       });
+      emitDomainEvent({
+        type: "candidate.updated",
+        apiId: result?.candidate?.apiId || result?.apiId || "",
+        candidateId: resourceId,
+        state: result?.candidateState || result?.candidate?.state,
+        environment: result?.environment || result?.candidate?.environment || "prod",
+        action: "approve"
+      });
       sendJson(res, 200, result);
       return true;
     }
@@ -258,6 +274,14 @@ function createApisCandidatesManageHandler({
         actor,
         decision: "request-changes",
         comment: body.comment || ""
+      });
+      emitDomainEvent({
+        type: "candidate.updated",
+        apiId: result?.candidate?.apiId || result?.apiId || "",
+        candidateId: resourceId,
+        state: result?.candidateState || result?.candidate?.state,
+        environment: result?.environment || result?.candidate?.environment || "prod",
+        action: "request-changes"
       });
       sendJson(res, 200, result);
       return true;
@@ -371,6 +395,13 @@ function createApisCandidatesManageHandler({
         requestedBy: body.requestedBy || null,
         actor
       });
+      emitDomainEvent({
+        type: "write.ticket.updated",
+        apiId: resourceId,
+        ticketId: ticket.ticketId,
+        environment: ticket.environment,
+        action: "issued"
+      });
       sendJson(res, 200, ticket);
       return true;
     }
@@ -383,6 +414,13 @@ function createApisCandidatesManageHandler({
         ticketId: resourceId,
         reason: body.reason || "",
         actor
+      });
+      emitDomainEvent({
+        type: "write.ticket.updated",
+        apiId: ticket.apiId,
+        ticketId: ticket.ticketId,
+        environment: ticket.environment,
+        action: "revoked"
       });
       sendJson(res, 200, ticket);
       return true;

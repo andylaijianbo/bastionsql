@@ -193,6 +193,7 @@ function createStudioServerApp(deps) {
   server.inflightRequests = () => inflight.count;
   server.notifyMcpToolsChanged = mcpTransport.notifyMcpToolsChanged;
   server.closeMcpStreams = mcpTransport.closeMcpStreams;
+  server.closeManageStreams = handleManageRequest.closeStreams;
   server.mcpTransportStats = mcpTransport.mcpTransportStats;
   return server;
 }

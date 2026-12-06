@@ -8,6 +8,7 @@ const { createConsumersBindingsManageHandler } = require("./consumers-bindings.t
 const { createDatasourcesManageHandler } = require("./datasources.ts");
 const { createAuditOpsManageHandler } = require("./audit-ops.ts");
 const { createIdentityTokensManageHandler } = require("./identity-tokens.ts");
+const { createManageEventsStream } = require("./events.ts");
 
 type ManageHandlerDeps = {
   store: any;
@@ -40,8 +41,10 @@ type ManageHandlerDeps = {
 
 function createManageHandler(deps: ManageHandlerDeps) {
   const { middleware } = deps;
+  const eventsStream = createManageEventsStream({ eventBus: deps.eventBus || null });
 
   const subHandlers = [
+    (manageCtx: ManageRequestContext) => Promise.resolve(eventsStream.handle(manageCtx)),
     createIdentityTokensManageHandler({
       store: deps.store,
       identity: deps.identity,
@@ -63,6 +66,7 @@ function createManageHandler(deps: ManageHandlerDeps) {
     createConsumersBindingsManageHandler({
       store: deps.store,
       identity: deps.identity,
+      eventBus: deps.eventBus,
       requireAuthorization: middleware.requireAuthorization,
       broadcastToolsChanged: deps.broadcastToolsChanged
     }),
@@ -93,7 +97,7 @@ function createManageHandler(deps: ManageHandlerDeps) {
     })
   ];
 
-  return async function handleManageRequest(ctx: RequestContext): Promise<boolean> {
+  async function handleManageRequest(ctx: RequestContext): Promise<boolean> {
     const { req, res, pathname } = ctx;
     if (!pathname.startsWith("/manage")) return false;
 
@@ -121,7 +125,10 @@ function createManageHandler(deps: ManageHandlerDeps) {
 
     sendJson(res, 404, { message: `Manage route not found: ${req.method} ${pathname}` });
     return true;
-  };
+  }
+
+  handleManageRequest.closeStreams = eventsStream.close;
+  return handleManageRequest;
 }
 
 module.exports = { createManageHandler };

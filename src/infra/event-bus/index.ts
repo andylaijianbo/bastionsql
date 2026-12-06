@@ -16,7 +16,9 @@ const DOMAIN_EVENT_TYPES: ReadonlySet<DomainEventType> = new Set<DomainEventType
   "binding.changed",
   "credential.revoked",
   "policy.updated",
-  "tools.changed"
+  "tools.changed",
+  "candidate.updated",
+  "write.ticket.updated"
 ]);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
