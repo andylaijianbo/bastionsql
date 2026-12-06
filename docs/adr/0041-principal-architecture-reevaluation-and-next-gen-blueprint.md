@@ -83,6 +83,12 @@ If starting a multi-quarter v2 evolution with unconstrained engineering investme
 - **Target v2 Architecture**:
   - **Envoy xDS-Style Push Snapshots**: Control Plane compiles a versioned, Ed25519-signed `DataPlaneSnapshot` (all active `CapabilityIR`s + active consumer bindings + revoked credential Bloom filter / prefix set) per activation/revocation and pushes incremental deltas over **PG `LISTEN/NOTIFY` + gRPC/SSE stream** (or NATS JetStream). Data Plane pods execute entirely from lock-free in-memory snapshots (`routeVersion` always hot even in `--role=data`!).
   - **Distributed Rate Limiting & Write Idempotency**: Keep PostgreSQL as source of truth for bindings, but offload high-QPS token buckets and `Idempotency-Key` deduplication locks to **Redis Lua sliding-window counters** (`EVALSHA`) with configurable fail-open/fail-closed policy per risk tier (`High` -> fail-closed).
+- **Empirical PostgreSQL Degradation Baseline** (verified by `tests/integration/pg-degradation-resilience.test.js`):
+  - **Slow queries**: Statements exceeding `timeoutMs` fail fast (`504 SQLAPI_TIMEOUT`), destroy timed-out pool leases cleanly, and recover immediately under concurrent burst traffic without leaking pool slots.
+  - **Transient PG outage**: Data Plane requests fail closed when the shared PostgreSQL link drops and recover automatically without restart once connectivity returns.
+  - **Immediate revocation consistency**: Control Plane binding/credential revocations take effect synchronously on separate `--role=data` instances on the very next request (zero stale-cache window).
+  - **Audit transactionality**: Failures inserting into `audit_events` roll back the enclosing Control Plane mutation cleanly while preserving an intact HMAC audit hash chain (`/manage/audit/verify`).
+  - Shared PostgreSQL therefore remains the default single-source-of-truth boundary until production pool saturation metrics explicitly justify push snapshots or split caches.
 
 ### Axis 5 — Workbench UI (`app.js`)
 - **Current State**: Zero-bundler vanilla JS (`app.js` trimmed from `3,530` to `2,107` lines via primitives + declarative tables, sharing one CSS stylesheet).
