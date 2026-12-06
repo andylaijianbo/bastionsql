@@ -214,6 +214,32 @@ test("startDemoServer boots zero-setup node:sqlite demo with keyset pagination, 
       schema.tables.map((t) => t.name),
       ["customers", "inventory", "orders"]
     );
+
+    // 5. GET /manage/apis returns real status, version, route, kind, and risk metadata
+    const apisRes = await fetch(`${demo.url}/manage/apis`, {
+      headers: { Authorization: `Bearer ${demo.adminToken}` }
+    });
+    assert.equal(apisRes.status, 200);
+    const apisList = await apisRes.json();
+    assert.equal(apisList.length, 4);
+    const ordersSummary = apisList.find((a) => a.id === "commerce-orders");
+    assert.equal(ordersSummary.status, "Published");
+    assert.equal(ordersSummary.hasActiveRelease, true);
+    assert.equal(ordersSummary.version, 1);
+    assert.equal(ordersSummary.method, "GET");
+    assert.equal(ordersSummary.path, "/v1/orders");
+    assert.equal(ordersSummary.kind, "sql-read");
+    assert.equal(ordersSummary.risk, "Medium");
+
+    const customerSummary = apisList.find((a) => a.id === "customer-profiles");
+    assert.equal(customerSummary.status, "Review");
+    assert.equal(customerSummary.hasActiveRelease, true);
+    assert.equal(customerSummary.openCandidateState, "AwaitingApproval");
+
+    const restockSummary = apisList.find((a) => a.id === "inventory-restock");
+    assert.equal(restockSummary.status, "Published");
+    assert.equal(restockSummary.kind, "sql-write");
+    assert.equal(restockSummary.risk, "High");
   } finally {
     await demo.close();
   }

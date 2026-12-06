@@ -137,9 +137,15 @@ const Store = {
   },
   visibleApis() {
     const query = this.query.trim().toLowerCase();
+    const awaitingSet = new Set(this.pendingReview().map((p) => p.id));
     return this.apis.filter((api) => {
-      const matchesFilter = this.filter === "all" || String(api.status || "").toLowerCase() === this.filter;
-      const matchesQuery = !query || `${api.name} ${api.path} ${api.group} ${api.owner}`.toLowerCase().includes(query);
+      let matchesFilter = true;
+      if (this.filter === "published") matchesFilter = Boolean(api.hasActiveRelease || api.activeReleaseNo > 0 || api.status === "Published");
+      else if (this.filter === "review") matchesFilter = api.status === "Review" || awaitingSet.has(api.id);
+      else if (this.filter === "draft") matchesFilter = api.status === "Draft" && !api.hasActiveRelease && !(api.activeReleaseNo > 0);
+      else if (this.filter === "high") matchesFilter = api.risk === "High";
+      else if (this.filter !== "all") matchesFilter = String(api.status || "").toLowerCase() === this.filter;
+      const matchesQuery = !query || `${api.name} ${api.id || ""} ${api.path} ${api.group} ${api.owner || ""}`.toLowerCase().includes(query);
       return matchesFilter && matchesQuery;
     });
   },
@@ -479,17 +485,28 @@ const Store = {
         ? (apisRead.data || []).map((a) => ({
             ...a,
             name: a.name || a.id,
-            status: a.status || (a.activeRelease ? "Published" : "Draft"),
+            status: a.status || (a.hasActiveRelease || a.activeRelease ? "Published" : "Draft"),
             risk: a.risk || "Low",
             operation: a.operation || "SELECT",
-            method: a.method || "GET"
+            method: a.method || "GET",
+            version: a.version ?? a.activeReleaseNo ?? 0,
+            owner: a.owner || a.ownerTeam || ""
           }))
         : [];
       this.candidates = candidatesRead.state === "ok"
         ? (candidatesRead.data || []).map((c) => ({ id: c.id, apiId: c.apiId, state: c.state, definitionHash: c.definitionHash, proposedBy: c.proposedBy }))
         : [];
       this.recentAudit = auditRead.state === "ok"
-        ? (auditRead.data || []).map((ev) => ({ apiId: ev.targetId, name: ev.targetId, action: ev.action, actor: ev.actorId, at: ev.at }))
+        ? (auditRead.data || []).map((ev) => ({
+            apiId: ev.targetType === "api" ? ev.targetId : ev.apiId || "",
+            targetType: ev.targetType || "",
+            targetId: ev.targetId || "",
+            name: ev.targetId || ev.summary || ev.action,
+            summary: ev.summary || "",
+            action: ev.action,
+            actor: ev.actorId,
+            at: ev.at
+          }))
         : [];
       Object.assign(this, { packages: [], policies: [], errorCodes: [], govError: false });
       if (apisRead.state === "unauthorized" || candidatesRead.state === "unauthorized" || auditRead.state === "unauthorized") {
@@ -1375,7 +1392,28 @@ const sourceLabels = { Path: "路径", Query: "查询", Body: "请求体" };
 const filterLabels = { all: "全部", draft: "草稿", review: "评审", published: "已发布" };
 const cacheLabels = { "No cache": "不缓存", "30 sec": "30 秒", "60 sec": "60 秒", "5 min": "5 分钟" };
 const debugStatusLabels = { "Not run": "未运行", Blocked: "已阻止", "200 OK": "200 OK" };
-const auditLabels = { PUBLISH: "发布", ROLLBACK: "回滚", BREAK: "强制解锁" };
+const auditLabels = {
+  PUBLISH: "发布",
+  ROLLBACK: "回滚",
+  BREAK: "强制解锁",
+  "candidate.propose": "提交候选",
+  "candidate.approve": "审批通过",
+  "candidate.request_changes": "退回修改",
+  "candidate.activate": "上线发布",
+  "release.rollback": "版本回滚",
+  "api.create": "新建 API",
+  "write.ticket.issue": "签发写入审批单",
+  "write.ticket.revoke": "撤销写入审批单",
+  "datasource.create": "注册数据源",
+  "datasource.delete": "删除数据源",
+  "consumer.create": "新建消费端",
+  "consumer.revoke": "吊销消费端",
+  "binding.create": "新增授权绑定",
+  "binding.revoke": "撤销授权绑定",
+  "credential.issue": "签发消费凭据",
+  "token.issue": "签发令牌",
+  "token.revoke": "吊销令牌"
+};
 const lockSourceLabels = { web: "Web", cli: "CLI", agent: "Agent" };
 const DATA_SOURCES = ["PostgreSQL Payments", "ClickHouse Analytics", "SQL Server ERP", "MySQL Customer Mart"];
 const SCHEMAS = ["public", "sales", "dbo", "mart"];
@@ -1896,28 +1934,42 @@ function showToast(message) {
 
 function renderTopbar() {
   const pending = Store.pendingReview().length;
-  const nav = [
-    ["workbench", "工作台", "home", pending ? `<span class="nav-count">${pending}</span>` : ""],
-    ["apis", "API", "list", ""],
-    ["governance", "治理", "shield", ""],
-    ["settings", "设置", "wand", ""]
-  ];
-  const activeTop = Store.section === "api" ? "apis" : Store.section;
-  const actor = Store.actor || "—";
   const isServer = Store.session.mode === "server";
+  const showAdminShortcuts = isServer && !Store.needsLogin && Store.hasAnyRole(["platform-admin", "api-admin"]);
+  const activeTop = Store.section === "api" ? "apis" : Store.section;
+  const settingsShortcutActive = Store.section === "settings" && (Store.settingsTab === "datasources" || Store.settingsTab === "consumers");
+  const nav = isServer
+    ? [
+        { k: "workbench", label: "工作台", ico: "home", extra: pending ? `<span class="nav-count">${pending}</span>` : "", active: activeTop === "workbench", attr: `data-section="workbench"` },
+        { k: "apis", label: "API", ico: "list", extra: "", active: activeTop === "apis", attr: `data-section="apis"` },
+        ...(showAdminShortcuts
+          ? [
+              { k: "datasources", label: "数据源", ico: "rotate", extra: "", active: Store.section === "settings" && Store.settingsTab === "datasources", attr: `data-nav-settings-tab="datasources"` },
+              { k: "consumers", label: "消费端", ico: "shield", extra: "", active: Store.section === "settings" && Store.settingsTab === "consumers", attr: `data-nav-settings-tab="consumers"` }
+            ]
+          : []),
+        { k: "settings", label: "设置", ico: "wand", extra: "", active: activeTop === "settings" && !settingsShortcutActive, attr: `data-section="settings"` }
+      ]
+    : [
+        { k: "workbench", label: "工作台", ico: "home", extra: pending ? `<span class="nav-count">${pending}</span>` : "", active: activeTop === "workbench", attr: `data-section="workbench"` },
+        { k: "apis", label: "API", ico: "list", extra: "", active: activeTop === "apis", attr: `data-section="apis"` },
+        { k: "governance", label: "治理", ico: "shield", extra: "", active: activeTop === "governance", attr: `data-section="governance"` },
+        { k: "settings", label: "设置", ico: "wand", extra: "", active: activeTop === "settings", attr: `data-section="settings"` }
+      ];
+  const actor = Store.actor || "—";
   const badge = !isServer
-    ? { cls: "", text: "本地 · 未验证", title: "本地 Workspace 模式：审批、发布和调试结果不构成可信记录（ADR-0018 / ADR-0024）" }
+    ? { cls: "", text: "本地 · 未验证", title: "本地 Workspace 模式：定义直接保存在当前目录，未启用服务端集中鉴权" }
     : Store.needsLogin
-      ? { cls: "amber", text: "服务器 · 未登录", title: "Studio Server 模式：需要有效 Author Token 才能访问" }
-      : { cls: "green", text: "服务器 · 已验证", title: "Studio Server 模式：严格身份鉴权与团队隔离" };
+      ? { cls: "amber", text: "服务器 · 未登录", title: "Studio Server 模式：需要有效凭据才能访问" }
+      : { cls: "green", text: "服务器 · 已验证", title: "已连接 Studio Server 控制面：严格身份鉴权与团队隔离" };
   return `<header class="topbar">
     <div class="brand"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg></span><span class="brand-name">DataAPI Studio</span><span class="brand-pill">Agentic</span></div>
-    <nav class="nav" aria-label="主导航">${nav.map(([k, label, ico, extra]) => `<button class="nav-item ${activeTop === k ? "active" : ""}" data-section="${k}" type="button">${icon(ico, "sm")}<span>${label}</span>${extra}</button>`).join("")}</nav>
+    <nav class="nav" aria-label="主导航">${nav.map((item) => `<button class="nav-item ${item.active ? "active" : ""}" ${item.attr} type="button">${icon(item.ico, "sm")}<span>${item.label}</span>${item.extra}</button>`).join("")}</nav>
     <div class="topbar-right">
       <button class="cmd-trigger" id="openCmdBtn" type="button" title="搜索与快速跳转 (Ctrl+K)">${icon("search", "sm")}<span>搜索 / 跳转</span><span class="cmd-kbd">Ctrl K</span></button>
       <span class="mode-badge ${badge.cls}" title="${badge.title}"><span class="dot"></span>${badge.text}</span>
       <span class="actor-chip" title="当前操作者"><span class="avatar">${escapeHtml(actor.slice(0, 2))}</span><span>${escapeHtml(actor)}</span></span>
-      ${isServer && !Store.needsLogin ? `<button class="btn ghost sm" id="logoutBtn" type="button" style="margin-left:8px;" title="退出登录">退出</button>` : ""}
+      ${isServer && !Store.needsLogin ? `<button class="btn ghost sm" id="logoutBtn" type="button" title="退出登录">退出</button>` : ""}
     </div>
   </header>`;
 }
@@ -1998,54 +2050,135 @@ function renderWorkList(items, emptyText, rowFn) {
   return items.length ? `<ul class="work-list">${items.map((x) => `<li>${rowFn(x)}</li>`).join("")}</ul>` : `<div class="empty">${emptyText}</div>`;
 }
 
+const WORKBENCH_LIFECYCLE_ACTIONS = new Set([
+  "candidate.propose",
+  "candidate.approve",
+  "candidate.request_changes",
+  "candidate.activate",
+  "release.rollback",
+  "api.create",
+  "write.ticket.issue",
+  "write.ticket.revoke"
+]);
+
+function auditToneFor(action) {
+  if (action === "PUBLISH" || action === "candidate.activate" || action === "candidate.approve" || action === "write.ticket.issue") return "green";
+  if (action === "ROLLBACK" || action === "release.rollback" || action === "candidate.request_changes") return "amber";
+  if (action === "candidate.propose" || action === "api.create") return "blue";
+  return "red";
+}
+
 function renderWorkbench() {
   const apis = Store.apis;
-  const count = (s) => apis.filter((a) => a.status === s).length;
+  const isServer = Store.session.mode === "server";
   const pending = Store.pendingReview();
   const locks = Store.myLocks();
-  const audit = Store.recentAudit;
+  const publishedApis = isServer
+    ? apis.filter((a) => a.hasActiveRelease || a.activeReleaseNo > 0 || a.status === "Published")
+    : apis.filter((a) => a.status === "Published");
+  const draftCount = isServer
+    ? apis.filter((a) => a.status === "Draft" && !a.hasActiveRelease && !(a.activeReleaseNo > 0)).length
+    : apis.filter((a) => a.status === "Draft").length;
+  const reviewCount = isServer
+    ? Math.max(pending.length, apis.filter((a) => a.status === "Review").length)
+    : apis.filter((a) => a.status === "Review").length;
+  const highRiskCount = apis.filter((a) => a.risk === "High").length;
+
+  const knownApiIds = new Set(apis.map((a) => a.id));
+  const rawAudit = Store.recentAudit || [];
+  const audit = isServer
+    ? (() => {
+        const lifecycle = rawAudit.filter((ev) => WORKBENCH_LIFECYCLE_ACTIONS.has(ev.action));
+        const source = lifecycle.length ? lifecycle : rawAudit;
+        return [...source].reverse().slice(0, 6);
+      })()
+    : rawAudit;
+
   const kpis = [
     ["all", "blue", "SQL API", apis.length],
-    ["draft", "gray", "草稿", count("Draft")],
-    ["review", "amber", "评审中", count("Review")],
-    ["published", "green", "已发布", count("Published")],
-    ["high", "red", "高风险", apis.filter((a) => a.risk === "High").length]
+    ["draft", "gray", "草稿", draftCount],
+    ["review", "amber", "评审中", reviewCount],
+    ["published", "green", "已发布", publishedApis.length],
+    ["high", "red", "高风险", highRiskCount]
   ];
   const origin = typeof window !== "undefined" && window.location ? window.location.origin : "http://127.0.0.1:4174";
+  const subtitle = isServer
+    ? `欢迎回来，${escapeHtml(Store.actor || "当前操作者")}。实时掌握待处理评审、已发布服务与最新生命周期变更。`
+    : `${escapeHtml(Store.actor || "当前操作者")}，这里是需要你处理的评审、持有的编辑锁和最近的发布记录。`;
+
+  const column2 = isServer
+    ? panel(
+        "",
+        renderWorkList(
+          publishedApis,
+          `<div class="empty-badge">${icon("list", "sm")}</div><div>还没有已发布服务</div><div class="tiny muted">新建 API 编写并完成评审发布后将出现在这里。</div>`,
+          (api) => `<button class="work-item" data-open-api="${escapeHtml(api.id)}" data-open-tab="overview" type="button"><span class="title">${escapeHtml(api.name)}</span><div class="row">${api.risk === "High" ? riskChip(api.risk) : ""}<span class="chip green">v${escapeHtml(api.version || api.activeReleaseNo || 1)}</span></div><span class="meta">${methodBadge(api.method)}<span class="mono">${escapeHtml(api.path || "/")}</span><span class="chip gray">${escapeHtml(api.kind || "sql-read")}</span></span></button>`
+        ),
+        {
+          attrs: `data-panel="published-services"`,
+          headExtra: `<div class="head-left">${icon("check", "sm")}<h2>已发布服务</h2></div><span class="chip green">${publishedApis.length}</span>`,
+          foot: `<div class="panel-foot-actions"><button class="btn ghost sm" data-section="apis" type="button">管理全部 API →</button></div>`
+        }
+      )
+    : panel(
+        "",
+        renderWorkList(locks, "你没有持有编辑锁。", (api) => `<button class="work-item" data-open-api="${escapeHtml(api.id)}" data-open-tab="overview" type="button"><span class="title">${escapeHtml(api.name)}</span><span class="chip blue">${escapeHtml(lockSourceLabels[api.lock.source] || api.lock.source || "—")}</span><span class="meta">${icon("clock", "sm")}<span>${escapeHtml(fmtExpiry(api.lock.expiresAt))}</span></span></button>`),
+        { headExtra: `<div class="head-left">${icon("lock", "sm")}<h2>我锁着的</h2></div><span class="chip gray">${locks.length}</span>` }
+      );
+
+  const canViewAudit = Store.hasAnyRole(["platform-admin", "api-admin", "auditor"]);
+  const auditRowBtn = (row) => {
+    const canOpenApi = Boolean(row.apiId && knownApiIds.has(row.apiId));
+    const attr = canOpenApi
+      ? `data-open-api="${escapeHtml(row.apiId)}" data-open-tab="${row.action === "BREAK" ? "overview" : "review"}"`
+      : canViewAudit
+        ? `data-nav-settings-tab="audit"`
+        : `data-section="apis"`;
+    const displayTitle = canOpenApi ? row.name || row.apiId : row.summary || row.targetId || auditLabels[row.action] || row.action;
+    const tone = auditToneFor(row.action);
+    return `<button class="work-item" ${attr} type="button"><span class="title">${escapeHtml(displayTitle)}</span><span class="chip ${tone}">${escapeHtml(auditLabels[row.action] || row.action)}${row.version != null ? ` v${escapeHtml(row.version)}` : ""}</span><span class="meta"><span>${escapeHtml(row.actor || "—")}</span>${row.at ? `<span class="subtle">${escapeHtml(fmtAt(row.at))}</span>` : ""}</span></button>`;
+  };
+
   return `<div class="page"><div class="page-inner">
     <div class="page-head">
-      <div><h1>工作台</h1><p>${escapeHtml(Store.actor || "当前操作者")}，这里是需要你处理的评审、持有的编辑锁和最近的发布记录。</p></div>
+      <div><h1>工作台</h1><p>${subtitle}</p></div>
       <div class="row"><button class="btn primary" id="workbenchNewApiBtn" type="button">${icon("plus", "sm")}快速新建</button><button class="btn" data-section="apis" type="button">${icon("list", "sm")}浏览全部 API</button></div>
     </div>
     <div class="kpis">${kpis.map(([k, t, l, v]) => `<button class="kpi clickable ${t}" data-kpi-filter="${k}" type="button"><span>${l}</span><strong>${v}</strong></button>`).join("")}</div>
     <div class="columns">
       ${panel(
-        `${icon("review", "sm")}<h2>待我审的</h2>`,
+        "",
         readFailed(Store.readState.candidates)
           ? readFailurePanel(Store.readState.candidates, "candidates")
-          : renderWorkList(pending, "没有待审的 SQL API。", (api) => `<button class="work-item" data-open-api="${escapeHtml(api.id)}" data-open-tab="review" type="button"><span class="title">${escapeHtml(api.name)}</span>${riskChip(api.risk)}<span class="meta">${methodBadge(api.method)}<span class="mono">${escapeHtml(api.operation)}</span>${lockIsActive(api.lock) ? `<span>${icon("lock", "sm")} ${escapeHtml(api.lock.holder)}</span>` : ""}</span></button>`),
-        { headExtra: `<div class="head-left">${icon("review", "sm")}<h2>待我审的</h2></div><span class="chip gray">${pending.length}</span>` }
+          : renderWorkList(
+              pending,
+              `<div class="empty-badge">${icon("check", "sm")}</div><div>没有待审的 SQL API</div><div class="tiny muted">有新候选版本提交后会在这里提醒审批。</div>`,
+              (api) => `<button class="work-item" data-open-api="${escapeHtml(api.id)}" data-open-tab="review" type="button"><span class="title">${escapeHtml(api.name)}</span>${riskChip(api.risk)}<span class="meta">${methodBadge(api.method)}<span class="mono">${escapeHtml(api.path || api.operation)}</span>${lockIsActive(api.lock) ? `<span>${icon("lock", "sm")} ${escapeHtml(api.lock.holder)}</span>` : ""}</span></button>`
+            ),
+        {
+          headExtra: `<div class="head-left">${icon("review", "sm")}<h2>待我审的</h2></div><span class="chip ${pending.length ? "amber" : "gray"}">${pending.length}</span>`,
+          foot: pending.length ? `<div class="panel-foot-actions"><button class="btn ghost sm" data-kpi-filter="review" type="button">在目录中查看 →</button></div>` : ""
+        }
       )}
-      ${panel(
-        "",
-        renderWorkList(locks, "你没有持有编辑锁。", (api) => `<button class="work-item" data-open-api="${escapeHtml(api.id)}" data-open-tab="overview" type="button"><span class="title">${escapeHtml(api.name)}</span><span class="chip blue">${escapeHtml(lockSourceLabels[api.lock.source] || api.lock.source || "—")}</span><span class="meta">${icon("clock", "sm")}<span>${escapeHtml(fmtExpiry(api.lock.expiresAt))}</span></span></button>`),
-        { headExtra: `<div class="head-left">${icon("lock", "sm")}<h2>我锁着的</h2></div><span class="chip gray">${locks.length}</span>` }
-      )}
+      ${column2}
       ${panel(
         "",
         readFailed(Store.readState.audit)
           ? readFailurePanel(Store.readState.audit, "audit")
-          : renderWorkList(audit, "还没有发布记录。", (row) => `<button class="work-item" data-open-api="${escapeHtml(row.apiId)}" data-open-tab="${row.action === "BREAK" ? "overview" : "review"}" type="button"><span class="title">${escapeHtml(row.name || row.apiId)}</span><span class="chip ${row.action === "PUBLISH" ? "green" : row.action === "ROLLBACK" ? "amber" : "red"}">${escapeHtml(auditLabels[row.action] || row.action)}${row.version != null ? ` v${escapeHtml(row.version)}` : ""}</span><span class="meta"><span>${escapeHtml(row.actor || "—")}</span>${row.at ? `<span class="subtle">${escapeHtml(fmtAt(row.at))}</span>` : ""}</span></button>`),
-        { headExtra: `<div class="head-left">${icon("rotate", "sm")}<h2>最近发布/回滚</h2></div><span class="chip gray">${audit.length}</span>` }
+          : renderWorkList(audit, `<div class="empty-badge">${icon("rotate", "sm")}</div><div>还没有发布记录</div>`, auditRowBtn),
+        {
+          headExtra: `<div class="head-left">${icon("rotate", "sm")}<h2>最近发布/回滚</h2></div><span class="chip gray">${audit.length}</span>`,
+          foot: isServer && canViewAudit ? `<div class="panel-foot-actions"><button class="btn ghost sm" data-nav-settings-tab="audit" type="button">查看全部审计日志 →</button></div>` : ""
+        }
       )}
     </div>
     ${panel(
       "",
       `<div class="quickstart-grid">${ENDPOINT_CARDS.map(([ep, tone, chip, desc]) => `<div class="endpoint-card"><div class="ep-top"><code>${ep}</code><span class="chip ${tone}">${chip}</span></div><p>${desc}</p></div>`).join("")}</div>
-       <div class="row wrap tiny muted" style="margin-top:10px;justify-content:space-between;"><span>支持能力后端：<span class="mono">sql-read</span>（PG/MySQL） · <span class="mono">sql-write</span> · <span class="mono">http-upstream</span> · <span class="mono">python-transform</span></span><span class="mono">${escapeHtml(origin)}</span></div>`,
+       <div class="row wrap tiny muted" style="margin-top:12px;justify-content:space-between;"><span>支持能力引擎：<span class="mono">sql-read</span> · <span class="mono">sql-write</span> · <span class="mono">http-upstream</span> · <span class="mono">python-transform</span></span><span class="mono">${escapeHtml(origin)}</span></div>`,
       {
         bodyPad: true,
-        headExtra: `<div class="head-left">${icon("wand", "sm")}<h2>Agentic 接入与协议入口</h2><span class="chip blue">CapabilityIR + Dual MCP</span></div><button class="btn sm" data-copy-text="node src/cli/bin.js sync --dry-run" data-copy-label="GitOps 命令" type="button">${icon("copy", "sm")}复制 CLI Sync</button>`
+        headExtra: `<div class="head-left">${icon("wand", "sm")}<h2>协议入口与接入指南</h2><span class="chip blue">HTTP + Dual MCP</span></div><button class="btn sm" data-copy-text="node src/cli/bin.js sync --dry-run" data-copy-label="GitOps 命令" type="button">${icon("copy", "sm")}复制 CLI Sync</button>`
       }
     )}
   </div></div>`;
@@ -2082,8 +2215,12 @@ function renderCatalog() {
     <td>${lockIsActive(api.lock) ? `<span class="row muted">${icon("lock", "sm")}${escapeHtml(api.lock.holder)}</span>` : `<span class="subtle">—</span>`}</td>
     <td class="number">v${escapeHtml(api.version ?? "—")}</td>
   </tr>`).join("");
+  const highBanner = Store.filter === "high"
+    ? `<div class="row" style="margin-bottom:4px;"><span class="chip red">当前筛选：仅高风险 API</span><button class="btn ghost sm" data-filter="all" type="button">清除筛选</button></div>`
+    : "";
   return `<div class="main"><div class="main-scroll"><div class="page-inner">
-    <div class="page-head"><div><h1>API 目录</h1><p>按状态、风险和编辑锁查看 Workspace 中的全部 SQL API。点击一行进入概览。</p></div></div>
+    <div class="page-head"><div><h1>API 目录</h1><p>按状态、风险和编辑锁查看全部 API 服务。点击一行进入概览。</p></div></div>
+    ${highBanner}
     <section class="panel">${readFailed(apisRead) ? readFailurePanel(apisRead, "apis") : tableView(["名称", "路由", "能力 / MCP", "操作", "状态", "风险", "负责人", "编辑锁", { label: "版本", cls: "number" }], rows, "没有匹配的 API。", "clickable")}</section>
   </div></div></div>`;
 }
@@ -2138,7 +2275,7 @@ function renderOverview(api) {
     <div class="stack">
       ${panel("定义", `<div class="facts">${facts.map(([l, v]) => `<div class="fact"><span>${l}</span><strong title="${escapeHtml(v || "—")}">${escapeHtml(v || "—")}</strong></div>`).join("")}</div>`, { headRight: `<span class="mono tiny">${escapeHtml(api.id)}</span>` })}
       ${panel("SQL", `<div class="sql-editor-wrap"><div class="sql-gutter">${gutterFor(api.sql)}</div><pre class="sql-highlight" style="position:static">${highlightSql(api.sql)}</pre></div>`, { headRight: `<span class="tiny">${escapeHtml(api.operation)}</span>` })}
-      ${panel("最近事件", audit.length ? `<ul class="timeline">${audit.slice(0, 8).map((r) => `<li><span class="tl-dot ${escapeHtml(r.action)}">${icon(r.action === "PUBLISH" ? "check" : r.action === "ROLLBACK" ? "rotate" : "x")}</span><div><strong>${escapeHtml(auditLabels[r.action] || r.action)}${r.version != null ? ` v${escapeHtml(r.version)}` : ""}</strong><div class="tiny">${escapeHtml(r.actor || "—")}</div></div><span class="tiny">${escapeHtml(fmtAt(r.at))}</span></li>`).join("")}</ul>` : `<div class="empty">还没有发布、回滚或解锁事件。</div>`, { headRight: `<span class="tiny">来自 .state/audit.jsonl</span>` })}
+      ${panel("最近事件", audit.length ? `<ul class="timeline">${audit.slice(0, 8).map((r) => `<li><span class="tl-dot ${escapeHtml(r.action)}">${icon(r.action === "PUBLISH" || r.action === "candidate.activate" ? "check" : r.action === "ROLLBACK" || r.action === "release.rollback" ? "rotate" : "x")}</span><div><strong>${escapeHtml(auditLabels[r.action] || r.action)}${r.version != null ? ` v${escapeHtml(r.version)}` : ""}</strong><div class="tiny">${escapeHtml(r.actor || "—")}</div></div><span class="tiny">${escapeHtml(fmtAt(r.at))}</span></li>`).join("")}</ul>` : `<div class="empty">还没有发布、回滚或解锁事件。</div>`, { headRight: `<span class="tiny">按时间倒序展示</span>` })}
     </div>
     <div class="stack">
       ${panel("下一步", `<div class="panel-body release-actions"><button class="btn primary block" data-tab="author" type="button">${icon("wand", "sm")}去编写</button><div class="pair"><button class="btn block" data-tab="debug" type="button">${icon("play", "sm")}去调试</button><button class="btn block" data-tab="review" type="button">${icon("review", "sm")}去发布评审</button></div></div>`)}
@@ -2187,14 +2324,18 @@ function renderAuthor(api) {
     ${panel("基本信息", `<div class="stack">
       <div class="basics">${isServer && api.isNewDraft ? fieldWrap("API ID (slug)", `<input id="apiIdInput" class="mono" aria-label="API ID" placeholder="my-orders-api" value="${escapeHtml(api.id)}" ${dis} />`) : ""}${fieldWrap("名称", `<input id="apiName" aria-label="API 名称" value="${escapeHtml(api.name)}" ${dis} />`)}${selectHtml("methodSelect", "方法", METHODS, api.method, {}, dis, "HTTP 方法")}${selectHtml("operationSelect", "操作", OPERATIONS, api.operation, {}, dis, "SQL 操作")}${fieldWrap("路由", `<input id="apiPath" class="mono" aria-label="路由" value="${escapeHtml(api.path)}" ${dis} />`)}</div>
       <div class="config-grid">${selectHtml("sourceSelect", "数据源", dsChoices.length ? dsChoices : ["default"], api.source, {}, dis)}${selectHtml("schemaSelect", "Schema", SCHEMAS, api.schema, {}, dis)}${selectHtml("securitySelect", "安全方式", SECURITY, api.security, {}, dis)}${selectHtml("cacheSelect", "缓存", CACHES, api.cache, cacheLabels, dis)}</div>
-    </div>`, { bodyPad: true, headRight: `<span class="tiny">${isServer ? "POST /manage/apis/:id/candidates" : "写入 api.yaml"}</span>` })}
+    </div>`, { bodyPad: true, headRight: `<span class="tiny">${isServer ? "路由、方法与数据源配置" : "定义保存至工作区"}</span>` })}
+    ${panel("SQL", `<div class="sql-editor-wrap"><div class="sql-gutter" id="sqlGutter">${gutterFor(api.sql)}</div><div class="sql-area"><pre class="sql-highlight" id="sqlHighlight" aria-hidden="true">${highlightSql(api.sql)}</pre><textarea class="sql-editor" id="sqlEditor" aria-label="SQL 编辑器" spellcheck="false" ${dis}>${escapeHtml(api.sql)}</textarea></div></div><div class="sql-hints" id="sqlLiveHints" ${liveHints.length ? "" : 'style="display:none"'}>${liveHints.map((h) => `<span class="sql-hint">${icon("alert", "sm")}${escapeHtml(h)}</span>`).join("")}</div><div class="validation-row">${renderValidation()}</div>`, { headRight: `<span class="tiny">支持 :param 命名参数绑定</span>` })}
+    ${panel("", tableView(["名称", "类型", "来源", "示例值", ""], (api.params || []).map((p, idx) => `<tr><td><input class="mono" data-param="${idx}" data-field="name" aria-label="参数名" value="${escapeHtml(p.name)}" ${dis} /></td><td><select data-param="${idx}" data-field="type" aria-label="参数类型" ${dis}>${options(PARAM_TYPES, p.type)}</select></td><td><select data-param="${idx}" data-field="source" aria-label="参数来源" ${dis}>${options(["Path", "Query", "Body"], p.source, sourceLabels)}</select></td><td><input data-param="${idx}" data-field="example" aria-label="示例值" value="${escapeHtml(p.example ?? "")}" ${dis} /></td><td><button class="btn ghost icon-only danger-text" data-delete-param="${idx}" type="button" aria-label="删除参数" ${dis}>${icon("trash", "sm")}</button></td></tr>`).join(""), "没有参数。", "editable"), { headExtra: `<div class="head-left"><h2>参数</h2><span class="chip gray">${(api.params || []).length}</span></div><button class="btn sm" id="addParamBtn" type="button" ${dis}>${icon("plus", "sm")}添加</button>` })}
+    ${panel("", tableView(["字段", "类型", "权限", ""], (api.fields || []).map((f, idx) => `<tr><td><input class="mono" data-response-field="${idx}" data-field="name" aria-label="字段名" value="${escapeHtml(f.name)}" ${dis} /></td><td><select data-response-field="${idx}" data-field="type" aria-label="字段类型" ${dis}>${options(FIELD_TYPES, f.type)}</select></td><td><select data-response-field="${idx}" data-field="permission" aria-label="字段权限" ${dis}>${options(["Allowed", "Denied"], f.permission, permissionLabels)}</select></td><td><button class="btn ghost icon-only danger-text" data-delete-field="${idx}" type="button" aria-label="删除字段" ${dis}>${icon("trash", "sm")}</button></td></tr>`).join(""), "没有回传字段。", "editable"), { headExtra: `<div class="head-left"><h2>回传字段</h2><span class="chip gray">${(api.fields || []).length}</span></div><button class="btn sm" id="addFieldBtn" type="button" ${dis}>${icon("plus", "sm")}添加</button>` })}
+    <div class="section-divider"><span>进阶能力与治理配置</span></div>
     ${panel("Agentic 能力与运行护栏", `<div class="stack">
       <div class="config-grid">
         ${selectHtml("capabilityKindSelect", "能力类型", CAPABILITY_KINDS, kind, kindLabels, dis)}
         ${fieldWrap("工具域 (Toolset)", `<input id="toolsetInput" class="mono" aria-label="工具域 (Toolset)" placeholder="例如 commerce-orders" value="${escapeHtml(api.toolset || "")}" ${dis} />`)}
         ${fieldWrap("响应字节预算", `<input id="maxResponseBytesInput" type="number" min="256" aria-label="响应字节预算" placeholder="默认 65536" value="${escapeHtml(api.limits?.maxResponseBytes ?? "")}" ${dis} />`)}
         <div class="field"><span>OBO 委派上下文</span><label class="checkbox-row"><input id="oboEnabledCheckbox" type="checkbox" aria-label="启用 OBO 委派上下文" ${api.agentic?.oboEnabled === false ? "" : "checked"} ${dis} /><span>按最终用户身份二次收敛字段权限</span></label></div>
-      </div>${kindExtras}</div>`, { bodyPad: true, attrs: `data-agentic-config="true"`, headRight: `<span class="tiny">编译至 CapabilityIR · 同步到 /mcp 工具契约</span>` })}
+      </div>${kindExtras}</div>`, { bodyPad: true, attrs: `data-agentic-config="true"`, headRight: `<span class="tiny">自动同步至 HTTP 与 MCP 工具契约</span>` })}
     ${panel("分页与行级权限（可选）", `<div class="stack">
       <div class="config-grid">
         <div class="field"><span>分页模式</span><select id="paginationModeSelect" aria-label="分页模式" ${dis}>${options(["none", "keyset"], api.pagination?.mode === "keyset" ? "keyset" : "none", { none: "默认（无游标分页）", keyset: "SQL Keyset 游标分页" })}</select></div>
@@ -2208,10 +2349,7 @@ function renderAuthor(api) {
         ${fieldWrap("区域行隔离列", `<input id="rowScopeRegionInput" class="mono" aria-label="区域隔离列" placeholder="例如 region" value="${escapeHtml(api.agentic?.rowScope?.regionColumn || "")}" ${dis} />`)}
         <div class="tiny muted" style="align-self: end;">配置部门或区域列名后，服务端会在执行前自动注入只读范围条件，不依赖 SQL 手写。</div>
       </div>
-    </div>`, { bodyPad: true, attrs: `data-panel="author-governance"`, headRight: `<span class="tiny">Keyset Cursor · OBO Row Scope</span>` })}
-    ${panel("SQL", `<div class="sql-editor-wrap"><div class="sql-gutter" id="sqlGutter">${gutterFor(api.sql)}</div><div class="sql-area"><pre class="sql-highlight" id="sqlHighlight" aria-hidden="true">${highlightSql(api.sql)}</pre><textarea class="sql-editor" id="sqlEditor" aria-label="SQL 编辑器" spellcheck="false" ${dis}>${escapeHtml(api.sql)}</textarea></div></div><div class="sql-hints" id="sqlLiveHints" ${liveHints.length ? "" : 'style="display:none"'}>${liveHints.map((h) => `<span class="sql-hint">${icon("alert", "sm")}${escapeHtml(h)}</span>`).join("")}</div><div class="validation-row">${renderValidation()}</div>`, { headRight: `<span class="tiny">query.sql · 参数使用 :name 绑定</span>` })}
-    ${panel("", tableView(["名称", "类型", "来源", "示例值", ""], (api.params || []).map((p, idx) => `<tr><td><input class="mono" data-param="${idx}" data-field="name" aria-label="参数名" value="${escapeHtml(p.name)}" ${dis} /></td><td><select data-param="${idx}" data-field="type" aria-label="参数类型" ${dis}>${options(PARAM_TYPES, p.type)}</select></td><td><select data-param="${idx}" data-field="source" aria-label="参数来源" ${dis}>${options(["Path", "Query", "Body"], p.source, sourceLabels)}</select></td><td><input data-param="${idx}" data-field="example" aria-label="示例值" value="${escapeHtml(p.example ?? "")}" ${dis} /></td><td><button class="btn ghost icon-only danger-text" data-delete-param="${idx}" type="button" aria-label="删除参数" ${dis}>${icon("trash", "sm")}</button></td></tr>`).join(""), "没有参数。", "editable"), { headExtra: `<div class="head-left"><h2>参数</h2><span class="chip gray">${(api.params || []).length}</span></div><button class="btn sm" id="addParamBtn" type="button" ${dis}>${icon("plus", "sm")}添加</button>` })}
-    ${panel("", tableView(["字段", "类型", "权限", ""], (api.fields || []).map((f, idx) => `<tr><td><input class="mono" data-response-field="${idx}" data-field="name" aria-label="字段名" value="${escapeHtml(f.name)}" ${dis} /></td><td><select data-response-field="${idx}" data-field="type" aria-label="字段类型" ${dis}>${options(FIELD_TYPES, f.type)}</select></td><td><select data-response-field="${idx}" data-field="permission" aria-label="字段权限" ${dis}>${options(["Allowed", "Denied"], f.permission, permissionLabels)}</select></td><td><button class="btn ghost icon-only danger-text" data-delete-field="${idx}" type="button" aria-label="删除字段" ${dis}>${icon("trash", "sm")}</button></td></tr>`).join(""), "没有回传字段。", "editable"), { headExtra: `<div class="head-left"><h2>回传字段</h2><span class="chip gray">${(api.fields || []).length}</span></div><button class="btn sm" id="addFieldBtn" type="button" ${dis}>${icon("plus", "sm")}添加</button>` })}
+    </div>`, { bodyPad: true, attrs: `data-panel="author-governance"`, headRight: `<span class="tiny">游标分页与数据范围隔离</span>` })}
   </div>`;
 }
 
@@ -2266,7 +2404,7 @@ function renderDebug(api) {
     : `<div class="empty">${st.status === "Blocked" ? "调试被阻止，请先修复验证问题。" : "填写参数后运行调试，结果会显示在这里。"}</div>`;
 
   return `<div class="tab-content">
-    ${Store.session.mode === "server" ? noticeBox("info", "info", "<strong>服务端调试</strong>：通过统一 ExecutionService.executeDebug 执行参数校验、字段交集与护栏策略。") : noticeBox("", "info", "<strong>示例数据</strong>：本地调试不连接数据源，只验证定义并按字段类型生成样例行。真实执行将在服务端调试中接入数据面（ADR-0024）。")}
+    ${Store.session.mode === "server" ? noticeBox("info", "info", "<strong>服务端调试</strong>：通过统一执行引擎校验参数、字段权限与运行护栏。") : noticeBox("", "info", "<strong>示例数据</strong>：本地调试不连接数据源，只验证定义并按字段类型生成样例行。真实执行将在服务端调试中接入数据面。")}
     <div class="agentic-hint" data-agentic-debug-hint="true">${icon("wand", "sm")}<div><strong>MCP Progressive Discovery</strong>：生产 /mcp 支持通过 <code>dataapi_discover_apis</code> → <code>dataapi_describe_api(toolName="${escapeHtml(toolName)}")</code> → <code>dataapi_invoke_api</code> 调用${kind === "sql-write" ? `；当前为 <span class="chip amber">sql-write · dry-run 预览</span> 模式` : ""}。</div></div>
     <div class="debug-grid">
       ${panel("请求", `<div class="stack">
@@ -2547,8 +2685,8 @@ function renderReview(api) {
         ? noticeBox("", "alert", "回滚说明：回滚服务版本只会恢复接口定义与路由，不会自动回退此前已修改的业务数据，历史写入需单独执行业务补偿。", 'data-write-rollback-warning="true"')
         : ""}
       ${Store.session.mode === "server"
-        ? noticeBox("info", "shield", "服务端审批记录已绑定候选内容哈希与审批人身份，禁止自审与过期哈希发布（ADR-0019）。")
-        : noticeBox("", "alert", "本地模式下审批只是一个标记，未绑定内容哈希与审批人身份。服务端模式将改为审批记录（ADR-0019）。")}
+        ? noticeBox("info", "shield", "服务端审批记录已绑定候选内容哈希与审批人身份，禁止自审与过期哈希发布。")
+        : noticeBox("", "alert", "本地模式下审批只是一个标记，未绑定内容哈希与审批人身份。服务端模式将强制使用正式审批记录。")}
     </div>
   </div></div>`;
 }
@@ -2577,7 +2715,7 @@ function renderGovernance() {
   const unavailable = `<div class="empty">目录暂不可用。</div>`;
   return `<div class="page"><div class="page-inner">
     <div class="page-head"><div><h1>治理</h1><p>平台级目录：错误码、审批策略、Python 包。与 <span class="mono">dataapi gov</span> 命令读取同一份数据，只读。</p></div></div>
-    ${noticeBox("", "info", "标为 <strong>“参考 · 本版本未执行”</strong> 的目录描述目标策略，当前版本不会由平台强制执行。只有标为 <strong>“已执行”</strong> 的条目由 Studio Kernel 实际返回（ADR-0024）。")}
+    ${noticeBox("", "info", "标为 <strong>“参考 · 本版本未执行”</strong> 的目录描述目标策略，当前版本不会由平台强制执行。只有标为 <strong>“已执行”</strong> 的条目由运行时策略引擎实际返回。")}
     <div class="gov-grid">
       ${panel("", Store.govError ? unavailable : `<table class="table"><thead><tr><th>代码</th><th>何时</th></tr></thead><tbody id="errorCodeRows">${renderErrorCodeRows()}</tbody></table>`, {
         wide: true,
@@ -2600,7 +2738,7 @@ const missingValue = (v) => (v === undefined || v === null || v === "" ? '<span 
 const missingText = (v) => (v === undefined || v === null || v === "" ? "未提供" : escapeHtml(String(v)));
 const numberOrMissing = (v, unit = "") => (v === undefined || v === null || v === "" ? '<span class="muted">未提供</span>' : `${escapeHtml(String(v))}${unit ? ` ${escapeHtml(unit)}` : ""}`);
 const storeTypeNote = (t) =>
-  ({ postgres: "PostgreSQL 正式存储（ADR-0026）", sqlite: "SQLite 嵌入式存储（ADR-0025，单实例，不支持集群协调）", memory: "内存存储：仅测试/临时实例使用，重启即丢失" }[t] ||
+  ({ postgres: "PostgreSQL 生产级共享存储", sqlite: "SQLite 嵌入式存储（单节点部署）", memory: "内存存储（仅用于临时测试，重启即清空）" }[t] ||
   "服务器未提供可解释的存储类型说明");
 
 function settingsStatePanel(resource, retryKeys = []) {
@@ -2684,15 +2822,15 @@ const SETTINGS_TABLE_SPECS = {
   accounts: {
     title: "账号与团队角色",
     badge: (d) => `${d.length} 个账号`,
-    hint: "S3：平台管理员管理账号及角色绑定",
+    hint: "平台账号与角色权限分配",
     cols: ["账号 ID", "名称", "角色", "所属团队", "状态"],
-    empty: "暂无账号或未通过 platform-admin 凭据查询。",
+    empty: "暂无账号或当前账号无查询权限。",
     row: (a) => `<tr><td class="mono"><strong>${escapeHtml(a.id)}</strong></td><td>${escapeHtml(a.name || a.id)}</td><td>${(a.roles || []).map((r) => `<span class="chip blue">${escapeHtml(r)}</span>`).join(" ")}</td><td><span class="chip gray">${escapeHtml(a.team || "未提供")}</span></td><td><span class="chip ${a.status === "disabled" ? "red" : "green"}">${escapeHtml(a.status || "active")}</span></td></tr>`
   },
   tokens: {
     title: "Author Token 凭据管理",
     badge: (d) => `${d.length} 个`,
-    hint: "S4：前缀展示、过期控制与吊销状态",
+    hint: "凭据前缀展示、有效期控制与吊销状态",
     cols: ["ID", "所属账号", "Token 前缀", "角色", "最后使用", "有效期至", "状态"],
     empty: "暂无 Token 凭据记录。",
     row: (t) => `<tr><td class="mono">${escapeHtml(t.id || "—")}</td><td class="mono"><strong>${escapeHtml(t.accountId)}</strong></td><td class="mono">${t.tokenPrefix ? `${escapeHtml(t.tokenPrefix)}...` : '<span class="muted">未提供</span>'}</td><td>${(t.roles || []).map((r) => `<span class="chip blue">${escapeHtml(r)}</span>`).join(" ")}</td><td class="muted">${escapeHtml(t.lastUsedAt ? fmtAt(t.lastUsedAt) : "未使用")}</td><td class="muted">${t.expiresAt ? escapeHtml(fmtAt(t.expiresAt)) : '<span class="muted">未提供</span>'}</td><td><span class="chip ${t.revokedAt ? "red" : "green"}">${t.revokedAt ? "已吊销" : "有效"}</span></td></tr>`
@@ -2700,7 +2838,7 @@ const SETTINGS_TABLE_SPECS = {
   datasources: {
     title: "数据源连接与状态",
     badge: (d) => `${d.length} 个`,
-    hint: "S5：只读副本注册、测试与连接状态",
+    hint: "只读数据源注册、连接测试与状态监控",
     cols: ["数据源 ID", "名称", "方言", "状态", "注册时间"],
     empty: "暂无已注册数据源。",
     row: (ds) => `<tr><td class="mono"><strong>${escapeHtml(ds.id)}</strong></td><td>${escapeHtml(ds.name || ds.id)}</td><td class="mono">${escapeHtml(ds.dialect)}</td><td><span class="chip ${ds.status === "connected" ? "green" : "red"}"><span class="dot"></span>${escapeHtml(ds.status)}</span></td><td class="muted">${escapeHtml(ds.createdAt ? fmtAt(ds.createdAt) : "—")}</td></tr>`
@@ -2708,20 +2846,20 @@ const SETTINGS_TABLE_SPECS = {
   invocations: {
     title: "消费调用审计记录",
     badge: (d) => `${d.length} 条`,
-    hint: "参数 HMAC 脱敏 (ADR-0023) 与结果审计",
+    hint: "参数摘要脱敏与消费调用结果审计",
     cols: ["时间", "API", "渠道", "参数 Hash (HMAC)", "回传字段", "行数", "耗时", "结果"],
     empty: "暂无消费调用记录。",
     slice: (d) => d.slice(0, 50),
     row: (i) => `<tr><td class="muted">${escapeHtml(fmtAt(i.at))}</td><td class="mono"><strong>${escapeHtml(i.apiId || "—")}</strong></td><td><span class="chip blue">${escapeHtml(i.channel || "未提供")}</span></td><td class="mono text-xs" title="${escapeHtml(i.paramHash || "")}">${i.paramHash ? `${escapeHtml(String(i.paramHash).slice(0, 20))}...` : '<span class="muted">未提供</span>'}</td><td class="mono text-xs">${(i.fieldsReturned || []).join(", ") || "—"}</td><td class="mono">${i.rowCount ?? 0} 行</td><td class="mono">${i.durationMs ?? 0} ms</td><td><span class="chip ${i.outcome === "OK" ? "green" : "red"}">${escapeHtml(i.outcome)}</span></td></tr>`
   },
   audit: {
-    title: "管理操作审计流水 (Audit Events)",
+    title: "管理操作审计流水",
     badge: (d) => `${d.length} 条`,
-    hint: "S8：凭据签发、数据源变更、审批与发布记录",
+    hint: "凭据签发、数据源变更、审批与发布操作记录",
     cols: ["时间", "操作者 (Actor)", "角色 / 团队", "动作", "目标", "摘要"],
     empty: "暂无管理操作审计流水。",
     slice: (d) => [...d].reverse().slice(0, 50),
-    row: (aud) => `<tr><td class="muted">${escapeHtml(fmtAt(aud.at))}</td><td data-audit-actor><strong>${escapeHtml(aud.actorId || "unknown")}</strong></td><td>${(aud.actorRoles || []).map((r) => `<span class="chip blue">${escapeHtml(r)}</span>`).join(" ") || '<span class="muted">无角色记录</span>'}<div class="tiny muted">团队 ${escapeHtml(aud.actorTeam || "未记录")}</div></td><td><span class="chip blue">${escapeHtml(aud.action)}</span></td><td class="mono">${escapeHtml(aud.targetType || "—")}:${escapeHtml(aud.targetId || "—")}</td><td data-audit-summary>${escapeHtml(aud.summary || "—")}</td></tr>`
+    row: (aud) => `<tr><td class="muted">${escapeHtml(fmtAt(aud.at))}</td><td data-audit-actor><strong>${escapeHtml(aud.actorId || "unknown")}</strong></td><td>${(aud.actorRoles || []).map((r) => `<span class="chip blue">${escapeHtml(r)}</span>`).join(" ") || '<span class="muted">无角色记录</span>'}<div class="tiny muted">团队 ${escapeHtml(aud.actorTeam || "未记录")}</div></td><td><span class="chip blue">${escapeHtml(auditLabels[aud.action] || aud.action)}</span></td><td class="mono">${escapeHtml(aud.targetType || "—")}:${escapeHtml(aud.targetId || "—")}</td><td data-audit-summary>${escapeHtml(aud.summary || "—")}</td></tr>`
   }
 };
 
@@ -2808,7 +2946,7 @@ function renderSettingsTabContent(tab) {
         </div></div>`
       : "";
     return panel("数据源连接与状态", tableView(["数据源 ID", "名称", "方言", "状态", "注册时间", "操作"], rows, "暂无已注册数据源。"), {
-      wide: true, chips: `<span class="chip gray">${list.length} 个</span>`, headRight: `<span class="tiny">S5：只读副本注册、测试与连接状态</span>`, foot: dsFoot
+      wide: true, chips: `<span class="chip gray">${list.length} 个</span>`, headRight: `<span class="tiny">只读数据源注册、连通性检测与管理</span>`, foot: dsFoot
     });
   }
   const spec = SETTINGS_TABLE_SPECS[tab];
@@ -2846,12 +2984,21 @@ function renderSettings() {
   const token = Store.authToken || "";
 
   return `<div class="page"><div class="page-inner">
-    <div class="page-head"><div><h1>系统设置与运维</h1><p>管理账号角色、Author Token 凭据、数据源连接、Access Bindings 以及平台审计日志。</p></div></div>
-    <div class="panel" style="margin-bottom:20px;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:16px;">
-      <div style="display:flex;align-items:center;gap:12px;">${icon("lock", "sm")}<div><strong>Author Token 凭据状态</strong>：${token ? `<span class="mono text-xs">${escapeHtml(token.slice(0, 10))}... (已配置)</span>` : `<span class="text-3">未配置 Author Token（以受限身份访问）</span>`}</div></div>
-      <div style="display:flex;gap:8px;"><input type="password" id="authTokenInput" placeholder="输入 dpat_..." value="${escapeHtml(token)}" style="width:240px;height:32px;padding:0 10px;border:1px solid var(--border);border-radius:var(--radius);font-family:var(--mono);font-size:12px;" /><button class="btn primary sm" id="saveTokenBtn" type="button">保存凭据</button>${token ? `<button class="btn danger sm" id="clearTokenBtn" type="button">清除</button>` : ""}</div>
+    <div class="page-head">
+      <div><h1>系统设置与运维</h1><p>管理账号角色、数据源连接、消费端授权以及平台审计日志。</p></div>
+      <details class="token-drawer">
+        <summary class="token-drawer-summary">${icon("lock", "sm")}<span>${token ? `凭据 ${escapeHtml(token.slice(0, 10))}…` : "未配置 Token"}</span><span class="chip gray">切换</span></summary>
+        <div class="token-drawer-body">
+          <div class="tiny muted" style="margin-bottom:6px;">Author Token 凭据状态：${token ? `<span class="mono">${escapeHtml(token.slice(0, 10))}… (已配置)</span>` : "未配置"}</div>
+          <div class="row" style="gap:8px;">
+            <input type="password" id="authTokenInput" placeholder="输入 dpat_..." value="${escapeHtml(token)}" class="mono" style="min-width:220px;" />
+            <button class="btn primary sm" id="saveTokenBtn" type="button">保存凭据</button>
+            ${token ? `<button class="btn danger sm" id="clearTokenBtn" type="button">清除</button>` : ""}
+          </div>
+        </div>
+      </details>
     </div>
-    <div class="api-tabs" style="margin-bottom:20px;border-bottom:1px solid var(--border);display:flex;gap:8px;">
+    <div class="api-tabs settings-tabs">
       ${subTabs.map(([k, l, ico]) => `<button class="api-tab ${tab === k ? "active" : ""}" data-settings-tab="${k}" type="button">${icon(ico, "sm")}<span>${l}</span></button>`).join("")}
     </div>
     <div class="gov-grid">${renderSettingsTabContent(tab)}</div>
@@ -2984,7 +3131,23 @@ function bindActions() {
     return "正在跳转到企业授权页";
   }));
 
-  onAll("[data-section]", "click", (btn) => run(async () => { await Store.flushIfDirty(); Store.goSection(btn.dataset.section); }));
+  onAll("[data-section]", "click", (btn) => run(async () => {
+    await Store.flushIfDirty();
+    if (btn.dataset.section === "settings" && Store.section === "settings") {
+      Store.settingsTab = "status";
+    }
+    Store.goSection(btn.dataset.section);
+  }));
+  onAll("[data-nav-settings-tab]", "click", (btn) => run(async () => {
+    await Store.flushIfDirty();
+    const targetTab = btn.dataset.navSettingsTab || "status";
+    Store.settingsTab = targetTab;
+    if (Store.section !== "settings") {
+      Store.goSection("settings");
+    } else {
+      await Store.reloadSettingsResource(targetTab);
+    }
+  }));
   onAll("[data-open-api]", "click", (btn) => {
     Store.busy = true;
     run(async () => { try { await Store.openApi(btn.dataset.openApi, btn.dataset.openTab || "overview"); } finally { Store.busy = false; } });
@@ -3005,7 +3168,7 @@ function bindActions() {
   }
   onAll("[data-kpi-filter]", "click", (btn) => run(async () => {
     await Store.flushIfDirty();
-    Store.filter = ["all", "draft", "review", "published"].includes(btn.dataset.kpiFilter) ? btn.dataset.kpiFilter : "all";
+    Store.filter = ["all", "draft", "review", "published", "high"].includes(btn.dataset.kpiFilter) ? btn.dataset.kpiFilter : "all";
     Store.goSection("apis");
   }));
   onAll("[data-copy-text]", "click", (btn) => copyText(btn.dataset.copyText || "", `${btn.dataset.copyLabel || "内容"}已复制`).then(showToast));

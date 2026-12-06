@@ -681,10 +681,18 @@ test.describe("Section 30: 工作台真实设置、reviewer 范围与转义", ()
     await auditor.context.close();
   });
 
-  test("⑤ 系统设置显示真实生效值与来源，不伪造 TTL/存储", async ({ browser }) => {
+  test("⑤ 系统设置显示真实生效值与来源，不伪造 TTL/存储，工作台顶栏快捷跳转可用", async ({ browser }) => {
     const context = await browser.newContext();
     const page = await context.newPage();
     await loginWithToken(page, serverUrl, adminToken);
+
+    // Server mode workbench home hides local-only "治理" and shows "已发布服务" + admin shortcuts
+    const mainNav = page.getByRole("navigation", { name: "主导航" });
+    await expect(mainNav.getByRole("button", { name: "治理", exact: true })).toHaveCount(0);
+    await expect(page.locator('[data-panel="published-services"]')).toBeVisible();
+    await mainNav.getByRole("button", { name: "数据源", exact: true }).click();
+    await expect(page.getByText("数据源连接与状态")).toBeVisible();
+
     await openSettingsTab(page, "系统状态与限制");
 
     const storeRow = page.locator('[data-setting="storeType"]');

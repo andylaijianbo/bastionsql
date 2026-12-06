@@ -134,7 +134,78 @@ function createApisCandidatesManageHandler({
     if (resource === "apis" && !resourceId && req.method === "GET") {
       const list: any[] = await store.apis.list();
       const visible = list.filter((a) => isApiVisibleToActor(a, actor));
-      sendResponse(200, visible);
+      const environment = String((query && query.environment) || config?.environment || "prod");
+      const activeByApiId = new Map<string, any>();
+      if (typeof store?.releases?.listActive === "function") {
+        const activeEntries: Array<{ api: any; release: any }> = (await store.releases.listActive(environment)) || [];
+        for (const entry of activeEntries) {
+          if (entry?.api?.id && entry?.release) activeByApiId.set(entry.api.id, entry.release);
+        }
+      } else if (typeof store?.releases?.getActive === "function") {
+        const pairs = await Promise.all(
+          visible.map(async (a) => {
+            const release = await store.releases.getActive(a.id, environment);
+            return release ? [a.id, release] : null;
+          })
+        );
+        for (const pair of pairs) {
+          if (pair) activeByApiId.set(pair[0], pair[1]);
+        }
+      }
+      const candidatesByApiId = new Map<string, any[]>();
+      if (typeof store?.candidates?.list === "function") {
+        const allCandidates: any[] = (await store.candidates.list()) || [];
+        for (const cand of allCandidates) {
+          if (!cand || !cand.apiId) continue;
+          const bucket = candidatesByApiId.get(cand.apiId);
+          if (bucket) bucket.push(cand);
+          else candidatesByApiId.set(cand.apiId, [cand]);
+        }
+      }
+      const openStates = new Set(["Proposed", "Ready", "AwaitingApproval", "ChangesRequested"]);
+      const reviewStates = new Set(["Ready", "AwaitingApproval", "ChangesRequested"]);
+      const enriched = visible.map((a) => {
+        const activeRelease = activeByApiId.get(a.id) || null;
+        const apiCandidates = candidatesByApiId.get(a.id) || [];
+        const openCandidate = [...apiCandidates].reverse().find((c) => openStates.has(c.state)) || null;
+        const latestCandidate = apiCandidates.length ? apiCandidates[apiCandidates.length - 1] : null;
+        const latestDef = (openCandidate && openCandidate.definition) || (activeRelease && activeRelease.definition) || (latestCandidate && latestCandidate.definition) || null;
+        const apiMeta = latestDef?.api || {};
+        const fields = Array.isArray(latestDef?.fields) ? latestDef.fields : [];
+        const kind = apiMeta.kind || (apiMeta.upstream || apiMeta.backend ? "http-upstream" : "sql-read");
+        const operation = String(apiMeta.operation || (kind === "sql-write" ? "UPDATE" : "SELECT")).toUpperCase();
+        const method = String(apiMeta.method || (operation === "SELECT" ? "GET" : "POST")).toUpperCase();
+        const hasActiveRelease = Boolean(activeRelease);
+        const activeReleaseNo = activeRelease?.releaseNo ?? a.activeReleaseNo ?? null;
+        const status = openCandidate && reviewStates.has(openCandidate.state)
+          ? "Review"
+          : hasActiveRelease
+            ? "Published"
+            : "Draft";
+        const risk = kind === "sql-write" || operation === "INSERT" || operation === "UPDATE" || operation === "DELETE"
+          ? "High"
+          : fields.some((f: any) => f && f.permission === "Denied")
+            ? "Medium"
+            : "Low";
+        return {
+          ...a,
+          name: apiMeta.name || a.name || a.id,
+          method,
+          path: apiMeta.path || a.path || "",
+          operation,
+          kind,
+          dataSource: apiMeta.dataSource || a.dataSource || "",
+          toolset: apiMeta.toolset || "",
+          hasActiveRelease,
+          activeReleaseNo,
+          version: activeRelease?.releaseNo ?? a.activeReleaseNo ?? 0,
+          status,
+          risk,
+          openCandidateState: openCandidate ? openCandidate.state : null,
+          openCandidateId: openCandidate ? openCandidate.id : null
+        };
+      });
+      sendResponse(200, enriched);
       return true;
     }
 
