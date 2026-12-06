@@ -1401,4 +1401,109 @@ test.describe("Agentic 平台工作台能力", () => {
     await expect(page.locator("#errorCodeRows tr")).toHaveCount(1);
     await expect(page.locator("#errorCodeRows")).toContainText("SQLAPI_LOOP_DETECTED");
   });
+
+  test("④ 服务端模式支持发布相容性判定、紧急撤权开关与 HTTP + MCP 可重复验收闭环", async ({ browser }) => {
+    const { createMockPgAdapter } = require("./helpers/mock-datasource");
+    process.env.DATAAPI_PARAM_HASH_KEY = "test_param_hash_key_strictly_32_bytes";
+    process.env.DATAAPI_SECRET_KEY = "test_secret_key_strictly_32_bytes_value";
+
+    const mockPg = createMockPgAdapter();
+    const srv = createStudioServer({
+      ephemeral: true,
+      allowedHosts: ["127.0.0.1", "localhost"],
+      datasourceAdapters: { postgresql: mockPg }
+    });
+    const listen = await srv.listen(0, "127.0.0.1");
+    const token = (await srv.identity.bootstrapAdmin({ id: "gate-admin", name: "Gate Admin" })).rawToken;
+
+    try {
+      await srv.datasources.register({ id: "pg-main", name: "Main DB" });
+      mockPg.seedMockTable("pg-main", "orders", [
+        { order_id: "ord-1", status: "paid", amount: 88, internal_secret: "hide-me" }
+      ]);
+
+      const baseDef = {
+        api: {
+          name: "Orders Gate Demo",
+          description: "Orders gate demo",
+          operation: "SELECT",
+          method: "GET",
+          path: "/orders/gate",
+          dataSource: "pg-main",
+          limits: { timeoutMs: 3000, maxRows: 50 }
+        },
+        sql: "SELECT order_id, status, amount, internal_secret FROM orders WHERE status = :status",
+        params: [{ name: "status", type: "TEXT", required: true }],
+        fields: [
+          { name: "order_id", type: "TEXT", permission: "Allowed" },
+          { name: "status", type: "TEXT", permission: "Allowed" },
+          { name: "amount", type: "INTEGER", permission: "Allowed" },
+          { name: "internal_secret", type: "TEXT", permission: "Denied" }
+        ]
+      };
+      const actor = { id: "gate-admin", roles: [ROLES.PLATFORM_ADMIN], team: "platform" };
+      const c1 = await srv.publication.propose({ apiId: "orders-gate", definition: baseDef, proposedBy: actor });
+      await srv.publication.activate({ candidateId: c1.candidate.id, actor });
+
+      const consumer = await srv.identity.createConsumer({ id: "gate-consumer", name: "Gate Consumer", kind: "system", team: "platform" });
+      await srv.store.bindings.create({
+        consumerId: consumer.id,
+        apiId: "orders-gate",
+        environment: "prod",
+        allowedFields: ["order_id", "status", "amount"],
+        rateLimitPerMin: 100
+      });
+
+      // Candidate 2 removes 'amount' -> migration_required + emergency revocation allowed
+      const cand2Def = {
+        ...baseDef,
+        sql: "SELECT order_id, status, internal_secret FROM orders WHERE status = :status",
+        fields: baseDef.fields.filter((f) => f.name !== "amount")
+      };
+      const c2 = await srv.publication.propose({ apiId: "orders-gate", definition: cand2Def, proposedBy: actor });
+      await srv.publication.approve({
+        candidateId: c2.candidate.id,
+        reviewer: { id: "gate-rev", roles: [ROLES.API_ADMIN], team: "platform" },
+        actor: { id: "gate-rev", roles: [ROLES.API_ADMIN], team: "platform" }
+      });
+
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      try {
+        await loginWithToken(page, listen.url, token);
+        await openApi(page, "Orders Gate Demo", "调试");
+
+        // Add, edit, save, and run acceptance case on Debug tab
+        await expect(page.locator('[data-panel="acceptance-cases"]')).toBeVisible();
+        await page.locator("#addAcceptanceCaseBtn").click();
+        await page.locator('input[data-acceptance-idx="0"][data-acceptance-field="consumerId"]').fill("gate-consumer");
+        await page.locator('input[data-acceptance-idx="0"][data-acceptance-field="paramsJson"]').fill('{"status":"paid"}');
+        await page.locator('input[data-acceptance-idx="0"][data-acceptance-field="requiredFields"]').fill("order_id, status");
+        await page.locator('input[data-acceptance-idx="0"][data-acceptance-field="forbiddenFields"]').fill("internal_secret");
+        await page.locator("#saveAcceptanceCasesBtn").click();
+        await expect(page.locator(".toast")).toContainText("已保存 1 组验收示例");
+
+        await page.locator("#runAcceptanceBtn").click();
+        await expect(page.locator('[data-panel="acceptance-cases"]')).toContainText("通过 1/1");
+        await expect(page.locator('[data-panel="acceptance-cases"]')).toContainText("HTTP: PASS");
+        await expect(page.locator('[data-panel="acceptance-cases"]')).toContainText("MCP: PASS");
+
+        // Switch to Review tab: see compatibility verdict, acceptance status, and emergency revocation control
+        await openTab(page, "发布评审");
+        await expect(page.locator('[data-compatibility-verdict="migration_required"]')).toContainText("需调用方迁移");
+        await expect(page.locator('[data-panel="acceptance-review"]')).toContainText("通过 1/1");
+        await expect(page.locator('[data-panel="acceptance-review"]')).toContainText("HTTP: PASS");
+        await expect(page.locator('[data-panel="acceptance-review"]')).toContainText("MCP: PASS");
+
+        await page.locator("#emergencyRevocationToggle").check();
+        await page.locator("#emergencyRevocationReason").fill("Incident-77: tighten exposed amount field immediately");
+        await page.getByRole("button", { name: "立即发布" }).click();
+        await expect(page.locator(".toast")).toContainText("已发布 v2");
+      } finally {
+        await context.close();
+      }
+    } finally {
+      await srv.close();
+    }
+  });
 });

@@ -98,7 +98,10 @@ const ERROR_CATALOG: ErrorCatalogEntry[] = [
   { code: CODES.SQLAPI_ROUTE_CONFLICT, when: "Activation conflicts with existing active route path and method" },
   { code: CODES.SQLAPI_LOOP_DETECTED, when: "Identical repeated calls exceeded loop-breaker threshold within window" },
   { code: CODES.SQLAPI_PAYLOAD_TOO_LARGE, when: "Response payload exceeds configured maxResponseBytes budget" },
-  { code: CODES.SQLAPI_APPROVAL_REQUIRED, when: "Write operation exceeds batch or risk threshold and requires human approval" }
+  { code: CODES.SQLAPI_APPROVAL_REQUIRED, when: "Write operation exceeds batch or risk threshold and requires human approval" },
+  { code: CODES.SQLAPI_COMPATIBILITY_MIGRATION_REQUIRED, when: "Breaking contract change impacts an active consumer and requires migration acknowledgement" },
+  { code: CODES.SQLAPI_COMPATIBILITY_PARALLEL_VERSION_REQUIRED, when: "Incompatible contract change requires publishing a parallel API version" },
+  { code: CODES.SQLAPI_ACCEPTANCE_FAILED, when: "Built-in HTTP/MCP acceptance verification is missing, stale, or failing" }
 ];
 
 function listPackages(): PackageEntry[] {

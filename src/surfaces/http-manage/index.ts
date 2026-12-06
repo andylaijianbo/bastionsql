@@ -13,6 +13,7 @@ type ManageHandlerDeps = {
   store: any;
   identity: any;
   publication: any;
+  acceptance?: any;
   execution: any;
   datasources: any;
   auth: any;
@@ -48,6 +49,7 @@ function createManageHandler(deps: ManageHandlerDeps) {
     createApisCandidatesManageHandler({
       store: deps.store,
       publication: deps.publication,
+      acceptance: deps.acceptance,
       execution: deps.execution,
       datasources: deps.datasources,
       config: deps.config,

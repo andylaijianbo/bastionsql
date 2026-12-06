@@ -111,6 +111,12 @@ const Store = {
   cmdQuery: "",
   cmdIndex: 0,
   sessionGeneration: 0,
+  compatibilityAck: false,
+  compatibilityAckNote: "",
+  emergencyRevocation: false,
+  emergencyRevocationReason: "",
+  acceptanceReport: null,
+  acceptanceBusy: false,
   readState: { apis: null, candidates: null, audit: null },
 
   get selectedApi() {
@@ -161,6 +167,9 @@ const Store = {
   canAuthor() {
     return this.session.mode !== "server" || this.hasAnyRole(["developer-owner", "platform-admin"]);
   },
+  canEmergencyOverride() {
+    return this.session.mode === "server" && this.hasAnyRole(["api-admin", "platform-admin"]);
+  },
   isAuditorOnly() {
     if (this.session.mode !== "server" || this.hasAnyRole(["platform-admin", "api-admin"])) return false;
     return this.hasAnyRole(["auditor"]);
@@ -187,6 +196,12 @@ const Store = {
       environment: "prod",
       settingsForbidden: false,
       settingsLoading: false,
+      compatibilityAck: false,
+      compatibilityAckNote: "",
+      emergencyRevocation: false,
+      emergencyRevocationReason: "",
+      acceptanceReport: null,
+      acceptanceBusy: false,
       readState: { apis: null, candidates: null, audit: null }
     });
     return this.sessionGeneration;
@@ -371,6 +386,9 @@ const Store = {
   fail(error) {
     if (error && error.code === "SQLAPI_PUBLISH_NEEDS_APPROVAL") return "高风险 API 需要审批后才能发布";
     if (error && error.code === "SQLAPI_APPROVAL_STALE") return "审批已失效：修改内容与已审批内容不一致，请重新审批";
+    if (error && error.code === "SQLAPI_COMPATIBILITY_MIGRATION_REQUIRED") return "破坏性变更需要确认调用方迁移后再发布";
+    if (error && error.code === "SQLAPI_COMPATIBILITY_PARALLEL_VERSION_REQUIRED") return "不兼容变更影响多方或契约类型，请并行发布新版本";
+    if (error && error.code === "SQLAPI_ACCEPTANCE_FAILED") return "必须先运行并通过当前版本的 HTTP + MCP 验收示例";
     if (error && error.status === 409) {
       this.lockError = error;
       if (error.details && error.details.holder) this.foreignLock = error.details;
@@ -464,6 +482,7 @@ const Store = {
       let approvalsRead = { state: "ok", status: 200, data: [] };
       let impactRead = { state: "ok", status: 200, data: null };
       let candidateState = openCandidate ? openCandidate.state : null;
+      let latestCandidate = openCandidate;
       if (openCandidate) {
         const [detailRes, impactRes] = await Promise.all([
           this.readManageState(`/candidates/${encodeURIComponent(openCandidate.id)}`),
@@ -473,12 +492,14 @@ const Store = {
         approvalsRead = detailRes.state === "ok"
           ? { state: "ok", status: 200, data: (detailRes.data && detailRes.data.approvals) || [] }
           : detailRes;
-        if (detailRes.state === "ok" && detailRes.data && detailRes.data.candidate && detailRes.data.candidate.state) {
-          candidateState = detailRes.data.candidate.state;
+        if (detailRes.state === "ok" && detailRes.data && detailRes.data.candidate) {
+          latestCandidate = detailRes.data.candidate;
+          if (latestCandidate.state) candidateState = latestCandidate.state;
         }
         impactRead = impactRes;
       }
       const approvals = approvalsRead.state === "ok" ? approvalsRead.data : [];
+      this.acceptanceReport = (latestCandidate && latestCandidate.acceptanceReport) || null;
       this.selected = {
         id: this.selectedId,
         name: loaded.api?.name || this.selectedId,
@@ -495,12 +516,13 @@ const Store = {
         sql: def.sql || "",
         params: def.params || [],
         fields: def.fields || [],
+        acceptanceCases: Array.isArray(loaded.api?.acceptanceCases) ? structuredClone(loaded.api.acceptanceCases) : [],
         status: loaded.api?.status || (loaded.activeRelease ? "Published" : "Draft"),
         risk: def.risk || "Low",
         owner: loaded.api?.owner || loaded.api?.ownerTeam,
         activeRelease: loaded.activeRelease,
         candidates,
-        openCandidate,
+        openCandidate: latestCandidate,
         review: {
           approved: approvalsRead.state === "ok" ? approvals.some((a) => a.decision === "approve") : null,
           changesRequested: approvalsRead.state === "ok" ? approvals.some((a) => a.decision === "request-changes") : null,
@@ -599,6 +621,11 @@ const Store = {
         tab,
         validation: resetValidation(),
         debugState: resetDebug(),
+        compatibilityAck: false,
+        compatibilityAckNote: "",
+        emergencyRevocation: false,
+        emergencyRevocationReason: "",
+        acceptanceReport: null,
         foreignLock: null
       });
       await this.loadSelected();
@@ -738,12 +765,27 @@ const Store = {
         if (!this.canPublish()) return "当前角色无发布权限";
         const candidate = this.selected && this.selected.openCandidate;
         if (!candidate) return "没有可发布的候选版本";
+        const payload = { environment: this.environment || "prod" };
+        if (this.compatibilityAck) {
+          payload.compatibilityAck = { acknowledged: true, note: (this.compatibilityAckNote || "").trim() || null };
+        }
+        if (this.emergencyRevocation) {
+          payload.emergencyRevocation = { enabled: true, reason: (this.emergencyRevocationReason || "").trim() };
+        }
         const result = await this.manageApi(`/candidates/${encodeURIComponent(candidate.id)}/activate`, {
           method: "POST",
-          body: { environment: this.environment || "prod" }
+          body: payload
         });
+        this.compatibilityAck = false;
+        this.compatibilityAckNote = "";
+        this.emergencyRevocation = false;
+        this.emergencyRevocationReason = "";
         await this.refresh();
-        const relNo = result && result.release ? result.release.releaseNo ?? result.release.version : undefined;
+        const relNo =
+          result &&
+          ((result.release && (result.release.releaseNo ?? result.release.version)) ??
+            result.releaseNo ??
+            result.version);
         return relNo !== undefined ? `已发布 v${relNo}` : "已发布";
       }
       await this.flushIfDirty();
@@ -753,6 +795,38 @@ const Store = {
       return `已发布 v${result.version}`;
     } catch (error) {
       return this.fail(error);
+    }
+  },
+  async saveAcceptanceCases() {
+    if (this.session.mode !== "server" || !this.selectedId) return "仅服务端模式支持保存验收示例";
+    const cases = Array.isArray(this.selectedApi.acceptanceCases) ? this.selectedApi.acceptanceCases : [];
+    await this.manageApi(`/apis/${encodeURIComponent(this.selectedId)}/acceptance-cases`, {
+      method: "PUT",
+      body: { cases }
+    });
+    await this.loadSelected();
+    return `已保存 ${cases.length} 组验收示例`;
+  },
+  async runAcceptance(candidateId = null) {
+    if (this.session.mode !== "server" || !this.selectedId) return "仅服务端模式支持运行验收示例";
+    this.acceptanceBusy = true;
+    render();
+    try {
+      const targetCand = candidateId || (this.selected && this.selected.openCandidate && this.selected.openCandidate.id) || null;
+      const endpoint = targetCand
+        ? `/candidates/${encodeURIComponent(targetCand)}/acceptance-run`
+        : `/apis/${encodeURIComponent(this.selectedId)}/acceptance-run`;
+      const report = await this.manageApi(endpoint, {
+        method: "POST",
+        body: { environment: this.environment || "prod" }
+      });
+      this.acceptanceReport = report;
+      await this.loadSelected();
+      return report.passed
+        ? `验收通过：${report.passedCases}/${report.totalCases}（HTTP + MCP）`
+        : `验收未通过：${report.failedCases}/${report.totalCases} 项失败`;
+    } finally {
+      this.acceptanceBusy = false;
     }
   },
   async schedule() {
@@ -872,7 +946,7 @@ function emptySelected() {
     id: "", group: "", name: "", method: "GET", operation: "SELECT", path: "", status: "Draft",
     owner: "", source: "", schema: "", security: "", cache: "No cache", risk: "Low", version: 1,
     kind: "sql-read", toolset: "", upstream: { method: "GET", url: "" }, python: "", limits: {}, agentic: { oboEnabled: true },
-    sql: "", params: [], fields: [],
+    sql: "", params: [], fields: [], acceptanceCases: [],
     review: { approved: false, changesRequested: false, scheduled: false, publishedAt: null },
     audit: [], versionHistory: [], snapshots: [], lock: null
   };
@@ -1602,7 +1676,80 @@ function renderDebug(api) {
     ${panel("", `<pre class="snippet-pre mono" id="debugSnippetPre">${escapeHtml(snippetText)}</pre>`, {
       headExtra: `<div class="head-left"><h2>调用代码片段</h2><span class="tiny">可直接用于终端或 Agent 调试</span></div><div class="row"><div class="view-toggle" role="tablist" aria-label="代码片段格式"><button class="${Store.debugSnippetTab === "curl" ? "active" : ""}" data-snippet-tab="curl" type="button">cURL</button><button class="${Store.debugSnippetTab === "mcp" ? "active" : ""}" data-snippet-tab="mcp" type="button">MCP tools/call</button></div><button class="btn sm" data-copy-text="${escapeHtml(snippetText)}" data-copy-label="调用代码片段" type="button">${icon("copy", "sm")}复制代码</button></div>`
     })}
+    ${Store.session.mode === "server" ? renderAcceptancePanel(api, { editable: true }) : ""}
   </div>`;
+}
+
+const COMPAT_META = {
+  compatible: { tone: "green", label: "旧请求仍能用" },
+  migration_required: { tone: "amber", label: "需调用方迁移" },
+  parallel_version_required: { tone: "red", label: "须并行发新版本" }
+};
+
+function renderAcceptancePanel(api, { editable = false } = {}) {
+  if (Store.session.mode !== "server") return "";
+  const cases = Array.isArray(api.acceptanceCases) ? api.acceptanceCases : [];
+  const report = Store.acceptanceReport || (api.openCandidate && api.openCandidate.acceptanceReport) || null;
+  const openHash = (api.openCandidate && api.openCandidate.definitionHash) || null;
+  const isStale = Boolean(report && openHash && report.definitionHash && report.definitionHash !== openHash);
+  const reportByCase = new Map((Array.isArray(report?.results) ? report.results : []).map((r) => [r.caseId, r]));
+
+  const summaryChip = !cases.length
+    ? `<span class="chip gray">尚未配置示例</span>`
+    : !report
+      ? `<span class="chip amber">待运行 (${cases.length} 组)</span>`
+      : isStale
+        ? `<span class="chip amber">报告已过期（请重跑）</span>`
+        : report.passed
+          ? `<span class="chip green">${icon("check", "sm")}通过 ${report.passedCases}/${report.totalCases}</span>`
+          : `<span class="chip red">${icon("alert", "sm")}失败 ${report.failedCases}/${report.totalCases}</span>`;
+
+  const chBadge = (chRes, name) => {
+    if (!chRes) return `<span class="chip gray">${name}: —</span>`;
+    return `<span class="chip ${chRes.passed ? "green" : "red"}">${name}: ${chRes.passed ? "PASS" : escapeHtml(chRes.errorCode || "FAIL")}</span>`;
+  };
+
+  if (!editable) {
+    const rows = cases.map((c) => {
+      const res = reportByCase.get(c.id);
+      const httpRes = res && res.channels && res.channels.http;
+      const mcpRes = res && res.channels && res.channels.mcp;
+      const fails = [...((httpRes && httpRes.failures) || []), ...((mcpRes && mcpRes.failures) || [])];
+      return `<tr>
+        <td><strong>${escapeHtml(c.name)}</strong><div class="tiny mono">${escapeHtml(c.id)}</div></td>
+        <td class="mono tiny">${escapeHtml(c.identity?.kind === "unauthenticated" ? "未认证" : c.identity?.consumerId || "虚拟消费端")}</td>
+        <td><span class="chip ${c.expect?.outcome === "deny" ? "amber" : "blue"}">${c.expect?.outcome === "deny" ? `拒绝${c.expect?.errorCode ? ` (${escapeHtml(c.expect.errorCode)})` : ""}` : "允许"}</span></td>
+        <td><div class="row wrap">${chBadge(httpRes, "HTTP")}${chBadge(mcpRes, "MCP")}</div>${fails.length ? `<div class="tiny danger-text">${escapeHtml(fails[0])}</div>` : ""}</td>
+      </tr>`;
+    }).join("");
+    return panel("", tableView(["示例", "身份", "期望", "HTTP / MCP 验收结果"], rows, "未保存验收示例；建议在“调试”页添加后固化为发布门禁。"), {
+      attrs: `data-panel="acceptance-review"`,
+      headExtra: `<div class="head-left"><h2>可重复验收示例</h2>${summaryChip}</div><button class="btn sm" id="runReviewAcceptanceBtn" type="button" ${disabledAttr(Store.acceptanceBusy || !cases.length)}>${icon("play", "sm")}执行候选版本验收 (HTTP + MCP)</button>`
+    });
+  }
+
+  const editRows = cases.map((c, idx) => {
+    const res = reportByCase.get(c.id);
+    const httpRes = res && res.channels && res.channels.http;
+    const mcpRes = res && res.channels && res.channels.mcp;
+    const paramsVal = c._paramsText !== undefined ? c._paramsText : JSON.stringify(c.request?.params || {});
+    const reqVal = (c.expect?.requiredFields || []).join(", ");
+    const forbVal = (c.expect?.forbiddenFields || []).join(", ");
+    return `<tr>
+      <td><input class="mono" data-acceptance-idx="${idx}" data-acceptance-field="name" aria-label="示例名称" value="${escapeHtml(c.name || "")}" /></td>
+      <td><select data-acceptance-idx="${idx}" data-acceptance-field="identityKind" aria-label="调用身份">${options(["consumer", "unauthenticated"], c.identity?.kind || "consumer", { consumer: "消费端", unauthenticated: "未认证" })}</select><input class="mono" style="margin-top:4px;" data-acceptance-idx="${idx}" data-acceptance-field="consumerId" placeholder="消费端 ID（留空用虚拟绑定）" value="${escapeHtml(c.identity?.consumerId || "")}" /></td>
+      <td><input class="mono" data-acceptance-idx="${idx}" data-acceptance-field="paramsJson" aria-label="参数 JSON" value="${escapeHtml(paramsVal)}" /></td>
+      <td><select data-acceptance-idx="${idx}" data-acceptance-field="outcome" aria-label="期望结果">${options(["allow", "deny"], c.expect?.outcome || "allow", { allow: "允许", deny: "拒绝" })}</select><input class="mono" style="margin-top:4px;" data-acceptance-idx="${idx}" data-acceptance-field="errorCode" placeholder="拒绝错误码（可选）" value="${escapeHtml(c.expect?.errorCode || "")}" /></td>
+      <td><input class="mono" data-acceptance-idx="${idx}" data-acceptance-field="requiredFields" placeholder="必含字段 a, b" value="${escapeHtml(reqVal)}" /><input class="mono" style="margin-top:4px;" data-acceptance-idx="${idx}" data-acceptance-field="forbiddenFields" placeholder="禁出字段 ssn" value="${escapeHtml(forbVal)}" /></td>
+      <td><div class="row wrap">${chBadge(httpRes, "HTTP")}${chBadge(mcpRes, "MCP")}</div></td>
+      <td><button class="btn ghost icon-only danger-text" data-delete-acceptance-case="${idx}" type="button" aria-label="删除验收示例">${icon("trash", "sm")}</button></td>
+    </tr>`;
+  }).join("");
+
+  return panel("", tableView(["示例名称", "身份", "请求参数 (JSON)", "期望结果", "字段断言", "双通道状态", ""], editRows, "暂无验收示例。点击“添加示例”定义 HTTP + MCP 自动验收契约。", "editable"), {
+    attrs: `data-panel="acceptance-cases"`,
+    headExtra: `<div class="head-left"><h2>可重复验收示例 (HTTP + MCP)</h2>${summaryChip}</div><div class="row"><button class="btn sm" id="addAcceptanceCaseBtn" type="button">${icon("plus", "sm")}添加示例</button><button class="btn sm" id="saveAcceptanceCasesBtn" type="button">${icon("save", "sm")}保存验收示例</button><button class="btn sm primary" id="runAcceptanceBtn" type="button" ${disabledAttr(Store.acceptanceBusy || !cases.length)}>${icon("play", "sm")}运行 HTTP + MCP 验收</button></div>`
+  });
 }
 
 function renderApprovalPolicy() {
@@ -1625,12 +1772,24 @@ function renderImpactPanel(impactRead) {
   if (!imp) return panel("影响分析", `<div class="empty">无待发布候选，暂无影响分析。</div>`);
   const added = (imp.fields && imp.fields.added) || [];
   const removed = (imp.fields && imp.fields.removed) || [];
-  return panel("影响分析", kvList([
+  const compat = imp.compatibility || null;
+  const verdict = (compat && compat.verdict) || "compatible";
+  const cmeta = COMPAT_META[verdict] || COMPAT_META.compatible;
+  const reasons = Array.isArray(compat && compat.reasons) ? compat.reasons : [];
+  const reasonListHtml = reasons.length
+    ? `<ul class="reason-list" style="margin-top:10px;">${reasons.map((r) => `<li class="${r.severity === "parallel_version_required" ? "danger-text" : "warn"}">${icon("alert", "sm")}<span class="muted"><span class="mono">${escapeHtml(r.code)}</span> · ${escapeHtml(r.message)}</span></li>`).join("")}</ul>`
+    : "";
+
+  return panel("影响分析", `${kvList([
+    ["相容性判定", `<span class="chip ${cmeta.tone}" data-compatibility-verdict="${escapeHtml(verdict)}">${escapeHtml(cmeta.label)}</span>`],
     ["新增字段", added.length ? added.map(escapeHtml).join(", ") : "无", "mono"],
     ["移除字段", removed.length ? removed.map(escapeHtml).join(", ") : "无", "mono"],
     ["受影响绑定", String(imp.bindings ? imp.bindings.total : 0)],
     ["受影响消费者", String(imp.consumers ? imp.consumers.count : 0)]
-  ]), { bodyPad: true, headRight: `<span class="tiny">环境 <span class="mono">${escapeHtml(imp.environment || "prod")}</span></span>` });
+  ])}${reasonListHtml}`, {
+    bodyPad: true,
+    headExtra: `<div class="head-left"><h2>影响分析</h2><span class="chip ${cmeta.tone}">${escapeHtml(cmeta.label)}</span></div><span class="tiny">环境 <span class="mono">${escapeHtml(imp.environment || "prod")}</span></span>`
+  });
 }
 
 function renderReview(api) {
@@ -1658,8 +1817,16 @@ function renderReview(api) {
     : approvalsFailed
       ? noticeBox("", "alert", `审批记录未读取成功（${escapeHtml(readFailedLabel(approvalsRead, ""))}），为避免误判已禁用审批操作。<button class="btn sm" type="button" data-selected-reload>重新加载</button>`, `data-role-gate="approvals"`)
       : `<div class="tiny muted" data-role-gate="review">当前角色无审批权限（需要 reviewer / api-admin / platform-admin）。</div>`;
+  const compatData = review.impact && review.impact.state === "ok" && review.impact.data ? review.impact.data.compatibility : null;
+  const migrationGateHtml = Store.session.mode === "server" && compatData && compatData.verdict === "migration_required"
+    ? `<div class="stack" style="gap:6px;" data-compatibility-ack="true"><label class="checkbox-row"><input id="compatibilityAckCheckbox" type="checkbox" ${Store.compatibilityAck ? "checked" : ""} /><span>确认已协调调用方完成迁移</span></label><input id="compatibilityAckNote" placeholder="迁移说明（可选）" value="${escapeHtml(Store.compatibilityAckNote || "")}" /></div>`
+    : "";
+  const emergencyGateHtml = Store.session.mode === "server" && compatData && compatData.canEmergencyOverride && Store.canEmergencyOverride()
+    ? `<div class="stack" style="gap:6px;" data-emergency-revocation="true"><label class="checkbox-row"><input id="emergencyRevocationToggle" type="checkbox" ${Store.emergencyRevocation ? "checked" : ""} /><span>紧急撤权：立即收紧字段/移除曝光</span></label>${Store.emergencyRevocation ? `<input id="emergencyRevocationReason" placeholder="填写紧急撤权理由（至少 8 字，写入审计）" value="${escapeHtml(Store.emergencyRevocationReason || "")}" />` : ""}</div>`
+    : "";
+
   const publishActions = Store.canPublish()
-    ? `<button class="btn primary block" id="publishBtn" type="button" ${disabledAttr(locked)}>立即发布</button><div class="pair"><button class="btn" id="scheduleBtn" type="button" ${disabledAttr(locked)}>${icon("calendar", "sm")}定时发布</button><button class="btn danger" id="rollbackBtn" type="button" ${disabledAttr(locked)}>${icon("rotate", "sm")}回滚</button></div>`
+    ? `${migrationGateHtml}${emergencyGateHtml}<button class="btn primary block" id="publishBtn" type="button" ${disabledAttr(locked)}>立即发布</button><div class="pair"><button class="btn" id="scheduleBtn" type="button" ${disabledAttr(locked)}>${icon("calendar", "sm")}定时发布</button><button class="btn danger" id="rollbackBtn" type="button" ${disabledAttr(locked)}>${icon("rotate", "sm")}回滚</button></div>`
     : `<div class="tiny muted" data-role-gate="publish">当前角色无发布权限（需要 developer-owner / api-admin / platform-admin）。</div>`;
 
   const kvRows = [
@@ -1680,6 +1847,7 @@ function renderReview(api) {
       })}
       ${renderApprovalPolicy()}
       ${renderImpactPanel(review.impact)}
+      ${Store.session.mode === "server" ? renderAcceptancePanel(api, { editable: false }) : ""}
     </div>
     <div class="stack sticky">
       ${panel("发布控制", kvList(kvRows), { bodyPad: true, headExtra: `<h2>发布控制</h2>${statusChip(api.status)}`, foot: `<div class="panel-foot release-actions">${reviewActions}${publishActions}</div>` })}
@@ -2156,6 +2324,67 @@ function bindActions() {
 
   const api = Store.selectedApi;
   onAll("[data-debug-param]", "input", (inp, e) => { api.params[Number(inp.dataset.debugParam)].example = e.target.value; });
+  on("#compatibilityAckCheckbox", "change", (e) => { Store.compatibilityAck = Boolean(e.target.checked); render(); });
+  on("#compatibilityAckNote", "input", (e) => { Store.compatibilityAckNote = e.target.value; });
+  on("#emergencyRevocationToggle", "change", (e) => { Store.emergencyRevocation = Boolean(e.target.checked); render(); });
+  on("#emergencyRevocationReason", "input", (e) => { Store.emergencyRevocationReason = e.target.value; });
+  on("#addAcceptanceCaseBtn", "click", () => {
+    if (!Array.isArray(api.acceptanceCases)) api.acceptanceCases = [];
+    const n = api.acceptanceCases.length + 1;
+    api.acceptanceCases.push({
+      id: `case-${n}`,
+      name: `验收示例 ${n}`,
+      identity: { kind: "consumer", consumerId: null, allowedFields: null },
+      request: { params: Object.fromEntries((api.params || []).map((p) => [p.name, p.example || ""])), channels: ["http", "mcp"] },
+      expect: { outcome: "allow", errorCode: null, requiredFields: [], forbiddenFields: [], maskedFields: [] }
+    });
+    render();
+  });
+  on("#saveAcceptanceCasesBtn", "click", () => run(() => {
+    for (const c of api.acceptanceCases || []) {
+      if (typeof c._paramsText === "string") {
+        c.request = c.request || { channels: ["http", "mcp"] };
+        c.request.params = JSON.parse(c._paramsText || "{}");
+        delete c._paramsText;
+      }
+    }
+    return Store.saveAcceptanceCases();
+  }));
+  on("#runAcceptanceBtn", "click", () => run(() => Store.runAcceptance()));
+  on("#runReviewAcceptanceBtn", "click", () => run(() => Store.runAcceptance(api.openCandidate && api.openCandidate.id)));
+  onAll("[data-delete-acceptance-case]", "click", (btn) => {
+    (api.acceptanceCases || []).splice(Number(btn.dataset.deleteAcceptanceCase), 1);
+    render();
+  });
+  const parseCsv = (txt) => String(txt || "").split(",").map((s) => s.trim()).filter(Boolean);
+  onAll("[data-acceptance-idx]", "input", (inp, e) => {
+    const c = (api.acceptanceCases || [])[Number(inp.dataset.acceptanceIdx)];
+    if (!c) return;
+    const f = inp.dataset.acceptanceField;
+    const val = e.target.value;
+    if (f === "name") c.name = val;
+    else if (f === "consumerId") { c.identity = c.identity || { kind: "consumer" }; c.identity.consumerId = val.trim() || null; }
+    else if (f === "paramsJson") c._paramsText = val;
+    else if (f === "errorCode") { c.expect = c.expect || { outcome: "allow" }; c.expect.errorCode = val.trim() || null; }
+    else if (f === "requiredFields") { c.expect = c.expect || { outcome: "allow" }; c.expect.requiredFields = parseCsv(val); }
+    else if (f === "forbiddenFields") { c.expect = c.expect || { outcome: "allow" }; c.expect.forbiddenFields = parseCsv(val); }
+  });
+  onAll("[data-acceptance-idx]", "change", (inp, e) => {
+    if (inp.tagName !== "SELECT") return;
+    const c = (api.acceptanceCases || [])[Number(inp.dataset.acceptanceIdx)];
+    if (!c) return;
+    const f = inp.dataset.acceptanceField;
+    if (f === "identityKind") {
+      c.identity = c.identity || {};
+      c.identity.kind = e.target.value;
+      if (e.target.value === "unauthenticated") { c.identity.consumerId = null; c.identity.allowedFields = null; }
+    } else if (f === "outcome") {
+      c.expect = c.expect || {};
+      c.expect.outcome = e.target.value;
+      if (e.target.value === "allow") c.expect.errorCode = null;
+    }
+    render();
+  });
   if (Store.isFormLocked()) return;
   for (const [sel, key] of [["#apiName", "name"], ["#apiPath", "path"], ["#pythonScriptEditor", "python"]]) {
     on(sel, "input", (e) => Store.updateApi({ [key]: e.target.value }));

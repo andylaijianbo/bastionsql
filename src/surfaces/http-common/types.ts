@@ -104,6 +104,7 @@ export type StudioAppDependencies = {
   store: any;
   identity: any;
   publication: any;
+  acceptance?: any;
   execution: any;
   mcp: any;
   authoringMcp?: any;

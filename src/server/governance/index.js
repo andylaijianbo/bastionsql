@@ -9,7 +9,14 @@
 const policy = require("./policy");
 const { evaluatePolicy } = require("./rules");
 const { verifyApprovals } = require("./approval");
-const { analyzeImpact } = require("./impact");
+const { analyzeImpact, classifyCompatibility } = require("./impact");
+const {
+  MAX_ACCEPTANCE_CASES,
+  normalizeAcceptanceCases,
+  computeAcceptanceCasesHash,
+  evaluateChannelAssertions,
+  createAcceptanceService
+} = require("./acceptance.ts");
 const { ENVIRONMENTS } = require("./common");
 
 module.exports = {
@@ -31,6 +38,12 @@ module.exports = {
   evaluatePolicy,
   verifyApprovals,
 
-  // change analysis
-  analyzeImpact
+  // change analysis & acceptance
+  analyzeImpact,
+  classifyCompatibility,
+  MAX_ACCEPTANCE_CASES,
+  normalizeAcceptanceCases,
+  computeAcceptanceCasesHash,
+  evaluateChannelAssertions,
+  createAcceptanceService
 };

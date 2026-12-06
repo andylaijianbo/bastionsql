@@ -14,6 +14,7 @@ const { sendJson, readBody } = require("../http-common/transport.ts");
 type ApisCandidatesDeps = {
   store: any;
   publication: any;
+  acceptance?: any;
   execution: any;
   datasources?: any;
   config: any;
@@ -26,6 +27,7 @@ const API_ID_REGEX = /^[a-z0-9][a-z0-9-]{2,63}$/;
 function createApisCandidatesManageHandler({
   store,
   publication,
+  acceptance = null,
   execution,
   config,
   broadcastToolsChangedByApi
@@ -258,7 +260,9 @@ function createApisCandidatesManageHandler({
       const result = await publication.activate({
         candidateId: resourceId,
         actor: { id: actor.id, roles: actor.roles, team: actor.team },
-        environment: activateBody && activateBody.environment
+        environment: activateBody && activateBody.environment,
+        compatibilityAck: activateBody && activateBody.compatibilityAck,
+        emergencyRevocation: activateBody && activateBody.emergencyRevocation
       });
       // Activation is the other change that rewrites the tool list every
       // consumer bound to this API sees (review-08 §2).
@@ -267,6 +271,59 @@ function createApisCandidatesManageHandler({
         (result && result.environment) || (activateBody && activateBody.environment)
       );
       sendJson(res, 200, result);
+      return true;
+    }
+
+    // GET /manage/apis/:id/acceptance-cases
+    if (resource === "apis" && resourceId && subAction === "acceptance-cases" && req.method === "GET") {
+      if (!acceptance) throw new KernelError(CODES.SQLAPI_NOT_FOUND, "Acceptance service is unavailable");
+      const cases = await acceptance.listCases({ apiId: resourceId, actor });
+      sendJson(res, 200, { apiId: resourceId, cases });
+      return true;
+    }
+
+    // PUT /manage/apis/:id/acceptance-cases
+    if (resource === "apis" && resourceId && subAction === "acceptance-cases" && req.method === "PUT") {
+      if (!acceptance) throw new KernelError(CODES.SQLAPI_NOT_FOUND, "Acceptance service is unavailable");
+      const body = await readBody(req);
+      const result = await acceptance.saveCases({
+        apiId: resourceId,
+        cases: Array.isArray(body) ? body : body.cases,
+        actor
+      });
+      sendJson(res, 200, result);
+      return true;
+    }
+
+    // POST /manage/apis/:id/acceptance-run
+    if (resource === "apis" && resourceId && subAction === "acceptance-run" && req.method === "POST") {
+      if (!acceptance) throw new KernelError(CODES.SQLAPI_NOT_FOUND, "Acceptance service is unavailable");
+      const body = await readBody(req);
+      const report = await acceptance.runCases({
+        apiId: resourceId,
+        candidateId: body.candidateId || null,
+        environment: body.environment || null,
+        caseIds: Array.isArray(body.caseIds) ? body.caseIds : null,
+        actor
+      });
+      sendJson(res, 200, report);
+      return true;
+    }
+
+    // POST /manage/candidates/:cid/acceptance-run
+    if (resource === "candidates" && resourceId && subAction === "acceptance-run" && req.method === "POST") {
+      if (!acceptance) throw new KernelError(CODES.SQLAPI_NOT_FOUND, "Acceptance service is unavailable");
+      const candidate = await store.candidates.get(resourceId);
+      if (!candidate) throw new KernelError(CODES.SQLAPI_NOT_FOUND, `Candidate '${resourceId}' not found`);
+      const body = await readBody(req);
+      const report = await acceptance.runCases({
+        apiId: candidate.apiId,
+        candidateId: resourceId,
+        environment: body.environment || candidate.environment || null,
+        caseIds: Array.isArray(body.caseIds) ? body.caseIds : null,
+        actor
+      });
+      sendJson(res, 200, report);
       return true;
     }
 

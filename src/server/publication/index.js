@@ -9,6 +9,7 @@ const { ROLES } = require("../../kernel/roles");
 // are always produced by one evaluation path.
 const { DEFAULT_POLICY, evaluatePolicy } = require("../governance");
 const { analyzeImpact } = require("../governance/impact");
+const { computeAcceptanceCasesHash } = require("../governance/acceptance.ts");
 const {
   withTransaction,
   recordAudit,
@@ -528,7 +529,13 @@ function createPublicationService(store, options = {}) {
       });
     },
 
-    async activate({ candidateId, actor, environment }) {
+    async activate({
+      candidateId,
+      actor,
+      environment,
+      compatibilityAck = null,
+      emergencyRevocation = null
+    }) {
       const actorRef = actor || {};
       const activateActor = actorFrom(actorRef, typeof actorRef === "string" ? actorRef : null);
       requireActionRole(
@@ -749,6 +756,110 @@ function createPublicationService(store, options = {}) {
         }
       }
 
+      // Pre-publish Compatibility Gate & Emergency Revocation Override
+      const impactConsumers = typeof store.consumers?.list === "function" ? await store.consumers.list() : [];
+      const impactReport = analyzeImpact({
+        candidate: {
+          apiId: candidate.apiId,
+          ownerTeam: (candidateApi && candidateApi.ownerTeam) || null,
+          api: candidateDefinition.api || {},
+          fields: candidateDefinition.fields || [],
+          params: candidateDefinition.params || [],
+          analysis: candidate.analysis || {}
+        },
+        activeRelease: activeRelease || null,
+        bindings: policyBindings,
+        consumers: impactConsumers,
+        environment: candidateEnvironment
+      });
+      const compatibility = impactReport.compatibility || {
+        verdict: "compatible",
+        breaking: false,
+        canEmergencyOverride: false,
+        reasons: []
+      };
+
+      const emergencyRequested = Boolean(
+        emergencyRevocation &&
+          typeof emergencyRevocation === "object" &&
+          emergencyRevocation.enabled === true
+      );
+      let emergencyReason = null;
+      if (emergencyRequested) {
+        if (!hasAnyRole(activateActor, [ROLES.API_ADMIN, ROLES.PLATFORM_ADMIN])) {
+          throw new KernelError(
+            CODES.SQLAPI_FORBIDDEN,
+            `Actor '${activateActor.id}' lacks authority for emergency revocation override; requires api-admin or platform-admin`
+          );
+        }
+        const rawReason =
+          typeof emergencyRevocation.reason === "string" ? emergencyRevocation.reason.trim() : "";
+        if (rawReason.length < 8 || rawReason.length > 500) {
+          throw new KernelError(
+            CODES.SQLAPI_VALIDATION_FAILED,
+            "Emergency revocation override requires a justification reason between 8 and 500 characters"
+          );
+        }
+        if (!compatibility.canEmergencyOverride) {
+          throw new KernelError(
+            CODES.SQLAPI_VALIDATION_FAILED,
+            "Emergency revocation override is only permitted when breaking changes are strictly field removals or field permission tightening"
+          );
+        }
+        emergencyReason = rawReason;
+      }
+
+      const migrationAcknowledged = Boolean(
+        compatibilityAck === true ||
+          (typeof compatibilityAck === "string" && compatibilityAck.trim().length > 0) ||
+          (compatibilityAck &&
+            typeof compatibilityAck === "object" &&
+            compatibilityAck.acknowledged === true)
+      );
+
+      if (compatibility.verdict === "migration_required" && !migrationAcknowledged && !emergencyRequested) {
+        throw new KernelError(
+          CODES.SQLAPI_COMPATIBILITY_MIGRATION_REQUIRED,
+          `Activation blocked: breaking contract change requires caller migration acknowledgement (${compatibility.summary})`,
+          { compatibility, retry: false }
+        );
+      }
+
+      if (compatibility.verdict === "parallel_version_required" && !emergencyRequested) {
+        throw new KernelError(
+          CODES.SQLAPI_COMPATIBILITY_PARALLEL_VERSION_REQUIRED,
+          `Activation blocked: incompatible change requires publishing a parallel new API version (${compatibility.summary})`,
+          { compatibility, retry: false }
+        );
+      }
+
+      // Pre-publish Acceptance Gate
+      const savedCases = Array.isArray(candidateApi?.acceptanceCases) ? candidateApi.acceptanceCases : [];
+      let acceptanceVerified = false;
+      if (savedCases.length > 0 && !emergencyRequested) {
+        const expectedCasesHash = computeAcceptanceCasesHash(savedCases);
+        const report = candidate.acceptanceReport || null;
+        if (
+          !report ||
+          report.definitionHash !== currentHash ||
+          report.casesHash !== expectedCasesHash
+        ) {
+          throw new KernelError(
+            CODES.SQLAPI_ACCEPTANCE_FAILED,
+            "Acceptance cases must be executed against the current candidate definition before activation",
+            { reason: "missing_or_stale", definitionHash: currentHash, casesHash: expectedCasesHash, retry: false }
+          );
+        }
+        if (!report.passed) {
+          throw new KernelError(
+            CODES.SQLAPI_ACCEPTANCE_FAILED,
+            `Acceptance verification failed (${report.failedCases}/${report.totalCases} failing); fix failing HTTP/MCP cases before activation`,
+            { reason: "failed", failedCases: report.failedCases, totalCases: report.totalCases, retry: false }
+          );
+        }
+        acceptanceVerified = true;
+      }
+
       // Release numbers come from the release history, never from the active
       // pointer, so a rollback cannot cause an already used number to repeat.
       const history = await store.releases.list(candidate.apiId);
@@ -762,6 +873,30 @@ function createPublicationService(store, options = {}) {
         definition: candidate.definition,
         analysis: candidate.analysis,
         approvals,
+        compatibilityVerdict: compatibility.verdict,
+        ...(emergencyRequested
+          ? {
+              compatibilityOverride: {
+                kind: "emergency_revocation",
+                reason: emergencyReason,
+                actor: actorRef.id || actorRef
+              }
+            }
+          : migrationAcknowledged && compatibility.verdict === "migration_required"
+            ? {
+                compatibilityOverride: {
+                  kind: "migration_acknowledged",
+                  note:
+                    typeof compatibilityAck === "string"
+                      ? compatibilityAck.trim()
+                      : typeof compatibilityAck === "object" && typeof compatibilityAck.note === "string"
+                        ? compatibilityAck.note.trim()
+                        : null,
+                  actor: actorRef.id || actorRef
+                }
+              }
+            : {}),
+        acceptanceVerified,
         // A release belongs to exactly one environment (review-06 §1).
         environment: candidateEnvironment,
         activatedBy: actorRef.id || actorRef,
@@ -803,6 +938,23 @@ function createPublicationService(store, options = {}) {
         actor: actorRef.id || actorRef,
         at: new Date().toISOString()
       });
+
+      if (emergencyRequested) {
+        await recordAudit(
+          store,
+          auditWho,
+          "candidate.emergency_revocation",
+          "candidate",
+          candidateId,
+          `Emergency revocation activated for ${candidate.apiId}: ${emergencyReason}`,
+          {
+            reason: emergencyReason,
+            verdict: compatibility.verdict,
+            reasons: compatibility.reasons,
+            skippedAcceptanceCheck: savedCases.length > 0
+          }
+        );
+      }
 
       await recordAudit(store, auditWho, "candidate.activate", "candidate", candidateId, `Activated release for ${candidate.apiId}`);
       return { release };

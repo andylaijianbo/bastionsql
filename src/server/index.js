@@ -5,7 +5,7 @@ const { createDataSourceRegistry } = require("./datasource");
 const { createExecutionService } = require("./execution");
 const { createMcpService } = require("./mcp");
 const { createAuthoringMcpService } = require("../control-plane/authoring");
-const { loadPolicy, policySummary } = require("./governance");
+const { loadPolicy, policySummary, createAcceptanceService } = require("./governance");
 const { createStructuredLogger } = require("./operations/logging");
 const { createAuthRuntime } = require("./auth/runtime");
 const { createStudioServerApp } = require("./http");
@@ -485,6 +485,15 @@ function createStudioServer(options = {}) {
       sharedRateLimitKey: rateLimitKey,
       servingMetrics
     });
+  const acceptance =
+    options.acceptance ||
+    createAcceptanceService({
+      store,
+      datasources,
+      config: effectiveConfig,
+      env,
+      paramHashKey
+    });
   const mcp = options.mcp || createMcpService({ store, identity, execution });
   const authoringMcp =
     options.authoringMcp ||
@@ -617,6 +626,7 @@ function createStudioServer(options = {}) {
           }
         : null,
     publication,
+    acceptance,
     datasources,
     execution,
     mcp,
@@ -1356,6 +1366,7 @@ function createStudioServer(options = {}) {
     store,
     identity,
     publication,
+    acceptance,
     datasources,
     execution,
     mcp,
@@ -1866,6 +1877,7 @@ module.exports = {
   createPublicationService,
   createDataSourceRegistry,
   createExecutionService,
+  createAcceptanceService,
   createMcpService,
   createAuthoringMcpService
 };

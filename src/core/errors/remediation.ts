@@ -134,6 +134,24 @@ const REMEDIATION_RULES: Record<string, RemediationRule> = {
     action: "inspect_error_and_retry",
     buildHint: () =>
       "Execution failed unexpectedly. Inspect the error message and traceId; retry only if the failure is transient."
+  },
+  SQLAPI_COMPATIBILITY_MIGRATION_REQUIRED: {
+    retryable: false,
+    action: "acknowledge_migration_or_version",
+    buildHint: () =>
+      "Breaking contract changes affect an active consumer. Coordinate caller migration and pass compatibilityAck (or use an authorized emergency revocation override for field removal/denial)."
+  },
+  SQLAPI_COMPATIBILITY_PARALLEL_VERSION_REQUIRED: {
+    retryable: false,
+    action: "publish_parallel_version",
+    buildHint: () =>
+      "Incompatible contract changes affect wire types, routes, or multiple consumers. Publish a parallel new API version/path instead of mutating the active release in-place."
+  },
+  SQLAPI_ACCEPTANCE_FAILED: {
+    retryable: false,
+    action: "fix_and_rerun_acceptance",
+    buildHint: () =>
+      "Built-in HTTP/MCP acceptance verification is missing, stale, or failing. Run and pass all acceptance cases against the current candidate definition before activation."
   }
 };
 
