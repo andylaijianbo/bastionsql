@@ -1531,6 +1531,30 @@ test.describe("Agentic 平台工作台能力", () => {
         await expect(page.locator(".mode-badge")).toContainText("服务器 · 已验证");
         await openApi(page, "Orders Restock Write", "发布评审");
         await expect(page.locator('[data-write-rollback-warning="true"]')).toContainText("不会自动回退此前已修改的业务数据");
+
+        // Issue and revoke formal write approval ticket in Review panel
+        await expect(page.locator('[data-panel="write-tickets"]')).toBeVisible();
+        await page.locator("#writeTicketMaxRows").fill("25");
+        await page.locator("#writeTicketReason").fill("Approved batch restock window for incident-88");
+        await page.locator("#issueWriteTicketBtn").click();
+        await expect(page.locator(".toast")).toContainText("已签发审批单");
+        await expect(page.locator('[data-panel="write-tickets"]')).toContainText("wtk_");
+        await expect(page.locator('[data-panel="write-tickets"]')).toContainText("有效");
+
+        await page.locator('[data-panel="write-tickets"] [data-revoke-write-ticket]').first().click();
+        await expect(page.locator(".toast")).toContainText("已撤销审批单");
+        await expect(page.locator('[data-panel="write-tickets"]')).toContainText("已撤销");
+
+        // Verify Authoring governance controls (Keyset Pagination + OBO Row Scope)
+        await openTab(page, "编写");
+        const govPanel = page.locator('[data-panel="author-governance"]');
+        await expect(govPanel).toBeVisible();
+        await expect(page.locator("#paginationModeSelect")).toBeVisible();
+        await expect(page.locator("#oboRequiredCheckbox")).toBeVisible();
+        await expect(page.locator("#rowScopeDeptInput")).toBeVisible();
+        await expect(page.locator("#rowScopeRegionInput")).toBeVisible();
+        await page.locator("#paginationModeSelect").selectOption("keyset");
+        await expect(page.locator("#paginationOrderByInput")).toBeVisible();
       } finally {
         await context.close();
       }

@@ -117,6 +117,9 @@ const Store = {
   emergencyRevocationReason: "",
   acceptanceReport: null,
   acceptanceBusy: false,
+  writeTicketMaxRows: "50",
+  writeTicketReason: "",
+  writeTicketBusy: false,
   readState: { apis: null, candidates: null, audit: null },
 
   get selectedApi() {
@@ -555,6 +558,14 @@ const Store = {
       }
       const approvals = approvalsRead.state === "ok" ? approvalsRead.data : [];
       this.acceptanceReport = (latestCandidate && latestCandidate.acceptanceReport) || null;
+      const isWriteTarget = isWriteApi({ kind: def.api?.kind || (def.api?.upstream ? "http-upstream" : "sql-read"), operation: def.api?.operation || "SELECT" });
+      let writeTicketsRead = null;
+      let writeTickets = [];
+      if (isWriteTarget) {
+        writeTicketsRead = await this.readManageState(`/apis/${encodeURIComponent(this.selectedId)}/write-tickets`);
+        if (!this.isCurrentSession(generation)) return;
+        writeTickets = writeTicketsRead.state === "ok" && Array.isArray(writeTicketsRead.data?.tickets) ? writeTicketsRead.data.tickets : [];
+      }
       this.selected = {
         id: this.selectedId,
         name: loaded.api?.name || this.selectedId,
@@ -567,11 +578,14 @@ const Store = {
         upstream: def.api?.upstream ? { method: def.api.upstream.method || "GET", url: def.api.upstream.url || "" } : { method: "GET", url: "" },
         python: def.api?.python || def.python || "",
         limits: def.api?.limits ? { ...def.api.limits } : {},
-        agentic: def.api?.agentic ? { ...def.api.agentic } : {},
+        pagination: def.api?.pagination ? structuredClone(def.api.pagination) : null,
+        agentic: normalizeAgenticState(def.api?.agentic),
         sql: def.sql || "",
         params: def.params || [],
         fields: def.fields || [],
         acceptanceCases: Array.isArray(loaded.api?.acceptanceCases) ? structuredClone(loaded.api.acceptanceCases) : [],
+        writeTickets,
+        writeTicketsRead,
         status: loaded.api?.status || (loaded.activeRelease ? "Published" : "Draft"),
         risk: def.risk || "Low",
         owner: loaded.api?.owner || loaded.api?.ownerTeam,
@@ -681,6 +695,9 @@ const Store = {
         emergencyRevocation: false,
         emergencyRevocationReason: "",
         acceptanceReport: null,
+        writeTicketMaxRows: "50",
+        writeTicketReason: "",
+        writeTicketBusy: false,
         foreignLock: null
       });
       await this.loadSelected();
@@ -884,6 +901,47 @@ const Store = {
       this.acceptanceBusy = false;
     }
   },
+  async issueWriteTicket() {
+    if (this.session.mode !== "server" || !this.selectedId) return "仅服务端模式支持签发批量写入审批单";
+    if (!this.canReview()) return "当前角色无审批权限";
+    const maxEstimatedRows = Math.floor(Number(this.writeTicketMaxRows));
+    if (!Number.isInteger(maxEstimatedRows) || maxEstimatedRows < 1) {
+      return "最大预估影响行数必须是大于 0 的整数";
+    }
+    const reason = String(this.writeTicketReason || "").trim();
+    if (reason.length < 8) {
+      return "审批理由至少需要 8 个字符";
+    }
+    this.writeTicketBusy = true;
+    render();
+    try {
+      const ticket = await this.manageApi(`/apis/${encodeURIComponent(this.selectedId)}/write-tickets`, {
+        method: "POST",
+        body: { environment: this.environment || "prod", maxEstimatedRows, reason }
+      });
+      this.writeTicketReason = "";
+      await this.loadSelected();
+      return `已签发审批单 ${ticket.ticketId}`;
+    } finally {
+      this.writeTicketBusy = false;
+    }
+  },
+  async revokeWriteTicket(ticketId) {
+    if (this.session.mode !== "server" || !ticketId) return "仅服务端模式支持撤销审批单";
+    if (!this.canReview()) return "当前角色无审批权限";
+    this.writeTicketBusy = true;
+    render();
+    try {
+      await this.manageApi(`/write-tickets/${encodeURIComponent(ticketId)}/revoke`, {
+        method: "POST",
+        body: { reason: "Revoked via Workbench UI" }
+      });
+      await this.loadSelected();
+      return `已撤销审批单 ${ticketId}`;
+    } finally {
+      this.writeTicketBusy = false;
+    }
+  },
   async schedule() {
     try {
       if (this.session.mode === "server") return "服务端模式暂未提供定时发布（未实现）";
@@ -998,12 +1056,46 @@ const UPSTREAM_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 const resetValidation = () => ({ status: "Not validated", messages: [] });
 const resetDebug = () => ({ status: "Not run", time: "-", rows: "-", cache: "-", resultRows: [] });
 
+const formatKeysetOrderBy = (orderBy) =>
+  Array.isArray(orderBy)
+    ? orderBy
+        .filter((item) => item && item.column)
+        .map((item) => `${item.column}:${String(item.direction || "ASC").toUpperCase() === "DESC" ? "DESC" : "ASC"}`)
+        .join(", ")
+    : "";
+
+const parseKeysetOrderBy = (text) =>
+  String(text || "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const [colRaw, dirRaw] = part.split(":").map((s) => s.trim());
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(colRaw || "")) return null;
+      return { column: colRaw, direction: String(dirRaw || "ASC").toUpperCase() === "DESC" ? "DESC" : "ASC" };
+    })
+    .filter(Boolean);
+
+function normalizeAgenticState(raw) {
+  const obj = raw && typeof raw === "object" ? raw : {};
+  const rowScope = obj.rowScope && typeof obj.rowScope === "object" ? obj.rowScope : {};
+  return {
+    oboEnabled: obj.oboEnabled !== false,
+    oboRequired: Boolean(obj.oboRequired),
+    rowScope: {
+      departmentColumn: typeof rowScope.departmentColumn === "string" ? rowScope.departmentColumn : "",
+      regionColumn: typeof rowScope.regionColumn === "string" ? rowScope.regionColumn : ""
+    }
+  };
+}
+
 function emptySelected() {
   return {
     id: "", group: "", name: "", method: "GET", operation: "SELECT", path: "", status: "Draft",
     owner: "", source: "", schema: "", security: "", cache: "No cache", risk: "Low", version: 1,
-    kind: "sql-read", toolset: "", upstream: { method: "GET", url: "" }, python: "", limits: {}, agentic: { oboEnabled: true },
-    sql: "", params: [], fields: [], acceptanceCases: [],
+    kind: "sql-read", toolset: "", upstream: { method: "GET", url: "" }, python: "", limits: {},
+    pagination: null, agentic: normalizeAgenticState(null),
+    sql: "", params: [], fields: [], acceptanceCases: [], writeTickets: [], writeTicketsRead: null,
     review: { approved: false, changesRequested: false, scheduled: false, publishedAt: null },
     audit: [], versionHistory: [], snapshots: [], lock: null
   };
@@ -1047,7 +1139,10 @@ function flattenLoaded(id, loaded) {
     upstream: api.upstream ? { method: api.upstream.method || "GET", url: api.upstream.url || "" } : { method: "GET", url: "" },
     python: api.python || loaded?.python || "",
     limits: api.limits ? { ...api.limits } : {},
-    agentic: api.agentic ? { ...api.agentic } : { oboEnabled: true },
+    pagination: api.pagination ? structuredClone(api.pagination) : null,
+    agentic: normalizeAgenticState(api.agentic),
+    writeTickets: [],
+    writeTicketsRead: null,
     sql: (loaded && loaded.sql) || "",
     review,
     lock: loaded && loaded.lock,
@@ -1077,7 +1172,30 @@ function definitionBody(api) {
   }
   if (api.kind === "python-transform" || api.python) apiMeta.python = api.python || "";
   if (api.limits && (api.limits.maxResponseBytes || api.limits.batchThreshold)) apiMeta.limits = { ...api.limits };
-  if (api.agentic && api.agentic.oboEnabled !== undefined) apiMeta.agentic = { ...api.agentic };
+  if (api.pagination && api.pagination.mode === "keyset") {
+    const orderBy = Array.isArray(api.pagination.orderBy) && api.pagination.orderBy.length
+      ? api.pagination.orderBy.map((item) => ({ column: item.column, direction: item.direction === "DESC" ? "DESC" : "ASC" }))
+      : parseKeysetOrderBy(api.pagination._orderByText);
+    if (orderBy.length) {
+      const pag = { mode: "keyset", orderBy };
+      if (api.pagination.defaultPageSize >= 1) pag.defaultPageSize = Math.floor(Number(api.pagination.defaultPageSize));
+      if (api.pagination.maxPageSize >= 1) pag.maxPageSize = Math.floor(Number(api.pagination.maxPageSize));
+      apiMeta.pagination = pag;
+    }
+  }
+  if (api.agentic) {
+    const agenticOut = {};
+    if (api.agentic.oboEnabled !== undefined) agenticOut.oboEnabled = Boolean(api.agentic.oboEnabled);
+    if (api.agentic.oboRequired) agenticOut.oboRequired = true;
+    const deptCol = String(api.agentic.rowScope?.departmentColumn || "").trim();
+    const regionCol = String(api.agentic.rowScope?.regionColumn || "").trim();
+    if (deptCol || regionCol) {
+      agenticOut.rowScope = {};
+      if (deptCol) agenticOut.rowScope.departmentColumn = deptCol;
+      if (regionCol) agenticOut.rowScope.regionColumn = regionCol;
+    }
+    if (Object.keys(agenticOut).length) apiMeta.agentic = agenticOut;
+  }
   return { api: apiMeta, sql: api.sql, params: api.params, fields: api.fields };
 }
 
@@ -1666,6 +1784,20 @@ function renderAuthor(api) {
         ${fieldWrap("响应字节预算", `<input id="maxResponseBytesInput" type="number" min="256" aria-label="响应字节预算" placeholder="默认 65536" value="${escapeHtml(api.limits?.maxResponseBytes ?? "")}" ${dis} />`)}
         <div class="field"><span>OBO 委派上下文</span><label class="checkbox-row"><input id="oboEnabledCheckbox" type="checkbox" aria-label="启用 OBO 委派上下文" ${api.agentic?.oboEnabled === false ? "" : "checked"} ${dis} /><span>按最终用户身份二次收敛字段权限</span></label></div>
       </div>${kindExtras}</div>`, { bodyPad: true, attrs: `data-agentic-config="true"`, headRight: `<span class="tiny">编译至 CapabilityIR · 同步到 /mcp 工具契约</span>` })}
+    ${panel("分页与行级权限（可选）", `<div class="stack">
+      <div class="config-grid">
+        <div class="field"><span>分页模式</span><select id="paginationModeSelect" aria-label="分页模式" ${dis}>${options(["none", "keyset"], api.pagination?.mode === "keyset" ? "keyset" : "none", { none: "默认（无游标分页）", keyset: "SQL Keyset 游标分页" })}</select></div>
+        ${api.pagination?.mode === "keyset"
+          ? `${fieldWrap("排序列 (col:ASC|DESC)", `<input id="paginationOrderByInput" class="mono" aria-label="Keyset 排序列" placeholder="created_at:DESC, id:ASC" value="${escapeHtml(api.pagination._orderByText !== undefined ? api.pagination._orderByText : formatKeysetOrderBy(api.pagination.orderBy))}" ${dis} />`)}${fieldWrap("默认页大小", `<input id="paginationDefaultSizeInput" type="number" min="1" aria-label="默认页大小" placeholder="20" value="${escapeHtml(api.pagination.defaultPageSize ?? "")}" ${dis} />`)}${fieldWrap("最大页大小", `<input id="paginationMaxSizeInput" type="number" min="1" aria-label="最大页大小" placeholder="100" value="${escapeHtml(api.pagination.maxPageSize ?? "")}" ${dis} />`)}`
+          : `<div class="tiny muted" style="grid-column: span 3; align-self: end;">小结果集直接返回；需稳定翻页时启用 Keyset 游标分页，由数据库从上一页最后一行继续查询。</div>`}
+      </div>
+      <div class="config-grid">
+        <div class="field"><span>强制 OBO 身份</span><label class="checkbox-row"><input id="oboRequiredCheckbox" type="checkbox" aria-label="强制 OBO 用户身份" ${api.agentic?.oboRequired ? "checked" : ""} ${dis} /><span>无已验证用户上下文时直接拒绝</span></label></div>
+        ${fieldWrap("部门行隔离列", `<input id="rowScopeDeptInput" class="mono" aria-label="部门隔离列" placeholder="例如 department" value="${escapeHtml(api.agentic?.rowScope?.departmentColumn || "")}" ${dis} />`)}
+        ${fieldWrap("区域行隔离列", `<input id="rowScopeRegionInput" class="mono" aria-label="区域隔离列" placeholder="例如 region" value="${escapeHtml(api.agentic?.rowScope?.regionColumn || "")}" ${dis} />`)}
+        <div class="tiny muted" style="align-self: end;">配置部门或区域列名后，服务端会在执行前自动注入只读范围条件，不依赖 SQL 手写。</div>
+      </div>
+    </div>`, { bodyPad: true, attrs: `data-panel="author-governance"`, headRight: `<span class="tiny">Keyset Cursor · OBO Row Scope</span>` })}
     ${panel("SQL", `<div class="sql-editor-wrap"><div class="sql-gutter" id="sqlGutter">${gutterFor(api.sql)}</div><div class="sql-area"><pre class="sql-highlight" id="sqlHighlight" aria-hidden="true">${highlightSql(api.sql)}</pre><textarea class="sql-editor" id="sqlEditor" aria-label="SQL 编辑器" spellcheck="false" ${dis}>${escapeHtml(api.sql)}</textarea></div></div><div class="validation-row">${renderValidation()}</div>`, { headRight: `<span class="tiny">query.sql · 参数使用 :name 绑定</span>` })}
     ${panel("", tableView(["名称", "类型", "来源", "示例值", ""], (api.params || []).map((p, idx) => `<tr><td><input class="mono" data-param="${idx}" data-field="name" aria-label="参数名" value="${escapeHtml(p.name)}" ${dis} /></td><td><select data-param="${idx}" data-field="type" aria-label="参数类型" ${dis}>${options(PARAM_TYPES, p.type)}</select></td><td><select data-param="${idx}" data-field="source" aria-label="参数来源" ${dis}>${options(["Path", "Query", "Body"], p.source, sourceLabels)}</select></td><td><input data-param="${idx}" data-field="example" aria-label="示例值" value="${escapeHtml(p.example ?? "")}" ${dis} /></td><td><button class="btn ghost icon-only danger-text" data-delete-param="${idx}" type="button" aria-label="删除参数" ${dis}>${icon("trash", "sm")}</button></td></tr>`).join(""), "没有参数。", "editable"), { headExtra: `<div class="head-left"><h2>参数</h2><span class="chip gray">${(api.params || []).length}</span></div><button class="btn sm" id="addParamBtn" type="button" ${dis}>${icon("plus", "sm")}添加</button>` })}
     ${panel("", tableView(["字段", "类型", "权限", ""], (api.fields || []).map((f, idx) => `<tr><td><input class="mono" data-response-field="${idx}" data-field="name" aria-label="字段名" value="${escapeHtml(f.name)}" ${dis} /></td><td><select data-response-field="${idx}" data-field="type" aria-label="字段类型" ${dis}>${options(FIELD_TYPES, f.type)}</select></td><td><select data-response-field="${idx}" data-field="permission" aria-label="字段权限" ${dis}>${options(["Allowed", "Denied"], f.permission, permissionLabels)}</select></td><td><button class="btn ghost icon-only danger-text" data-delete-field="${idx}" type="button" aria-label="删除字段" ${dis}>${icon("trash", "sm")}</button></td></tr>`).join(""), "没有回传字段。", "editable"), { headExtra: `<div class="head-left"><h2>回传字段</h2><span class="chip gray">${(api.fields || []).length}</span></div><button class="btn sm" id="addFieldBtn" type="button" ${dis}>${icon("plus", "sm")}添加</button>` })}
@@ -1856,6 +1988,48 @@ function isWriteApi(api) {
   return op === "INSERT" || op === "UPDATE" || op === "DELETE";
 }
 
+function renderWriteTicketsPanel(api) {
+  if (Store.session.mode !== "server" || !isWriteApi(api)) return "";
+  const ticketsRead = api.writeTicketsRead || null;
+  const tickets = Array.isArray(api.writeTickets) ? api.writeTickets : [];
+  const headExtra = `<div class="head-left"><h2>批量写入审批单</h2><span class="chip gray">${tickets.length}</span></div><span class="tiny">环境 <span class="mono">${escapeHtml(Store.environment || "prod")}</span></span>`;
+  if (readFailed(ticketsRead)) {
+    return panel("", noticeBox("", "alert", `审批单读取失败（${escapeHtml(readFailedLabel(ticketsRead, ""))}）。<button class="btn sm" type="button" data-selected-reload>重新加载</button>`, `data-role-gate="write-tickets"`), {
+      bodyPad: true,
+      attrs: `data-panel="write-tickets"`,
+      headExtra
+    });
+  }
+  const nowMs = Date.now();
+  const rows = tickets.map((t) => {
+    const expired = t.expiresAt && Date.parse(t.expiresAt) <= nowMs;
+    const statusChipHtml = t.revokedAt
+      ? `<span class="chip red">已撤销</span>`
+      : t.consumedAt
+        ? `<span class="chip gray">已消费</span>`
+        : expired
+          ? `<span class="chip amber">已过期</span>`
+          : `<span class="chip green">有效</span>`;
+    const canRevoke = Store.canReview() && !t.revokedAt && !t.consumedAt && !expired;
+    return `<tr>
+      <td><span class="mono">${escapeHtml(t.ticketId)}</span><div class="tiny muted">${escapeHtml(t.reason || "")}</div></td>
+      <td class="mono">${escapeHtml(t.environment || "prod")}</td>
+      <td class="number mono">${escapeHtml(String(t.maxEstimatedRows ?? "—"))}</td>
+      <td class="tiny">${escapeHtml(fmtAt(t.expiresAt) || t.expiresAt || "—")}</td>
+      <td>${statusChipHtml}</td>
+      <td>${canRevoke ? `<button class="btn ghost sm danger-text" data-revoke-write-ticket="${escapeHtml(t.ticketId)}" type="button" ${disabledAttr(Store.writeTicketBusy)}>撤销</button>` : `<span class="subtle">—</span>`}</td>
+    </tr>`;
+  }).join("");
+  const foot = Store.canReview()
+    ? `<div class="panel-foot"><div class="row wrap" style="gap:8px;width:100%;align-items:center;"><input id="writeTicketMaxRows" type="number" min="1" style="width:110px;" aria-label="最大影响行数" placeholder="最大行数" value="${escapeHtml(Store.writeTicketMaxRows)}" ${disabledAttr(Store.writeTicketBusy)} /><input id="writeTicketReason" style="flex:1;min-width:180px;" aria-label="审批单理由" placeholder="审批理由（至少 8 字，写入审计）" value="${escapeHtml(Store.writeTicketReason)}" ${disabledAttr(Store.writeTicketBusy)} /><button class="btn sm primary" id="issueWriteTicketBtn" type="button" ${disabledAttr(Store.writeTicketBusy)}>${icon("plus", "sm")}签发审批单</button></div></div>`
+    : `<div class="panel-foot"><div class="tiny muted" data-role-gate="write-tickets">当前角色无签发审批单权限（需要 reviewer / api-admin / platform-admin）。</div></div>`;
+  return panel("", tableView(["审批单号", "环境", "最大行数", "过期时间", "状态", "操作"], rows, "暂无批量写入审批单。"), {
+    attrs: `data-panel="write-tickets"`,
+    headExtra,
+    foot
+  });
+}
+
 function renderReview(api) {
   const locked = Store.isReadOnly();
   const previous = previousSnapshot(api);
@@ -1912,6 +2086,7 @@ function renderReview(api) {
       ${renderApprovalPolicy()}
       ${renderImpactPanel(review.impact)}
       ${Store.session.mode === "server" ? renderAcceptancePanel(api, { editable: false }) : ""}
+      ${renderWriteTicketsPanel(api)}
     </div>
     <div class="stack sticky">
       ${panel("发布控制", kvList(kvRows), { bodyPad: true, headExtra: `<h2>发布控制</h2>${statusChip(api.status)}`, foot: `<div class="panel-foot release-actions">${reviewActions}${publishActions}</div>` })}
@@ -2422,6 +2597,10 @@ function bindActions() {
   }));
   on("#runAcceptanceBtn", "click", () => run(() => Store.runAcceptance()));
   on("#runReviewAcceptanceBtn", "click", () => run(() => Store.runAcceptance(api.openCandidate && api.openCandidate.id)));
+  on("#writeTicketMaxRows", "input", (e) => { Store.writeTicketMaxRows = e.target.value; });
+  on("#writeTicketReason", "input", (e) => { Store.writeTicketReason = e.target.value; });
+  on("#issueWriteTicketBtn", "click", () => run(() => Store.issueWriteTicket()));
+  onAll("[data-revoke-write-ticket]", "click", (btn) => run(() => Store.revokeWriteTicket(btn.dataset.revokeWriteTicket)));
   onAll("[data-delete-acceptance-case]", "click", (btn) => {
     (api.acceptanceCases || []).splice(Number(btn.dataset.deleteAcceptanceCase), 1);
     render();
@@ -2473,6 +2652,45 @@ function bindActions() {
   bindLimitInput("#maxResponseBytesInput", "maxResponseBytes", 1);
   bindLimitInput("#batchThresholdInput", "batchThreshold", 1);
   on("#oboEnabledCheckbox", "change", (e) => Store.updateApi({ agentic: { ...(Store.selectedApi.agentic || {}), oboEnabled: Boolean(e.target.checked) } }));
+  on("#oboRequiredCheckbox", "change", (e) => Store.updateApi({ agentic: { ...(Store.selectedApi.agentic || {}), oboRequired: Boolean(e.target.checked) } }));
+  const bindRowScopeInput = (sel, key) => on(sel, "input", (e) => {
+    const cur = Store.selectedApi.agentic || {};
+    Store.updateApi({ agentic: { ...cur, rowScope: { ...(cur.rowScope || {}), [key]: e.target.value.trim() } } });
+  });
+  bindRowScopeInput("#rowScopeDeptInput", "departmentColumn");
+  bindRowScopeInput("#rowScopeRegionInput", "regionColumn");
+  on("#paginationModeSelect", "change", (e) => {
+    if (e.target.value === "keyset") {
+      const cur = Store.selectedApi.pagination;
+      const orderBy = Array.isArray(cur?.orderBy) && cur.orderBy.length ? cur.orderBy : [{ column: "id", direction: "ASC" }];
+      Store.updateApi({
+        pagination: {
+          mode: "keyset",
+          orderBy,
+          _orderByText: formatKeysetOrderBy(orderBy),
+          defaultPageSize: cur?.defaultPageSize || 20,
+          maxPageSize: cur?.maxPageSize || 100
+        }
+      });
+    } else {
+      Store.updateApi({ pagination: null });
+    }
+    render();
+  });
+  on("#paginationOrderByInput", "input", (e) => {
+    const cur = Store.selectedApi.pagination || { mode: "keyset", orderBy: [], defaultPageSize: 20, maxPageSize: 100 };
+    Store.updateApi({ pagination: { ...cur, _orderByText: e.target.value, orderBy: parseKeysetOrderBy(e.target.value) } });
+  });
+  const bindPaginationSizeInput = (sel, key) => on(sel, "input", (e) => {
+    const cur = Store.selectedApi.pagination || { mode: "keyset", orderBy: [] };
+    const next = { ...cur };
+    const raw = e.target.value.trim();
+    if (raw === "") delete next[key];
+    else { const n = Number(raw); if (Number.isFinite(n) && n >= 1) next[key] = Math.floor(n); }
+    Store.updateApi({ pagination: next });
+  });
+  bindPaginationSizeInput("#paginationDefaultSizeInput", "defaultPageSize");
+  bindPaginationSizeInput("#paginationMaxSizeInput", "maxPageSize");
   on("#upstreamMethodSelect", "change", (e) => Store.updateApi({ upstream: { ...(Store.selectedApi.upstream || {}), method: e.target.value } }));
   on("#upstreamUrlInput", "input", (e) => Store.updateApi({ upstream: { ...(Store.selectedApi.upstream || {}), url: e.target.value.trim() } }));
   on("#sqlEditor", "input", (e) => {
