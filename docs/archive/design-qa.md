@@ -1,3 +1,6 @@
+> [!NOTE]
+> **Archived Legacy Document (`baseline-node-freeze`)**: These QA notes belong to the earlier Node.js UI prototype. See [README.md](../../README.md) and [docs/screenshots/](../screenshots/) for the active Go + React 19 Workbench UI.
+
 source visual truth path:
 - C:\Users\admin\.codex\generated_images\019e58e3-c9ee-7203-8f6f-19bff6a3f0c2\ig_0820e5ae04386e72016a375e79f8608191aa301dca7756013a.png
 - C:\Users\admin\.codex\generated_images\019e58e3-c9ee-7203-8f6f-19bff6a3f0c2\ig_0820e5ae04386e72016a375ecd9a9881918be4c76af146ffb6.png

@@ -73,6 +73,7 @@ jobs:
           done
           ./bastionsql healthcheck --url http://127.0.0.1:14174/readyz
           curl -fsS http://127.0.0.1:14174/readyz | grep -q '"adr":"0031"'
+          curl -fsS http://127.0.0.1:14174/metrics | grep -q 'bastionsql_up'
           html=$(curl -fsS http://127.0.0.1:14174/)
           echo "${html}" | grep -q "BastionSQL"
           for asset in $(echo "${html}" | grep -oE '/assets/[^"'\'']+\.(js|css)' | sort -u); do
@@ -106,3 +107,31 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go test -race -v ./...
+
+  container-distroless-smoke:
+    name: Distroless Container Build & Healthcheck Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build distroless image
+        run: docker build -f deploy/Dockerfile -t bastionsql:ci-smoke .
+
+      - name: Assert image size < 90MB and verify /readyz + /metrics inside container
+        run: |
+          set -euo pipefail
+          img_bytes=$(docker image inspect bastionsql:ci-smoke --format='{{.Size}}')
+          max_bytes=$((90 * 1024 * 1024))
+          echo "Image size: ${img_bytes} bytes (limit: ${max_bytes})"
+          [ "${img_bytes}" -le "${max_bytes}" ]
+
+          docker run -d --name bastionsql-smoke -p 14175:4174 bastionsql:ci-smoke demo --host 0.0.0.0 --port 4174
+          trap 'docker rm -f bastionsql-smoke >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:14175/readyz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+          docker exec bastionsql-smoke /bastionsql healthcheck --url http://127.0.0.1:4174/readyz
+          curl -fsS http://127.0.0.1:14175/metrics | grep -q 'bastionsql_up'

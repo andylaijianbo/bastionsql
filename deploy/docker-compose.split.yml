@@ -1,78 +1,54 @@
-# DataAPI Studio — Split Control/Data Plane Compose stack
-#
-# Runs dedicated Control Plane (--role control on :4174) and Data Plane
-# (--role data on :4175) processes backed by PostgreSQL 16 (shared metadata,
-# audit hash chain, advisory locks, and LISTEN/NOTIFY EventBus).
-#
-#   docker compose -f deploy/docker-compose.split.yml up -d --build
-#
-# Replace every placeholder secret before any real use. Note that requests against
-# localhost require `Host: studio.internal.example` to match allowedHosts in
-# deploy/studio-server.example.yaml.
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16-alpine
     environment:
-      POSTGRES_USER: dataapi
-      POSTGRES_PASSWORD: change-me-postgres
-      POSTGRES_DB: dataapi
-    volumes:
-      - postgres-split-data:/var/lib/postgresql/data
+      POSTGRES_DB: bastionsql
+      POSTGRES_USER: bastionsql
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bastionsql_change_me}
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U dataapi -d dataapi"]
+      test: ["CMD-SHELL", "pg_isready -U bastionsql"]
       interval: 5s
-      timeout: 5s
-      retries: 15
-    restart: unless-stopped
+      timeout: 3s
+      retries: 10
 
-  control:
+  control-plane:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    command: ["--role", "control"]
     depends_on:
       postgres:
         condition: service_healthy
-    environment:
-      DATAAPI_SECRET_KEY: change-me-32-bytes-or-more-secret-key
-      DATAAPI_PARAM_HASH_KEY: change-me-32-bytes-or-more-param-hash-key
-      DATAAPI_STORE_PG_URL: postgresql://dataapi:change-me-postgres@postgres:5432/dataapi
-      DATAAPI_BOOTSTRAP_ADMIN: admin
-      DATAAPI_LDAP_BIND_PASSWORD: change-me-ldap-service-account-password
     ports:
       - "4174:4174"
-    volumes:
-      - ./studio-server.example.yaml:/etc/dataapi/studio-server.yaml:ro
-    read_only: true
-    tmpfs:
-      - /tmp/dataapi
-    security_opt:
-      - no-new-privileges:true
-    restart: unless-stopped
+    environment:
+      BASTION_ROLE: control
+      BASTION_LISTEN_ADDR: "0.0.0.0:4174"
+      BASTION_STORE_DIALECT: postgresql
+      BASTION_PG_URL: postgres://bastionsql:${POSTGRES_PASSWORD:-bastionsql_change_me}@postgres:5432/bastionsql?sslmode=disable
+      BASTION_DATA_PLANE_URL: http://localhost:4175
+      BASTION_MASTER_KEY: ${BASTION_MASTER_KEY:?Set BASTION_MASTER_KEY}
+      BASTION_AUDIT_HMAC_KEY: ${BASTION_AUDIT_HMAC_KEY:?Set BASTION_AUDIT_HMAC_KEY}
+    command: ["server"]
 
-  data:
+  data-plane:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    command: ["--role", "data"]
     depends_on:
       postgres:
         condition: service_healthy
-    environment:
-      DATAAPI_SECRET_KEY: change-me-32-bytes-or-more-secret-key
-      DATAAPI_PARAM_HASH_KEY: change-me-32-bytes-or-more-param-hash-key
-      DATAAPI_STORE_PG_URL: postgresql://dataapi:change-me-postgres@postgres:5432/dataapi
-      DATAAPI_LDAP_BIND_PASSWORD: change-me-ldap-service-account-password
     ports:
-      - "4175:4174"
-    volumes:
-      - ./studio-server.example.yaml:/etc/dataapi/studio-server.yaml:ro
-    read_only: true
-    tmpfs:
-      - /tmp/dataapi
-    security_opt:
-      - no-new-privileges:true
-    restart: unless-stopped
-
-volumes:
-  postgres-split-data:
+      - "4175:4175"
+    environment:
+      BASTION_ROLE: data
+      BASTION_LISTEN_ADDR: "0.0.0.0:4175"
+      BASTION_STORE_DIALECT: postgresql
+      BASTION_PG_URL: postgres://bastionsql:${POSTGRES_PASSWORD:-bastionsql_change_me}@postgres:5432/bastionsql?sslmode=disable
+      BASTION_MASTER_KEY: ${BASTION_MASTER_KEY:?Set BASTION_MASTER_KEY}
+      BASTION_AUDIT_HMAC_KEY: ${BASTION_AUDIT_HMAC_KEY:?Set BASTION_AUDIT_HMAC_KEY}
+    command: ["server"]
+    healthcheck:
+      test: ["/bastionsql", "healthcheck", "--url", "http://127.0.0.1:4175/readyz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3

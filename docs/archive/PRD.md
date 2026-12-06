@@ -1,3 +1,6 @@
+> [!NOTE]
+> **Archived Legacy Document (`baseline-node-freeze`)**: This PRD describes the frozen Node.js prototype. The active BastionSQL v1.0 Go + React architecture lives in [README.md](../../README.md) and [docs/plans/bastionsql-go-v1-plan.md](../plans/bastionsql-go-v1-plan.md).
+
 # DataAPI Studio PRD
 
 Scope update (2026-10-03): The first delivery is the read-only [Governed consumption MVP](docs/superpowers/specs/2026-10-03-governed-consumption-mvp-design.md) — central Studio Server, real execution, HTTP and MCP consumption, per-consumer Access Bindings. Write execution, Python runtime, and package governance in this PRD remain product scope and are deferred (ADR-0017, ADR-0024).

@@ -1,0 +1,48 @@
+version: 2
+
+project_name: bastionsql
+
+before:
+  hooks:
+    - npm --prefix web ci
+    - npm --prefix web run typecheck
+    - npm --prefix web run build
+
+builds:
+  - id: bastionsql
+    main: ./cmd/bastionsql
+    binary: bastionsql
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    files:
+      - README.md
+      - README.zh-CN.md
+      - LICENSE*
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"

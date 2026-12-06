@@ -1,0 +1,103 @@
+{{- if .Values.splitPlanes.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "bastionsql.fullname" . }}-control
+spec:
+  replicas: {{ .Values.splitPlanes.controlReplicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      bastionsql/role: control
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        bastionsql/role: control
+    spec:
+      containers:
+        - name: bastionsql-control
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          args: ["server", "--role=control", "--listen=0.0.0.0:4174"]
+          ports:
+            - name: http
+              containerPort: 4174
+          env:
+            - name: BASTION_STORE_DIALECT
+              value: {{ .Values.env.storeDialect | quote }}
+            - name: BASTION_DATA_PLANE_URL
+              value: {{ .Values.env.dataPlaneUrl | quote }}
+            - name: BASTION_PG_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.env.existingSecret }}
+                  key: pg-url
+            - name: BASTION_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.env.existingSecret }}
+                  key: master-key
+            - name: BASTION_AUDIT_HMAC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.env.existingSecret }}
+                  key: audit-hmac-key
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "bastionsql.fullname" . }}-data
+spec:
+  replicas: {{ .Values.splitPlanes.dataReplicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      bastionsql/role: data
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        bastionsql/role: data
+    spec:
+      containers:
+        - name: bastionsql-data
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          args: ["server", "--role=data", "--listen=0.0.0.0:4174"]
+          ports:
+            - name: http
+              containerPort: 4174
+          env:
+            - name: BASTION_STORE_DIALECT
+              value: {{ .Values.env.storeDialect | quote }}
+            - name: BASTION_PG_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.env.existingSecret }}
+                  key: pg-url
+            - name: BASTION_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.env.existingSecret }}
+                  key: master-key
+            - name: BASTION_AUDIT_HMAC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.env.existingSecret }}
+                  key: audit-hmac-key
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+{{- end }}

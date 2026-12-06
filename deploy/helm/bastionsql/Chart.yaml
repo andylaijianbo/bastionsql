@@ -1,0 +1,17 @@
+apiVersion: v2
+name: bastionsql
+description: >
+  BastionSQL — Governed SQL-to-API & Dual-Plane MCP Gateway single static Go binary
+  with embedded React 19 Workbench UI, SQLite/PostgreSQL 16 metadata store, and /metrics.
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+kubeVersion: ">=1.27.0-0"
+keywords:
+  - bastionsql
+  - data-api
+  - mcp
+  - sql-firewall
+home: https://github.com/bastionsql/bastionsql
+sources:
+  - https://github.com/bastionsql/bastionsql

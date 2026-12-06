@@ -1,0 +1,16 @@
+services:
+  bastionsql-demo:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: bastionsql:demo
+    command: ["demo", "--host", "0.0.0.0", "--port", "4174"]
+    ports:
+      - "4174:4174"
+    environment:
+      BASTION_ALLOW_PRIVATE_IP: "true"
+    healthcheck:
+      test: ["/bastionsql", "healthcheck", "--url", "http://127.0.0.1:4174/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
