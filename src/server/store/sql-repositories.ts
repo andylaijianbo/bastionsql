@@ -442,6 +442,60 @@ function createSqlRepositories(dialect: SqlRepositoryDialect) {
         [apiId]
       );
       return rows.map((row) => jsonOut(row.data, null));
+    },
+    async listActive(environment = "prod") {
+      const apiRows = await query(
+        `SELECT id, name, owner_team, active_release_no, updated_at, data FROM ${t("apis")} ORDER BY id ASC`,
+        []
+      );
+      const targets: Array<{ api: AnyRecord; releaseNo: number }> = [];
+      for (const row of apiRows) {
+        const api = mapApiRow(row) as AnyRecord;
+        if (!api) continue;
+        const pointers = api.activeReleases && typeof api.activeReleases === "object" ? api.activeReleases : null;
+        let releaseNo: unknown = pointers && pointers[environment] !== undefined ? pointers[environment] : null;
+        if (releaseNo === null || releaseNo === undefined) {
+          if (environment !== "prod") continue;
+          releaseNo = api.activeReleaseNo;
+        }
+        const parsedNo = toNum(releaseNo);
+        if (parsedNo === null || parsedNo === undefined) continue;
+        targets.push({ api, releaseNo: parsedNo });
+      }
+      if (targets.length === 0) return [];
+
+      const byKey = new Map<string, AnyRecord>();
+      const CHUNK_SIZE = 100;
+      for (let offset = 0; offset < targets.length; offset += CHUNK_SIZE) {
+        const chunk = targets.slice(offset, offset + CHUNK_SIZE);
+        const conditions: string[] = [];
+        const params: unknown[] = [];
+        for (const item of chunk) {
+          const p1 = ph(params.length + 1);
+          const p2 = ph(params.length + 2);
+          conditions.push(`(api_id = ${p1} AND release_no = ${p2})`);
+          params.push(item.api.id, item.releaseNo);
+        }
+        const relRows = await query(
+          `SELECT api_id, release_no, data FROM ${t("releases")} WHERE ${conditions.join(" OR ")}`,
+          params
+        );
+        for (const relRow of relRows) {
+          const parsed = jsonOut<AnyRecord | null>(relRow.data, null);
+          if (parsed) {
+            byKey.set(`${String(relRow.api_id)}:${toNum(relRow.release_no)}`, parsed);
+          }
+        }
+      }
+
+      const result: Array<{ api: AnyRecord; release: AnyRecord }> = [];
+      for (const item of targets) {
+        const rel = byKey.get(`${item.api.id}:${item.releaseNo}`);
+        if (rel) {
+          result.push({ api: item.api, release: rel });
+        }
+      }
+      return result;
     }
   };
 

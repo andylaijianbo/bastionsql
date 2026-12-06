@@ -347,6 +347,25 @@ function createMemoryStore(options = {}) {
         }
         list.sort((a, b) => a.releaseNo - b.releaseNo);
         return list;
+      },
+      async listActive(environment = "prod") {
+        const state = currentState();
+        const result = [];
+        const apisList = Array.from(state.apis.values()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+        for (const api of apisList) {
+          const pointers = api.activeReleases && typeof api.activeReleases === "object" ? api.activeReleases : null;
+          let releaseNo = pointers && pointers[environment] !== undefined ? pointers[environment] : null;
+          if (releaseNo === null || releaseNo === undefined) {
+            if (environment !== "prod") continue;
+            releaseNo = api.activeReleaseNo;
+          }
+          if (releaseNo === null || releaseNo === undefined) continue;
+          const rel = state.releases.get(`${api.id}:${releaseNo}`);
+          if (rel) {
+            result.push({ api: deepClone(api), release: deepClone(rel) });
+          }
+        }
+        return result;
       }
     },
 

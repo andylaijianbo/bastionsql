@@ -63,6 +63,7 @@ function createStudioServerApp(deps) {
     auth = null,
     keysRotate = null,
     publishChange = null,
+    eventBus = null,
     invocationSummaryLimits = null
   } = deps;
 
@@ -122,7 +123,8 @@ function createStudioServerApp(deps) {
     config,
     openApiValidator,
     auth,
-    cookieSessionTransportAllowed: transport.cookieSessionTransportAllowed
+    cookieSessionTransportAllowed: transport.cookieSessionTransportAllowed,
+    eventBus
   });
   const handleManageRequest = createManageHandler({
     store,
@@ -130,6 +132,7 @@ function createStudioServerApp(deps) {
     publication,
     acceptance,
     writeTickets,
+    eventBus,
     execution,
     datasources,
     auth,

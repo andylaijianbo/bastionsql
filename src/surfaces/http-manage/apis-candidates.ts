@@ -16,6 +16,7 @@ type ApisCandidatesDeps = {
   publication: any;
   acceptance?: any;
   writeTickets?: any;
+  eventBus?: any;
   execution: any;
   datasources?: any;
   config: any;
@@ -30,10 +31,16 @@ function createApisCandidatesManageHandler({
   publication,
   acceptance = null,
   writeTickets = null,
+  eventBus = null,
   execution,
   config,
   broadcastToolsChangedByApi
 }: ApisCandidatesDeps) {
+  function emitDomainEvent(event: Record<string, unknown>) {
+    if (eventBus && typeof eventBus.publish === "function") {
+      Promise.resolve(eventBus.publish({ ...event, timestamp: new Date().toISOString() })).catch(() => {});
+    }
+  }
   return async function handleApisCandidatesManage(ctx: ManageRequestContext): Promise<boolean> {
     const { req, res, query, sendResponse, resource, resourceId, subAction, actor, requestTraceId } = ctx;
 
@@ -181,7 +188,15 @@ function createApisCandidatesManageHandler({
       });
       // A rollback changes what every consumer bound to this API can call
       // (review-08 §2), so each of them is told, not just the caller.
-      await broadcastToolsChangedByApi(resourceId, result && result.environment ? result.environment : body.environment);
+      const rollbackEnv = result && result.environment ? result.environment : body.environment;
+      await broadcastToolsChangedByApi(resourceId, rollbackEnv);
+      emitDomainEvent({
+        type: "release.activated",
+        apiId: resourceId,
+        environment: rollbackEnv || "prod",
+        releaseNo: result && result.releaseNo,
+        actorId: actor.id
+      });
       sendJson(res, 200, result);
       return true;
     }
@@ -268,10 +283,15 @@ function createApisCandidatesManageHandler({
       });
       // Activation is the other change that rewrites the tool list every
       // consumer bound to this API sees (review-08 §2).
-      await broadcastToolsChangedByApi(
-        candidate.apiId,
-        (result && result.environment) || (activateBody && activateBody.environment)
-      );
+      const activatedEnv = (result && result.environment) || (activateBody && activateBody.environment);
+      await broadcastToolsChangedByApi(candidate.apiId, activatedEnv);
+      emitDomainEvent({
+        type: "release.activated",
+        apiId: candidate.apiId,
+        environment: activatedEnv || "prod",
+        releaseNo: result && result.releaseNo,
+        actorId: actor.id
+      });
       sendJson(res, 200, result);
       return true;
     }

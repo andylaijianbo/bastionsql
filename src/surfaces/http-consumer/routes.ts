@@ -24,6 +24,7 @@ type HttpConsumerDeps = {
   openApiValidator: any;
   auth?: any;
   cookieSessionTransportAllowed?: ((req: any) => boolean) | null;
+  eventBus?: any;
 };
 
 type SvcRouteMatch = {
@@ -62,66 +63,111 @@ function createHttpConsumerHandler({
   config,
   openApiValidator,
   auth = null,
-  cookieSessionTransportAllowed = null
+  cookieSessionTransportAllowed = null,
+  eventBus = null
 }: HttpConsumerDeps) {
   // Real OpenAPI validator (R207-08). It is created lazily and only loaded when
   // the /svc/.../_openapi endpoint is actually used, so a deployment that never
   // serves documents does not pay for it.
   const openApiValidatorInstance = openApiValidator || createOpenApiValidator({});
   let cachedRouteVersion = -1;
+  let routeCacheEpoch = 0;
+  let cachedEventEpoch = -1;
   let cachedByEnv = new Map<string, Map<string, { exact: Map<string, CompiledRouteEntry>; param: CompiledRouteEntry[] }>>();
 
-  async function getEnvMethodTable(environment: string, method: string) {
-    const version = typeof store?.getRouteVersion === "function" ? store.getRouteVersion() : -1;
-    if (version >= 0 && version !== cachedRouteVersion) {
-      cachedRouteVersion = version;
+  if (eventBus && typeof eventBus.subscribe === "function") {
+    Promise.resolve(
+      eventBus.subscribe((evt: any) => {
+        if (evt && (evt.type === "release.activated" || evt.type === "tools.changed")) {
+          routeCacheEpoch += 1;
+        }
+      })
+    ).catch(() => {});
+  }
+
+  function buildMethodTable(entries: Array<{ api: any; release: any }>) {
+    const byMethod = new Map<string, { exact: Map<string, CompiledRouteEntry>; param: CompiledRouteEntry[] }>();
+    for (const pair of entries) {
+      const api = pair?.api;
+      const rel = pair?.release;
+      const apiDef = rel?.definition?.api;
+      if (!apiDef?.path) continue;
+      const apiPath = apiDef.path;
+      const apiMethod = canonicalMethod(apiDef.method || "GET");
+      const compiled = compileRoute(apiPath);
+      const entry: CompiledRouteEntry = {
+        api,
+        release: rel,
+        apiPath,
+        method: apiMethod,
+        specificity: routeSpecificity(apiPath),
+        compiled,
+        hasParams: Boolean(compiled && compiled.paramNames.length > 0)
+      };
+      let bucket = byMethod.get(apiMethod);
+      if (!bucket) {
+        bucket = { exact: new Map(), param: [] };
+        byMethod.set(apiMethod, bucket);
+      }
+      if (!entry.hasParams && compiled) {
+        if (!bucket.exact.has(apiPath)) bucket.exact.set(apiPath, entry);
+      } else {
+        bucket.param.push(entry);
+      }
+    }
+    for (const bucket of byMethod.values()) {
+      bucket.param.sort((left, right) => {
+        if (right.specificity !== left.specificity) return right.specificity - left.specificity;
+        return String(left.api.id).localeCompare(String(right.api.id));
+      });
+    }
+    return byMethod;
+  }
+
+  async function loadActiveEntries(environment: string): Promise<Array<{ api: any; release: any }>> {
+    if (typeof store?.releases?.listActive === "function") {
+      return store.releases.listActive(environment);
+    }
+    const allApis: any[] = await store.apis.list();
+    const releases = await Promise.all(allApis.map((a) => store.releases.getActive(a.id, environment)));
+    const pairs: Array<{ api: any; release: any }> = [];
+    for (let i = 0; i < allApis.length; i++) {
+      if (releases[i]) pairs.push({ api: allApis[i], release: releases[i] });
+    }
+    return pairs;
+  }
+
+  async function getEnvMethodTable(environment: string, method: string, forceRefresh = false) {
+    const hasStoreVersion = typeof store?.getRouteVersion === "function";
+    if (hasStoreVersion) {
+      const version = store.getRouteVersion();
+      if (version >= 0 && version !== cachedRouteVersion) {
+        cachedRouteVersion = version;
+        cachedByEnv = new Map();
+      }
+      if (version >= 0) {
+        let byMethod = forceRefresh ? undefined : cachedByEnv.get(environment);
+        const fromCache = Boolean(byMethod);
+        if (!byMethod) {
+          byMethod = buildMethodTable(await loadActiveEntries(environment));
+          cachedByEnv.set(environment, byMethod);
+        }
+        return { bucket: byMethod.get(method) || null, fromCache };
+      }
+      return { bucket: null, fromCache: false };
+    }
+
+    if (cachedEventEpoch !== routeCacheEpoch) {
+      cachedEventEpoch = routeCacheEpoch;
       cachedByEnv = new Map();
     }
-    if (version >= 0) {
-      let byMethod = cachedByEnv.get(environment);
-      if (!byMethod) {
-        const allApis: any[] = await store.apis.list();
-        const releases = await Promise.all(allApis.map((a) => store.releases.getActive(a.id, environment)));
-        byMethod = new Map();
-        for (let i = 0; i < allApis.length; i++) {
-          const api = allApis[i];
-          const rel = releases[i];
-          const apiDef = rel?.definition?.api;
-          if (!apiDef?.path) continue;
-          const apiPath = apiDef.path;
-          const apiMethod = canonicalMethod(apiDef.method || "GET");
-          const compiled = compileRoute(apiPath);
-          const entry: CompiledRouteEntry = {
-            api,
-            release: rel,
-            apiPath,
-            method: apiMethod,
-            specificity: routeSpecificity(apiPath),
-            compiled,
-            hasParams: Boolean(compiled && compiled.paramNames.length > 0)
-          };
-          let bucket = byMethod.get(apiMethod);
-          if (!bucket) {
-            bucket = { exact: new Map(), param: [] };
-            byMethod.set(apiMethod, bucket);
-          }
-          if (!entry.hasParams && compiled) {
-            if (!bucket.exact.has(apiPath)) bucket.exact.set(apiPath, entry);
-          } else {
-            bucket.param.push(entry);
-          }
-        }
-        for (const bucket of byMethod.values()) {
-          bucket.param.sort((left, right) => {
-            if (right.specificity !== left.specificity) return right.specificity - left.specificity;
-            return String(left.api.id).localeCompare(String(right.api.id));
-          });
-        }
-        cachedByEnv.set(environment, byMethod);
-      }
-      return byMethod.get(method) || null;
+    let byMethod = forceRefresh ? undefined : cachedByEnv.get(environment);
+    const fromCache = Boolean(byMethod);
+    if (!byMethod) {
+      byMethod = buildMethodTable(await loadActiveEntries(environment));
+      cachedByEnv.set(environment, byMethod);
     }
-    return null;
+    return { bucket: byMethod.get(method) || null, fromCache };
   }
 
   return async function handleHttpConsumerRequest(ctx: RequestContext): Promise<boolean> {
@@ -242,8 +288,9 @@ function createHttpConsumerHandler({
     // custom stores.
     let allApisCache: any[] | null = null;
     async function collectSvcMatches(environment: string, targetPath: string): Promise<SvcRouteMatch[]> {
-      const table = await getEnvMethodTable(environment, req.method || "GET");
-      if (table) {
+      const reqMethod = canonicalMethod(req.method || "GET");
+      function matchInBucket(table: { exact: Map<string, CompiledRouteEntry>; param: CompiledRouteEntry[] } | null): SvcRouteMatch[] | null {
+        if (!table) return null;
         const exactHit = table.exact.get(targetPath);
         if (exactHit) {
           return [{
@@ -269,6 +316,18 @@ function createHttpConsumerHandler({
               specificity: entry.specificity
             }];
           }
+        }
+        return null;
+      }
+
+      if (typeof store?.getRouteVersion === "function" || typeof store?.releases?.listActive === "function") {
+        const first = await getEnvMethodTable(environment, reqMethod, false);
+        const firstMatches = matchInBucket(first.bucket);
+        if (firstMatches) return firstMatches;
+        if (first.fromCache && typeof store?.getRouteVersion !== "function") {
+          const refreshed = await getEnvMethodTable(environment, reqMethod, true);
+          const refreshedMatches = matchInBucket(refreshed.bucket);
+          if (refreshedMatches) return refreshedMatches;
         }
         return [];
       }
