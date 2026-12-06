@@ -620,6 +620,7 @@ const Store = {
         writeTickets,
         writeTicketsRead,
         status: loaded.api?.status || (loaded.activeRelease ? "Published" : "Draft"),
+        version: loaded.activeRelease?.releaseNo ?? loaded.api?.activeReleaseNo ?? 0,
         risk: def.risk || "Low",
         owner: loaded.api?.owner || loaded.api?.ownerTeam,
         activeRelease: loaded.activeRelease,
@@ -2090,7 +2091,9 @@ function renderWorkbench() {
     ? (() => {
         const lifecycle = rawAudit.filter((ev) => WORKBENCH_LIFECYCLE_ACTIONS.has(ev.action));
         const source = lifecycle.length ? lifecycle : rawAudit;
-        return [...source].reverse().slice(0, 6);
+        return [...source]
+          .sort((a, b) => (Date.parse(b.at || "") || 0) - (Date.parse(a.at || "") || 0))
+          .slice(0, 6);
       })()
     : rawAudit;
 
@@ -2763,6 +2766,19 @@ function renderStatusTab(s) {
   const secConf = sec.secretKeyConfigured ?? sec.configured?.secretKey;
   const paramConf = sec.paramHashKeyConfigured ?? sec.configured?.paramHashKey;
   const daysCell = (v) => (v === undefined || v === null ? '<span class="muted">未提供</span>' : `${escapeHtml(String(v))} 天${Number(v) === 0 ? "（不自动清理）" : ""}`);
+  const retStatusText = !ret.status
+    ? ""
+    : typeof ret.status === "string"
+      ? ret.status
+      : ret.status.lastError
+        ? `异常（${ret.status.lastError}）`
+        : ret.status.running
+          ? "运行中"
+          : ret.status.enabled === false
+            ? "未启用"
+            : ret.status.lastRunAt
+              ? `已启用（上次运行 ${fmtAt(ret.status.lastRunAt) || ret.status.lastRunAt}）`
+              : "已就绪";
 
   const rows = [
     ["environment", "运行环境", missingValue(s.environment), "服务器配置的部署环境名"],
@@ -2780,7 +2796,7 @@ function renderStatusTab(s) {
     ["limits", "默认超时时间 (timeoutMs)", numberOrMissing(lim.defaultTimeoutMs, "ms"), "语句执行超时限制", "mono"],
     ["limits", "最大超时上限 (maxTimeoutMs)", numberOrMissing(lim.maxTimeoutMs, "ms"), "服务端硬上限", "mono"],
     ["limits", "默认限流 (rateLimitPerMin)", numberOrMissing(lim.defaultRateLimitPerMin, "req/min"), "每个 Binding 默认配额", "mono"],
-    ["retention", "数据保留", `调用记录 ${daysCell(ret.invocationsDays)} / 审计 ${daysCell(ret.auditEventsDays)}`, `0 天表示不自动清理${ret.status ? `；清理任务状态：${escapeHtml(String(ret.status))}` : "；服务器未提供清理任务状态"}`, "mono"],
+    ["retention", "数据保留", `调用记录 ${daysCell(ret.invocationsDays)} / 审计 ${daysCell(ret.auditEventsDays)}`, `0 天表示不自动清理${retStatusText ? `；清理任务状态：${escapeHtml(retStatusText)}` : "；服务器未提供清理任务状态"}`, "mono"],
     ["tokenTtl", "Token 默认有效期", ttlDays === undefined || ttlDays === null ? "未配置" : `${escapeHtml(String(ttlDays))} 天`, ttlDays === undefined || ttlDays === null ? "当前服务端未提供 Token TTL 字段，工作台不显示推测值" : "服务器返回的签发默认窗口", "mono"],
     ["cors", "CORS", optionalBoolChip(cors.enabled), `允许来源：${escapeHtml((cors.allowedOrigins || []).join(", ") || "未提供")}`, "setting-value"],
     ["allowedHosts", "允许主机", escapeHtml((s.allowedHosts || []).join(", ") || "未提供"), "Host 头校验范围", "mono"]
