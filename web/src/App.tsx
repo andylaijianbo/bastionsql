@@ -1,207 +1,144 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, Cpu, Database, RefreshCw, Shield, ShieldCheck } from "lucide-react";
+import { Activity, Code2, Database, FileCheck2, LayoutDashboard, LogOut, Shield, Users } from "lucide-react";
+import { api, useDomainEvents } from "./api/client";
 import { persistLocale, type SupportedLocale } from "./i18n";
+import LoginView from "./components/LoginView";
+import OverviewView from "./views/OverviewView";
+import StudioView from "./views/StudioView";
+import GovernanceView from "./views/GovernanceView";
+import DatasourcesView from "./views/DatasourcesView";
+import ConsumersView from "./views/ConsumersView";
+import ObservabilityView from "./views/ObservabilityView";
 
-interface ReadyzPayload {
-  status: string;
-  service: string;
-  mode: string;
-  role: string;
-  goVersion: string;
-  policy: {
-    version: string;
-    adr: string;
-    hash: string;
-    source: string;
-  };
-  store: {
-    dialect: string;
-    migrationsApplied: number;
-    latestVersion: string;
-  };
-}
+type TabId = "overview" | "studio" | "governance" | "datasources" | "consumers" | "observability";
 
 export default function App() {
   const { t, i18n } = useTranslation();
+  const qc = useQueryClient();
   const locale: SupportedLocale = i18n.language === "zh" ? "zh" : "en";
+  const [activeTab, setActiveTab] = useState<TabId>("overview");
 
-  const [readyz, setReadyz] = useState<ReadyzPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const sessionQ = useQuery({
+    queryKey: ["session"],
+    queryFn: api.getSession,
+    retry: false,
+  });
 
-  const loadReadyz = useCallback(async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetch("/readyz", { headers: { Accept: "application/json" } });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as ReadyzPayload;
-      setReadyz(data);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const authenticated = Boolean(sessionQ.data?.authenticated && sessionQ.data?.account);
+  useDomainEvents(authenticated);
 
-  useEffect(() => {
-    void loadReadyz();
-  }, [loadReadyz]);
-
-  const handleToggleLanguage = () => {
+  const toggleLanguage = () => {
     const next: SupportedLocale = locale === "en" ? "zh" : "en";
     persistLocale(next);
     void i18n.changeLanguage(next);
   };
 
+  if (sessionQ.isLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-950 text-sm text-slate-400">
+        {t("common.loading")}
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <LoginView
+        onSuccess={(sess) => {
+          qc.setQueryData(["session"], sess);
+        }}
+      />
+    );
+  }
+
+  const account = sessionQ.data!.account!;
+
+  const navItems: { id: TabId; label: string; icon: React.ReactNode }[] = [
+    { id: "overview", label: t("nav.overview"), icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: "studio", label: t("nav.studio"), icon: <Code2 className="h-4 w-4" /> },
+    { id: "governance", label: t("nav.governance"), icon: <FileCheck2 className="h-4 w-4" /> },
+    { id: "datasources", label: t("nav.datasources"), icon: <Database className="h-4 w-4" /> },
+    { id: "consumers", label: t("nav.consumers"), icon: <Users className="h-4 w-4" /> },
+    { id: "observability", label: t("nav.observability"), icon: <Activity className="h-4 w-4" /> },
+  ];
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800/80 bg-slate-900/70 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
+      <header className="sticky top-0 z-20 border-b border-slate-800/80 bg-slate-900/85 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 ring-1 ring-sky-400/30">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/15 ring-1 ring-sky-400/30">
               <Shield className="h-5 w-5 text-sky-400" />
             </div>
             <div>
-              <div className="flex items-center gap-2.5">
-                <span className="text-lg font-semibold tracking-tight text-white">BastionSQL</span>
-                <span className="rounded-full bg-sky-500/10 px-2.5 py-0.5 text-xs font-medium text-sky-300 ring-1 ring-sky-400/25">
-                  {t("milestoneBadge")}
+              <div className="flex items-center gap-2">
+                <span className="text-base font-semibold tracking-tight text-white">BastionSQL</span>
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                  {t("common.ready")}
                 </span>
               </div>
-              <p className="text-xs text-slate-400">{t("brandTagline")}</p>
+              <p className="hidden text-[11px] text-slate-400 sm:block">{t("brandTagline")}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {loading ? t("statusLoading") : errorMsg ? t("statusError") : t("statusReady")}
+          <div className="flex items-center gap-2.5">
+            <span className="hidden rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono text-xs text-slate-300 md:inline-block">
+              {account.id} ({account.roles.join(",")})
             </span>
             <button
               id="langToggleBtn"
               type="button"
-              aria-label="Switch language"
-              onClick={handleToggleLanguage}
-              className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-500/50 hover:bg-slate-700"
+              onClick={toggleLanguage}
+              className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-500/60"
             >
-              {locale === "en" ? "中文" : "EN"}
+              {t("langToggleLabel")}
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await api.logout();
+                qc.setQueryData(["session"], { authenticated: false });
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:border-rose-400/60 hover:text-rose-200"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{t("common.signOut")}</span>
             </button>
           </div>
         </div>
+
+        <nav className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 pb-2 sm:px-6" aria-label="Main navigation">
+          {navItems.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                data-tab={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  active
+                    ? "bg-sky-500/15 text-sky-300 ring-1 ring-sky-400/40"
+                    : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-200"
+                }`}
+              >
+                {tab.icon}
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
       </header>
 
-      <main className="mx-auto max-w-6xl px-6 py-10">
-        <section className="mb-8 flex flex-col justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-6 md:flex-row md:items-center">
-          <div className="space-y-1.5">
-            <h1 className="text-2xl font-semibold tracking-tight text-white">{t("heroTitle")}</h1>
-            <p className="max-w-3xl text-sm text-slate-400">{t("heroSubtitle")}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void loadReadyz()}
-            disabled={loading}
-            className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-slate-950 transition hover:bg-sky-400 disabled:opacity-60"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            {t("refreshBtn")}
-          </button>
-        </section>
-
-        {errorMsg && (
-          <div className="mb-6 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
-            {t("statusError")}: {errorMsg}
-          </div>
-        )}
-
-        <section className="grid gap-6 md:grid-cols-3">
-          <article className="rounded-2xl border border-slate-800 bg-slate-900/50 p-6">
-            <div className="mb-4 flex items-center gap-3">
-              <div className="rounded-lg bg-emerald-500/10 p-2 ring-1 ring-emerald-500/20">
-                <ShieldCheck className="h-5 w-5 text-emerald-400" />
-              </div>
-              <div>
-                <h2 className="text-base font-semibold text-white">{t("cards.policyTitle")}</h2>
-                <p className="text-xs text-slate-400">{t("cards.policyDesc")}</p>
-              </div>
-            </div>
-            <dl className="space-y-2.5 text-sm">
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-400">{t("labels.version")}</dt>
-                <dd className="font-mono text-slate-200">{readyz?.policy.version ?? "—"}</dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-400">{t("labels.adr")}</dt>
-                <dd className="font-mono text-emerald-300">{readyz?.policy.adr ?? "—"}</dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-400">{t("labels.source")}</dt>
-                <dd className="font-mono text-slate-200">{readyz?.policy.source ?? "—"}</dd>
-              </div>
-              <div className="pt-1">
-                <dt className="mb-1 text-xs text-slate-400">{t("labels.hash")}</dt>
-                <dd className="truncate rounded bg-slate-950 px-2 py-1 font-mono text-xs text-slate-300">
-                  {readyz?.policy.hash ?? "—"}
-                </dd>
-              </div>
-            </dl>
-          </article>
-
-          <article className="rounded-2xl border border-slate-800 bg-slate-900/50 p-6">
-            <div className="mb-4 flex items-center gap-3">
-              <div className="rounded-lg bg-sky-500/10 p-2 ring-1 ring-sky-500/20">
-                <Database className="h-5 w-5 text-sky-400" />
-              </div>
-              <div>
-                <h2 className="text-base font-semibold text-white">{t("cards.storeTitle")}</h2>
-                <p className="text-xs text-slate-400">{t("cards.storeDesc")}</p>
-              </div>
-            </div>
-            <dl className="space-y-2.5 text-sm">
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-400">{t("labels.dialect")}</dt>
-                <dd className="font-mono text-slate-200">{readyz?.store.dialect ?? "—"}</dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-400">{t("labels.migrations")}</dt>
-                <dd className="font-mono text-sky-300">{readyz?.store.migrationsApplied ?? "—"}</dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-400">{t("labels.latestMigration")}</dt>
-                <dd className="font-mono text-slate-200">{readyz?.store.latestVersion ?? "—"}</dd>
-              </div>
-            </dl>
-          </article>
-
-          <article className="rounded-2xl border border-slate-800 bg-slate-900/50 p-6">
-            <div className="mb-4 flex items-center gap-3">
-              <div className="rounded-lg bg-violet-500/10 p-2 ring-1 ring-violet-500/20">
-                <Cpu className="h-5 w-5 text-violet-400" />
-              </div>
-              <div>
-                <h2 className="text-base font-semibold text-white">{t("cards.runtimeTitle")}</h2>
-                <p className="text-xs text-slate-400">{t("cards.runtimeDesc")}</p>
-              </div>
-            </div>
-            <dl className="space-y-2.5 text-sm">
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-400">{t("labels.role")}</dt>
-                <dd className="font-mono text-slate-200">{readyz?.role ?? "—"}</dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-400">{t("labels.mode")}</dt>
-                <dd className="font-mono text-slate-200">{readyz?.mode ?? "—"}</dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-400">{t("labels.goVersion")}</dt>
-                <dd className="font-mono text-violet-300">{readyz?.goVersion ?? "—"}</dd>
-              </div>
-            </dl>
-          </article>
-        </section>
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        {activeTab === "overview" && <OverviewView />}
+        {activeTab === "studio" && <StudioView />}
+        {activeTab === "governance" && <GovernanceView />}
+        {activeTab === "datasources" && <DatasourcesView />}
+        {activeTab === "consumers" && <ConsumersView />}
+        {activeTab === "observability" && <ObservabilityView />}
       </main>
     </div>
   );

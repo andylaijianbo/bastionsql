@@ -6,10 +6,17 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "gen:api": "openapi-typescript ../api/openapi/control-v1.yaml -o src/api/schema.d.ts"
   },
   "dependencies": {
-    "dataapi-studio": "file:..",
+    "@codemirror/commands": "^6.8.0",
+    "@codemirror/lang-sql": "^6.8.0",
+    "@codemirror/language": "^6.10.8",
+    "@codemirror/state": "^6.5.2",
+    "@codemirror/theme-one-dark": "^6.1.2",
+    "@codemirror/view": "^6.36.5",
+    "@tanstack/react-query": "^5.66.0",
     "i18next": "^24.2.3",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
@@ -21,6 +28,7 @@
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.3.4",
+    "openapi-typescript": "^7.6.1",
     "typescript": "^5.7.3",
     "vite": "^6.2.0"
   }
