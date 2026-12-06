@@ -120,6 +120,13 @@ const Store = {
   writeTicketMaxRows: "50",
   writeTicketReason: "",
   writeTicketBusy: false,
+  authoringDatasources: [],
+  schemaState: { loading: false, dataSourceId: "", tables: [], error: "" },
+  lastIssuedCredential: null,
+  dsForm: { id: "", name: "", dialect: "postgresql", environment: "prod", host: "127.0.0.1", port: "5432", database: "", user: "", password: "" },
+  consumerForm: { name: "", kind: "agent", team: "" },
+  bindingForm: { consumerId: "", apiId: "", environment: "prod", allowedFields: "", rateLimitPerMin: "120" },
+  playground: { credential: "", delegatedToken: "", cursor: "", busy: false, channel: "", status: "", traceparent: "", nextCursor: null, body: null, error: "" },
   readState: { apis: null, candidates: null, audit: null },
 
   get selectedApi() {
@@ -367,8 +374,10 @@ const Store = {
               this.eventStreamRefreshTimer = setTimeout(() => {
                 this.eventStreamRefreshTimer = null;
                 if (!this.isCurrentSession(generation) || this.needsLogin) return;
-                if (this.dirty) {
-                  showToast("检测到远端变更，保存或刷新后可查看最新状态");
+                const activeTag = typeof document !== "undefined" && document.activeElement ? document.activeElement.tagName : "";
+                const typing = activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT";
+                if (this.dirty || typing || this.section === "settings") {
+                  if (this.dirty) showToast("检测到远端变更，保存或刷新后可查看最新状态");
                 } else {
                   this.refresh().then(() => render()).catch(() => {});
                 }
@@ -486,12 +495,18 @@ const Store = {
       if (apisRead.state === "unauthorized" || candidatesRead.state === "unauthorized" || auditRead.state === "unauthorized") {
         throw new Error("认证失效，请重新登录");
       }
-      if (this.selectedId && !this.apis.some((api) => api.id === this.selectedId)) {
+      if (this.selectedId && !this.selected?.isNewDraft && !this.apis.some((api) => api.id === this.selectedId)) {
         this.selectedId = null;
         this.selected = null;
         if (this.section === "api") this.section = "apis";
       }
-      if (this.selectedId) await this.loadSelected();
+      if (this.canAuthor()) {
+        const dsRes = await this.readManageState("/authoring/datasources");
+        if (this.isCurrentSession(generation) && dsRes.state === "ok" && Array.isArray(dsRes.data)) {
+          this.authoringDatasources = dsRes.data;
+        }
+      }
+      if (this.selectedId && !this.selected?.isNewDraft) await this.loadSelected();
       return;
     }
 
@@ -569,6 +584,7 @@ const Store = {
       this.selected = {
         id: this.selectedId,
         name: loaded.api?.name || this.selectedId,
+        description: def.api?.description || loaded.api?.description || "",
         path: def.api?.path || `/${this.selectedId}`,
         method: def.api?.method || "GET",
         operation: def.api?.operation || "SELECT",
@@ -630,6 +646,10 @@ const Store = {
     await this.syncLock(loaded.lock);
   },
   async syncLock(lock) {
+    if (this.session.mode === "server") {
+      this.foreignLock = null;
+      return;
+    }
     if (this.heldLockIds.has(this.selectedId) || !lockIsActive(lock)) {
       this.foreignLock = null;
       return;
@@ -647,6 +667,7 @@ const Store = {
     }
   },
   async ensureLock() {
+    if (this.session.mode === "server") return;
     if (this.heldLockIds.has(this.selectedId)) return;
     try {
       await this.api(`/locks/${encodeURIComponent(this.selectedId)}/acquire`, { method: "POST" });
@@ -661,12 +682,14 @@ const Store = {
     }
   },
   async persistDefinition() {
+    if (this.session.mode === "server") return;
     await this.ensureLock();
     const api = this.selectedApi;
     await this.api(`/apis/${encodeURIComponent(api.id)}`, { method: "PUT", body: definitionBody(api) });
     this.dirty = false;
   },
   async flushIfDirty() {
+    if (this.session.mode === "server") return;
     if (this.dirty) await this.persistDefinition();
   },
   async goSection(section) {
@@ -698,6 +721,8 @@ const Store = {
         writeTicketMaxRows: "50",
         writeTicketReason: "",
         writeTicketBusy: false,
+        schemaState: { loading: false, dataSourceId: "", tables: [], error: "" },
+        playground: { ...this.playground, cursor: "", nextCursor: null, body: null, error: "", status: "", traceparent: "", channel: "" },
         foreignLock: null
       });
       await this.loadSelected();
@@ -718,6 +743,7 @@ const Store = {
   },
   markDirty() {
     this.dirty = true;
+    if (this.session.mode !== "local") return;
     this.ensureLock().catch((error) => {
       this.lockError = error;
       if (error && error.code === "SQLAPI_LOCK_HELD") {
@@ -729,6 +755,35 @@ const Store = {
   async createApi() {
     this.busy = true;
     try {
+      if (this.session.mode === "server") {
+        if (!this.canAuthor()) return "当前角色无编写权限";
+        const suffix = this.apis.length + 1;
+        const draftId = `new-api-${suffix}`;
+        const defaultDs = (this.authoringDatasources && this.authoringDatasources[0]?.id) || "default";
+        this.selected = {
+          ...emptySelected(),
+          isNewDraft: true,
+          id: draftId,
+          name: `新建 SQL API ${suffix}`,
+          path: `/v1/new-api-${suffix}`,
+          source: defaultDs,
+          owner: this.actor || "author",
+          sql: "",
+          params: [],
+          fields: []
+        };
+        Object.assign(this, {
+          selectedId: draftId,
+          section: "api",
+          tab: "author",
+          foreignLock: null,
+          validation: resetValidation(),
+          debugState: resetDebug(),
+          schemaState: { loading: false, dataSourceId: "", tables: [], error: "" },
+          dirty: true
+        });
+        return "已新建服务端草稿，编写完成后点击提交候选版本";
+      }
       await this.flushIfDirty();
       const created = await this.api("/apis", { method: "POST", body: defaultCreateInput(this.apis.length + 1) });
       this.heldLockIds.add(created.id);
@@ -749,6 +804,23 @@ const Store = {
   async save() {
     try {
       if (!this.canAuthor()) return "当前角色无编写权限";
+      if (this.session.mode === "server") {
+        const api = this.selectedApi;
+        const cleanId = String(api.id || "").trim();
+        if (!/^[a-z0-9][a-z0-9-]{2,63}$/.test(cleanId)) {
+          return "API ID 需满足小写字母/数字开头，3-64 位且仅含 a-z、0-9、-";
+        }
+        const def = buildServerDefinition({ ...api, id: cleanId });
+        const result = await this.manageApi(`/apis/${encodeURIComponent(cleanId)}/candidates`, {
+          method: "POST",
+          body: { definition: def }
+        });
+        this.dirty = false;
+        this.selectedId = cleanId;
+        if (this.selected) this.selected.isNewDraft = false;
+        await this.refresh();
+        return `已提交候选版本 ${result?.candidate?.id || ""}`.trim();
+      }
       await this.persistDefinition();
       await this.refresh();
       return "草稿已保存";
@@ -759,6 +831,14 @@ const Store = {
   async validate() {
     try {
       if (!this.canAuthor()) return "当前角色无编写权限";
+      if (this.session.mode === "server") {
+        const result = await this.manageApi("/validate", {
+          method: "POST",
+          body: { definition: buildServerDefinition(this.selectedApi) }
+        });
+        this.validation = { status: result.status || (result.valid ? "Passed" : "Failed"), messages: result.messages || [] };
+        return this.validation.status === "Passed" ? "验证通过" : "验证未通过";
+      }
       await this.flushIfDirty();
       const result = await this.api(`/apis/${encodeURIComponent(this.selectedId)}/validate`, { method: "POST" });
       this.validation = { status: result.status, messages: result.messages || [] };
@@ -768,6 +848,68 @@ const Store = {
         this.validation = { status: "Failed", messages: error.messages || (error.message ? [error.message] : []) };
         return "验证未通过";
       }
+      return this.fail(error);
+    }
+  },
+  async inferFromSql() {
+    const api = this.selectedApi;
+    if (!api) return "请先选择或新建 API";
+    let placeholders = [];
+    let outputColumns = [];
+    if (this.session.mode === "server") {
+      try {
+        const res = await this.manageApi("/validate", {
+          method: "POST",
+          body: { definition: buildServerDefinition(api) }
+        });
+        placeholders = Array.isArray(res?.inferred?.placeholders) ? res.inferred.placeholders : [];
+        outputColumns = Array.isArray(res?.inferred?.outputColumns) ? res.inferred.outputColumns : [];
+      } catch {
+        const fallback = inferSqlContractClient(api.sql);
+        placeholders = fallback.placeholders;
+        outputColumns = fallback.outputColumns;
+      }
+    } else {
+      const localRes = inferSqlContractClient(api.sql);
+      placeholders = localRes.placeholders;
+      outputColumns = localRes.outputColumns;
+    }
+    const existingParams = new Set((api.params || []).map((p) => p.name));
+    const existingFields = new Set((api.fields || []).map((f) => f.name));
+    let addedParams = 0;
+    let addedFields = 0;
+    if (!Array.isArray(api.params)) api.params = [];
+    if (!Array.isArray(api.fields)) api.fields = [];
+    const defaultSrc = String(api.method || "GET").toUpperCase() === "GET" ? "Query" : "Body";
+    for (const p of placeholders) {
+      if (!existingParams.has(p)) {
+        api.params.push({ name: p, type: "TEXT", source: defaultSrc, example: "", required: true });
+        existingParams.add(p);
+        addedParams += 1;
+      }
+    }
+    for (const col of outputColumns) {
+      if (!existingFields.has(col)) {
+        api.fields.push({ name: col, type: "TEXT", permission: "Allowed" });
+        existingFields.add(col);
+        addedFields += 1;
+      }
+    }
+    if (addedParams > 0 || addedFields > 0) this.markDirty();
+    return `已同步提取 ${addedParams} 个参数、${addedFields} 个回传字段`;
+  },
+  async loadSchema(dsId = null) {
+    if (this.session.mode !== "server") return "仅服务端模式支持探查表结构";
+    const targetDs = String(dsId || this.selectedApi.source || "").trim();
+    if (!targetDs) return "请先选择数据源";
+    this.schemaState = { loading: true, dataSourceId: targetDs, tables: [], error: "" };
+    render();
+    try {
+      const res = await this.manageApi(`/datasources/${encodeURIComponent(targetDs)}/schema`);
+      this.schemaState = { loading: false, dataSourceId: targetDs, tables: Array.isArray(res?.tables) ? res.tables : [], error: "" };
+      return `已加载 ${this.schemaState.tables.length} 张表结构`;
+    } catch (error) {
+      this.schemaState = { loading: false, dataSourceId: targetDs, tables: [], error: error.message || "加载失败" };
       return this.fail(error);
     }
   },
@@ -940,6 +1082,207 @@ const Store = {
       return `已撤销审批单 ${ticketId}`;
     } finally {
       this.writeTicketBusy = false;
+    }
+  },
+  async createDatasource() {
+    const f = this.dsForm || {};
+    const readVal = (sel, fallback) => {
+      const el = typeof document !== "undefined" ? document.querySelector(sel) : null;
+      return el ? el.value : fallback;
+    };
+    const id = String(readVal("#dsIdInput", f.id) || "").trim();
+    const name = String(readVal("#dsNameInput", f.name) || id).trim();
+    const dialect = String(readVal("#dsDialectSelect", f.dialect) || "postgresql").trim();
+    const environment = String(readVal("#dsEnvSelect", f.environment) || "prod").trim();
+    const host = String(readVal("#dsHostInput", f.host) || "127.0.0.1").trim();
+    const port = Number(readVal("#dsPortInput", f.port)) || (dialect === "mysql" ? 3306 : 5432);
+    const database = String(readVal("#dsDbInput", f.database) || "app").trim();
+    const user = String(readVal("#dsUserInput", f.user) || "readonly").trim();
+    const password = String(readVal("#dsPassInput", f.password) || "");
+    if (!id) return "数据源 ID 必填";
+    const connection = {
+      host,
+      port,
+      database,
+      user,
+      ...(password ? { password } : {})
+    };
+    await this.manageApi("/datasources", {
+      method: "POST",
+      body: { id, name, dialect, environment, connection }
+    });
+    this.dsForm = { id: "", name: "", dialect, environment, host: "127.0.0.1", port: "5432", database: "", user: "", password: "" };
+    await this.reloadSettingsResources(["datasources"]);
+    return `已注册数据源 ${id}`;
+  },
+  async testDatasource(id) {
+    const res = await this.manageApi(`/datasources/${encodeURIComponent(id)}/test`, { method: "POST", body: {} });
+    await this.reloadSettingsResources(["datasources"]);
+    return res?.ok ? `数据源 ${id} 连接测试通过` : `数据源 ${id} 连接失败：${res?.error || "未知错误"}`;
+  },
+  async deleteDatasource(id) {
+    await this.manageApi(`/datasources/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await this.reloadSettingsResources(["datasources"]);
+    return `已删除数据源 ${id}`;
+  },
+  async createConsumer() {
+    const f = this.consumerForm || {};
+    const readVal = (sel, fallback) => {
+      const el = typeof document !== "undefined" ? document.querySelector(sel) : null;
+      return el ? el.value : fallback;
+    };
+    const name = String(readVal("#consumerNameInput", f.name) || "").trim();
+    const kind = String(readVal("#consumerKindSelect", f.kind) || "agent").trim();
+    const team = String(readVal("#consumerTeamInput", f.team) || "default").trim();
+    if (!name) return "消费端名称必填";
+    const created = await this.manageApi("/consumers", {
+      method: "POST",
+      body: { name, kind, team }
+    });
+    this.consumerForm = { name: "", kind, team };
+    this.bindingForm = { ...this.bindingForm, consumerId: created.id || this.bindingForm.consumerId };
+    await this.reloadSettingsResources(["consumers", "bindings"]);
+    return `已创建消费端 ${created.id || name}`;
+  },
+  async issueConsumerCred(consumerId) {
+    const res = await this.manageApi(`/consumers/${encodeURIComponent(consumerId)}/credentials`, { method: "POST", body: { name: "workbench-key" } });
+    this.lastIssuedCredential = { consumerId, rawSecret: res.rawSecret, prefix: res.prefix || String(res.rawSecret || "").slice(0, 12) };
+    return `已为 ${consumerId} 签发新凭据（仅展示本次）`;
+  },
+  async revokeConsumer(consumerId) {
+    await this.manageApi(`/consumers/${encodeURIComponent(consumerId)}/revoke`, { method: "POST", body: {} });
+    await this.reloadSettingsResources(["consumers", "bindings"]);
+    return `已吊销消费端 ${consumerId}`;
+  },
+  async createBinding() {
+    const f = this.bindingForm || {};
+    const readVal = (sel, fallback) => {
+      const el = typeof document !== "undefined" ? document.querySelector(sel) : null;
+      return el ? el.value : fallback;
+    };
+    const consumerId = String(readVal("#bindingConsumerSelect", f.consumerId) || "").trim();
+    const apiId = String(readVal("#bindingApiSelect", f.apiId) || "").trim();
+    const environment = String(readVal("#bindingEnvSelect", f.environment) || "prod").trim();
+    const rawFields = String(readVal("#bindingFieldsInput", f.allowedFields) || "");
+    const rawRate = readVal("#bindingRateInput", f.rateLimitPerMin);
+    if (!consumerId || !apiId) return "请选择消费端和目标 API";
+    const allowedFields = rawFields.split(",").map((s) => s.trim()).filter(Boolean);
+    const rateLimitPerMin = Math.max(1, Math.floor(Number(rawRate) || 120));
+    await this.manageApi("/bindings", {
+      method: "POST",
+      body: { consumerId, apiId, environment, allowedFields, rateLimitPerMin }
+    });
+    this.bindingForm = { ...this.bindingForm, allowedFields: "" };
+    await this.reloadSettingsResources(["consumers", "bindings"]);
+    return `已授权绑定 ${consumerId} -> ${apiId}`;
+  },
+  async revokeBinding(bindingId) {
+    await this.manageApi(`/bindings/${encodeURIComponent(bindingId)}/revoke`, { method: "POST", body: {} });
+    await this.reloadSettingsResources(["consumers", "bindings"]);
+    return `已撤销授权绑定 ${bindingId}`;
+  },
+  async runPlaygroundHttp(cursorOverride = null) {
+    const api = this.selectedApi;
+    const credEl = typeof document !== "undefined" ? document.querySelector("#playgroundCredInput") : null;
+    const delEl = typeof document !== "undefined" ? document.querySelector("#playgroundDelegatedInput") : null;
+    const cred = String(credEl ? credEl.value : (this.playground.credential || "")).trim();
+    const delegatedToken = String(delEl ? delEl.value : (this.playground.delegatedToken || "")).trim();
+    this.playground.credential = cred;
+    this.playground.delegatedToken = delegatedToken;
+    if (!cred) return "请先输入消费端凭据 (dapi_...)";
+    this.playground = { ...this.playground, busy: true, error: "" };
+    render();
+    try {
+      const method = String(api.method || "GET").toUpperCase();
+      let pathTemplate = String(api.path || "/v1/example");
+      const queryParams = new URLSearchParams();
+      const bodyObj = {};
+      for (const p of Array.isArray(api.params) ? api.params : []) {
+        const name = String(p.name || "").trim();
+        if (!name) continue;
+        const val = p.example ?? "";
+        const src = String(p.source || "Query").toLowerCase();
+        if (src === "path") pathTemplate = pathTemplate.replace(`{${name}}`, encodeURIComponent(String(val)));
+        else if (src === "body" && method !== "GET") bodyObj[name] = val;
+        else if (val !== "") queryParams.set(name, String(val));
+      }
+      if (cursorOverride) queryParams.set("cursor", cursorOverride);
+      const qs = queryParams.toString();
+      const target = `/svc${pathTemplate.startsWith("/") ? pathTemplate : `/${pathTemplate}`}${qs ? `?${qs}` : ""}`;
+      const headers = { Authorization: `Bearer ${cred}` };
+      if (this.playground.delegatedToken) headers["X-Delegated-User-Token"] = this.playground.delegatedToken.trim();
+      const init = { method, headers };
+      if (method !== "GET") {
+        headers["Content-Type"] = "application/json";
+        if (api.kind === "sql-write" && !bodyObj.idempotencyKey) {
+          bodyObj.idempotencyKey = `ui-${Date.now()}`;
+        }
+        init.body = JSON.stringify(bodyObj);
+      }
+      const res = await fetch(target, init);
+      const data = await res.json().catch(() => null);
+      this.playground = {
+        ...this.playground,
+        busy: false,
+        channel: "HTTP /svc/*",
+        status: `${res.status} ${res.ok ? "OK" : "ERROR"}`,
+        traceparent: res.headers.get("traceparent") || "",
+        nextCursor: data?.meta?.nextCursor || null,
+        body: data,
+        error: res.ok ? "" : (data?.message || `HTTP ${res.status}`)
+      };
+      return res.ok ? `演练成功 (${res.status})` : `演练返回 ${res.status}`;
+    } catch (error) {
+      this.playground = { ...this.playground, busy: false, error: error.message || "请求失败" };
+      return this.playground.error;
+    }
+  },
+  async runPlaygroundMcp() {
+    const api = this.selectedApi;
+    const credEl = typeof document !== "undefined" ? document.querySelector("#playgroundCredInput") : null;
+    const delEl = typeof document !== "undefined" ? document.querySelector("#playgroundDelegatedInput") : null;
+    const cred = String(credEl ? credEl.value : (this.playground.credential || "")).trim();
+    const delegatedToken = String(delEl ? delEl.value : (this.playground.delegatedToken || "")).trim();
+    this.playground.credential = cred;
+    this.playground.delegatedToken = delegatedToken;
+    if (!cred) return "请先输入消费端凭据 (dapi_...)";
+    this.playground = { ...this.playground, busy: true, error: "" };
+    render();
+    try {
+      const toolName = String(api.id || "").replace(/-/g, "_");
+      const params = Object.fromEntries((api.params || []).map((p) => [p.name, p.example ?? ""]));
+      const headers = {
+        Authorization: `Bearer ${cred}`,
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2026-07-28"
+      };
+      if (this.playground.delegatedToken) headers["X-Delegated-User-Token"] = this.playground.delegatedToken.trim();
+      const res = await fetch("/mcp", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: Date.now(),
+          method: "tools/call",
+          params: { name: "dataapi_invoke_api", arguments: { toolName, params }, _meta: { protocolVersion: "2026-07-28" } }
+        })
+      });
+      const data = await res.json().catch(() => null);
+      const isErr = Boolean(!res.ok || data?.error || data?.result?.isError);
+      this.playground = {
+        ...this.playground,
+        busy: false,
+        channel: "MCP /mcp (2026-07-28)",
+        status: `${res.status} ${isErr ? "ERROR" : "OK"}`,
+        traceparent: res.headers.get("traceparent") || "",
+        nextCursor: null,
+        body: data,
+        error: isErr ? (data?.error?.message || "MCP 调用失败") : ""
+      };
+      return isErr ? `MCP 返回错误 (${res.status})` : "MCP 工具调用成功";
+    } catch (error) {
+      this.playground = { ...this.playground, busy: false, error: error.message || "MCP 请求失败" };
+      return this.playground.error;
     }
   },
   async schedule() {
@@ -1197,6 +1540,66 @@ function definitionBody(api) {
     if (Object.keys(agenticOut).length) apiMeta.agentic = agenticOut;
   }
   return { api: apiMeta, sql: api.sql, params: api.params, fields: api.fields };
+}
+
+function buildServerDefinition(api) {
+  const base = definitionBody(api);
+  const { id: _id, source, limits: rawLimits, ...restApi } = base.api || {};
+  const mergedLimits = {
+    timeoutMs: Number(rawLimits?.timeoutMs) > 0 ? Number(rawLimits.timeoutMs) : 3000,
+    maxRows: Number(rawLimits?.maxRows) > 0 ? Number(rawLimits.maxRows) : 100,
+    ...(rawLimits || {})
+  };
+  return {
+    api: {
+      ...restApi,
+      id: api.id,
+      description: String(api.description || api.name || api.id || "Governed API").trim(),
+      dataSource: source || api.source || "default",
+      limits: mergedLimits
+    },
+    sql: base.sql || "",
+    params: Array.isArray(base.params) ? base.params : [],
+    fields: Array.isArray(base.fields) ? base.fields : []
+  };
+}
+
+function inferSqlContractClient(sql) {
+  const src = String(sql || "");
+  const clean = src.replace(/--[^\n]*/g, " ").replace(/\/\*[\s\S]*?\*\//g, " ").replace(/'(?:[^']|'')*'/g, "''");
+  const placeholders = [];
+  const pSeen = new Set();
+  for (const m of clean.matchAll(/(?<!:):([A-Za-z_][A-Za-z0-9_]*)/g)) {
+    if (!pSeen.has(m[1])) { pSeen.add(m[1]); placeholders.push(m[1]); }
+  }
+  const outputColumns = [];
+  const fSeen = new Set();
+  const selMatch = /^\s*(?:SELECT)\s+([\s\S]+?)\bFROM\b/i.exec(clean);
+  if (selMatch && !/^\s*\*\s*$/.test(selMatch[1])) {
+    for (const part of selMatch[1].split(",")) {
+      const trimmed = part.trim();
+      if (!trimmed || trimmed === "*" || trimmed.endsWith(".*")) continue;
+      const asMatch = /\bAS\s+["`]?([A-Za-z_][A-Za-z0-9_]*)["`]?\s*$/i.exec(trimmed);
+      const colMatch = /([A-Za-z_][A-Za-z0-9_]*)\s*$/i.exec(trimmed);
+      const col = (asMatch && asMatch[1]) || (colMatch && colMatch[1]) || "";
+      if (col && !fSeen.has(col)) { fSeen.add(col); outputColumns.push(col); }
+    }
+  }
+  return { placeholders, outputColumns };
+}
+
+function computeLiveSqlHints(api) {
+  const sql = String(api?.sql || "");
+  const clean = sql.replace(/--[^\n]*/g, " ").replace(/\/\*[\s\S]*?\*\//g, " ").replace(/'(?:[^']|'')*'/g, "''");
+  const hints = [];
+  if (/\bSELECT\s+\*/i.test(clean)) hints.push("避免使用 SELECT *，生产消费要求显式列出字段");
+  if (/;[\s\S]*\S/.test(clean)) hints.push("仅允许单条 SQL 语句");
+  if (/\bFOR\s+(UPDATE|SHARE)\b/i.test(clean)) hints.push("只读服务禁止使用 FOR UPDATE / FOR SHARE");
+  const declared = new Set((api?.params || []).map((p) => p?.name).filter(Boolean));
+  const used = [...clean.matchAll(/(?<!:):([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]);
+  const missing = [...new Set(used.filter((n) => !declared.has(n)))];
+  if (missing.length) hints.push(`未声明参数: ${missing.map((n) => `:${n}`).join(", ")}`);
+  return hints;
 }
 
 function createVersionSnapshot(api) {
@@ -1763,20 +2166,28 @@ function renderAuthor(api) {
         ? fieldWrap("Python 转换脚本（需定义 <code>def transform(rows, params):</code>，AST 导入白名单 + 子进程隔离执行）", `<textarea id="pythonScriptEditor" class="mono" rows="6" aria-label="Python 转换脚本" spellcheck="false" placeholder="def transform(rows, params):&#10;    return rows" ${dis}>${escapeHtml(api.python || "")}</textarea>`)
         : "";
 
+  const isServer = Store.session.mode === "server";
+  const dsChoices = isServer
+    ? [...new Set([...(Store.authoringDatasources || []).map((d) => d.id), ...(api.source ? [api.source] : [])].filter(Boolean))]
+    : [...new Set([...DATA_SOURCES, ...(api.source ? [api.source] : [])].filter(Boolean))];
+  const liveHints = computeLiveSqlHints(api);
+  const saveLabel = isServer ? "提交候选版本" : "保存";
+
   return `<div class="tab-content ${locked ? "is-locked" : ""}">
     ${renderLockBanner()}
     ${Store.canAuthor() ? "" : noticeBox("", "alert", "当前角色无编写权限（需要 developer-owner / platform-admin），服务端会拒绝提交候选版本。", `data-role-gate="author"`)}
     <div class="toolbar">
-      <span class="state">${Store.dirty ? `<span class="warn">${icon("info", "sm")}</span>有未保存修改` : `${icon("check", "sm")}草稿与磁盘一致`}</span>
+      <span class="state">${Store.dirty ? `<span class="warn">${icon("info", "sm")}</span>有未保存修改` : isServer ? `${icon("check", "sm")}与服务端定义一致` : `${icon("check", "sm")}草稿与磁盘一致`}</span>
       <span class="spacer"></span>
       <button class="btn" id="formatSqlBtn" type="button" ${dis}>${icon("wand", "sm")}格式化 SQL</button>
+      <button class="btn" id="inferSqlBtn" type="button" ${dis}>${icon("list", "sm")}从 SQL 提取参数与字段</button>
       <button class="btn" data-action="validate" type="button" ${disabledAttr(Store.busy || !Store.canAuthor())}>${icon("check", "sm")}验证</button>
-      <button class="btn primary" data-action="save" type="button" ${disabledAttr(Store.busy || !Store.canAuthor())}>${icon("save", "sm")}保存</button>
+      <button class="btn primary" data-action="save" type="button" ${disabledAttr(Store.busy || !Store.canAuthor())}>${icon("save", "sm")}${saveLabel}</button>
     </div>
     ${panel("基本信息", `<div class="stack">
-      <div class="basics">${fieldWrap("名称", `<input id="apiName" aria-label="API 名称" value="${escapeHtml(api.name)}" ${dis} />`)}${selectHtml("methodSelect", "方法", METHODS, api.method, {}, dis, "HTTP 方法")}${selectHtml("operationSelect", "操作", OPERATIONS, api.operation, {}, dis, "SQL 操作")}${fieldWrap("路由", `<input id="apiPath" class="mono" aria-label="路由" value="${escapeHtml(api.path)}" ${dis} />`)}</div>
-      <div class="config-grid">${selectHtml("sourceSelect", "数据源", DATA_SOURCES, api.source, {}, dis)}${selectHtml("schemaSelect", "Schema", SCHEMAS, api.schema, {}, dis)}${selectHtml("securitySelect", "安全方式", SECURITY, api.security, {}, dis)}${selectHtml("cacheSelect", "缓存", CACHES, api.cache, cacheLabels, dis)}</div>
-    </div>`, { bodyPad: true, headRight: `<span class="tiny">写入 api.yaml</span>` })}
+      <div class="basics">${isServer && api.isNewDraft ? fieldWrap("API ID (slug)", `<input id="apiIdInput" class="mono" aria-label="API ID" placeholder="my-orders-api" value="${escapeHtml(api.id)}" ${dis} />`) : ""}${fieldWrap("名称", `<input id="apiName" aria-label="API 名称" value="${escapeHtml(api.name)}" ${dis} />`)}${selectHtml("methodSelect", "方法", METHODS, api.method, {}, dis, "HTTP 方法")}${selectHtml("operationSelect", "操作", OPERATIONS, api.operation, {}, dis, "SQL 操作")}${fieldWrap("路由", `<input id="apiPath" class="mono" aria-label="路由" value="${escapeHtml(api.path)}" ${dis} />`)}</div>
+      <div class="config-grid">${selectHtml("sourceSelect", "数据源", dsChoices.length ? dsChoices : ["default"], api.source, {}, dis)}${selectHtml("schemaSelect", "Schema", SCHEMAS, api.schema, {}, dis)}${selectHtml("securitySelect", "安全方式", SECURITY, api.security, {}, dis)}${selectHtml("cacheSelect", "缓存", CACHES, api.cache, cacheLabels, dis)}</div>
+    </div>`, { bodyPad: true, headRight: `<span class="tiny">${isServer ? "POST /manage/apis/:id/candidates" : "写入 api.yaml"}</span>` })}
     ${panel("Agentic 能力与运行护栏", `<div class="stack">
       <div class="config-grid">
         ${selectHtml("capabilityKindSelect", "能力类型", CAPABILITY_KINDS, kind, kindLabels, dis)}
@@ -1798,10 +2209,24 @@ function renderAuthor(api) {
         <div class="tiny muted" style="align-self: end;">配置部门或区域列名后，服务端会在执行前自动注入只读范围条件，不依赖 SQL 手写。</div>
       </div>
     </div>`, { bodyPad: true, attrs: `data-panel="author-governance"`, headRight: `<span class="tiny">Keyset Cursor · OBO Row Scope</span>` })}
-    ${panel("SQL", `<div class="sql-editor-wrap"><div class="sql-gutter" id="sqlGutter">${gutterFor(api.sql)}</div><div class="sql-area"><pre class="sql-highlight" id="sqlHighlight" aria-hidden="true">${highlightSql(api.sql)}</pre><textarea class="sql-editor" id="sqlEditor" aria-label="SQL 编辑器" spellcheck="false" ${dis}>${escapeHtml(api.sql)}</textarea></div></div><div class="validation-row">${renderValidation()}</div>`, { headRight: `<span class="tiny">query.sql · 参数使用 :name 绑定</span>` })}
+    ${panel("SQL", `<div class="sql-editor-wrap"><div class="sql-gutter" id="sqlGutter">${gutterFor(api.sql)}</div><div class="sql-area"><pre class="sql-highlight" id="sqlHighlight" aria-hidden="true">${highlightSql(api.sql)}</pre><textarea class="sql-editor" id="sqlEditor" aria-label="SQL 编辑器" spellcheck="false" ${dis}>${escapeHtml(api.sql)}</textarea></div></div><div class="sql-hints" id="sqlLiveHints" ${liveHints.length ? "" : 'style="display:none"'}>${liveHints.map((h) => `<span class="sql-hint">${icon("alert", "sm")}${escapeHtml(h)}</span>`).join("")}</div><div class="validation-row">${renderValidation()}</div>`, { headRight: `<span class="tiny">query.sql · 参数使用 :name 绑定</span>` })}
     ${panel("", tableView(["名称", "类型", "来源", "示例值", ""], (api.params || []).map((p, idx) => `<tr><td><input class="mono" data-param="${idx}" data-field="name" aria-label="参数名" value="${escapeHtml(p.name)}" ${dis} /></td><td><select data-param="${idx}" data-field="type" aria-label="参数类型" ${dis}>${options(PARAM_TYPES, p.type)}</select></td><td><select data-param="${idx}" data-field="source" aria-label="参数来源" ${dis}>${options(["Path", "Query", "Body"], p.source, sourceLabels)}</select></td><td><input data-param="${idx}" data-field="example" aria-label="示例值" value="${escapeHtml(p.example ?? "")}" ${dis} /></td><td><button class="btn ghost icon-only danger-text" data-delete-param="${idx}" type="button" aria-label="删除参数" ${dis}>${icon("trash", "sm")}</button></td></tr>`).join(""), "没有参数。", "editable"), { headExtra: `<div class="head-left"><h2>参数</h2><span class="chip gray">${(api.params || []).length}</span></div><button class="btn sm" id="addParamBtn" type="button" ${dis}>${icon("plus", "sm")}添加</button>` })}
     ${panel("", tableView(["字段", "类型", "权限", ""], (api.fields || []).map((f, idx) => `<tr><td><input class="mono" data-response-field="${idx}" data-field="name" aria-label="字段名" value="${escapeHtml(f.name)}" ${dis} /></td><td><select data-response-field="${idx}" data-field="type" aria-label="字段类型" ${dis}>${options(FIELD_TYPES, f.type)}</select></td><td><select data-response-field="${idx}" data-field="permission" aria-label="字段权限" ${dis}>${options(["Allowed", "Denied"], f.permission, permissionLabels)}</select></td><td><button class="btn ghost icon-only danger-text" data-delete-field="${idx}" type="button" aria-label="删除字段" ${dis}>${icon("trash", "sm")}</button></td></tr>`).join(""), "没有回传字段。", "editable"), { headExtra: `<div class="head-left"><h2>回传字段</h2><span class="chip gray">${(api.fields || []).length}</span></div><button class="btn sm" id="addFieldBtn" type="button" ${dis}>${icon("plus", "sm")}添加</button>` })}
   </div>`;
+}
+
+function renderSchemaExplorer(api) {
+  if (Store.session.mode !== "server" || Store.tab !== "author") return "";
+  const st = Store.schemaState || {};
+  const loadedForDs = st.dataSourceId === api.source && Array.isArray(st.tables);
+  const body = st.loading
+    ? `<div class="tiny muted">正在探查数据源 ${escapeHtml(api.source)} 表结构…</div>`
+    : st.error
+      ? `<div class="tiny danger-text">${escapeHtml(st.error)}</div>`
+      : loadedForDs && st.tables.length
+        ? `<div class="schema-tree">${st.tables.map((t) => `<div class="schema-table"><div class="schema-table-head"><button class="schema-col-chip" data-insert-sql="${escapeHtml(t.name)}" type="button">${escapeHtml(t.name)}</button><span class="tiny">${t.columns?.length || 0} 列</span></div><div class="schema-cols">${(t.columns || []).map((c) => `<button class="schema-col-chip" data-insert-sql="${escapeHtml(c.name)}" title="${escapeHtml(c.dataType || "")}" type="button">${escapeHtml(c.name)}</button>`).join("")}</div></div>`).join("")}</div>`
+        : `<div class="tiny muted">点击上方按钮读取 <span class="mono">${escapeHtml(api.source || "default")}</span> 的只读表与列（点击列名可插入 SQL）。</div>`;
+  return `<div class="insp-section" data-panel="schema-explorer"><div class="insp-head"><h3>数据源表结构</h3><button class="btn sm" id="loadSchemaBtn" type="button" ${disabledAttr(st.loading)}>${icon("rotate", "sm")}加载表结构</button></div>${body}</div>`;
 }
 
 function renderInspector(api) {
@@ -1810,6 +2235,7 @@ function renderInspector(api) {
   const locked = Store.isFormLocked();
   const lock = lockSummary(api);
   return `<aside class="inspector" aria-label="治理检查">
+    ${renderSchemaExplorer(api)}
     <div class="insp-section"><div class="insp-head"><h3>风险</h3>${riskChip(riskOf(api))}</div><ul class="reason-list">${renderReasonItems(api)}</ul></div>
     <div class="insp-section"><div class="insp-head"><h3>字段权限</h3><span class="${allowed < fields.length ? "warn" : "check"}">${allowed}/${fields.length} 允许</span></div><div class="perm-list">${fields.map((f, idx) => `<div class="perm-row"><span class="mono">${escapeHtml(f.name)}</span><button class="perm-toggle ${escapeHtml(f.permission)}" data-toggle-permission="${idx}" type="button" ${disabledAttr(locked)}>${permissionLabels[f.permission] || f.permission}</button></div>`).join("") || `<div class="empty">没有字段。</div>`}</div></div>
     <div class="insp-section" data-inspector="capability-ir"><div class="insp-head"><h3>Agentic MCP 契约</h3><span class="chip blue">${escapeHtml(api.kind || "sql-read")}</span></div><div class="stack" style="gap:6px;">
@@ -1865,8 +2291,35 @@ function renderDebug(api) {
     ${panel("", `<pre class="snippet-pre mono" id="debugSnippetPre">${escapeHtml(snippetText)}</pre>`, {
       headExtra: `<div class="head-left"><h2>调用代码片段</h2><span class="tiny">可直接用于终端或 Agent 调试</span></div><div class="row"><div class="view-toggle" role="tablist" aria-label="代码片段格式"><button class="${Store.debugSnippetTab === "curl" ? "active" : ""}" data-snippet-tab="curl" type="button">cURL</button><button class="${Store.debugSnippetTab === "mcp" ? "active" : ""}" data-snippet-tab="mcp" type="button">MCP tools/call</button></div><button class="btn sm" data-copy-text="${escapeHtml(snippetText)}" data-copy-label="调用代码片段" type="button">${icon("copy", "sm")}复制代码</button></div>`
     })}
+    ${Store.session.mode === "server" ? renderConsumerPlayground(api) : ""}
     ${Store.session.mode === "server" ? renderAcceptancePanel(api, { editable: true }) : ""}
   </div>`;
+}
+
+function renderConsumerPlayground(api) {
+  const pg = Store.playground || {};
+  const origin = typeof window !== "undefined" && window.location ? window.location.origin : "http://127.0.0.1:4174";
+  const mcpClientCfg = JSON.stringify({ mcpServers: { "dataapi-studio": { type: "streamable-http", url: `${origin}/mcp`, headers: { Authorization: "Bearer <YOUR_CONSUMER_SECRET>" } } } }, null, 2);
+  const outHtml = pg.body !== null
+    ? `<pre class="json-pre mono" id="playgroundOutputPre">${escapeHtml(JSON.stringify(pg.body, null, 2))}</pre>`
+    : `<div class="tiny muted">输入 Consumer Credential（<code>dapi_...</code>，仅驻留内存不落盘），直接验证真实 /svc/* 限流、脱敏、OBO 与 Keyset 翻页或 /mcp 调用。</div>`;
+  return panel("", `<div class="stack">
+    <div class="inline-form-grid">
+      ${fieldWrap("消费端凭据 (dapi_...)", `<input id="playgroundCredInput" type="password" class="mono" placeholder="dapi_..." value="${escapeHtml(pg.credential || "")}" />`)}
+      ${fieldWrap("OBO 用户令牌（可选 X-Delegated-User-Token）", `<input id="playgroundDelegatedInput" type="password" class="mono" placeholder="dpat_...（用于行级权限隔离）" value="${escapeHtml(pg.delegatedToken || "")}" />`)}
+      <div class="row wrap" style="gap:8px;">
+        <button class="btn sm primary" id="playgroundRunHttpBtn" type="button" ${disabledAttr(pg.busy)}>${icon("play", "sm")}调用 /svc HTTP</button>
+        <button class="btn sm" id="playgroundRunMcpBtn" type="button" ${disabledAttr(pg.busy)}>${icon("wand", "sm")}调用 /mcp 工具</button>
+        ${pg.nextCursor ? `<button class="btn sm" id="playgroundNextPageBtn" type="button" ${disabledAttr(pg.busy)}>下一页 (Keyset)</button>` : ""}
+      </div>
+    </div>
+    ${pg.status ? `<div class="row wrap tiny"><span class="chip ${pg.error ? "red" : "green"}">${escapeHtml(pg.status)}</span><span class="mono">${escapeHtml(pg.channel || "")}</span>${pg.traceparent ? `<span class="mono muted">traceparent: ${escapeHtml(pg.traceparent)}</span>` : ""}</div>` : ""}
+    ${outHtml}
+  </div>`, {
+    bodyPad: true,
+    attrs: `data-panel="consumer-playground"`,
+    headExtra: `<div class="head-left"><h2>消费侧 HTTP / MCP 实时演练</h2><span class="chip blue">真实数据面</span></div><button class="btn sm" data-copy-text="${escapeHtml(mcpClientCfg)}" data-copy-label="MCP 客户端配置" type="button">${icon("copy", "sm")}复制 MCP 客户端配置</button>`
+  });
 }
 
 const COMPAT_META = {
@@ -2284,12 +2737,78 @@ function renderSettingsTabContent(tab) {
     if (!br || br.state !== "ok") return settingsStatePanel(br, ["bindings"]);
     const consumers = Array.isArray(cr.data) ? cr.data : [];
     const bindings = Array.isArray(br.data) ? br.data : [];
+    const canManage = Store.hasAnyRole(["platform-admin", "api-admin"]);
+    const issued = Store.lastIssuedCredential;
+    const secretBanner = issued
+      ? `<div class="secret-banner wide" data-issued-secret="true"><div><strong>已为 ${escapeHtml(issued.consumerId)} 签发凭据（仅展示一次，不会再次显示）</strong><div class="mono" style="margin-top:4px;">${escapeHtml(issued.rawSecret)}</div></div><div class="row"><button class="btn sm" data-copy-text="${escapeHtml(issued.rawSecret)}" data-copy-label="消费端凭据" type="button">${icon("copy", "sm")}复制凭据</button><button class="btn sm" id="useIssuedCredBtn" type="button">填入演练栏</button><button class="btn ghost sm" id="dismissSecretBtn" type="button">关闭</button></div></div>`
+      : "";
+    const consumerRows = consumers.map((c) => `<tr>
+      <td><strong>${escapeHtml(c.name || c.id)}</strong><div class="tiny mono">${escapeHtml(c.id)}</div></td>
+      <td><span class="chip gray">${escapeHtml(c.kind || "system")}</span></td>
+      <td class="mono">${escapeHtml(c.team || "default")}</td>
+      <td><span class="chip ${c.revokedAt ? "red" : "green"}">${c.revokedAt ? "已吊销" : "有效"}</span></td>
+      <td>${canManage && !c.revokedAt ? `<div class="row"><button class="btn sm" data-issue-cred="${escapeHtml(c.id)}" type="button">签发凭据</button><button class="btn ghost sm danger-text" data-revoke-consumer="${escapeHtml(c.id)}" type="button">吊销</button></div>` : `<span class="subtle">—</span>`}</td>
+    </tr>`).join("");
+    const consumerFoot = canManage
+      ? `<div class="panel-foot"><div class="inline-form-grid">
+          ${fieldWrap("消费端名称", `<input id="consumerNameInput" placeholder="例如 Billing AI Agent" value="${escapeHtml(Store.consumerForm?.name || "")}" />`)}
+          ${fieldWrap("类型", `<select id="consumerKindSelect">${options(["agent", "system"], Store.consumerForm?.kind || "agent")}</select>`)}
+          ${fieldWrap("所属团队", `<input id="consumerTeamInput" placeholder="default" value="${escapeHtml(Store.consumerForm?.team || "")}" />`)}
+          <button class="btn sm primary" id="createConsumerBtn" type="button">${icon("plus", "sm")}新建消费端</button>
+        </div></div>`
+      : "";
+    const consumersPanel = panel("消费端 (Consumers)", tableView(["名称 / ID", "类型", "团队", "状态", "操作"], consumerRows, "暂无消费端。"), {
+      wide: true,
+      attrs: `data-panel="consumers-manage"`,
+      chips: `<span class="chip gray">${consumers.length} 消费端</span>`,
+      headRight: `<span class="tiny">创建消费端身份并签发 dapi_* 凭据</span>`,
+      foot: consumerFoot
+    });
     const rows = bindings.map((b) => {
       const c = consumers.find((x) => x.id === b.consumerId) || {};
-      return `<tr><td><strong>${escapeHtml(c.name || b.consumerId)}</strong><br/><span class="mono text-3 text-xs">${escapeHtml(b.consumerId)}</span></td><td><span class="chip gray">${escapeHtml(c.kind || "system")}</span> <span class="muted">${escapeHtml(c.team || "—")}</span></td><td class="mono"><strong>${escapeHtml(b.apiId)}</strong></td><td>${(b.allowedFields || []).map((f) => `<span class="chip green">${escapeHtml(f)}</span>`).join(" ") || "全部"}</td><td class="mono">${numberOrMissing(b.rateLimitPerMin, "req/min")}</td><td><span class="chip ${b.revokedAt ? "red" : "green"}">${b.revokedAt ? "已撤销" : "有效"}</span></td></tr>`;
+      return `<tr><td><strong>${escapeHtml(c.name || b.consumerId)}</strong><br/><span class="mono text-3 text-xs">${escapeHtml(b.consumerId)}</span></td><td><span class="chip gray">${escapeHtml(c.kind || "system")}</span> <span class="muted">${escapeHtml(c.team || "—")}</span></td><td class="mono"><strong>${escapeHtml(b.apiId)}</strong><div class="tiny">${escapeHtml(b.environment || "prod")}</div></td><td>${(b.allowedFields || []).map((f) => `<span class="chip green">${escapeHtml(f)}</span>`).join(" ") || "全部"}</td><td class="mono">${numberOrMissing(b.rateLimitPerMin, "req/min")}</td><td><span class="chip ${b.revokedAt ? "red" : "green"}">${b.revokedAt ? "已撤销" : "有效"}</span></td><td>${canManage && !b.revokedAt ? `<button class="btn ghost sm danger-text" data-revoke-binding="${escapeHtml(b.id)}" type="button">撤销</button>` : `<span class="subtle">—</span>`}</td></tr>`;
     }).join("");
-    return panel("消费端与 Access Bindings 授权", tableView(["消费端", "类型/团队", "绑定 API", "允许字段 (Allowed Fields)", "限流配额", "状态"], rows, "暂无 Access Binding 授权记录。"), {
-      wide: true, chips: `<span class="chip gray">${consumers.length} 消费端 / ${bindings.length} 绑定</span>`, headRight: `<span class="tiny">最小权限字段投影与配额</span>`
+    const activeConsumers = consumers.filter((c) => !c.revokedAt).map((c) => c.id);
+    const apiIds = (Store.apis || []).map((a) => a.id).filter(Boolean);
+    const curBindingConsumer = Store.bindingForm?.consumerId || activeConsumers[0] || "";
+    const curBindingApi = Store.bindingForm?.apiId || apiIds[0] || "";
+    const bindingFoot = canManage
+      ? `<div class="panel-foot"><div class="inline-form-grid">
+          ${fieldWrap("消费端 ID", activeConsumers.length ? `<select id="bindingConsumerSelect">${options(activeConsumers, curBindingConsumer)}</select>` : `<input id="bindingConsumerSelect" class="mono" placeholder="consumerId" value="${escapeHtml(curBindingConsumer)}" />`)}
+          ${fieldWrap("目标 API", apiIds.length ? `<select id="bindingApiSelect">${options(apiIds, curBindingApi)}</select>` : `<input id="bindingApiSelect" class="mono" placeholder="apiId" value="${escapeHtml(curBindingApi)}" />`)}
+          ${fieldWrap("环境", `<select id="bindingEnvSelect">${options(["prod", "test", "dev"], Store.bindingForm?.environment || "prod")}</select>`)}
+          ${fieldWrap("允许字段 (逗号分隔)", `<input id="bindingFieldsInput" class="mono" placeholder="order_id, amount" value="${escapeHtml(Store.bindingForm?.allowedFields || "")}" />`)}
+          ${fieldWrap("限流 (req/min)", `<input id="bindingRateInput" type="number" min="1" value="${escapeHtml(Store.bindingForm?.rateLimitPerMin || "120")}" />`)}
+          <button class="btn sm primary" id="createBindingBtn" type="button">${icon("plus", "sm")}新增授权绑定</button>
+        </div></div>`
+      : "";
+    const bindingsPanel = panel("消费端与 Access Bindings 授权", tableView(["消费端", "类型/团队", "绑定 API", "允许字段 (Allowed Fields)", "限流配额", "状态", "操作"], rows, "暂无 Access Binding 授权记录。"), {
+      wide: true, chips: `<span class="chip gray">${consumers.length} 消费端 / ${bindings.length} 绑定</span>`, headRight: `<span class="tiny">最小权限字段投影与配额</span>`, foot: bindingFoot
+    });
+    return `${secretBanner}${consumersPanel}${bindingsPanel}`;
+  }
+  if (tab === "datasources") {
+    const res = Store.settingsResource("datasources");
+    if (!res || res.state !== "ok") return settingsStatePanel(res, ["datasources"]);
+    const list = Array.isArray(res.data) ? res.data : [];
+    const isAdmin = Store.hasAnyRole(["platform-admin"]);
+    const rows = list.map((ds) => `<tr><td class="mono"><strong>${escapeHtml(ds.id)}</strong></td><td>${escapeHtml(ds.name || ds.id)}</td><td class="mono">${escapeHtml(ds.dialect)}</td><td><span class="chip ${ds.status === "connected" ? "green" : "amber"}"><span class="dot"></span>${escapeHtml(ds.status || "unknown")}</span></td><td class="muted">${escapeHtml(ds.createdAt ? fmtAt(ds.createdAt) : "—")}</td><td>${isAdmin ? `<div class="row"><button class="btn sm" data-test-datasource="${escapeHtml(ds.id)}" type="button">测试连接</button><button class="btn ghost sm danger-text" data-delete-datasource="${escapeHtml(ds.id)}" type="button">删除</button></div>` : `<span class="subtle">—</span>`}</td></tr>`).join("");
+    const dsFoot = isAdmin
+      ? `<div class="panel-foot"><div class="inline-form-grid" data-form="create-datasource">
+          ${fieldWrap("数据源 ID", `<input id="dsIdInput" class="mono" placeholder="pg-analytics" value="${escapeHtml(Store.dsForm?.id || "")}" />`)}
+          ${fieldWrap("名称", `<input id="dsNameInput" placeholder="Analytics Read Replica" value="${escapeHtml(Store.dsForm?.name || "")}" />`)}
+          ${fieldWrap("方言", `<select id="dsDialectSelect">${options(["postgresql", "mysql"], Store.dsForm?.dialect || "postgresql")}</select>`)}
+          ${fieldWrap("环境", `<select id="dsEnvSelect">${options(["prod", "test", "dev"], Store.dsForm?.environment || "prod")}</select>`)}
+          ${fieldWrap("Host", `<input id="dsHostInput" class="mono" value="${escapeHtml(Store.dsForm?.host || "127.0.0.1")}" />`)}
+          ${fieldWrap("Port", `<input id="dsPortInput" class="mono" type="number" value="${escapeHtml(Store.dsForm?.port || "5432")}" />`)}
+          ${fieldWrap("Database", `<input id="dsDbInput" class="mono" placeholder="app" value="${escapeHtml(Store.dsForm?.database || "")}" />`)}
+          ${fieldWrap("User", `<input id="dsUserInput" class="mono" placeholder="readonly" value="${escapeHtml(Store.dsForm?.user || "")}" />`)}
+          ${fieldWrap("Password（可选）", `<input id="dsPassInput" type="password" value="${escapeHtml(Store.dsForm?.password || "")}" />`)}
+          <button class="btn sm primary" id="createDatasourceBtn" type="button">${icon("plus", "sm")}注册数据源</button>
+        </div></div>`
+      : "";
+    return panel("数据源连接与状态", tableView(["数据源 ID", "名称", "方言", "状态", "注册时间", "操作"], rows, "暂无已注册数据源。"), {
+      wide: true, chips: `<span class="chip gray">${list.length} 个</span>`, headRight: `<span class="tiny">S5：只读副本注册、测试与连接状态</span>`, foot: dsFoot
     });
   }
   const spec = SETTINGS_TABLE_SPECS[tab];
@@ -2567,6 +3086,49 @@ function bindActions() {
     return "Author Token 已清除";
   }));
 
+  // Settings CRUD bindings (Datasources, Consumers, Bindings)
+  for (const [sel, key] of [["#dsIdInput", "id"], ["#dsNameInput", "name"], ["#dsDialectSelect", "dialect"], ["#dsEnvSelect", "environment"], ["#dsHostInput", "host"], ["#dsPortInput", "port"], ["#dsDbInput", "database"], ["#dsUserInput", "user"], ["#dsPassInput", "password"]]) {
+    on(sel, sel.includes("Select") ? "change" : "input", (e) => { Store.dsForm[key] = e.target.value; });
+  }
+  on("#createDatasourceBtn", "click", () => run(() => Store.createDatasource()));
+  onAll("[data-test-datasource]", "click", (btn) => run(() => Store.testDatasource(btn.dataset.testDatasource)));
+  onAll("[data-delete-datasource]", "click", (btn) => run(() => Store.deleteDatasource(btn.dataset.deleteDatasource)));
+
+  for (const [sel, key] of [["#consumerNameInput", "name"], ["#consumerKindSelect", "kind"], ["#consumerTeamInput", "team"]]) {
+    on(sel, sel.includes("Select") ? "change" : "input", (e) => { Store.consumerForm[key] = e.target.value; });
+  }
+  on("#createConsumerBtn", "click", () => run(() => Store.createConsumer()));
+  onAll("[data-issue-cred]", "click", (btn) => run(() => Store.issueConsumerCred(btn.dataset.issueCred)));
+  onAll("[data-revoke-consumer]", "click", (btn) => run(() => Store.revokeConsumer(btn.dataset.revokeConsumer)));
+  on("#dismissSecretBtn", "click", () => { Store.lastIssuedCredential = null; render(); });
+  on("#useIssuedCredBtn", "click", () => {
+    if (Store.lastIssuedCredential?.rawSecret) {
+      Store.playground.credential = Store.lastIssuedCredential.rawSecret;
+      showToast("已填入消费演练凭据（仅驻留内存）");
+    }
+  });
+
+  for (const [sel, key] of [["#bindingConsumerSelect", "consumerId"], ["#bindingApiSelect", "apiId"], ["#bindingEnvSelect", "environment"], ["#bindingFieldsInput", "allowedFields"], ["#bindingRateInput", "rateLimitPerMin"]]) {
+    on(sel, sel.includes("Select") ? "change" : "input", (e) => { Store.bindingForm[key] = e.target.value; });
+  }
+  on("#createBindingBtn", "click", () => {
+    const cSel = $("#bindingConsumerSelect");
+    const aSel = $("#bindingApiSelect");
+    const eSel = $("#bindingEnvSelect");
+    if (cSel && !Store.bindingForm.consumerId) Store.bindingForm.consumerId = cSel.value;
+    if (aSel && !Store.bindingForm.apiId) Store.bindingForm.apiId = aSel.value;
+    if (eSel && !Store.bindingForm.environment) Store.bindingForm.environment = eSel.value;
+    return run(() => Store.createBinding());
+  });
+  onAll("[data-revoke-binding]", "click", (btn) => run(() => Store.revokeBinding(btn.dataset.revokeBinding)));
+
+  // Debug Consumer / MCP Playground bindings
+  on("#playgroundCredInput", "input", (e) => { Store.playground.credential = e.target.value; });
+  on("#playgroundDelegatedInput", "input", (e) => { Store.playground.delegatedToken = e.target.value; });
+  on("#playgroundRunHttpBtn", "click", () => run(() => Store.runPlaygroundHttp(null)));
+  on("#playgroundNextPageBtn", "click", () => run(() => Store.runPlaygroundHttp(Store.playground.nextCursor)));
+  on("#playgroundRunMcpBtn", "click", () => run(() => Store.runPlaygroundMcp()));
+
   const api = Store.selectedApi;
   onAll("[data-debug-param]", "input", (inp, e) => { api.params[Number(inp.dataset.debugParam)].example = e.target.value; });
   on("#compatibilityAckCheckbox", "change", (e) => { Store.compatibilityAck = Boolean(e.target.checked); render(); });
@@ -2634,9 +3196,21 @@ function bindActions() {
     }
     render();
   });
+  on("#inferSqlBtn", "click", () => run(() => Store.inferFromSql()));
+  on("#loadSchemaBtn", "click", () => run(() => Store.loadSchema()));
+  onAll("[data-insert-sql]", "click", (btn) => {
+    const editor = $("#sqlEditor");
+    const token = btn.dataset.insertSql || "";
+    if (!editor || !token) return;
+    const start = editor.selectionStart ?? editor.value.length;
+    const end = editor.selectionEnd ?? editor.value.length;
+    editor.setRangeText(token, start, end, "end");
+    editor.focus();
+    editor.dispatchEvent(new Event("input"));
+  });
   if (Store.isFormLocked()) return;
-  for (const [sel, key] of [["#apiName", "name"], ["#apiPath", "path"], ["#pythonScriptEditor", "python"]]) {
-    on(sel, "input", (e) => Store.updateApi({ [key]: e.target.value }));
+  for (const [sel, key] of [["#apiIdInput", "id"], ["#apiName", "name"], ["#apiPath", "path"], ["#pythonScriptEditor", "python"]]) {
+    on(sel, "input", (e) => Store.updateApi({ [key]: key === "id" ? e.target.value.trim() : e.target.value }));
   }
   for (const [sel, key] of [["#methodSelect", "method"], ["#operationSelect", "operation"], ["#sourceSelect", "source"], ["#schemaSelect", "schema"], ["#securitySelect", "security"], ["#cacheSelect", "cache"], ["#capabilityKindSelect", "kind"]]) {
     on(sel, "change", (e) => { Store.updateApi({ [key]: e.target.value }); render(); });
@@ -2697,6 +3271,12 @@ function bindActions() {
     Store.updateApi({ sql: e.target.value });
     $("#sqlHighlight").innerHTML = highlightSql(e.target.value);
     $("#sqlGutter").textContent = gutterFor(e.target.value);
+    const hintsEl = $("#sqlLiveHints");
+    if (hintsEl) {
+      const hints = computeLiveSqlHints(Store.selectedApi);
+      hintsEl.style.display = hints.length ? "" : "none";
+      hintsEl.innerHTML = hints.map((h) => `<span class="sql-hint">${icon("alert", "sm")}${escapeHtml(h)}</span>`).join("");
+    }
     autosizeSql();
   });
   on("#sqlEditor", "keydown", (e) => {

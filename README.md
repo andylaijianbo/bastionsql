@@ -57,7 +57,17 @@ For full Mermaid architecture diagrams (Control/Data Plane, Capability IR, Execu
 npm ci
 ```
 
-### 2. Local Development Server (Ephemeral)
+### 2. 60-Second Interactive Demo (Zero Config, Built-in SQLite Data)
+
+Start a self-contained interactive demo backed by Node 22 built-in `node:sqlite` (`orders`, `customers`, `inventory` tables), pre-seeded with Keyset pagination, OBO department/region row isolation, field masking, compatibility gate v2 candidate, and controlled writes:
+
+```bash
+npm run demo
+```
+
+The command prints ready-to-use Workbench tokens (`demo-admin`, `demo-reviewer`, OBO users `alice`/`bob`), a Consumer credential (`dapi_...`), and copy-paste `/svc/*` + `/mcp` commands. Open `http://127.0.0.1:4174` to author APIs from schema introspection, test/bind consumers, and run live calls in the Workbench Playground.
+
+### 3. Local Development Server (Ephemeral / SQLite)
 
 Start Studio Server locally with in-memory storage for quick exploration:
 
@@ -73,7 +83,7 @@ DATAAPI_DEV_INSECURE=1 node src/cli/bin.js server start --db dataapi.sqlite --al
 
 Studio Server listens on `http://127.0.0.1:4174` by default (configurable via [studio-server.yaml](studio-server.yaml) or `--host` / `--port`). Open `http://127.0.0.1:4174` in your browser for the Workbench.
 
-### 3. Production PostgreSQL Start & Admin Bootstrap
+### 4. Production PostgreSQL Start & Admin Bootstrap
 
 Production defaults to PostgreSQL (`store.type: "postgres"`). Supply secrets via environment variables (never in YAML files):
 

@@ -203,7 +203,6 @@ async function startDemoServer({ host = "127.0.0.1", port = 4174, quiet = false 
   const demoEnv = {
     ...process.env,
     NODE_ENV: process.env.NODE_ENV || "development",
-    DATAAPI_DEV_INSECURE: "1",
     DATAAPI_SECRET_KEY: process.env.DATAAPI_SECRET_KEY || `demo_secret_${crypto.randomBytes(16).toString("hex")}`,
     DATAAPI_PARAM_HASH_KEY: process.env.DATAAPI_PARAM_HASH_KEY || `demo_hash_${crypto.randomBytes(16).toString("hex")}`
   };

@@ -13,7 +13,8 @@ async function openCatalog(page) {
 
 async function openApi(page, name, tab) {
   await openCatalog(page);
-  await page.locator(".rail").getByRole("button", { name: new RegExp(name) }).click();
+  const escaped = String(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await page.locator(".rail").getByRole("button", { name: new RegExp(escaped) }).click();
   await expect(page.locator(".api-title-row h1")).toHaveText(name);
   if (tab) await openTab(page, tab);
 }
@@ -1560,6 +1561,83 @@ test.describe("Agentic 平台工作台能力", () => {
       }
     } finally {
       await srv.close();
+    }
+  });
+
+  test("⑤ 服务端模式全闭环：Web 编写自动推导 + Schema 探查 + 设置页增删改 + 消费演练", async ({ browser }) => {
+    const { startDemoServer } = require("../src/demo/demo-server");
+    const demo = await startDemoServer({ port: 0, quiet: true });
+    const context = await browser.newContext();
+    const page = await context.newPage();
+
+    try {
+      await loginWithToken(page, demo.url, demo.adminToken);
+
+      // 1. Authoring full loop: New draft -> Schema Explorer -> SQL write -> Auto-infer -> Validate -> Submit Candidate
+      await page.locator("#workbenchNewApiBtn").click();
+      await expect(page.locator("#apiIdInput")).toBeVisible();
+      await page.locator("#apiIdInput").fill("demo-orders-mini");
+      await page.locator("#apiPath").fill("/v1/orders-mini");
+
+      await page.locator("#loadSchemaBtn").click();
+      const explorer = page.locator('[data-panel="schema-explorer"]');
+      await expect(explorer).toContainText("orders");
+      await expect(explorer).toContainText("customers");
+
+      await page.locator("#sqlEditor").fill("SELECT order_id, amount FROM orders WHERE status = :status");
+      await page.locator("#inferSqlBtn").click();
+      await expect(page.locator(".toast")).toContainText("已同步提取 1 个参数、2 个回传字段");
+      await page.locator('input[data-param="0"][data-field="example"]').fill("paid");
+
+      await page.getByRole("button", { name: "验证" }).click();
+      await expect(page.locator(".toast")).toContainText("验证通过");
+
+      await page.getByRole("button", { name: "提交候选版本" }).click();
+      await expect(page.locator(".toast")).toContainText("已提交候选版本");
+
+      // 2. Settings Datasources: test existing + register new
+      await openSettingsTab(page, "数据源管理");
+      await page.locator('[data-test-datasource="demo-commerce"]').click();
+      await expect(page.locator(".toast")).toContainText("连接测试通过");
+      await page.locator("#dsIdInput").fill("pg-reporting");
+      await page.locator("#dsNameInput").fill("Reporting DB");
+      await page.locator("#dsDbInput").fill("reporting");
+      await page.locator("#dsUserInput").fill("ro_user");
+      await page.locator("#createDatasourceBtn").click();
+      await expect(page.locator(".toast")).toContainText("已注册数据源 pg-reporting");
+      await expect(page.locator("table").getByText("pg-reporting", { exact: true })).toBeVisible();
+
+      // 3. Settings Consumers & Bindings: create consumer -> issue secret -> bind -> revoke binding
+      await openSettingsTab(page, "消费端与授权");
+      await page.locator("#consumerNameInput").fill("OrderBot Agent");
+      await page.locator("#consumerTeamInput").fill("commerce");
+      await page.locator("#createConsumerBtn").click();
+      await expect(page.locator(".toast")).toContainText("已创建消费端");
+
+      const orderBotRow = page.locator('[data-panel="consumers-manage"] tr', { hasText: "OrderBot Agent" });
+      await orderBotRow.locator("[data-issue-cred]").click();
+      await expect(page.locator('[data-issued-secret="true"]')).toContainText("dapi_");
+
+      await page.locator("#bindingFieldsInput").fill("order_id, amount, status");
+      await page.locator("#createBindingBtn").click();
+      await expect(page.locator(".toast")).toContainText("已授权绑定");
+      await page.locator("[data-revoke-binding]").last().click();
+      await expect(page.locator(".toast")).toContainText("已撤销授权绑定");
+
+      // 4. Debug Consumer Playground: live HTTP /svc/* + Keyset Next Page
+      await openApi(page, "Commerce Orders (Keyset)", "调试");
+      const playground = page.locator('[data-panel="consumer-playground"]');
+      await expect(playground).toBeVisible();
+      await page.locator("#playgroundCredInput").fill(demo.consumerSecret);
+      await page.locator("#playgroundRunHttpBtn").click();
+      await expect(playground).toContainText("200 OK");
+      await expect(playground).toContainText("ord-1001");
+      await expect(page.locator("#playgroundNextPageBtn")).toBeVisible();
+      await page.locator("#playgroundNextPageBtn").click();
+      await expect(playground).toContainText("ord-1005");
+    } finally {
+      await context.close();
+      await demo.close();
     }
   });
 });
