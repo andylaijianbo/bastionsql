@@ -172,6 +172,13 @@ func (r *Registry) getPGPool(ctx context.Context, dsID string, conn store.Dataso
 	cfg.MaxConns = 10
 	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
 	cfg.ConnConfig.DialFunc = r.netGuard.DialContext
+	if conn.SSL != nil && conn.SSL.Enabled {
+		tlsCfg, _, tErr := BuildTLSConfig(host, conn.SSL)
+		if tErr != nil {
+			return nil, tErr
+		}
+		cfg.ConnConfig.TLSConfig = tlsCfg
+	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -278,6 +285,22 @@ func (r *Registry) getMySQLDB(dsID string, conn store.DatasourceConnection) (*sq
 	dsn, host, err := buildMySQLDSN(conn, dialNet)
 	if err != nil {
 		return nil, err
+	}
+	if conn.SSL != nil && conn.SSL.Enabled {
+		tlsCfg, tlsKey, tErr := BuildTLSConfig(host, conn.SSL)
+		if tErr != nil {
+			return nil, tErr
+		}
+		if tlsCfg != nil {
+			if err := mysql.RegisterTLSConfig(tlsKey, tlsCfg); err != nil {
+				return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Register MySQL TLS config: %v", err))
+			}
+			mCfg, _ := mysql.ParseDSN(dsn)
+			if mCfg != nil {
+				mCfg.TLSConfig = tlsKey
+				dsn = mCfg.FormatDSN()
+			}
+		}
 	}
 	if err := r.netGuard.ValidateHost(host); err != nil {
 		return nil, err

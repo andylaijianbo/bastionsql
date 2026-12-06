@@ -20,6 +20,10 @@ output/
 # Go & React (go-v1)
 /bastionsql
 /bastionsql.exe
+dist/
 web/node_modules/
+web/tsconfig.tsbuildinfo
 web/dist/*
 !web/dist/.gitkeep
+tests/interop/node/node_modules/
+tests/interop/python/.venv/
