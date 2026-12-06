@@ -20,6 +20,7 @@ interface HttpBackendConfig {
   headers?: Record<string, string>;
 }
 
+const crypto = require("node:crypto") as typeof import("node:crypto");
 const { CODES, KernelError } = require("../../kernel/errors") as {
   CODES: Record<string, string>;
   KernelError: KernelErrorConstructor;
@@ -213,6 +214,15 @@ function createHttpUpstreamExecutor(options: HttpUpstreamExecutorOptions = {}): 
       }
       if (context.traceId) {
         headers["x-trace-id"] = String(context.traceId);
+      }
+      if (!headers["traceparent"] && !headers["Traceparent"]) {
+        const rawTrace = String(context.traceId || context.requestId || "").toLowerCase();
+        const w3cTrace =
+          /^[0-9a-f]{32}$/.test(rawTrace) && rawTrace !== "00000000000000000000000000000000"
+            ? rawTrace
+            : crypto.createHash("sha256").update(rawTrace || "dataapi").digest("hex").slice(0, 32);
+        const childSpan = crypto.randomBytes(8).toString("hex");
+        headers["traceparent"] = `00-${w3cTrace}-${childSpan === "0000000000000000" ? "0000000000000001" : childSpan}-01`;
       }
 
       const init: RequestInit = {

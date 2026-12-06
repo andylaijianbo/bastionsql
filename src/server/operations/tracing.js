@@ -25,6 +25,7 @@
 //     and every per-request call is isolated, so a collector that dies takes
 //     its spans with it and nothing else.
 
+const crypto = require("node:crypto");
 const { OPERATIONS_CODES, OperationsError } = require("./errors");
 
 const ADAPTER_NAME_REGEX = /^[a-z][a-z0-9._-]{0,31}$/;
@@ -117,9 +118,167 @@ function assertTraceAdapter(adapter) {
   return adapter;
 }
 
+let currentW3cContext = null;
+
+function toUnixNanoString(epochMs) {
+  return String(BigInt(Math.max(0, Math.round(epochMs))) * 1000000n);
+}
+
+function sanitizeOtlpEndpoint(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+    throw traceError(OPERATIONS_CODES.TRACE_CONFIG_INVALID, "otlp-http trace adapter requires an HTTP/HTTPS 'endpoint' URL");
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw traceError(OPERATIONS_CODES.TRACE_CONFIG_INVALID, "otlp-http trace adapter 'endpoint' must be a valid URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw traceError(OPERATIONS_CODES.TRACE_CONFIG_INVALID, "otlp-http trace adapter 'endpoint' must use http or https");
+  }
+  return {
+    fullUrl: parsed.toString(),
+    redactedEndpoint: `${parsed.origin}${parsed.pathname}`
+  };
+}
+
+function createOtlpHttpTraceAdapter(options = {}) {
+  const { fullUrl, redactedEndpoint } = sanitizeOtlpEndpoint(options.endpoint);
+  const serviceName =
+    typeof options.serviceName === "string" && options.serviceName.trim()
+      ? options.serviceName.trim().slice(0, 64)
+      : "dataapi-studio";
+  const batchSize =
+    Number.isInteger(options.batchSize) && options.batchSize >= 1 && options.batchSize <= 500
+      ? options.batchSize
+      : 20;
+  const flushIntervalMs =
+    Number.isInteger(options.flushIntervalMs) && options.flushIntervalMs >= 100 && options.flushIntervalMs <= 60000
+      ? options.flushIntervalMs
+      : 5000;
+  const fetchFn = typeof options.fetchImpl === "function" ? options.fetchImpl : fetch;
+  const extraHeaders = {};
+  if (options.headers && typeof options.headers === "object" && !Array.isArray(options.headers)) {
+    for (const [k, v] of Object.entries(options.headers)) {
+      if (typeof v === "string") extraHeaders[k] = v;
+    }
+  }
+
+  let queue = [];
+  let timer = null;
+  let closed = false;
+
+  function flushBatch() {
+    if (queue.length === 0) return Promise.resolve();
+    const batch = queue;
+    queue = [];
+    const payload = {
+      resourceSpans: [
+        {
+          resource: {
+            attributes: [{ key: "service.name", value: { stringValue: serviceName } }]
+          },
+          scopeSpans: [
+            {
+              scope: { name: "dataapi-studio-tracing", version: "1.0.0" },
+              spans: batch
+            }
+          ]
+        }
+      ]
+    };
+    return Promise.resolve(
+      fetchFn(fullUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...extraHeaders },
+        body: JSON.stringify(payload),
+        signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(3000) : undefined
+      })
+    ).catch(() => {});
+  }
+
+  function scheduleFlush() {
+    if (timer || closed) return;
+    timer = setInterval(() => {
+      flushBatch();
+    }, flushIntervalMs);
+    if (typeof timer.unref === "function") timer.unref();
+  }
+
+  return Object.freeze({
+    name: "otlp-http",
+    describe() {
+      return { adapter: "otlp-http", exporting: true, endpoint: redactedEndpoint };
+    },
+    startRequestSpan(fields = {}) {
+      if (closed) return null;
+      const w3c = currentW3cContext || {};
+      const startMs = Date.now();
+      const traceId =
+        typeof w3c.w3cTraceId === "string" && /^[0-9a-f]{32}$/.test(w3c.w3cTraceId)
+          ? w3c.w3cTraceId
+          : crypto.createHash("sha256").update(String(fields.traceId || "trace")).digest("hex").slice(0, 32);
+      const spanId =
+        typeof w3c.spanId === "string" && /^[0-9a-f]{16}$/.test(w3c.spanId)
+          ? w3c.spanId
+          : crypto.randomBytes(8).toString("hex");
+      const parentSpanId =
+        typeof w3c.parentSpanId === "string" && /^[0-9a-f]{16}$/.test(w3c.parentSpanId) ? w3c.parentSpanId : undefined;
+
+      scheduleFlush();
+      return {
+        end(result = {}) {
+          if (closed) return;
+          const durMs = typeof result.durationMs === "number" && result.durationMs >= 0 ? result.durationMs : 0;
+          const attributes = [
+            { key: "http.request.method", value: { stringValue: String(fields.method || "GET") } },
+            { key: "http.route", value: { stringValue: String(fields.route || "/") } },
+            ...(Number.isInteger(result.status)
+              ? [{ key: "http.response.status_code", value: { intValue: String(result.status) } }]
+              : []),
+            ...(fields.environment
+              ? [{ key: "deployment.environment", value: { stringValue: String(fields.environment) } }]
+              : []),
+            ...(result.outcome
+              ? [{ key: "dataapi.outcome", value: { stringValue: String(result.outcome) } }]
+              : [])
+          ];
+          const span = {
+            traceId,
+            spanId,
+            ...(parentSpanId ? { parentSpanId } : {}),
+            name: `${fields.method || "GET"} ${fields.route || "/"}`,
+            kind: 2,
+            startTimeUnixNano: toUnixNanoString(startMs),
+            endTimeUnixNano: toUnixNanoString(startMs + durMs),
+            attributes
+          };
+          queue.push(span);
+          if (queue.length >= batchSize) {
+            flushBatch();
+          }
+        }
+      };
+    },
+    shutdown() {
+      closed = true;
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      flushBatch();
+    }
+  });
+}
+
 // The registered factories. A deployment bridges to its own collector by
-// registering one; the built-in no-op is always available and is the default.
-const REGISTERED = new Map([["none", createNoopTraceAdapter]]);
+// registering one; `none` (default no-op) and `otlp-http` (zero-dependency OTLP
+// JSON over HTTP) are built in.
+const REGISTERED = new Map([
+  ["none", createNoopTraceAdapter],
+  ["otlp-http", createOtlpHttpTraceAdapter]
+]);
 
 /**
  * Register an adapter factory under a name. Re-registering an existing name is
@@ -196,7 +355,7 @@ function createTraceAdapter(options = {}) {
      * delivered outcome. A null return means nothing was opened, which is what
      * the no-op adapter reports and what a failing adapter degrades to.
      */
-    startRequestSpan({ traceId, route, method, environment } = {}) {
+    startRequestSpan({ traceId, w3cTraceId = null, spanId = null, parentSpanId = null, route, method, environment } = {}) {
       if (typeof traceId !== "string" || traceId.length === 0) return null;
       const fields = {
         traceId,
@@ -206,10 +365,13 @@ function createTraceAdapter(options = {}) {
       };
       if (!fields.route || !fields.method) return null;
       let span;
+      currentW3cContext = w3cTraceId || spanId || parentSpanId ? { w3cTraceId, spanId, parentSpanId } : null;
       try {
         span = adapter.startRequestSpan({ ...fields });
       } catch {
         return null;
+      } finally {
+        currentW3cContext = null;
       }
       if (!span || typeof span.end !== "function") return null;
       let ended = false;
@@ -253,6 +415,7 @@ module.exports = {
   TRACE_ADAPTER_MEMBERS,
   assertTraceAdapter,
   createNoopTraceAdapter,
+  createOtlpHttpTraceAdapter,
   createTraceAdapter,
   registerTraceAdapter,
   traceAdapterNames

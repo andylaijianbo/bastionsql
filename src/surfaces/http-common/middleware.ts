@@ -147,17 +147,64 @@ async function invocationSummary(
   };
 }
 
+const TRACEPARENT_REGEX = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+const ZERO_TRACE_ID = "00000000000000000000000000000000";
+const ZERO_SPAN_ID = "0000000000000000";
+
+function parseTraceparent(raw: unknown): { version: "00"; traceId: string; spanId: string; traceFlags: string } | null {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim().toLowerCase();
+  const m = TRACEPARENT_REGEX.exec(trimmed);
+  if (!m) return null;
+  const [, traceId, spanId, traceFlags] = m;
+  if (traceId === ZERO_TRACE_ID || spanId === ZERO_SPAN_ID) return null;
+  return { version: "00", traceId, spanId, traceFlags };
+}
+
+function toW3cTraceId(requestTraceId: string): string {
+  const lower = String(requestTraceId || "").toLowerCase();
+  if (/^[0-9a-f]{32}$/.test(lower) && lower !== ZERO_TRACE_ID) {
+    return lower;
+  }
+  const digest = crypto.createHash("sha256").update(lower || generateTraceId()).digest("hex").slice(0, 32);
+  return digest === ZERO_TRACE_ID ? "00000000000000000000000000000001" : digest;
+}
+
 function resolveRequestTraceId(req: IncomingMessage, res: ServerResponse): string {
   const raw = req.headers["x-request-id"];
   const candidate = Array.isArray(raw) ? raw[0] : raw;
+  const parsedTp = parseTraceparent(req.headers["traceparent"]);
   const requestTraceId =
-    typeof candidate === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(candidate) ? candidate : String(generateTraceId());
+    typeof candidate === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(candidate)
+      ? candidate
+      : parsedTp
+        ? parsedTp.traceId
+        : String(generateTraceId());
   try {
     res.setHeader("x-request-id", requestTraceId);
   } catch {
     /* headers may already be sent on an error path; correlation is best-effort */
   }
   return requestTraceId;
+}
+
+function resolveTraceContext(
+  req: IncomingMessage,
+  res: ServerResponse,
+  requestTraceId: string
+): { w3cTraceId: string; spanId: string; parentSpanId: string | null } {
+  const parsedTp = parseTraceparent(req.headers["traceparent"]);
+  const w3cTraceId = parsedTp ? parsedTp.traceId : toW3cTraceId(requestTraceId);
+  const parentSpanId = parsedTp ? parsedTp.spanId : null;
+  let spanId = crypto.randomBytes(8).toString("hex");
+  if (spanId === ZERO_SPAN_ID) spanId = "0000000000000001";
+  try {
+    res.setHeader("traceparent", `00-${w3cTraceId}-${spanId}-01`);
+  } catch {
+    /* best-effort header */
+  }
+  return { w3cTraceId, spanId, parentSpanId };
 }
 
 function parsePathnameSafe(req: IncomingMessage): string | null {
@@ -187,6 +234,7 @@ function wrapRequestObservability({
     inflight.count += 1;
     const startedAt = process.hrtime.bigint();
     const requestTraceId = resolveRequestTraceId(req, res);
+    const w3cCtx = resolveTraceContext(req, res, requestTraceId);
     let observation: any = null;
     let traceSpan: any = null;
     const pathname = parsePathnameSafe(req);
@@ -201,6 +249,9 @@ function wrapRequestObservability({
       try {
         traceSpan = tracing.startRequestSpan({
           traceId: requestTraceId,
+          w3cTraceId: w3cCtx.w3cTraceId,
+          spanId: w3cCtx.spanId,
+          parentSpanId: w3cCtx.parentSpanId,
           route: servingMetrics ? servingMetrics.routeBucket(pathname) : pathname,
           method: req.method,
           environment: config?.environment
@@ -527,6 +578,8 @@ module.exports = {
   summaryDays,
   invocationSummary,
   resolveRequestTraceId,
+  resolveTraceContext,
+  parseTraceparent,
   wrapRequestObservability,
   timingSafeStringEqual,
   createMiddleware
