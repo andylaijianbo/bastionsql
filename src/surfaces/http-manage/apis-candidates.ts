@@ -15,6 +15,7 @@ type ApisCandidatesDeps = {
   store: any;
   publication: any;
   acceptance?: any;
+  writeTickets?: any;
   execution: any;
   datasources?: any;
   config: any;
@@ -28,6 +29,7 @@ function createApisCandidatesManageHandler({
   store,
   publication,
   acceptance = null,
+  writeTickets = null,
   execution,
   config,
   broadcastToolsChangedByApi
@@ -324,6 +326,45 @@ function createApisCandidatesManageHandler({
         actor
       });
       sendJson(res, 200, report);
+      return true;
+    }
+
+    // GET /manage/apis/:id/write-tickets
+    if (resource === "apis" && resourceId && subAction === "write-tickets" && req.method === "GET") {
+      if (!writeTickets) throw new KernelError(CODES.SQLAPI_NOT_FOUND, "Write ticket service is unavailable");
+      const tickets = await writeTickets.list({ apiId: resourceId, actor });
+      sendJson(res, 200, { apiId: resourceId, tickets });
+      return true;
+    }
+
+    // POST /manage/apis/:id/write-tickets
+    if (resource === "apis" && resourceId && subAction === "write-tickets" && req.method === "POST") {
+      if (!writeTickets) throw new KernelError(CODES.SQLAPI_NOT_FOUND, "Write ticket service is unavailable");
+      const body = await readBody(req);
+      const ticket = await writeTickets.issue({
+        apiId: resourceId,
+        environment: body.environment || "prod",
+        maxEstimatedRows: body.maxEstimatedRows,
+        reason: body.reason,
+        expiresInSeconds: body.expiresInSeconds,
+        singleUse: body.singleUse,
+        requestedBy: body.requestedBy || null,
+        actor
+      });
+      sendJson(res, 200, ticket);
+      return true;
+    }
+
+    // POST /manage/write-tickets/:tid/revoke
+    if (resource === "write-tickets" && resourceId && subAction === "revoke" && req.method === "POST") {
+      if (!writeTickets) throw new KernelError(CODES.SQLAPI_NOT_FOUND, "Write ticket service is unavailable");
+      const body = await readBody(req);
+      const ticket = await writeTickets.revoke({
+        ticketId: resourceId,
+        reason: body.reason || "",
+        actor
+      });
+      sendJson(res, 200, ticket);
       return true;
     }
 

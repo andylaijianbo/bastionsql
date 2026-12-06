@@ -11,7 +11,8 @@ import type {
   ExecutorRegistry,
   HttpUpstreamExecutorOptions,
   PythonTransformExecutorOptions,
-  SqlWriteExecutorOptions
+  SqlWriteExecutorOptions,
+  VerifyApprovalTicketInput
 } from "./types.ts";
 
 export type {
@@ -27,7 +28,8 @@ export type {
   ExecutorRegistry,
   HttpUpstreamExecutorOptions,
   PythonTransformExecutorOptions,
-  SqlWriteExecutorOptions
+  SqlWriteExecutorOptions,
+  VerifyApprovalTicketInput
 };
 
 const { createSqlReadExecutor } = require("./sql-read.ts") as {

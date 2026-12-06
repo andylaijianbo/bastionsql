@@ -843,6 +843,8 @@ const Store = {
   },
   async rollback() {
     try {
+      const wasWrite = isWriteApi(this.selectedApi);
+      const writeSuffix = wasWrite ? "（提示：此前修改的业务数据需单独补偿处理）" : "";
       if (this.session.mode === "server") {
         if (!this.canPublish()) return "当前角色无发布权限";
         const result = await this.manageApi(`/apis/${encodeURIComponent(this.selectedId)}/rollback`, {
@@ -850,13 +852,13 @@ const Store = {
           body: { environment: this.environment || "prod" }
         });
         await this.refresh();
-        return result && result.version !== undefined ? `已回滚到 v${result.version}` : "已回滚";
+        return result && result.version !== undefined ? `已回滚到 v${result.version}${writeSuffix}` : `已回滚${writeSuffix}`;
       }
       await this.flushIfDirty();
       await this.ensureLock();
       const result = await this.api(`/apis/${encodeURIComponent(this.selectedId)}/rollback`, { method: "POST", body: {} });
       await this.refresh();
-      return `已回滚到 v${result.version}`;
+      return `已回滚到 v${result.version}${writeSuffix}`;
     } catch (error) {
       return this.fail(error);
     }
@@ -1792,6 +1794,13 @@ function renderImpactPanel(impactRead) {
   });
 }
 
+function isWriteApi(api) {
+  if (!api) return false;
+  if (api.kind === "sql-write") return true;
+  const op = String(api.operation || "").toUpperCase();
+  return op === "INSERT" || op === "UPDATE" || op === "DELETE";
+}
+
 function renderReview(api) {
   const locked = Store.isReadOnly();
   const previous = previousSnapshot(api);
@@ -1851,6 +1860,9 @@ function renderReview(api) {
     </div>
     <div class="stack sticky">
       ${panel("发布控制", kvList(kvRows), { bodyPad: true, headExtra: `<h2>发布控制</h2>${statusChip(api.status)}`, foot: `<div class="panel-foot release-actions">${reviewActions}${publishActions}</div>` })}
+      ${isWriteApi(api)
+        ? noticeBox("", "alert", "回滚说明：回滚服务版本只会恢复接口定义与路由，不会自动回退此前已修改的业务数据，历史写入需单独执行业务补偿。", 'data-write-rollback-warning="true"')
+        : ""}
       ${Store.session.mode === "server"
         ? noticeBox("info", "shield", "服务端审批记录已绑定候选内容哈希与审批人身份，禁止自审与过期哈希发布（ADR-0019）。")
         : noticeBox("", "alert", "本地模式下审批只是一个标记，未绑定内容哈希与审批人身份。服务端模式将改为审批记录（ADR-0019）。")}

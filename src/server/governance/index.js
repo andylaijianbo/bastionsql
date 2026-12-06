@@ -17,6 +17,7 @@ const {
   evaluateChannelAssertions,
   createAcceptanceService
 } = require("./acceptance.ts");
+const { createWriteTicketService } = require("./write-tickets.ts");
 const { ENVIRONMENTS } = require("./common");
 
 module.exports = {
@@ -45,5 +46,6 @@ module.exports = {
   normalizeAcceptanceCases,
   computeAcceptanceCasesHash,
   evaluateChannelAssertions,
-  createAcceptanceService
+  createAcceptanceService,
+  createWriteTicketService
 };

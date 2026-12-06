@@ -737,13 +737,40 @@ describe("ExecutionService end-to-end integration with Phase 3-4 guardrails & ex
         (err) => err instanceof KernelError && err.code === CODES.SQLAPI_APPROVAL_REQUIRED
       );
 
+      // Unissued/fake ticket must fail closed with SQLAPI_APPROVAL_REQUIRED
+      await assert.rejects(
+        () =>
+          execution.execute({
+            credentialToken: cred.rawSecret,
+            apiId: "cancel-order",
+            mode: "consume",
+            params: { id: "ord-1" },
+            idempotencyKey: "k-fake",
+            approvalTicketId: "ticket-fake",
+            estimatedRows: 25
+          }),
+        (err) => err instanceof KernelError && err.code === CODES.SQLAPI_APPROVAL_REQUIRED
+      );
+
+      // Issue a genuine server approval ticket and verify execution succeeds
+      const { createWriteTicketService } = require("../../src/server/governance");
+      await store.apis.upsert({ id: "cancel-order", name: "Cancel Order", ownerTeam: "core", activeReleaseNo: 1 });
+      const tickets = createWriteTicketService(store);
+      const issuedTicket = await tickets.issue({
+        apiId: "cancel-order",
+        environment: "prod",
+        maxEstimatedRows: 50,
+        reason: "Approved batch order cancellation",
+        actor: { id: "rev-1", roles: ["reviewer"], team: "core" }
+      });
+
       const writeRes = await execution.execute({
         credentialToken: cred.rawSecret,
         apiId: "cancel-order",
         mode: "consume",
         params: { id: "ord-1" },
         idempotencyKey: "k-2",
-        approvalTicketId: "ticket-1",
+        approvalTicketId: issuedTicket.ticketId,
         estimatedRows: 25
       });
       assert.deepEqual(writeRes.data, [{ id: "w-1" }]);

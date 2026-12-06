@@ -6,7 +6,8 @@ import type {
   ExecutorRegistry,
   HttpUpstreamExecutorOptions,
   PythonTransformExecutorOptions,
-  SqlWriteExecutorOptions
+  SqlWriteExecutorOptions,
+  VerifyApprovalTicketInput
 } from "../../data-plane/executors/index.ts";
 import type {
   DelegatedUser,
@@ -153,6 +154,12 @@ interface StorePort {
   auditEvents?: {
     create(record: Record<string, unknown>): Promise<unknown>;
   };
+  meta?: {
+    get(key: string): Promise<unknown>;
+    set(key: string, value: unknown): Promise<unknown>;
+    delete(key: string): Promise<unknown>;
+    list(prefix?: string | null): Promise<Array<{ key: string; value: unknown }>>;
+  };
   transaction?<T>(fn: () => Promise<T>): Promise<T>;
 }
 
@@ -205,7 +212,10 @@ export interface ExecutionServiceDeps {
   executorRegistry?: ExecutorRegistry | null;
   httpUpstream?: HttpUpstreamExecutorOptions | null;
   pythonTransform?: PythonTransformExecutorOptions | null;
-  sqlWrite?: { defaultBatchThreshold?: number } | null;
+  sqlWrite?: {
+    defaultBatchThreshold?: number;
+    verifyApprovalTicket?: ((input: VerifyApprovalTicketInput) => Promise<void>) | null;
+  } | null;
   loopBreaker?: LoopBreaker | null;
 }
 
@@ -302,6 +312,11 @@ const { bindingIsExpired, withTransaction, recordAudit } = require("../support")
     summary: string,
     details?: Record<string, unknown>
   ) => Promise<void>;
+};
+const { createWriteTicketService } = require("../governance/write-tickets.ts") as {
+  createWriteTicketService: (store: StorePort) => {
+    verifyAndConsume: (input: VerifyApprovalTicketInput) => Promise<void>;
+  };
 };
 const {
   createExecutorRegistry,
@@ -617,12 +632,22 @@ function createExecutionService({
   };
   const effectiveDefaultBatchThreshold =
     sqlWrite?.defaultBatchThreshold ?? config?.limits?.defaultBatchThreshold ?? 100;
+  const effectiveVerifyApprovalTicket =
+    sqlWrite?.verifyApprovalTicket !== undefined
+      ? sqlWrite.verifyApprovalTicket
+      : store && store.meta
+        ? createWriteTicketService(store).verifyAndConsume
+        : null;
   const registry =
     executorRegistry ||
     createExecutorRegistry([
       createSqlReadExecutor({ datasources }),
       createHttpUpstreamExecutor(effectiveHttpUpstream),
-      createSqlWriteExecutor({ datasources, defaultBatchThreshold: effectiveDefaultBatchThreshold }),
+      createSqlWriteExecutor({
+        datasources,
+        defaultBatchThreshold: effectiveDefaultBatchThreshold,
+        verifyApprovalTicket: effectiveVerifyApprovalTicket
+      }),
       createPythonTransformExecutor({ datasources, ...(pythonTransform || {}) })
     ]);
   const activeLoopBreaker = loopBreaker || createLoopBreaker(config?.guardrails?.loopBreaker);

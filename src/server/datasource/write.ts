@@ -26,6 +26,7 @@ interface ParamBinding {
 const ALLOWED_WRITE_STATEMENTS = new Set(["INSERT", "UPDATE", "DELETE"]);
 const FORBIDDEN_DDL_PREFIX = /^\s*(DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|COPY|CALL|DO|SET|BEGIN|COMMIT|ROLLBACK)\b/i;
 
+const crypto = require("node:crypto") as typeof import("node:crypto");
 const { CODES, KernelError } = require("../../kernel/errors") as {
   CODES: Record<string, string>;
   KernelError: KernelErrorConstructor;
@@ -219,26 +220,60 @@ interface IdempotencyEntry {
   outcome: ExecutionOutcome;
 }
 
+export interface WriteIdempotencyStorePort {
+  meta?: {
+    get(key: string): Promise<unknown>;
+    set(key: string, value: unknown): Promise<unknown>;
+    delete(key: string): Promise<unknown>;
+  };
+}
+
 export interface WriteIdempotencyCacheOptions {
   maxEntries?: number;
   ttlMs?: number;
   now?: () => number;
+  store?: WriteIdempotencyStorePort | null;
+  maxPersistedBytes?: number;
 }
 
 export interface WriteIdempotencyCache {
   get: (dsId: string, key: string, fingerprint?: string) => ExecutionOutcome | null;
   set: (dsId: string, key: string, outcome: ExecutionOutcome, fingerprint?: string) => void;
+  getAsync: (dsId: string, key: string, fingerprint?: string) => Promise<ExecutionOutcome | null>;
+  setAsync: (dsId: string, key: string, outcome: ExecutionOutcome, fingerprint?: string) => Promise<void>;
   size: () => number;
   clear: () => void;
 }
 
+const WRITE_IDEM_META_PREFIX = "write.idem.";
+
+function buildPersistedMetaKey(dsId: string, key: string): string {
+  const digest = crypto.createHash("sha256").update(key).digest("hex");
+  return `${WRITE_IDEM_META_PREFIX}${dsId}.${digest}`;
+}
+
+function cloneOutcomeForReplay(outcome: ExecutionOutcome, replayed: boolean): ExecutionOutcome {
+  const clonedRows = Array.isArray(outcome.rows) ? outcome.rows.map((r) => ({ ...r })) : [];
+  return {
+    ...outcome,
+    rows: clonedRows,
+    metadata: {
+      ...(outcome.metadata || {}),
+      replayed
+    }
+  };
+}
+
 /**
- * Bounded in-memory write idempotency replay cache keyed by `${dsId}\0${idempotencyKey}`.
+ * Bounded in-memory write idempotency replay cache backed by optional durable
+ * `store.meta` persistence for restarts and multi-instance deployments.
  */
 function createWriteIdempotencyCache(options: WriteIdempotencyCacheOptions = {}): WriteIdempotencyCache {
   const maxEntries = Math.max(1, options.maxEntries ?? 1000);
   const ttlMs = Math.max(1, options.ttlMs ?? 300_000);
   const now = options.now ?? (() => Date.now());
+  const metaStore = options.store && options.store.meta && typeof options.store.meta.get === "function" ? options.store.meta : null;
+  const maxPersistedBytes = Math.max(2048, options.maxPersistedBytes ?? 48 * 1024);
   const entries = new Map<string, IdempotencyEntry>();
   let writesSincePrune = 0;
 
@@ -254,70 +289,120 @@ function createWriteIdempotencyCache(options: WriteIdempotencyCacheOptions = {})
     }
   }
 
+  function putMemoryEntry(dsId: string, k: string, expiresAt: number, outcome: ExecutionOutcome, fingerprint?: string): void {
+    const currentTime = now();
+    writesSincePrune += 1;
+    if (entries.size >= maxEntries || writesSincePrune >= 128) {
+      writesSincePrune = 0;
+      pruneExpired(currentTime);
+    }
+    const fullKey = cacheKey(dsId, k);
+    if (entries.has(fullKey)) {
+      entries.delete(fullKey);
+    }
+    while (entries.size >= maxEntries) {
+      const oldestKey = entries.keys().next().value;
+      if (oldestKey === undefined) break;
+      entries.delete(oldestKey);
+    }
+    entries.set(fullKey, {
+      expiresAt,
+      fingerprint: fingerprint ?? null,
+      outcome: cloneOutcomeForReplay(outcome, false)
+    });
+  }
+
+  const syncGet = (dsId: string, key: string, fingerprint?: string): ExecutionOutcome | null => {
+    const k = String(key || "").trim();
+    if (!k) return null;
+    const fullKey = cacheKey(dsId, k);
+    const entry = entries.get(fullKey);
+    if (!entry) return null;
+    const currentTime = now();
+    if (entry.expiresAt <= currentTime) {
+      entries.delete(fullKey);
+      return null;
+    }
+    if (fingerprint !== undefined && entry.fingerprint !== null && entry.fingerprint !== fingerprint) {
+      throw new KernelError(
+        CODES.SQLAPI_VALIDATION_FAILED,
+        "Idempotency-Key reuse with different SQL or parameters is not permitted",
+        { retry: false }
+      );
+    }
+    // Refresh LRU insertion order.
+    entries.delete(fullKey);
+    entries.set(fullKey, entry);
+    return cloneOutcomeForReplay(entry.outcome, true);
+  };
+
+  const syncSet = (dsId: string, key: string, outcome: ExecutionOutcome, fingerprint?: string): void => {
+    const k = String(key || "").trim();
+    if (!k) return;
+    putMemoryEntry(dsId, k, now() + ttlMs, outcome, fingerprint);
+  };
+
   return {
-    get(dsId: string, key: string, fingerprint?: string): ExecutionOutcome | null {
+    get: syncGet,
+    set: syncSet,
+
+    async getAsync(dsId: string, key: string, fingerprint?: string): Promise<ExecutionOutcome | null> {
+      const memHit = syncGet(dsId, key, fingerprint);
+      if (memHit) return memHit;
       const k = String(key || "").trim();
-      if (!k) return null;
-      const fullKey = cacheKey(dsId, k);
-      const entry = entries.get(fullKey);
-      if (!entry) return null;
+      if (!k || !metaStore) return null;
+      const metaKey = buildPersistedMetaKey(dsId, k);
+      const raw = (await metaStore.get(metaKey)) as IdempotencyEntry | null;
+      if (!raw || typeof raw !== "object") return null;
       const currentTime = now();
-      if (entry.expiresAt <= currentTime) {
-        entries.delete(fullKey);
+      if (typeof raw.expiresAt !== "number" || raw.expiresAt <= currentTime) {
+        if (typeof metaStore.delete === "function") {
+          await metaStore.delete(metaKey).catch(() => {});
+        }
         return null;
       }
-      if (fingerprint !== undefined && entry.fingerprint !== null && entry.fingerprint !== fingerprint) {
+      if (fingerprint !== undefined && raw.fingerprint !== null && raw.fingerprint !== fingerprint) {
         throw new KernelError(
           CODES.SQLAPI_VALIDATION_FAILED,
           "Idempotency-Key reuse with different SQL or parameters is not permitted",
           { retry: false }
         );
       }
-      // Refresh LRU insertion order.
-      entries.delete(fullKey);
-      entries.set(fullKey, entry);
-      const clonedRows = Array.isArray(entry.outcome.rows) ? entry.outcome.rows.map((r) => ({ ...r })) : [];
-      return {
-        ...entry.outcome,
-        rows: clonedRows,
-        metadata: {
-          ...(entry.outcome.metadata || {}),
-          replayed: true
-        }
-      };
+      putMemoryEntry(dsId, k, raw.expiresAt, raw.outcome, raw.fingerprint ?? undefined);
+      return cloneOutcomeForReplay(raw.outcome, true);
     },
 
-    set(dsId: string, key: string, outcome: ExecutionOutcome, fingerprint?: string): void {
+    async setAsync(dsId: string, key: string, outcome: ExecutionOutcome, fingerprint?: string): Promise<void> {
       const k = String(key || "").trim();
       if (!k) return;
-      const currentTime = now();
-      writesSincePrune += 1;
-      if (entries.size >= maxEntries || writesSincePrune >= 128) {
-        writesSincePrune = 0;
-        pruneExpired(currentTime);
-      }
-      const fullKey = cacheKey(dsId, k);
-      if (entries.has(fullKey)) {
-        entries.delete(fullKey);
-      }
-      while (entries.size >= maxEntries) {
-        const oldestKey = entries.keys().next().value;
-        if (oldestKey === undefined) break;
-        entries.delete(oldestKey);
-      }
-      const storedOutcome: ExecutionOutcome = {
-        ...outcome,
-        rows: Array.isArray(outcome.rows) ? outcome.rows.map((r) => ({ ...r })) : [],
-        metadata: {
-          ...(outcome.metadata || {}),
-          replayed: false
-        }
-      };
-      entries.set(fullKey, {
-        expiresAt: currentTime + ttlMs,
+      const expiresAt = now() + ttlMs;
+      putMemoryEntry(dsId, k, expiresAt, outcome, fingerprint);
+      if (!metaStore) return;
+      const metaKey = buildPersistedMetaKey(dsId, k);
+      let persistedOutcome = cloneOutcomeForReplay(outcome, false);
+      let payload: IdempotencyEntry = {
+        expiresAt,
         fingerprint: fingerprint ?? null,
-        outcome: storedOutcome
-      });
+        outcome: persistedOutcome
+      };
+      if (Buffer.byteLength(JSON.stringify(payload), "utf8") > maxPersistedBytes) {
+        persistedOutcome = {
+          rows: [],
+          rowCount: typeof outcome.rowCount === "number" ? outcome.rowCount : 0,
+          truncated: true,
+          metadata: {
+            ...(outcome.metadata || {}),
+            replayed: false,
+            replayRowsOmitted: true
+          }
+        };
+        payload = {
+          expiresAt,
+          fingerprint: fingerprint ?? null,
+          outcome: persistedOutcome
+        };
+      }
+      await metaStore.set(metaKey, payload);
     },
 
     size(): number {

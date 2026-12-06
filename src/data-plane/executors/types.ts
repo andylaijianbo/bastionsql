@@ -73,9 +73,18 @@ export interface HttpUpstreamExecutorOptions {
   fetchImpl?: typeof fetch;
 }
 
+export interface VerifyApprovalTicketInput {
+  ticketId: string;
+  apiId: string;
+  environment: string;
+  estimatedRows: number;
+  idempotencyKey: string;
+}
+
 export interface SqlWriteExecutorOptions {
   datasources: DataSourceExecutorPort;
   defaultBatchThreshold?: number;
+  verifyApprovalTicket?: ((input: VerifyApprovalTicketInput) => Promise<void>) | null;
 }
 
 export interface PythonTransformExecutorOptions {

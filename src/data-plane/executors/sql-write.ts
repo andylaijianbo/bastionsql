@@ -47,7 +47,8 @@ function resolvePositiveNumber(raw: unknown, fallback: number): number {
  */
 function createSqlWriteExecutor({
   datasources,
-  defaultBatchThreshold = 100
+  defaultBatchThreshold = 100,
+  verifyApprovalTicket = null
 }: SqlWriteExecutorOptions): CapabilityExecutor {
   return {
     kind: "sql-write",
@@ -171,6 +172,16 @@ function createSqlWriteExecutor({
           `Write affecting estimated ${estimatedRows} rows exceeds batch threshold (${batchThreshold}) and requires an approvalTicketId`,
           { estimatedRows, batchThreshold, retry: false }
         );
+      }
+
+      if (estimatedRows > batchThreshold && typeof verifyApprovalTicket === "function") {
+        await verifyApprovalTicket({
+          ticketId: approvalTicketId,
+          apiId: context.apiId,
+          environment,
+          estimatedRows,
+          idempotencyKey
+        });
       }
 
       try {

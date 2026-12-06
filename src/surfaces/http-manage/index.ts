@@ -14,6 +14,7 @@ type ManageHandlerDeps = {
   identity: any;
   publication: any;
   acceptance?: any;
+  writeTickets?: any;
   execution: any;
   datasources: any;
   auth: any;
@@ -50,6 +51,7 @@ function createManageHandler(deps: ManageHandlerDeps) {
       store: deps.store,
       publication: deps.publication,
       acceptance: deps.acceptance,
+      writeTickets: deps.writeTickets,
       execution: deps.execution,
       datasources: deps.datasources,
       config: deps.config,

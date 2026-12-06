@@ -1499,6 +1499,38 @@ test.describe("Agentic 平台工作台能力", () => {
         await page.locator("#emergencyRevocationReason").fill("Incident-77: tighten exposed amount field immediately");
         await page.getByRole("button", { name: "立即发布" }).click();
         await expect(page.locator(".toast")).toContainText("已发布 v2");
+
+        // Propose and review a write API to verify rollback business-data compensation warning
+        const writeDef = {
+          api: {
+            name: "Orders Restock Write",
+            description: "Controlled write endpoint",
+            kind: "sql-write",
+            operation: "UPDATE",
+            method: "POST",
+            path: "/orders/restock",
+            dataSource: "pg-main",
+            limits: { timeoutMs: 3000, maxRows: 50, batchThreshold: 5 }
+          },
+          sql: "UPDATE orders SET status = :status WHERE order_id = :order_id RETURNING order_id",
+          params: [
+            { name: "order_id", type: "TEXT", required: true },
+            { name: "status", type: "TEXT", required: true }
+          ],
+          fields: [{ name: "order_id", type: "TEXT", permission: "Allowed" }]
+        };
+        await srv.store.apis.upsert({ id: "orders-restock", name: "Orders Restock Write", ownerTeam: "platform", activeReleaseNo: 1 });
+        await srv.store.releases.create({
+          apiId: "orders-restock",
+          releaseNo: 1,
+          definition: writeDef,
+          definitionHash: "h-orders-restock-1",
+          environment: "prod"
+        });
+        await page.reload();
+        await expect(page.locator(".mode-badge")).toContainText("服务器 · 已验证");
+        await openApi(page, "Orders Restock Write", "发布评审");
+        await expect(page.locator('[data-write-rollback-warning="true"]')).toContainText("不会自动回退此前已修改的业务数据");
       } finally {
         await context.close();
       }

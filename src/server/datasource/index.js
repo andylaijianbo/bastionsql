@@ -296,7 +296,7 @@ function createDataSourceRegistry(store, options = {}) {
     }
     return null;
   }
-  const writeIdempotency = createWriteIdempotencyCache();
+  const writeIdempotency = createWriteIdempotencyCache({ store });
   const pendingEnds = new Map();
   const poolClosed = new WeakSet();
   const tempPools = new Set();
@@ -1107,6 +1107,7 @@ function createDataSourceRegistry(store, options = {}) {
       if (!SUPPORTED_DIALECTS.has(dialect)) {
         throw new KernelError(CODES.SQLAPI_SQL_REJECTED, `Unsupported dialect '${dialect}'`);
       }
+      const normalizedIdem = typeof idempotencyKey === "string" ? idempotencyKey.trim() : "";
       const adapter = getAdapter(dialect);
       if (adapter && ds && typeof adapter.executeWrite === "function") {
         if (ds.status === "unavailable") {
@@ -1117,17 +1118,25 @@ function createDataSourceRegistry(store, options = {}) {
           );
         }
         assertOpen();
-        return adapter.executeWrite(ds, { sql, params, timeoutMs, maxRows, idempotencyKey, approvalTicketId });
+        const adapterFingerprint = normalizedIdem ? `${dsId}\u0000${sql}\u0000${JSON.stringify(params)}` : undefined;
+        if (normalizedIdem) {
+          const cached = await writeIdempotency.getAsync(dsId, normalizedIdem, adapterFingerprint);
+          if (cached) return cached;
+        }
+        const adapterOutcome = await adapter.executeWrite(ds, { sql, params, timeoutMs, maxRows, idempotencyKey, approvalTicketId });
+        if (normalizedIdem && adapterOutcome) {
+          await writeIdempotency.setAsync(dsId, normalizedIdem, adapterOutcome, adapterFingerprint);
+        }
+        return adapterOutcome;
       }
 
       const validated = validateSingleWriteSql(sql, "postgresql");
       const { sql: driverSql, paramMap } = rewritePlaceholders(validated.sql, "postgresql");
       const values = bindWriteParams(paramMap, params);
 
-      const normalizedIdem = typeof idempotencyKey === "string" ? idempotencyKey.trim() : "";
       const idemFingerprint = normalizedIdem ? `${driverSql}\u0000${JSON.stringify(values)}` : undefined;
       if (normalizedIdem) {
-        const cached = writeIdempotency.get(dsId, normalizedIdem, idemFingerprint);
+        const cached = await writeIdempotency.getAsync(dsId, normalizedIdem, idemFingerprint);
         if (cached) return cached;
       }
 
@@ -1157,7 +1166,7 @@ function createDataSourceRegistry(store, options = {}) {
           }
         };
         if (normalizedIdem) {
-          writeIdempotency.set(dsId, normalizedIdem, outcome, idemFingerprint);
+          await writeIdempotency.setAsync(dsId, normalizedIdem, outcome, idemFingerprint);
         }
         return outcome;
       } catch (pgErr) {

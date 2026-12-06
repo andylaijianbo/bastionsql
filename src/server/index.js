@@ -5,7 +5,7 @@ const { createDataSourceRegistry } = require("./datasource");
 const { createExecutionService } = require("./execution");
 const { createMcpService } = require("./mcp");
 const { createAuthoringMcpService } = require("../control-plane/authoring");
-const { loadPolicy, policySummary, createAcceptanceService } = require("./governance");
+const { loadPolicy, policySummary, createAcceptanceService, createWriteTicketService } = require("./governance");
 const { createStructuredLogger } = require("./operations/logging");
 const { createAuthRuntime } = require("./auth/runtime");
 const { createStudioServerApp } = require("./http");
@@ -494,6 +494,7 @@ function createStudioServer(options = {}) {
       env,
       paramHashKey
     });
+  const writeTickets = options.writeTickets || createWriteTicketService(store);
   const mcp = options.mcp || createMcpService({ store, identity, execution });
   const authoringMcp =
     options.authoringMcp ||
@@ -627,6 +628,7 @@ function createStudioServer(options = {}) {
         : null,
     publication,
     acceptance,
+    writeTickets,
     datasources,
     execution,
     mcp,
@@ -1367,6 +1369,7 @@ function createStudioServer(options = {}) {
     identity,
     publication,
     acceptance,
+    writeTickets,
     datasources,
     execution,
     mcp,
@@ -1878,6 +1881,7 @@ module.exports = {
   createDataSourceRegistry,
   createExecutionService,
   createAcceptanceService,
+  createWriteTicketService,
   createMcpService,
   createAuthoringMcpService
 };
