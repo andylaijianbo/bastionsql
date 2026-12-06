@@ -75,3 +75,25 @@ export interface ResolveOboContextResult {
   actorDepartment: string | null;
   actorRegion: string | null;
 }
+
+export interface KeysetOrderByColumn {
+  column: string;
+  direction?: "ASC" | "DESC" | string;
+}
+
+export interface KeysetPaginationConfig {
+  mode: "keyset";
+  orderBy: KeysetOrderByColumn[];
+  defaultPageSize: number;
+  maxPageSize: number;
+}
+
+export interface KeysetCursorPayload {
+  v: 1;
+  apiId: string;
+  environment: string;
+  releaseNo: number;
+  definitionHash: string | null;
+  orderBy: KeysetOrderByColumn[];
+  values: Array<string | number | boolean>;
+}

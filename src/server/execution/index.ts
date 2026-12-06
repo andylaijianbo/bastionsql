@@ -16,7 +16,9 @@ import type {
   PayloadBudgetOptions,
   PayloadBudgetResult,
   ResolveOboContextInput,
-  ResolveOboContextResult
+  ResolveOboContextResult,
+  KeysetOrderByColumn,
+  KeysetPaginationConfig
 } from "../../data-plane/guardrails/index.ts";
 
 interface KernelErrorInstance extends Error {
@@ -78,6 +80,12 @@ interface ApiDefinitionMeta {
       departmentColumn?: string | null;
       regionColumn?: string | null;
     } | null;
+  };
+  pagination?: {
+    mode: "keyset";
+    orderBy: KeysetOrderByColumn[];
+    defaultPageSize?: number;
+    maxPageSize?: number;
   };
   limits?: {
     timeoutMs?: number;
@@ -212,6 +220,7 @@ export interface ExecuteInput {
   agentSessionId?: string | null;
   maxResponseBytes?: number | null;
   cursor?: string | null;
+  pageSize?: number | null;
   delegatedUser?: DelegatedUser | null;
   mode?: "consume" | "dry-run";
   idempotencyKey?: string | null;
@@ -231,6 +240,9 @@ export interface ExecuteResult {
     traceId: string;
     byteLength: number;
     nextCursor: string | null;
+    hasMore?: boolean;
+    paginationMode?: "keyset";
+    pageSize?: number;
     impactSummary?: Record<string, unknown>;
   };
 }
@@ -308,7 +320,11 @@ const {
   applyFieldMasking,
   enforcePayloadBudget,
   createLoopBreaker,
-  resolveOboContext
+  resolveOboContext,
+  normalizeKeysetConfig,
+  encodeKeysetCursor,
+  decodeKeysetCursor,
+  buildKeysetQuery
 } = require("../../data-plane/guardrails") as {
   applyFieldMasking: <TRow extends Record<string, unknown>>(
     rows: TRow[],
@@ -320,6 +336,36 @@ const {
   ) => PayloadBudgetResult<TRow>;
   createLoopBreaker: (options?: LoopBreakerOptions) => LoopBreaker;
   resolveOboContext: (input: ResolveOboContextInput) => ResolveOboContextResult;
+  normalizeKeysetConfig: (rawPagination: unknown, effectiveMaxRows: number) => KeysetPaginationConfig | null;
+  encodeKeysetCursor: (
+    input: {
+      apiId: string;
+      environment: string;
+      releaseNo: number;
+      definitionHash?: string | null;
+      orderBy: KeysetOrderByColumn[];
+      values: unknown[];
+    },
+    hmacKey: string
+  ) => string;
+  decodeKeysetCursor: (
+    cursor: string,
+    expected: {
+      apiId: string;
+      environment: string;
+      releaseNo: number;
+      definitionHash?: string | null;
+      orderBy: KeysetOrderByColumn[];
+    },
+    hmacKey: string
+  ) => { values: Array<string | number | boolean> };
+  buildKeysetQuery: (
+    baseSql: string,
+    pagination: KeysetPaginationConfig,
+    cursorValues: Array<string | number | boolean> | null,
+    cleanParams: Record<string, unknown>,
+    pageSize: number
+  ) => string;
 };
 
 type ErrorCategory = "agent_input" | "authz" | "guardrail" | "upstream" | "contract";
@@ -729,6 +775,7 @@ function applyDeclarativeRowScope(
       agentSessionId = null,
       maxResponseBytes = null,
       cursor = null,
+      pageSize = null,
       delegatedUser = null,
       mode = "consume",
       idempotencyKey = null,
@@ -904,9 +951,16 @@ function applyDeclarativeRowScope(
           }
         }
 
-        // Reject undeclared caller params
+        // Reject undeclared caller params and reserved internal keyset params
         const declaredNames = releasePlan ? releasePlan.declaredNames : new Set(declaredParams.map((p) => p.name));
         for (const k of Object.keys(params || {})) {
+          if (/^__ks_/i.test(k)) {
+            throw new KernelError(
+              CODES.SQLAPI_PARAM_INVALID,
+              `Reserved internal pagination parameter '${k}' cannot be supplied by caller`,
+              { param: k, retry: false }
+            );
+          }
           if (!declaredNames.has(k)) {
             paramErrors.push(`Unknown parameter: '${k}'`);
           }
@@ -1006,10 +1060,62 @@ function applyDeclarativeRowScope(
 
         const dsRecord = typeof datasources?.get === "function" ? await datasources.get(dsId).catch(() => null) : null;
         const effectiveDialect = activeRelease.definition.api?.dialect || dsRecord?.dialect || "postgresql";
-        const effectiveSql =
+        const keysetConfig =
+          capabilityKind === "sql-read"
+            ? normalizeKeysetConfig(activeRelease.definition.api?.pagination, effectiveMaxRows)
+            : null;
+        let effectivePageSize = effectiveMaxRows;
+        let keysetCursorValues: Array<string | number | boolean> | null = null;
+        const releaseDefHash =
+          typeof (activeRelease as unknown as { definitionHash?: unknown }).definitionHash === "string"
+            ? ((activeRelease as unknown as { definitionHash?: string }).definitionHash as string)
+            : null;
+        const keysetHmacKey = fixedParamHashKey || resolveParamHashKey();
+
+        if (keysetConfig) {
+          if (pageSize !== null && pageSize !== undefined) {
+            if (typeof pageSize !== "number" || !Number.isInteger(pageSize) || pageSize < 1) {
+              throw new KernelError(CODES.SQLAPI_PARAM_INVALID, "pageSize must be a positive integer", {
+                field: "pageSize",
+                retry: false
+              });
+            }
+            effectivePageSize = Math.min(pageSize, keysetConfig.maxPageSize, effectiveMaxRows);
+          } else {
+            effectivePageSize = Math.min(keysetConfig.defaultPageSize, keysetConfig.maxPageSize, effectiveMaxRows);
+          }
+          if (cursor !== null && cursor !== undefined && cursor !== "") {
+            const decoded = decodeKeysetCursor(
+              cursor,
+              {
+                apiId,
+                environment,
+                releaseNo: activeRelease.releaseNo,
+                definitionHash: releaseDefHash,
+                orderBy: keysetConfig.orderBy
+              },
+              keysetHmacKey
+            );
+            keysetCursorValues = decoded.values;
+          }
+        } else if (pageSize !== null && pageSize !== undefined) {
+          if (typeof pageSize !== "number" || !Number.isInteger(pageSize) || pageSize < 1) {
+            throw new KernelError(CODES.SQLAPI_PARAM_INVALID, "pageSize must be a positive integer", {
+              field: "pageSize",
+              retry: false
+            });
+          }
+        }
+
+        const scopedSql =
           capabilityKind === "sql-read" && hasRowScope && activeRelease.definition.sql
             ? applyDeclarativeRowScope(activeRelease.definition.sql, rowScope, oboContext, cleanParams)
             : activeRelease.definition.sql;
+        const effectiveSql =
+          capabilityKind === "sql-read" && keysetConfig && scopedSql
+            ? buildKeysetQuery(scopedSql, keysetConfig, keysetCursorValues, cleanParams, effectivePageSize)
+            : scopedSql;
+        const executeMaxRows = keysetConfig ? effectivePageSize : effectiveMaxRows;
         const queryResult = await registry.execute({
           kind: capabilityKind,
           mode: effectiveMode,
@@ -1020,7 +1126,7 @@ function applyDeclarativeRowScope(
           dialect: effectiveDialect,
           params: cleanParams,
           timeoutMs: effectiveTimeoutMs,
-          maxRows: effectiveMaxRows,
+          maxRows: executeMaxRows,
           requestId,
           traceId,
           definition: activeRelease.definition as unknown as Record<string, unknown>,
@@ -1028,8 +1134,8 @@ function applyDeclarativeRowScope(
         });
 
         const rawRows = queryResult.rows || [];
-        const isTruncated = Boolean(queryResult.truncated) || rawRows.length > effectiveMaxRows;
-        const effectiveRows = rawRows.slice(0, effectiveMaxRows);
+        const isTruncated = Boolean(queryResult.truncated) || rawRows.length > executeMaxRows;
+        const effectiveRows = rawRows.slice(0, executeMaxRows);
 
         // Step 8: Contract check: verify result columns against contract (E1)
         if (effectiveRows.length > 0) {
@@ -1069,10 +1175,26 @@ function applyDeclarativeRowScope(
 
         const budgetResult = enforcePayloadBudget(maskedRows, {
           maxResponseBytes: effectiveMaxResponseBytes,
-          cursor: cursor ?? undefined
+          cursor: keysetConfig ? undefined : (cursor ?? undefined)
         });
         const finalRows = budgetResult.rows;
         const finalTruncated = isTruncated || budgetResult.truncated;
+        const resolvedNextCursor =
+          keysetConfig && finalTruncated && finalRows.length > 0
+            ? encodeKeysetCursor(
+                {
+                  apiId,
+                  environment,
+                  releaseNo: activeRelease.releaseNo,
+                  definitionHash: releaseDefHash,
+                  orderBy: keysetConfig.orderBy,
+                  values: keysetConfig.orderBy.map((col) => effectiveRows[finalRows.length - 1]?.[col.column])
+                },
+                keysetHmacKey
+              )
+            : keysetConfig
+              ? null
+              : budgetResult.nextCursor;
 
         const durationMs = Date.now() - startTime;
 
@@ -1116,7 +1238,10 @@ function applyDeclarativeRowScope(
             freshness: activeRelease.definition.api.freshness || "Replicated from primary",
             traceId,
             byteLength: budgetResult.byteLength,
-            nextCursor: budgetResult.nextCursor,
+            nextCursor: resolvedNextCursor,
+            ...(keysetConfig
+              ? { hasMore: finalTruncated, paginationMode: "keyset" as const, pageSize: effectivePageSize }
+              : {}),
             ...(impactSummary ? { impactSummary } : {})
           }
         };

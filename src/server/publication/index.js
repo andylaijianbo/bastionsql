@@ -184,6 +184,82 @@ function validateConsumable(definition, { store, config } = {}) {
       }
     }
   }
+  if (api.pagination !== undefined && api.pagination !== null) {
+    const pgCfg = api.pagination;
+    if (typeof pgCfg !== "object" || Array.isArray(pgCfg)) {
+      missing.push("api.pagination (must be an object)");
+    } else {
+      const allowedKeys = new Set(["mode", "orderBy", "defaultPageSize", "maxPageSize"]);
+      for (const k of Object.keys(pgCfg)) {
+        if (!allowedKeys.has(k)) {
+          missing.push(`api.pagination unsupported key '${k}'`);
+        }
+      }
+      if (pgCfg.mode !== "keyset") {
+        missing.push("api.pagination.mode (must be 'keyset')");
+      }
+      if (!Array.isArray(pgCfg.orderBy) || pgCfg.orderBy.length === 0 || pgCfg.orderBy.length > 4) {
+        missing.push("api.pagination.orderBy (must be a non-empty array of 1..4 items)");
+      } else {
+        const seenCols = new Set();
+        const deniedFields = new Set(
+          (definition.fields || [])
+            .filter((f) => f && (f.permission === "Denied" || f.exposure === "deny"))
+            .map((f) => f.name)
+        );
+        for (const item of pgCfg.orderBy) {
+          if (!item || typeof item !== "object" || Array.isArray(item)) {
+            missing.push("api.pagination.orderBy items must be objects");
+            break;
+          }
+          const col = typeof item.column === "string" ? item.column.trim() : "";
+          if (!col || !SAFE_SQL_COLUMN_REGEX.test(col)) {
+            missing.push(`api.pagination.orderBy column '${String(item.column)}' (must be a safe SQL identifier)`);
+          } else if (seenCols.has(col)) {
+            missing.push(`api.pagination.orderBy duplicate column '${col}'`);
+          } else if (deniedFields.has(col)) {
+            missing.push(`api.pagination.orderBy column '${col}' cannot reference a Denied field`);
+          } else {
+            seenCols.add(col);
+          }
+          if (
+            item.direction !== undefined &&
+            (typeof item.direction !== "string" || !["ASC", "DESC"].includes(item.direction.trim().toUpperCase()))
+          ) {
+            missing.push(`api.pagination.orderBy direction '${String(item.direction)}' (must be ASC or DESC)`);
+          }
+        }
+      }
+      const maxRowsBound = typeof api.limits?.maxRows === "number" && api.limits.maxRows > 0 ? api.limits.maxRows : 5000;
+      if (pgCfg.defaultPageSize !== undefined) {
+        if (
+          typeof pgCfg.defaultPageSize !== "number" ||
+          !Number.isInteger(pgCfg.defaultPageSize) ||
+          pgCfg.defaultPageSize < 1 ||
+          pgCfg.defaultPageSize > maxRowsBound
+        ) {
+          missing.push(`api.pagination.defaultPageSize (must be integer 1..${maxRowsBound})`);
+        }
+      }
+      if (pgCfg.maxPageSize !== undefined) {
+        if (
+          typeof pgCfg.maxPageSize !== "number" ||
+          !Number.isInteger(pgCfg.maxPageSize) ||
+          pgCfg.maxPageSize < 1 ||
+          pgCfg.maxPageSize > maxRowsBound
+        ) {
+          missing.push(`api.pagination.maxPageSize (must be integer 1..${maxRowsBound})`);
+        }
+      }
+      if (
+        Number.isInteger(pgCfg.defaultPageSize) &&
+        Number.isInteger(pgCfg.maxPageSize) &&
+        pgCfg.defaultPageSize > pgCfg.maxPageSize
+      ) {
+        missing.push("api.pagination.defaultPageSize cannot exceed api.pagination.maxPageSize");
+      }
+    }
+  }
   if (!api.dataSource || typeof api.dataSource !== "string" || !api.dataSource.trim()) {
     missing.push("api.dataSource");
   }

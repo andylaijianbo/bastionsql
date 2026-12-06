@@ -152,6 +152,12 @@ const REMEDIATION_RULES: Record<string, RemediationRule> = {
     action: "fix_and_rerun_acceptance",
     buildHint: () =>
       "Built-in HTTP/MCP acceptance verification is missing, stale, or failing. Run and pass all acceptance cases against the current candidate definition before activation."
+  },
+  SQLAPI_CURSOR_STALE: {
+    retryable: false,
+    action: "restart_pagination",
+    buildHint: () =>
+      "The pagination cursor was issued for an earlier API release or ordering configuration. Discard the stale cursor and restart pagination from page 1 without 'cursor'."
   }
 };
 

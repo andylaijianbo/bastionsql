@@ -10,7 +10,10 @@ import type {
   PayloadBudgetOptions,
   PayloadBudgetResult,
   ResolveOboContextInput,
-  ResolveOboContextResult
+  ResolveOboContextResult,
+  KeysetOrderByColumn,
+  KeysetPaginationConfig,
+  KeysetCursorPayload
 } from "./types.ts";
 
 export type {
@@ -25,7 +28,10 @@ export type {
   PayloadBudgetOptions,
   PayloadBudgetResult,
   ResolveOboContextInput,
-  ResolveOboContextResult
+  ResolveOboContextResult,
+  KeysetOrderByColumn,
+  KeysetPaginationConfig,
+  KeysetCursorPayload
 };
 
 const { applyFieldMasking } = require("./field-masking.ts") as {
@@ -48,6 +54,43 @@ const { createLoopBreaker } = require("./loop-breaker.ts") as {
 const { resolveOboContext } = require("./obo.ts") as {
   resolveOboContext: (input: ResolveOboContextInput) => ResolveOboContextResult;
 };
+const {
+  normalizeKeysetConfig,
+  encodeKeysetCursor,
+  decodeKeysetCursor,
+  buildKeysetQuery
+} = require("./keyset-pagination.ts") as {
+  normalizeKeysetConfig: (rawPagination: unknown, effectiveMaxRows: number) => KeysetPaginationConfig | null;
+  encodeKeysetCursor: (
+    input: {
+      apiId: string;
+      environment: string;
+      releaseNo: number;
+      definitionHash?: string | null;
+      orderBy: KeysetOrderByColumn[];
+      values: unknown[];
+    },
+    hmacKey: string
+  ) => string;
+  decodeKeysetCursor: (
+    cursor: string,
+    expected: {
+      apiId: string;
+      environment: string;
+      releaseNo: number;
+      definitionHash?: string | null;
+      orderBy: KeysetOrderByColumn[];
+    },
+    hmacKey: string
+  ) => { values: Array<string | number | boolean> };
+  buildKeysetQuery: (
+    baseSql: string,
+    pagination: KeysetPaginationConfig,
+    cursorValues: Array<string | number | boolean> | null,
+    cleanParams: Record<string, unknown>,
+    pageSize: number
+  ) => string;
+};
 
 module.exports = {
   applyFieldMasking,
@@ -55,5 +98,9 @@ module.exports = {
   encodeCursor,
   decodeCursor,
   createLoopBreaker,
-  resolveOboContext
+  resolveOboContext,
+  normalizeKeysetConfig,
+  encodeKeysetCursor,
+  decodeKeysetCursor,
+  buildKeysetQuery
 };

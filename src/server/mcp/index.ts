@@ -53,6 +53,7 @@ export interface McpExecuteInput {
   agentSessionId?: string;
   maxResponseBytes?: number;
   cursor?: string;
+  pageSize?: number;
   delegatedUser?: Record<string, unknown> | null;
 }
 
@@ -248,6 +249,11 @@ const PROGRESSIVE_META_TOOLS = Object.freeze([
         cursor: {
           type: "string",
           description: "Optional pagination cursor returned by a previous truncated call."
+        },
+        pageSize: {
+          type: "integer",
+          minimum: 1,
+          description: "Optional page size for keyset-paginated APIs."
         },
         maxResponseBytes: {
           type: "integer",
@@ -619,6 +625,13 @@ function createMcpService({ store, identity, execution, config = {} }: McpServic
             const invokeMaxBytes =
               typeof args.maxResponseBytes === "number" ? args.maxResponseBytes : defaultMaxBytes;
             const invokeCursor = typeof args.cursor === "string" ? args.cursor : undefined;
+            if (args.pageSize !== undefined && (typeof args.pageSize !== "number" || !Number.isInteger(args.pageSize) || args.pageSize < 1)) {
+              throw new KernelError(CODES.SQLAPI_PARAM_INVALID, "Parameter 'pageSize' must be a positive integer.", {
+                field: "pageSize",
+                retry: false
+              });
+            }
+            const invokePageSize = typeof args.pageSize === "number" ? args.pageSize : undefined;
             const execResult = await execution.execute({
               credentialToken,
               apiId: targetApiId,
@@ -629,6 +642,7 @@ function createMcpService({ store, identity, execution, config = {} }: McpServic
               ...(agentSessionId !== undefined ? { agentSessionId } : {}),
               ...(invokeMaxBytes !== undefined ? { maxResponseBytes: invokeMaxBytes } : {}),
               ...(invokeCursor !== undefined ? { cursor: invokeCursor } : {}),
+              ...(invokePageSize !== undefined ? { pageSize: invokePageSize } : {}),
               ...(delegatedUser ? { delegatedUser } : {})
             });
             return toolSuccess(execResult);
@@ -639,11 +653,18 @@ function createMcpService({ store, identity, execution, config = {} }: McpServic
           const {
             fields: requestedFields,
             cursor: argCursor,
+            pageSize: argPageSize,
             maxResponseBytes: argMaxResponseBytes,
             ...queryParams
           } = args;
           const effectiveMaxBytes =
             typeof argMaxResponseBytes === "number" ? argMaxResponseBytes : defaultMaxBytes;
+          if (argPageSize !== undefined && (typeof argPageSize !== "number" || !Number.isInteger(argPageSize) || argPageSize < 1)) {
+            throw new KernelError(CODES.SQLAPI_PARAM_INVALID, "Parameter 'pageSize' must be a positive integer.", {
+              field: "pageSize",
+              retry: false
+            });
+          }
 
           const execResult = await execution.execute({
             credentialToken,
@@ -655,6 +676,7 @@ function createMcpService({ store, identity, execution, config = {} }: McpServic
             ...(agentSessionId !== undefined ? { agentSessionId } : {}),
             ...(effectiveMaxBytes !== undefined ? { maxResponseBytes: effectiveMaxBytes } : {}),
             ...(typeof argCursor === "string" ? { cursor: argCursor } : {}),
+            ...(typeof argPageSize === "number" ? { pageSize: argPageSize } : {}),
             ...(delegatedUser ? { delegatedUser } : {})
           });
 

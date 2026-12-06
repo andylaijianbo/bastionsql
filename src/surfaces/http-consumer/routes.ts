@@ -393,7 +393,30 @@ function createHttpConsumerHandler({
     const urlCursor = reqUrl ? reqUrl.searchParams.get("cursor") : null;
     const bodyCursor = typeof inputParams.cursor === "string" ? inputParams.cursor : null;
     const cursor = urlCursor !== null ? urlCursor : bodyCursor;
-    delete inputParams.cursor;
+    if (!declaredParamNames.has("cursor")) {
+      delete inputParams.cursor;
+    }
+
+    let pageSize: number | undefined;
+    if (!declaredParamNames.has("pageSize")) {
+      const rawUrlPageSize = reqUrl ? reqUrl.searchParams.get("pageSize") : null;
+      const rawPageSize = rawUrlPageSize !== null ? rawUrlPageSize : inputParams.pageSize;
+      delete inputParams.pageSize;
+      if (rawPageSize !== undefined && rawPageSize !== null && rawPageSize !== "") {
+        const parsedPageSize =
+          typeof rawPageSize === "number"
+            ? rawPageSize
+            : typeof rawPageSize === "string" && /^\d+$/.test(rawPageSize.trim())
+              ? Number(rawPageSize.trim())
+              : Number.NaN;
+        if (!Number.isInteger(parsedPageSize) || parsedPageSize < 1) {
+          throw new KernelError(CODES.SQLAPI_PARAM_INVALID, "Parameter 'pageSize' must be a positive integer", {
+            field: "pageSize"
+          });
+        }
+        pageSize = parsedPageSize;
+      }
+    }
 
     const delegatedUser = await resolveVerifiedDelegatedUser({
       req,
@@ -417,6 +440,7 @@ function createHttpConsumerHandler({
       ...(agentSessionId !== undefined ? { agentSessionId } : {}),
       ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
       ...(cursor !== null ? { cursor } : {}),
+      ...(pageSize !== undefined ? { pageSize } : {}),
       ...(delegatedUser ? { delegatedUser } : {})
     });
 
