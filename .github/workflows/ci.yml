@@ -34,7 +34,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26.x"
+          go-version-file: go.mod
 
       - name: Run pure-Go unit tests (CGO_ENABLED=0)
         env:
@@ -100,7 +100,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26.x"
+          go-version-file: go.mod
 
       - name: Run Go test suite with -race (CGO_ENABLED=1)
         env:

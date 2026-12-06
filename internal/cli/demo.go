@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
+	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 	"github.com/bastionsql/bastionsql/internal/store/sqlite"
 	"github.com/bastionsql/bastionsql/internal/surface/ops"
 	"github.com/bastionsql/bastionsql/internal/surface/webui"
@@ -66,6 +67,15 @@ func runDemo(parentCtx context.Context, assets AssetsBundle, host string, port i
 		return fmt.Errorf("apply embedded sqlite migrations: %w", err)
 	}
 
+	analyzer, err := sqlast.NewAnalyzer(1024, 0)
+	if err != nil {
+		return fmt.Errorf("init sqlast analyzer: %w", err)
+	}
+	wasmWarmupDur, err := analyzer.Warmup()
+	if err != nil {
+		return fmt.Errorf("warmup sqlast wasm parser: %w", err)
+	}
+
 	uiHandler, err := webui.NewHandler(assets.WebFS)
 	if err != nil {
 		return fmt.Errorf("init embedded webui: %w", err)
@@ -73,10 +83,11 @@ func runDemo(parentCtx context.Context, assets AssetsBundle, host string, port i
 
 	r := chi.NewRouter()
 	ops.Mount(r, ops.ReadinessInfo{
-		Mode:   "demo-m0",
-		Role:   "all",
-		Policy: pol,
-		Store:  migStatus,
+		Mode:         "demo-m1",
+		Role:         "all",
+		WasmWarmupMs: wasmWarmupDur.Milliseconds(),
+		Policy:       pol,
+		Store:        migStatus,
 	})
 	r.Handle("/*", uiHandler)
 

@@ -12,10 +12,11 @@ import (
 
 // ReadinessInfo describes live embedded subsystems surfaced by /readyz.
 type ReadinessInfo struct {
-	Mode   string
-	Role   string
-	Policy *policy.Policy
-	Store  sqlite.MigrationStatus
+	Mode         string
+	Role         string
+	WasmWarmupMs int64
+	Policy       *policy.Policy
+	Store        sqlite.MigrationStatus
 }
 
 // Mount registers /healthz and /readyz endpoints on the provided chi router.
@@ -36,11 +37,12 @@ func Mount(r chi.Router, info ReadinessInfo) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"status":    "ready",
-			"service":   "bastionsql",
-			"mode":      info.Mode,
-			"role":      info.Role,
-			"goVersion": runtime.Version(),
+			"status":       "ready",
+			"service":      "bastionsql",
+			"mode":         info.Mode,
+			"role":         info.Role,
+			"goVersion":    runtime.Version(),
+			"wasmWarmupMs": info.WasmWarmupMs,
 			"policy": map[string]string{
 				"version": info.Policy.Version,
 				"adr":     info.Policy.ADR,
