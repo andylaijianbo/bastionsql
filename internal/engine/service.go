@@ -26,6 +26,7 @@ type ConsumeRequest struct {
 	ConsumerOverride   *store.ConsumerRecord // Used by in-process acceptance overlay
 	BindingOverride    *store.AccessBindingRecord
 	ReleaseOverride    *store.ReleaseRecord
+	OBOAccountOverride *store.AccountRecord
 	APIID              string
 	Environment        string
 	Channel            string // "http" | "mcp"
@@ -41,15 +42,16 @@ type ConsumeRequest struct {
 	Mode               string // "consume" | "dry-run"
 }
 
-// DebugRequest encapsulates a control-plane debug run against a registered API.
+// DebugRequest encapsulates a control-plane debug run against a registered API or draft override.
 type DebugRequest struct {
-	ActorID         string
-	APIID           string
-	Environment     string
-	Params          map[string]any
-	RequestedFields []string
-	MaxRows         int
-	TimeoutMs       int
+	ActorID            string
+	APIID              string
+	Environment        string
+	Params             map[string]any
+	RequestedFields    []string
+	MaxRows            int
+	TimeoutMs          int
+	DefinitionOverride *contract.APIDefinition
 }
 
 // ConsumeResponse is the canonical BastionSQL response envelope ({data, meta}).
@@ -209,7 +211,16 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	}
 	eff := contract.ProjectEffectiveFields(ir, env, binding.AllowedFields, binding.RateLimitPerMin)
 
-	obo, err := guardrails.ResolveOBO(ctx, s.store, ir.Agentic, req.DelegatedUserToken)
+	var obo *guardrails.OBOIdentity
+	if req.OBOAccountOverride != nil && req.ConsumerOverride != nil {
+		obo = &guardrails.OBOIdentity{
+			AccountID:  req.OBOAccountOverride.ID,
+			Department: req.OBOAccountOverride.Department,
+			Region:     req.OBOAccountOverride.Region,
+		}
+	} else {
+		obo, err = guardrails.ResolveOBO(ctx, s.store, ir.Agentic, req.DelegatedUserToken)
+	}
 	if err != nil {
 		code := berr.CodeOBORequired
 		if be, ok := berr.AsBastionError(err); ok {
@@ -339,16 +350,22 @@ func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (
 	if env == "" {
 		env = "prod"
 	}
-	rel, err := s.store.GetActiveRelease(ctx, req.APIID, env)
-	if err != nil {
-		return ConsumeResponse{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Load release for debug: %v", err))
-	}
-	if rel == nil {
-		return ConsumeResponse{}, berr.New(berr.CodeNotFound, fmt.Sprintf("No active release for API %q in %q", req.APIID, env))
-	}
 	var def contract.APIDefinition
-	if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
-		return ConsumeResponse{}, err
+	releaseNo := 0
+	if req.DefinitionOverride != nil {
+		def = *req.DefinitionOverride
+	} else {
+		rel, err := s.store.GetActiveRelease(ctx, req.APIID, env)
+		if err != nil {
+			return ConsumeResponse{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Load release for debug: %v", err))
+		}
+		if rel == nil {
+			return ConsumeResponse{}, berr.New(berr.CodeNotFound, fmt.Sprintf("No active release for API %q in %q", req.APIID, env))
+		}
+		if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
+			return ConsumeResponse{}, err
+		}
+		releaseNo = rel.ReleaseNo
 	}
 	ir, err := contract.CompileCapabilityIR(req.APIID, def)
 	if err != nil {
@@ -394,7 +411,7 @@ func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (
 		Data: budgetedRows,
 		Meta: ResponseMeta{
 			API:            req.APIID,
-			Release:        rel.ReleaseNo,
+			Release:        releaseNo,
 			Environment:    env,
 			RowCount:       len(budgetedRows),
 			Truncated:      outcome.Truncated || byteTruncated,

@@ -55,7 +55,7 @@ func NewHandler(ctx context.Context, st store.Store, execSvc *engine.ExecutionSe
 			go func() {
 				for ev := range ch {
 					switch ev.Type {
-					case "release.activated", "binding.changed", "credential.revoked", "tools.changed":
+					case "release.activated", "release.rolled_back", "binding.changed", "binding.updated", "credential.revoked", "tools.changed", "snapshot.imported":
 						_ = h.ReloadRoutes(context.Background())
 					}
 				}

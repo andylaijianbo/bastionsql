@@ -188,6 +188,62 @@ type InvocationRecord struct {
 	CreatedAt      time.Time `json:"createdAt"`
 }
 
+var ErrEditLockHeld = errorsError("BASTION_LOCK_HELD")
+
+type errorsError string
+
+func (e errorsError) Error() string { return string(e) }
+
+// CandidateRecord stores an immutable draft/proposed/approved/rejected/activated release candidate.
+type CandidateRecord struct {
+	ID             string          `json:"id"`
+	APIID          string          `json:"apiId"`
+	Environment    string          `json:"environment"`
+	BaseReleaseNo  int             `json:"baseReleaseNo"`
+	State          string          `json:"state"`
+	ProposedBy     string          `json:"proposedBy"`
+	ProposedVia    string          `json:"proposedVia"`
+	DefinitionJSON json.RawMessage `json:"definition"`
+	DefinitionHash string          `json:"definitionHash"`
+	PolicyHash     string          `json:"policyHash"`
+	RiskJSON       json.RawMessage `json:"risk"`
+	CreatedAt      time.Time       `json:"createdAt"`
+	UpdatedAt      time.Time       `json:"updatedAt"`
+}
+
+// ApprovalRecord stores a human reviewer decision bound to candidate definition + policy hashes.
+type ApprovalRecord struct {
+	ID             string    `json:"id"`
+	CandidateID    string    `json:"candidateId"`
+	APIID          string    `json:"apiId"`
+	Environment    string    `json:"environment"`
+	DefinitionHash string    `json:"definitionHash"`
+	PolicyHash     string    `json:"policyHash"`
+	BaseReleaseNo  int       `json:"baseReleaseNo"`
+	ReviewerID     string    `json:"reviewerId"`
+	Decision       string    `json:"decision"`
+	Comment        string    `json:"comment"`
+	CreatedAt      time.Time `json:"createdAt"`
+}
+
+// EditLockRecord tracks an exclusive authoring lease on an API.
+type EditLockRecord struct {
+	APIID      string    `json:"apiId"`
+	HolderID   string    `json:"holderId"`
+	HolderName string    `json:"holderName"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+// SessionRecord stores a browser cookie session and CSRF token for the Control Plane UI.
+type SessionRecord struct {
+	ID        string    `json:"id"`
+	AccountID string    `json:"accountId"`
+	CSRFToken string    `json:"csrfToken"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
 // Store defines the metadata persistence boundary shared by SQLite and PostgreSQL 16 backends.
 type Store interface {
 	Dialect() string
@@ -197,23 +253,46 @@ type Store interface {
 	UpsertDatasource(ctx context.Context, rec DatasourceRecord, conn DatasourceConnection) error
 	GetDatasource(ctx context.Context, id string) (*DatasourceRecord, *DatasourceConnection, error)
 	ListDatasources(ctx context.Context) ([]DatasourceRecord, error)
+	ReEncryptAllDatasources(ctx context.Context) (int, error)
 
 	UpsertAPI(ctx context.Context, api APIRecord) error
 	GetAPI(ctx context.Context, id string) (*APIRecord, error)
+	ListAPIs(ctx context.Context) ([]APIRecord, error)
 
 	CreateRelease(ctx context.Context, rel ReleaseRecord) error
 	GetActiveRelease(ctx context.Context, apiID, env string) (*ReleaseRecord, error)
 	ListActiveReleases(ctx context.Context) ([]ReleaseRecord, error)
+	ListReleases(ctx context.Context, apiID, env string) ([]ReleaseRecord, error)
+	GetReleaseVersion(ctx context.Context, apiID, env string, releaseNo int) (*ReleaseRecord, error)
+
+	CreateCandidate(ctx context.Context, cand CandidateRecord) error
+	GetCandidate(ctx context.Context, id string) (*CandidateRecord, error)
+	ListCandidates(ctx context.Context, apiID string) ([]CandidateRecord, error)
+	UpdateCandidateState(ctx context.Context, id, state string, riskJSON json.RawMessage) error
+
+	CreateApproval(ctx context.Context, app ApprovalRecord) error
+	ListApprovals(ctx context.Context, candidateID string) ([]ApprovalRecord, error)
+
+	AcquireEditLock(ctx context.Context, apiID, holderID, holderName string, ttl time.Duration) (*EditLockRecord, error)
+	GetEditLock(ctx context.Context, apiID string) (*EditLockRecord, error)
+	ReleaseEditLock(ctx context.Context, apiID, holderID string, force bool) error
 
 	UpsertConsumer(ctx context.Context, c ConsumerRecord) error
 	GetConsumer(ctx context.Context, id string) (*ConsumerRecord, error)
+	ListConsumers(ctx context.Context) ([]ConsumerRecord, error)
 	CreateConsumerCredential(ctx context.Context, cred ConsumerCredentialRecord) error
+	ListConsumerCredentials(ctx context.Context, consumerID string) ([]ConsumerCredentialRecord, error)
 	AuthenticateConsumerBySecretHash(ctx context.Context, secretHash string) (*ConsumerRecord, error)
 
 	UpsertAccount(ctx context.Context, acc AccountRecord) error
 	GetAccount(ctx context.Context, id string) (*AccountRecord, error)
+	ListAccounts(ctx context.Context) ([]AccountRecord, error)
 	CreateAuthorToken(ctx context.Context, tok AuthorTokenRecord) error
 	AuthenticateAuthorByTokenHash(ctx context.Context, tokenHash string) (*AccountRecord, error)
+
+	CreateSession(ctx context.Context, sess SessionRecord) error
+	GetSession(ctx context.Context, id string) (*SessionRecord, error)
+	DeleteSession(ctx context.Context, id string) error
 
 	UpsertBinding(ctx context.Context, b AccessBindingRecord) error
 	GetBinding(ctx context.Context, consumerID, apiID, env string) (*AccessBindingRecord, error)

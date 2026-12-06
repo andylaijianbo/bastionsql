@@ -609,3 +609,19 @@ func rpcError(id any, code int, msg string) *jsonRPCResponse {
 		},
 	}
 }
+
+// InvokeToolForAcceptance executes a consumer MCP invocation using pre-built Acceptance overrides
+// and returns the MCP structuredContent map without going through HTTP transport loops.
+func (h *Handler) InvokeToolForAcceptance(ctx context.Context, req engine.ConsumeRequest) (bool, map[string]any, error) {
+	req.Channel = "mcp"
+	resp, err := h.execSvc.ExecuteConsume(ctx, req)
+	if err != nil {
+		res := toolErrorResult(err)
+		return true, res, nil
+	}
+	res := toolSuccessResult(resp)
+	raw, _ := json.Marshal(res["structuredContent"])
+	var structured map[string]any
+	_ = json.Unmarshal(raw, &structured)
+	return false, structured, nil
+}

@@ -26,7 +26,12 @@ func NewRootCmd(assets AssetsBundle) *cobra.Command {
 
 	root.AddCommand(
 		newDemoCmd(assets),
+		newServerCmd(assets),
 		newHealthcheckCmd(),
+		newSyncCmd(assets),
+		newKeyCmd(assets),
+		newStoreCmd(assets),
+		newAuditCmd(assets),
 	)
 
 	return root
