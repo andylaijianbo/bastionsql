@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -45,9 +46,9 @@ func newVersionCmd(opts *cliOpts, assets AssetsBundle) *cobra.Command {
 		Short: "Print BastionSQL build version, commit, and Go runtime info",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			info := map[string]string{
-				"version":   firstCLIValue(assets.Version, "dev"),
-				"commit":    firstCLIValue(assets.Commit, "none"),
-				"buildDate": firstCLIValue(assets.BuildDate, "unknown"),
+				"version":   text.FirstNonEmpty(assets.Version, "dev"),
+				"commit":    text.FirstNonEmpty(assets.Commit, "none"),
+				"buildDate": text.FirstNonEmpty(assets.BuildDate, "unknown"),
 				"goVersion": runtime.Version(),
 				"platform":  runtime.GOOS + "/" + runtime.GOARCH,
 			}
@@ -216,7 +217,7 @@ func newLoginCmd(opts *cliOpts) *cobra.Command {
 		Short: "Authenticate the CLI via author token or browser Device Flow",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newAPIClient(opts)
-			if tok := firstCLIValue(opts.Token, os.Getenv("BASTION_TOKEN")); tok != "" {
+			if tok := text.FirstNonEmpty(opts.Token, os.Getenv("BASTION_TOKEN")); tok != "" {
 				c.token = tok
 				var who struct {
 					Account struct {

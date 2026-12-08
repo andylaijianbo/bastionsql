@@ -14,6 +14,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
@@ -53,16 +54,16 @@ func (h *Handler) upsertAccount(r *http.Request, actor *store.AccountRecord, bod
 	Status     string   `json:"status"`
 	Password   string   `json:"password"`
 }) (any, error) {
-	id := strings.ToLower(strings.TrimSpace(httpx.FirstNonEmpty(body.ID, ids.New("acc_", 5))))
+	id := strings.ToLower(strings.TrimSpace(text.FirstNonEmpty(body.ID, ids.New("acc_", 5))))
 	name := strings.TrimSpace(body.Name)
 	if !slugIDPattern.MatchString(id) || name == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "valid slug id and name are required")
 	}
-	kind := strings.ToLower(httpx.FirstNonEmpty(body.Kind, "human"))
+	kind := strings.ToLower(text.FirstNonEmpty(body.Kind, "human"))
 	if kind != "human" && kind != "service" {
 		return nil, berr.New(berr.CodeValidationFailed, "kind must be human or service")
 	}
-	status := strings.ToLower(httpx.FirstNonEmpty(body.Status, "active"))
+	status := strings.ToLower(text.FirstNonEmpty(body.Status, "active"))
 	if status != "active" && status != "disabled" {
 		return nil, berr.New(berr.CodeValidationFailed, "status must be active or disabled")
 	}
@@ -211,7 +212,7 @@ func (h *Handler) issueAuthorToken(r *http.Request, actor *store.AccountRecord, 
 	}
 	tok := store.AuthorTokenRecord{
 		ID: ids.New("atok_", 8), AccountID: targetID,
-		Name: httpx.FirstNonEmpty(body.Name, "cli-token"), Prefix: raw[:12],
+		Name: text.FirstNonEmpty(body.Name, "cli-token"), Prefix: raw[:12],
 		TokenHash: hash.SHA256Hex([]byte(raw)), ExpiresAt: exp,
 	}
 	if err := h.store.CreateAuthorToken(r.Context(), tok); err != nil {

@@ -258,12 +258,3 @@ func SetSessionCookie(w http.ResponseWriter, r *http.Request, name, value string
 	isHTTPS := r != nil && (r.TLS != nil || (tp && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")))
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: isHTTPS, MaxAge: maxAge})
 }
-
-func FirstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
-}

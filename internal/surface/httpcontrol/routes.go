@@ -22,6 +22,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
@@ -186,7 +187,7 @@ func (h *Handler) Mount(r chi.Router) {
 			Definition      contract.APIDefinition      `json:"definition"`
 			AcceptanceCases []governance.AcceptanceCase `json:"acceptanceCases"`
 		}) (any, error) {
-			saved, ir, err := h.gov.SaveAPIDraft(r.Context(), actor, governance.ViaHTTP, httpx.FirstNonEmpty(req.ID, req.Definition.API.ID), req.Definition, req.AcceptanceCases)
+			saved, ir, err := h.gov.SaveAPIDraft(r.Context(), actor, governance.ViaHTTP, text.FirstNonEmpty(req.ID, req.Definition.API.ID), req.Definition, req.AcceptanceCases)
 			return map[string]any{"api": saved, "capability": ir}, err
 		}))
 		api.Get("/apis/{id}", h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
@@ -211,7 +212,7 @@ func (h *Handler) Mount(r chi.Router) {
 			Definition       *contract.APIDefinition `json:"definition"`
 		}) (any, error) {
 			return h.execSvc.ExecuteDebug(r.Context(), engine.DebugRequest{
-				ActorID: actor.ID, APIID: chi.URLParam(r, "id"), Environment: httpx.FirstNonEmpty(req.Environment, req.Env, "dev"),
+				ActorID: actor.ID, APIID: chi.URLParam(r, "id"), Environment: text.FirstNonEmpty(req.Environment, req.Env, "dev"),
 				Params: req.Params, RequestedFields: req.Fields, MaxRows: req.MaxRows, TimeoutMs: req.TimeoutMs, DefinitionOverride: req.Definition,
 			})
 		}))
@@ -239,7 +240,7 @@ func (h *Handler) Mount(r chi.Router) {
 			TargetVersion int    `json:"targetVersion"`
 			Environment   string `json:"environment"`
 		}) (any, error) {
-			rel, err := h.gov.RollbackRelease(r.Context(), a, governance.ViaHTTP, chi.URLParam(r, "id"), httpx.FirstNonEmpty(b.Environment, "dev"), b.TargetVersion)
+			rel, err := h.gov.RollbackRelease(r.Context(), a, governance.ViaHTTP, chi.URLParam(r, "id"), text.FirstNonEmpty(b.Environment, "dev"), b.TargetVersion)
 			if err == nil && h.execSvc != nil {
 				h.execSvc.InvalidateCatalog()
 			}
@@ -263,7 +264,7 @@ func (h *Handler) Mount(r chi.Router) {
 			Definition      contract.APIDefinition      `json:"definition"`
 			AcceptanceCases []governance.AcceptanceCase `json:"acceptanceCases"`
 		}) (any, error) {
-			cand, risk, err := h.gov.ProposeCandidate(r.Context(), actor, governance.ViaHTTP, httpx.FirstNonEmpty(req.APIID, req.Definition.API.ID), httpx.FirstNonEmpty(req.Environment, "dev"), req.Definition, req.AcceptanceCases)
+			cand, risk, err := h.gov.ProposeCandidate(r.Context(), actor, governance.ViaHTTP, text.FirstNonEmpty(req.APIID, req.Definition.API.ID), text.FirstNonEmpty(req.Environment, "dev"), req.Definition, req.AcceptanceCases)
 			return map[string]any{"candidate": cand, "risk": risk}, err
 		}))
 		api.Post("/candidates/{id}/acceptance", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {

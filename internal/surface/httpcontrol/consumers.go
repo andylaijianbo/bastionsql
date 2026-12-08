@@ -10,6 +10,7 @@ import (
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
@@ -65,8 +66,8 @@ func (h *Handler) upsertConsumer(r *http.Request, _ *store.AccountRecord, body s
 			cleanCIDRs = append(cleanCIDRs, t)
 		}
 	}
-	id := httpx.FirstNonEmpty(body.ID, ids.New("cons_", 6))
-	if err := h.store.UpsertConsumer(r.Context(), store.ConsumerRecord{ID: id, Name: body.Name, Kind: httpx.FirstNonEmpty(body.Kind, "agent"), Team: body.Team, AllowedCIDRs: cleanCIDRs, Status: "active"}); err != nil {
+	id := text.FirstNonEmpty(body.ID, ids.New("cons_", 6))
+	if err := h.store.UpsertConsumer(r.Context(), store.ConsumerRecord{ID: id, Name: body.Name, Kind: text.FirstNonEmpty(body.Kind, "agent"), Team: body.Team, AllowedCIDRs: cleanCIDRs, Status: "active"}); err != nil {
 		return nil, err
 	}
 	if h.execSvc != nil {
@@ -85,7 +86,7 @@ func (h *Handler) issueCredential(r *http.Request, actor *store.AccountRecord, b
 		t := time.Now().UTC().Add(time.Duration(body.ExpiresInDays) * 24 * time.Hour)
 		exp = &t
 	}
-	cred := store.ConsumerCredentialRecord{ID: ids.New("cred_", 8), ConsumerID: consumerID, Name: httpx.FirstNonEmpty(body.Name, "default-key"), Prefix: rawSecret[:12], SecretHash: hash.SHA256Hex([]byte(rawSecret)), ExpiresAt: exp}
+	cred := store.ConsumerCredentialRecord{ID: ids.New("cred_", 8), ConsumerID: consumerID, Name: text.FirstNonEmpty(body.Name, "default-key"), Prefix: rawSecret[:12], SecretHash: hash.SHA256Hex([]byte(rawSecret)), ExpiresAt: exp}
 	if err := h.store.CreateConsumerCredential(r.Context(), cred); err != nil {
 		return nil, err
 	}
@@ -104,11 +105,11 @@ func (h *Handler) upsertBinding(r *http.Request, actor *store.AccountRecord, bod
 	if body.ConsumerID == "" || body.APIID == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "consumerId and apiId are required")
 	}
-	env, rate := httpx.FirstNonEmpty(body.Environment, "dev"), body.RateLimitPerMin
+	env, rate := text.FirstNonEmpty(body.Environment, "dev"), body.RateLimitPerMin
 	if rate <= 0 {
 		rate = 120
 	}
-	if err := h.store.UpsertBinding(r.Context(), store.AccessBindingRecord{ID: httpx.FirstNonEmpty(body.ID, ids.New("bind_", 6)), ConsumerID: body.ConsumerID, APIID: body.APIID, Environment: env, AllowedFields: body.AllowedFields, RateLimitPerMin: rate, ApprovedBy: actor.ID}); err != nil {
+	if err := h.store.UpsertBinding(r.Context(), store.AccessBindingRecord{ID: text.FirstNonEmpty(body.ID, ids.New("bind_", 6)), ConsumerID: body.ConsumerID, APIID: body.APIID, Environment: env, AllowedFields: body.AllowedFields, RateLimitPerMin: rate, ApprovedBy: actor.ID}); err != nil {
 		return nil, err
 	}
 	if h.execSvc != nil {

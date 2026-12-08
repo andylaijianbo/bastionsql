@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -63,7 +64,7 @@ func loadProjectConfig() (projectConfig, string) {
 
 func defaultProjectEnv(fallback string) string {
 	pc, _ := loadProjectConfig()
-	return firstCLIValue(pc.DefaultEnvironment, fallback)
+	return text.FirstNonEmpty(pc.DefaultEnvironment, fallback)
 }
 
 func configFilePath() (string, error) {
@@ -106,15 +107,6 @@ func saveCLIConfig(cfg cliConfig) error {
 	return os.WriteFile(p, raw, 0o600)
 }
 
-func firstCLIValue(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
-}
-
 type apiClient struct {
 	server string
 	token  string
@@ -125,9 +117,9 @@ type apiClient struct {
 func newAPIClient(opts *cliOpts) *apiClient {
 	cfg := loadCLIConfig()
 	proj, _ := loadProjectConfig()
-	srv := firstCLIValue(opts.Server, os.Getenv("BASTION_SERVER"), cfg.Server, proj.Server, "http://127.0.0.1:4174")
-	tok := firstCLIValue(opts.Token, os.Getenv("BASTION_TOKEN"), cfg.Token)
-	out := strings.ToLower(firstCLIValue(opts.Output, "table"))
+	srv := text.FirstNonEmpty(opts.Server, os.Getenv("BASTION_SERVER"), cfg.Server, proj.Server, "http://127.0.0.1:4174")
+	tok := text.FirstNonEmpty(opts.Token, os.Getenv("BASTION_TOKEN"), cfg.Token)
+	out := strings.ToLower(text.FirstNonEmpty(opts.Output, "table"))
 	return &apiClient{
 		server: strings.TrimRight(srv, "/"),
 		token:  tok,

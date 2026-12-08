@@ -13,6 +13,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/engine"
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
@@ -107,7 +108,7 @@ func (h *Handler) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
-	token, subPath := httpx.ExtractBearerToken(r), httpx.FirstNonEmpty(strings.TrimPrefix(r.URL.Path, "/svc"), "/")
+	token, subPath := httpx.ExtractBearerToken(r), text.FirstNonEmpty(strings.TrimPrefix(r.URL.Path, "/svc"), "/")
 	cons, err := h.execSvc.AuthenticateConsumer(r.Context(), token)
 	if err != nil {
 		httpx.WriteError(w, r, err)
@@ -115,10 +116,10 @@ func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 	}
 	clientIP := guardrails.ExtractClientIP(r, h.trustProxy)
 	q := r.URL.Query()
-	env, apiPath := httpx.FirstNonEmpty(q.Get("env"), "prod"), subPath
+	env, apiPath := text.FirstNonEmpty(q.Get("env"), "prod"), subPath
 	for _, ce := range []string{"dev", "test", "prod"} {
 		if prefix := "/" + ce; subPath == prefix || strings.HasPrefix(subPath, prefix+"/") {
-			env, apiPath = ce, httpx.FirstNonEmpty(strings.TrimPrefix(subPath, prefix), "/")
+			env, apiPath = ce, text.FirstNonEmpty(strings.TrimPrefix(subPath, prefix), "/")
 			break
 		}
 	}

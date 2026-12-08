@@ -15,6 +15,7 @@ import (
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/bastionsql/bastionsql/internal/surface/mcptransport"
@@ -142,7 +143,7 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 		if err != nil {
 			return toolErr(err)
 		}
-		saved, capIR, err := h.gov.SaveAPIDraft(ctx, actor, governance.ViaMCPAuthor, httpx.FirstNonEmpty(str("apiId"), def.API.ID), def, nil)
+		saved, capIR, err := h.gov.SaveAPIDraft(ctx, actor, governance.ViaMCPAuthor, text.FirstNonEmpty(str("apiId"), def.API.ID), def, nil)
 		if err != nil {
 			return toolErr(err)
 		}
@@ -160,7 +161,7 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 			defPtr = &def
 		}
 		p, _ := args["params"].(map[string]any)
-		res, err := h.execSvc.ExecuteDebug(ctx, engine.DebugRequest{ActorID: actor.ID, APIID: str("apiId"), Environment: httpx.FirstNonEmpty(str("env"), "dev"), Params: p, DefinitionOverride: defPtr})
+		res, err := h.execSvc.ExecuteDebug(ctx, engine.DebugRequest{ActorID: actor.ID, APIID: str("apiId"), Environment: text.FirstNonEmpty(str("env"), "dev"), Params: p, DefinitionOverride: defPtr})
 		if err != nil {
 			return toolErr(err)
 		}
@@ -170,7 +171,7 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 		if err != nil {
 			return toolErr(err)
 		}
-		cand, risk, err := h.gov.ProposeCandidate(ctx, actor, governance.ViaMCPAuthor, httpx.FirstNonEmpty(str("apiId"), def.API.ID), httpx.FirstNonEmpty(str("env"), "dev"), def, nil)
+		cand, risk, err := h.gov.ProposeCandidate(ctx, actor, governance.ViaMCPAuthor, text.FirstNonEmpty(str("apiId"), def.API.ID), text.FirstNonEmpty(str("env"), "dev"), def, nil)
 		if err != nil {
 			return toolErr(err)
 		}

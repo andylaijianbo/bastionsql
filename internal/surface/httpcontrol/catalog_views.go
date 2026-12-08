@@ -12,6 +12,7 @@ import (
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
@@ -43,13 +44,13 @@ func (h *Handler) handleListDatasources(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) upsertDatasource(r *http.Request, actor *store.AccountRecord, req struct{ ID, Name, Dialect, Kind, Environment, ConnectionString, DSN, BaseURL, Path, OwnerTeam string }) (any, error) {
-	dialect := httpx.FirstNonEmpty(req.Dialect, req.Kind)
+	dialect := text.FirstNonEmpty(req.Dialect, req.Kind)
 	if req.Name == "" || dialect == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "name and dialect/kind are required")
 	}
-	id := httpx.FirstNonEmpty(req.ID, ids.New("ds_", 6))
-	if err := h.store.UpsertDatasource(r.Context(), store.DatasourceRecord{ID: id, Name: req.Name, Dialect: dialect, Environment: httpx.FirstNonEmpty(req.Environment, "dev"), Status: "healthy", OwnerTeam: req.OwnerTeam},
-		store.DatasourceConnection{ConnectionString: httpx.FirstNonEmpty(req.ConnectionString, req.DSN, req.BaseURL), RawPath: req.Path}); err != nil {
+	id := text.FirstNonEmpty(req.ID, ids.New("ds_", 6))
+	if err := h.store.UpsertDatasource(r.Context(), store.DatasourceRecord{ID: id, Name: req.Name, Dialect: dialect, Environment: text.FirstNonEmpty(req.Environment, "dev"), Status: "healthy", OwnerTeam: req.OwnerTeam},
+		store.DatasourceConnection{ConnectionString: text.FirstNonEmpty(req.ConnectionString, req.DSN, req.BaseURL), RawPath: req.Path}); err != nil {
 		return nil, err
 	}
 	if h.dsRegistry != nil {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/spf13/cobra"
 )
 
@@ -100,7 +101,7 @@ func newDoctorCmd(opts *cliOpts) *cobra.Command {
 
 			projCfg, projPath := loadProjectConfig()
 			if projPath != "" {
-				checks = append(checks, checkItem{Check: "project_manifest", Status: "PASS", Detail: fmt.Sprintf("%s (project=%s, defaultEnv=%s)", projPath, projCfg.Project, firstCLIValue(projCfg.DefaultEnvironment, "prod"))})
+				checks = append(checks, checkItem{Check: "project_manifest", Status: "PASS", Detail: fmt.Sprintf("%s (project=%s, defaultEnv=%s)", projPath, projCfg.Project, text.FirstNonEmpty(projCfg.DefaultEnvironment, "prod"))})
 			} else {
 				checks = append(checks, checkItem{Check: "project_manifest", Status: "INFO", Detail: "No bastionsql.yaml in working directory"})
 			}

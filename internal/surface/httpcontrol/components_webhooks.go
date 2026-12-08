@@ -9,9 +9,9 @@ import (
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
-	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -32,7 +32,7 @@ func (h *Handler) upsertComponent(r *http.Request, actor *store.AccountRecord, b
 	if name == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "component name is required")
 	}
-	id := strings.ToLower(strings.TrimSpace(httpx.FirstNonEmpty(body.ID, ids.New("comp_", 6))))
+	id := strings.ToLower(strings.TrimSpace(text.FirstNonEmpty(body.ID, ids.New("comp_", 6))))
 	if !slugIDPattern.MatchString(id) {
 		return nil, berr.New(berr.CodeValidationFailed, "component id must be lowercase alphanumeric slug")
 	}
@@ -93,7 +93,7 @@ func (h *Handler) upsertWebhook(r *http.Request, actor *store.AccountRecord, bod
 	if err := h.validateWebhookURL(body.URL); err != nil {
 		return nil, err
 	}
-	id := strings.ToLower(strings.TrimSpace(httpx.FirstNonEmpty(body.ID, ids.New("wh_", 6))))
+	id := strings.ToLower(strings.TrimSpace(text.FirstNonEmpty(body.ID, ids.New("wh_", 6))))
 	if !slugIDPattern.MatchString(id) {
 		return nil, berr.New(berr.CodeValidationFailed, "webhook id must be lowercase alphanumeric slug")
 	}
