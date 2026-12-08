@@ -15,6 +15,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
+	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
 	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
@@ -315,7 +316,9 @@ func newAPICmd(opts *cliOpts) *cobra.Command {
 				}
 				_, apiErr := c.do(cmd.Context(), http.MethodGet, "/api/v1/apis/"+url.PathEscape(def.API.ID), nil, &info)
 				if apiErr != nil {
-					if strings.Contains(apiErr.Error(), "BASTION_NOT_FOUND") || strings.Contains(apiErr.Error(), "HTTP 404") {
+					var responseErr *apiError
+					if errors.As(apiErr, &responseErr) &&
+						(responseErr.Code == berr.CodeNotFound || responseErr.StatusCode == http.StatusNotFound) {
 						rows = append(rows, diffRow{File: f, APIID: def.API.ID, Status: "NEW", Changes: []string{"api_missing"}})
 						driftCount++
 						continue

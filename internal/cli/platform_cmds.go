@@ -128,6 +128,26 @@ func newAPIClient(opts *cliOpts) *apiClient {
 	}
 }
 
+// apiError preserves the structured error contract from the control plane so
+// callers can branch on Code/StatusCode instead of matching message text.
+type apiError struct {
+	StatusCode int
+	Status     string
+	Code       string
+	Message    string
+	Hint       string
+}
+
+func (e *apiError) Error() string {
+	if e.Code != "" && e.Message != "" {
+		if e.Hint != "" {
+			return fmt.Sprintf("%s (%s): %s | Hint: %s", e.Code, e.Status, e.Message, e.Hint)
+		}
+		return fmt.Sprintf("%s (%s): %s", e.Code, e.Status, e.Message)
+	}
+	return fmt.Sprintf("HTTP %d: %s", e.StatusCode, e.Message)
+}
+
 func (c *apiClient) do(ctx context.Context, method, path string, reqBody, dst any) ([]byte, error) {
 	var bodyReader io.Reader
 	if reqBody != nil {
@@ -165,12 +185,15 @@ func (c *apiClient) do(ctx context.Context, method, path string, reqBody, dst an
 			} `json:"error"`
 		}
 		if json.Unmarshal(raw, &errEnv) == nil && errEnv.Error.Message != "" {
-			if errEnv.Error.RemediationHint != "" {
-				return nil, fmt.Errorf("%s (%s): %s | Hint: %s", errEnv.Error.Code, resp.Status, errEnv.Error.Message, errEnv.Error.RemediationHint)
+			return nil, &apiError{
+				StatusCode: resp.StatusCode,
+				Status:     resp.Status,
+				Code:       errEnv.Error.Code,
+				Message:    errEnv.Error.Message,
+				Hint:       errEnv.Error.RemediationHint,
 			}
-			return nil, fmt.Errorf("%s (%s): %s", errEnv.Error.Code, resp.Status, errEnv.Error.Message)
 		}
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return nil, &apiError{StatusCode: resp.StatusCode, Status: resp.Status, Message: strings.TrimSpace(string(raw))}
 	}
 	if dst != nil && len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, dst); err != nil {
