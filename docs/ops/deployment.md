@@ -31,6 +31,14 @@ Required in `server` mode unless running local development (`--allow-private-ip`
 | `BASTION_DATA_PLANE_URL` | External Data Plane base URL advertised in OpenAPI specs on Control Plane nodes |
 | `BASTION_TRUST_PROXY` | `true` to extract client IPs right-to-left from `X-Forwarded-For` (skipping proxy hop) |
 | `BASTION_ALLOWED_HOSTS` | Comma-separated allowlist of permitted upstream/datasource hostnames (supports `*.domain`) |
+| `BASTION_INVOCATION_RETENTION_DAYS` | Invocation history retention in days (default `90`; `0` disables the purge) |
+| `BASTION_AUDIT_CHECKPOINT_FILE` | When set, the chain tip is written to this path daily for off-host anchoring |
+| `BASTION_AUDIT_CHECKPOINT_URL` | Optional HTTP endpoint that receives the daily checkpoint JSON (POST, 2xx expected) |
+| `BASTION_AUDIT_CHECKPOINT_TOKEN` | Bearer token sent to the checkpoint endpoint (`Authorization: Bearer …`) |
+| `BASTION_REDIS_URL` | Optional `redis://` / `rediss://` URL; switches rate limiting to Redis |
+| `BASTION_PYTHON_TRANSFORM_ENABLED` | `true` to register the `python-transform` executor (off by default) |
+| `BASTION_PYTHON_BIN` | Interpreter used by the sandbox (`python3` by default; must exist in the image) |
+| `BASTION_TLS_CERT_FILE` / `BASTION_TLS_KEY_FILE` | Serve HTTPS directly with a TLS 1.2 minimum |
 
 ---
 
@@ -73,11 +81,30 @@ helm upgrade --install bastionsql ./deploy/helm/bastionsql \
   bastionsql snapshot export --out snapshot.json
   bastionsql snapshot import --file snapshot.json
   ```
-- **Audit Chain & Envelope Key Rotation**:
+
+  Exports are signed with a domain-separated HMAC derived from the audit key;
+  imports reject unsigned or tampered bundles. Both instances must share
+  `BASTION_MASTER_KEY` (or `BASTION_AUDIT_HMAC_KEY`) for a snapshot to import.
+- **Audit Chain, External Checkpoints & Envelope Key Rotation**:
   ```bash
-  bastionsql audit verify --store-dsn /data/bastionsql-meta.db
+  bastionsql audit verify --store-dsn /data/bastionsql-meta.db \
+    --checkpoint /backups/audit-checkpoint.json
+  bastionsql audit checkpoint --store-dsn /data/bastionsql-meta.db \
+    --out /backups/audit-checkpoint.json
   bastionsql key rotate --new-key-id k2 --new-secret "<new-32-char-key>" --old-secret "<old-key>"
   ```
+
+  Copy the checkpoint to append-only storage or a timestamping service. Set
+  `BASTION_AUDIT_CHECKPOINT_FILE` to have the server refresh it daily, and/or
+  `BASTION_AUDIT_CHECKPOINT_URL` (+ `BASTION_AUDIT_CHECKPOINT_TOKEN`) to POST
+  the same JSON to an external sink — the sink must store anchors append-only,
+  since a rewritable sink defeats the purpose. Checkpoint delivery failures do
+  not affect serving; the next daily tick retries.
+- **Python transforms**: require `BASTION_PYTHON_TRANSFORM_ENABLED=true` and a
+  `python3` interpreter in the image (`deploy/Dockerfile` does not include
+  one). The sandbox runs a separate process with a hard timeout, an 8 MB
+  output cap, and Unix rlimits; it is defence in depth, so run it in a
+  container without network access and with a read-only root filesystem.
 - **CLI Diagnostics**:
   ```bash
   bastionsql doctor

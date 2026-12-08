@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"time"
 
@@ -9,12 +11,29 @@ import (
 )
 
 type DomainEvent struct {
+	// ID is assigned once at publish time and is identical on every replica,
+	// so webhook delivery can be de-duplicated across instances.
+	ID          string         `json:"id,omitempty"`
 	Type        string         `json:"type"`
 	APIID       string         `json:"apiId,omitempty"`
 	ConsumerID  string         `json:"consumerId,omitempty"`
 	Environment string         `json:"environment,omitempty"`
 	Payload     map[string]any `json:"payload,omitempty"`
 	EmittedAt   time.Time      `json:"emittedAt"`
+}
+
+// EnsureID assigns a random event ID when the publisher has not set one.
+func (ev *DomainEvent) EnsureID() {
+	if ev.ID == "" {
+		ev.ID = NewEventID()
+	}
+}
+
+// NewEventID returns a new opaque domain event identifier.
+func NewEventID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return "evt_" + hex.EncodeToString(b[:])
 }
 
 type EventBus interface {
@@ -101,6 +120,15 @@ type WebhookRecord struct {
 	CreatedBy string    `json:"createdBy"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// WebhookDeliveryRecord is the cross-replica lease for one webhook/event pair.
+type WebhookDeliveryRecord struct {
+	DeliveryKey string
+	WebhookID   string
+	EventID     string
+	EventType   string
+	Owner       string
 }
 
 type ConsumerCredentialRecord struct {
@@ -352,6 +380,12 @@ type Store interface {
 	GetWebhook(ctx context.Context, id string) (*WebhookRecord, error)
 	ListWebhooks(ctx context.Context) ([]WebhookRecord, error)
 	DeleteWebhook(ctx context.Context, id string) error
+
+	// Webhook deliveries are claimed with a lease so that replicas receiving
+	// the same domain event deliver it exactly once per hook.
+	ClaimWebhookDelivery(ctx context.Context, rec WebhookDeliveryRecord, now, leaseUntil time.Time) (bool, error)
+	CompleteWebhookDelivery(ctx context.Context, deliveryKey, owner, status string, now time.Time) error
+	PruneWebhookDeliveries(ctx context.Context, before time.Time) (int, error)
 	CreateAccessRequest(ctx context.Context, req AccessRequestRecord) error
 	GetAccessRequest(ctx context.Context, id string) (*AccessRequestRecord, error)
 	ListAccessRequests(ctx context.Context, state string) ([]AccessRequestRecord, error)
@@ -376,8 +410,13 @@ type Store interface {
 	FindPendingDeviceCode(ctx context.Context, userCode string, now time.Time) (*DeviceCodeRecord, error)
 	ResolveDeviceCode(ctx context.Context, userCode, status, accountID, token string, now time.Time) (bool, error)
 	ConsumeDeviceCode(ctx context.Context, deviceCode string, now time.Time) (*DeviceCodeRecord, error)
+	// SignBundle and VerifyBundle authenticate portable snapshots with a
+	// domain-separated HMAC derived from the store audit HMAC key.
+	SignBundle(ctx context.Context, payload []byte) (string, error)
+	VerifyBundle(ctx context.Context, payload []byte, signature string) error
 	AppendAudit(ctx context.Context, ev audit.Event) (audit.Event, error)
 	ListAuditEvents(ctx context.Context, limit int) ([]audit.Event, error)
+	GetAuditEvent(ctx context.Context, seq int64) (*audit.Event, error)
 	VerifyAuditChain(ctx context.Context) error
 	EventBus() EventBus
 }

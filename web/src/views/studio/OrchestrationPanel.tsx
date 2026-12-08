@@ -1,0 +1,35 @@
+import type { APIDefinitionPayload, ComponentRecord } from "../../api/client";
+import { GuardrailPanel } from "./GuardrailPanel";
+import { OboPanel } from "./OboPanel";
+
+export interface OrchestrationPanelProps {
+  draftDef: APIDefinitionPayload;
+  components: ComponentRecord[];
+  busy: boolean;
+  activeId: string;
+  onApplyComponent: (comp: ComponentRecord | undefined) => void;
+  onDraftChange: (next: APIDefinitionPayload) => void;
+  onPurgeCache: () => void;
+}
+
+export function OrchestrationPanel(props: OrchestrationPanelProps) {
+  return (
+    <div className="grid gap-5 xl:grid-cols-2">
+      <OboPanel
+        draftDef={props.draftDef}
+        components={props.components}
+        onApplyComponent={props.onApplyComponent}
+        onDraftChange={props.onDraftChange}
+      />
+      <GuardrailPanel
+        draftDef={props.draftDef}
+        components={props.components}
+        busy={props.busy}
+        activeId={props.activeId}
+        onApplyComponent={props.onApplyComponent}
+        onDraftChange={props.onDraftChange}
+        onPurgeCache={props.onPurgeCache}
+      />
+    </div>
+  );
+}

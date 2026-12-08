@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"testing"
@@ -66,6 +67,23 @@ func TestBundleExportImportRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Export: %v", err)
 	}
+	if snap.Signature == nil || snap.Signature.Value == "" {
+		t.Fatalf("expected export to sign the bundle")
+	}
+	// Indented JSON and json.RawMessage whitespace must not change the payload.
+	rawSnap, err := json.MarshalIndent(snap, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal snapshot: %v", err)
+	}
+	var reparsed SnapshotBundle
+	if err := json.Unmarshal(rawSnap, &reparsed); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	wantPayload, _ := snap.SigningPayload()
+	gotPayload, _ := reparsed.SigningPayload()
+	if !bytes.Equal(wantPayload, gotPayload) {
+		t.Fatalf("signing payload changed after JSON round trip")
+	}
 
 	dst, err := sqlite.NewStore(ctx, "file:bundle_dst?mode=memory&cache=shared", migrations.FS, kr, []byte("hmac-secret-key-for-bundle-test"))
 	if err != nil {
@@ -91,8 +109,8 @@ func TestBundleExportImportRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Import(2): %v", err)
 	}
-	if sum2.ImportedReleases != 0 {
-		t.Fatalf("expected 0 new releases on idempotent re-import, got %+v", sum2)
+	if sum2.ImportedReleases != 0 || sum2.SkippedReleases != 1 {
+		t.Fatalf("expected 0 new and 1 skipped release on idempotent re-import, got %+v", sum2)
 	}
 	if rels, err := dst.ListReleases(ctx, "orders_list", "prod"); err != nil || len(rels) != 1 {
 		t.Fatalf("expected 1 release after idempotent re-import, got len=%d err=%v", len(rels), err)
@@ -128,28 +146,52 @@ func TestBundleImportSecurityAndRedaction(t *testing.T) {
 	}
 
 	// 2. Import rejects overwriting built-in roles
-	if _, err := Import(ctx, st, "admin", &SnapshotBundle{
+	if _, err := Import(ctx, st, "admin", signBundle(t, ctx, st, &SnapshotBundle{
 		Version: "bastionsql/v1",
 		Roles:   []store.RoleRecord{{ID: "reviewer", Name: "Escalated", Permissions: []string{"iam:manage"}}},
-	}); err == nil {
+	})); err == nil {
 		t.Fatalf("expected built-in role overwrite in snapshot import to be rejected")
 	}
 
 	// 3. Import rejects unknown permission keys
-	if _, err := Import(ctx, st, "admin", &SnapshotBundle{
+	if _, err := Import(ctx, st, "admin", signBundle(t, ctx, st, &SnapshotBundle{
 		Version: "bastionsql/v1",
 		Roles:   []store.RoleRecord{{ID: "custom_x", Name: "X", Permissions: []string{"root:all"}}},
-	}); err == nil {
+	})); err == nil {
 		t.Fatalf("expected unknown permission key in snapshot import to be rejected")
 	}
 
 	// 4. Import rejects short tampered definitionHash (<16 chars bypass)
-	if _, err := Import(ctx, st, "admin", &SnapshotBundle{
+	if _, err := Import(ctx, st, "admin", signBundle(t, ctx, st, &SnapshotBundle{
 		Version:  "bastionsql/v1",
 		Releases: []store.ReleaseRecord{{APIID: "up_api", ReleaseNo: 2, Environment: "prod", DefinitionJSON: upBytes, DefinitionHash: "shortbad"}},
-	}); err == nil {
+	})); err == nil {
 		t.Fatalf("expected short tampered definitionHash to be rejected")
 	}
+
+	// 5. Import rejects unsigned and tampered snapshots.
+	if _, err := Import(ctx, st, "admin", &SnapshotBundle{Version: "bastionsql/v1"}); err == nil {
+		t.Fatalf("expected unsigned snapshot to be rejected")
+	}
+	tampered := signBundle(t, ctx, st, &SnapshotBundle{Version: "bastionsql/v1"})
+	tampered.Consumers = []store.ConsumerRecord{{ID: "injected", Name: "Injected", Kind: "agent", Status: "active"}}
+	if _, err := Import(ctx, st, "admin", tampered); err == nil {
+		t.Fatalf("expected tampered signed snapshot to be rejected")
+	}
+}
+
+func signBundle(t *testing.T, ctx context.Context, st store.Store, b *SnapshotBundle) *SnapshotBundle {
+	t.Helper()
+	payload, err := b.SigningPayload()
+	if err != nil {
+		t.Fatalf("signing payload: %v", err)
+	}
+	sig, err := st.SignBundle(ctx, payload)
+	if err != nil {
+		t.Fatalf("SignBundle: %v", err)
+	}
+	b.Signature = &BundleSignature{Algorithm: "hmac-sha256", KeyID: "snapshot-v1", Value: sig}
+	return b
 }
 
 func containsStr(s, sub string) bool {

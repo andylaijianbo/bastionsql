@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -77,6 +78,14 @@ type RedactedDatasource struct {
 	OwnerTeam   string `json:"ownerTeam,omitempty"`
 }
 
+// BundleSignature authenticates the bundle content. Value is an HMAC over the
+// canonical JSON of the bundle with the signature field cleared.
+type BundleSignature struct {
+	Algorithm string `json:"algorithm"`
+	KeyID     string `json:"keyId,omitempty"`
+	Value     string `json:"value"`
+}
+
 type SnapshotBundle struct {
 	Version     string                      `json:"version"`
 	ExportedAt  time.Time                   `json:"exportedAt"`
@@ -87,6 +96,7 @@ type SnapshotBundle struct {
 	Bindings    []store.AccessBindingRecord `json:"bindings"`
 	Components  []store.ComponentRecord     `json:"components,omitempty"`
 	Roles       []store.RoleRecord          `json:"roles,omitempty"`
+	Signature   *BundleSignature            `json:"signature,omitempty"`
 }
 
 type ImportSummary struct {
@@ -97,6 +107,26 @@ type ImportSummary struct {
 	ImportedBindings   int  `json:"importedBindings"`
 	ImportedComponents int  `json:"importedComponents"`
 	ImportedRoles      int  `json:"importedRoles"`
+	SkippedReleases    int  `json:"skippedReleases"`
+}
+
+// SigningPayload returns the canonical bytes covered by the bundle signature.
+// The bundle is decoded with json.Number and re-canonicalized so exported
+// indentation and json.RawMessage whitespace cannot change the signature.
+func (b *SnapshotBundle) SigningPayload() ([]byte, error) {
+	clone := *b
+	clone.Signature = nil
+	raw, err := json.Marshal(clone)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var obj any
+	if err := dec.Decode(&obj); err != nil {
+		return nil, err
+	}
+	return hash.CanonicalJSON(obj)
 }
 
 func Export(ctx context.Context, st store.Store) (*SnapshotBundle, error) {
@@ -136,7 +166,17 @@ func Export(ctx context.Context, st store.Store) (*SnapshotBundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &SnapshotBundle{Version: "bastionsql/v1", ExportedAt: time.Now().UTC(), Datasources: redacted, APIs: apis, Releases: safeReleases, Consumers: consumers, Bindings: bindings, Components: components, Roles: roles}, nil
+	snap := &SnapshotBundle{Version: "bastionsql/v1", ExportedAt: time.Now().UTC(), Datasources: redacted, APIs: apis, Releases: safeReleases, Consumers: consumers, Bindings: bindings, Components: components, Roles: roles}
+	payload, err := snap.SigningPayload()
+	if err != nil {
+		return nil, err
+	}
+	sig, err := st.SignBundle(ctx, payload)
+	if err != nil {
+		return nil, err
+	}
+	snap.Signature = &BundleSignature{Algorithm: "hmac-sha256", KeyID: "snapshot-v1", Value: sig}
+	return snap, nil
 }
 
 func Import(ctx context.Context, st store.Store, actorID string, b *SnapshotBundle) (*ImportSummary, error) {
@@ -145,6 +185,19 @@ func Import(ctx context.Context, st store.Store, actorID string, b *SnapshotBund
 	}
 	if b.Version != "" && b.Version != "bastionsql/v1" {
 		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported snapshot bundle version %q", b.Version))
+	}
+	if b.Signature == nil || b.Signature.Value == "" {
+		return nil, berr.New(berr.CodeValidationFailed, "Snapshot bundle is unsigned; export it from a trusted BastionSQL instance")
+	}
+	if b.Signature.Algorithm != "" && b.Signature.Algorithm != "hmac-sha256" {
+		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported snapshot signature algorithm %q", b.Signature.Algorithm))
+	}
+	payload, err := b.SigningPayload()
+	if err != nil {
+		return nil, err
+	}
+	if err := st.VerifyBundle(ctx, payload, b.Signature.Value); err != nil {
+		return nil, err
 	}
 	validated := make([]store.ReleaseRecord, len(b.Releases))
 	for i, rel := range b.Releases {
@@ -213,6 +266,8 @@ func Import(ctx context.Context, st store.Store, actorID string, b *SnapshotBund
 				return nil, err
 			}
 			sum.ImportedReleases++
+		} else {
+			sum.SkippedReleases++
 		}
 	}
 	for _, c := range b.Consumers {

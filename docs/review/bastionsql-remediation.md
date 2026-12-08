@@ -24,7 +24,7 @@ P1 已完成：风险原因码改为 `{code, params, text}` 并由前端 i18n �
 
 仓库治理已完成：Node 原型（`src/`、`tests/`、`scripts/`、`tools/`、根 `package.json`/`app.js` 与过程文档）整体删除，未保留 `legacy/` 目录；根入口收敛为 Go 项目，`CHANGELOG.md`、两个 README、`CONTRIBUTING.md`、`SECURITY.md`、Helm 文档与 ADR 索引统一到 Go 1.27 基线，并强制 Go/Markdown/部署清单使用 LF。
 
-未纳入本次：StudioView 拆分、前端 Vitest、Webhook 跨副本投递去重（事件总线已使用 PG LISTEN/NOTIFY），以及全部 P2。
+P1 剩余项与 P2 也已落地：`StudioView` 拆成 17 个文件（最大 288 行）并加入 Vitest/Testing Library（9 个用例覆盖权限渲染、草稿保存、调试运行、错误提示与命令面板焦点陷阱）；Webhook 投递增加稳定 `event_id` 与跨副本租约表 `webhook_deliveries`；快照导出使用域分离 HMAC 签名，导入验签并统计 `skippedReleases`；新增 `audit checkpoint` 与 `audit verify --checkpoint` 外部锚点校验（服务端每日写本地文件，并可 POST 到 `BASTION_AUDIT_CHECKPOINT_URL` 外部接收端）；新增 Redis 限流后端（`BASTION_REDIS_URL`）；新增 `python-transform` 沙箱执行器（独立进程、超时强杀、输出上限、Unix rlimit）；新增 k6 `/svc/*` 与 `/mcp` 压测/soak 脚本。
 
 ## A 优先级总表 {span=2}
 
@@ -191,6 +191,9 @@ BASTION_BASE_URL=http://127.0.0.1:4188 npx playwright test
 
 ## G P1 可维护性
 
+> 状态（2026-12-08）：本组全部完成。`web/src/views/StudioView.tsx` 由 1464 行降到
+> 288 行，hooks 与面板均小于 300 行；`npm --prefix web test` 已接入 CI。
+
 - **风险原因码**：`CandidateRiskBundle.Reasons` 改成 `{code, params}` 结构，保留英文文本给 CLI。前端用 i18next 映射 `RISK_SQL_TEMPLATE_MODIFIED`、`RISK_FIELD_REMOVED` 等。这样中文界面不再混出英文句子。
 - **拆分 StudioView**：抽出 `useDraftEditor`、`useDebugRun`、`FieldsPanel`、`ParamsPanel`、`OrchestrationPanel`。目标单文件小于 300 行，状态按领域分组。
 - **前端测试**：引入 Vitest 与 Testing Library。先覆盖权限渲染、草稿保存、调试运行、错误提示四类。命令面板补焦点陷阱与 Esc 关闭。
@@ -198,6 +201,9 @@ BASTION_BASE_URL=http://127.0.0.1:4188 npx playwright test
 - **多副本语义**：设备码从进程内 map 移到元数据表，带过期时间；SSE 事件走 PG `LISTEN/NOTIFY`；Webhook 投递加 `event_id` 去重与租约。
 
 ## H P2 规模化
+
+> 状态（2026-12-08）：以下五项均已实现，见 CHANGELOG `Unreleased` 与
+> `docs/ops/deployment.md`。Redis 与 Python 沙箱均为可选后端，默认关闭。
 
 - **Redis 限流**：保留现有 PG 共享计数，新增 Redis 适配器，按部署选择。
 - **审计外部锚点**：每日把链头哈希写入对象存储或时间戳服务，提供 `audit verify --checkpoint`。

@@ -31,3 +31,6 @@ tests/interop/python/.venv/
 # Editor and OS files
 .DS_Store
 Thumbs.db
+
+# Go build backups on Windows
+*.exe~

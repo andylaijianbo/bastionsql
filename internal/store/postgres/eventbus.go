@@ -84,6 +84,7 @@ func (b *NotifyEventBus) Publish(ctx context.Context, ev store.DomainEvent) erro
 	if ev.EmittedAt.IsZero() {
 		ev.EmittedAt = time.Now().UTC()
 	}
+	ev.EnsureID()
 	raw, err := json.Marshal(ev)
 	if err != nil {
 		return err

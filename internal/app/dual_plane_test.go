@@ -401,7 +401,7 @@ func TestOpsMetricsKeyRotateAndSnapshotBundle(t *testing.T) {
 	}
 
 	kr2, _ := crypto.NewKeyRing("k1", []byte("fresh-master-key"))
-	st2, err := sqlite.NewStore(context.Background(), ":memory:", migrations.FS, kr2, []byte("fresh-hmac"))
+	st2, err := sqlite.NewStore(context.Background(), ":memory:", migrations.FS, kr2, []byte("test-hmac-key-0123456789abcdef"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,5 +410,15 @@ func TestOpsMetricsKeyRotateAndSnapshotBundle(t *testing.T) {
 	sum, err := bundle.Import(context.Background(), st2, "restore-admin", snap)
 	if err != nil || sum.ImportedAPIs != 4 || sum.ImportedConsumers != 2 {
 		t.Fatalf("unexpected bundle.Import summary: %+v err=%v", sum, err)
+	}
+
+	// A store with a different audit HMAC key cannot verify the snapshot.
+	st3, err := sqlite.NewStore(context.Background(), ":memory:", migrations.FS, kr2, []byte("unrelated-hmac-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st3.Close() }()
+	if _, err := bundle.Import(context.Background(), st3, "restore-admin", snap); err == nil {
+		t.Fatalf("expected import with a mismatched HMAC key to fail")
 	}
 }

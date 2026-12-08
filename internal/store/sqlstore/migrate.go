@@ -37,6 +37,7 @@ func (h *EventHub) Dispatch(ev store.DomainEvent) {
 	if ev.EmittedAt.IsZero() {
 		ev.EmittedAt = time.Now().UTC()
 	}
+	ev.EnsureID()
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	if h.closed {

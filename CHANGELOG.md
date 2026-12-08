@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `UNCERTAIN` idempotency state.
 - Persist device authorization codes with sealed tokens, 10-minute expiry,
   and single-use polling; resolved codes cannot mint a second token.
+- Sign exported snapshots with a domain-separated HMAC and refuse unsigned or
+  tampered bundles on import.
+- Carry stable event IDs and per-hook delivery leases so replicas receiving
+  the same domain event deliver each webhook once.
+- Constrain Python transforms with a separate process, hard timeout, output
+  cap, and Unix CPU/memory/file-size rlimits; the feature is opt-in.
 
 ### Added
 - Write approval tickets are issued, listed, approved, revoked, and consumed
@@ -32,6 +38,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tests/e2e-go` is a self-contained Playwright project; the legacy Node
   application, its test suites, scripts, and historical process documents
   have been removed.
+- External audit checkpoints: `bastionsql audit checkpoint` writes the chain
+  tip and `audit verify --checkpoint` detects truncation or rewriting. The
+  server can refresh a local file daily and/or POST the anchor to
+  `BASTION_AUDIT_CHECKPOINT_URL` with an optional bearer token.
+- Optional Redis rate-limit backend (`BASTION_REDIS_URL`) alongside the
+  PostgreSQL and in-memory counters.
+- `python-transform` capabilities that run a read-only SQL query and pass the
+  rows through a sandboxed Python `transform(payload)` function.
+- Vitest + Testing Library coverage for permission rendering, draft save,
+  debug runs, error banners, and the command palette; StudioView is split
+  into hooks and panels under 300 lines per file.
+- k6 load and soak scripts for `/svc/*` and `/mcp`.
 
 ### Changed
 - Default write approval ticket prefix is `bsql_wtk_`; the default store

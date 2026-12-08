@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/engine/datasource"
 	"github.com/bastionsql/bastionsql/internal/engine/executor"
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
+	"github.com/bastionsql/bastionsql/internal/engine/pythonsandbox"
 	"github.com/bastionsql/bastionsql/internal/engine/ratelimit"
 	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
@@ -24,6 +26,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 	"github.com/bastionsql/bastionsql/internal/observability"
 	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/bastionsql/bastionsql/internal/store/audit"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
 	"github.com/bastionsql/bastionsql/internal/store/idempotency"
 	"github.com/bastionsql/bastionsql/internal/store/postgres"
@@ -64,9 +67,13 @@ type App struct {
 	schemaVersion string
 	otlp          *observability.Exporter
 	webhooks      *governance.WebhookDispatcher
+	limiter       *ratelimit.Limiter
+	netGuard      *datasource.NetGuard
 
-	retentionCancel context.CancelFunc
-	retentionDone   chan struct{}
+	retentionCancel  context.CancelFunc
+	retentionDone    chan struct{}
+	checkpointCancel context.CancelFunc
+	checkpointDone   chan struct{}
 }
 
 func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) {
@@ -146,12 +153,27 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		return st.ConsumeWriteTicket(ctx, ticketID)
 	}
 
-	execReg := executor.NewRegistry(
+	executors := []executor.CapabilityExecutor{
 		executor.NewSQLReadExecutor(dsReg, analyzer),
 		executor.NewSQLWriteExecutor(executor.SQLWriteOptions{Datasources: dsReg, Analyzer: analyzer, Ledger: ledger, Store: st, VerifyTicket: ticketVerifier}),
 		executor.NewHTTPUpstreamExecutor(netGuard),
-	)
+	}
+	if cfg.PythonTransformEnabled {
+		pyRunner, err := pythonsandbox.NewRunner(cfg.PythonBin)
+		if err != nil {
+			return nil, fmt.Errorf("init python transform sandbox: %w", err)
+		}
+		executors = append(executors, executor.NewPythonTransformExecutor(dsReg, analyzer, pyRunner))
+	}
+	execReg := executor.NewRegistry(executors...)
 	limiter := ratelimit.NewLimiter(pgPool)
+	if strings.TrimSpace(cfg.RedisURL) != "" {
+		redisLimiter, err := ratelimit.NewRedisCounter(cfg.RedisURL)
+		if err != nil {
+			return nil, fmt.Errorf("init redis rate limiter: %w", err)
+		}
+		limiter = ratelimit.NewLimiterWithCounter(redisLimiter)
+	}
 	execSvc := engine.NewExecutionService(st, execReg, limiter, guardrails.NewLoopBreaker(pgPool, 30*time.Second, 5), []byte(cfg.ParamHashKey))
 	if strings.TrimSpace(cfg.OIDCJWKSURL) != "" {
 		oidcClient := &http.Client{
@@ -198,12 +220,13 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	a := &App{
 		Config: cfg, Store: st, KeyRing: kr, Policy: pol, Analyzer: analyzer, Datasources: dsReg,
 		ExecService: execSvc, Governance: govSvc, Metrics: &ops.Metrics{}, wasmWarmupMs: warmupDur.Milliseconds(), schemaVersion: migStatus.LatestVersion,
-		webhooks: whDisp,
+		webhooks: whDisp, limiter: limiter, netGuard: netGuard,
 	}
 	if cfg.OTLPEndpoint != "" {
 		a.otlp = observability.NewExporter(cfg.OTLPEndpoint, nil)
 	}
 	a.startInvocationRetention(ctx, cfg.InvocationRetentionDays)
+	a.startAuditCheckpoint(ctx, cfg.AuditCheckpointFile, cfg.AuditCheckpointURL, cfg.AuditCheckpointToken)
 	a.HTTPControl = httpcontrol.NewHandler(st, govSvc, execSvc, dsReg, a, limiter)
 	a.HTTPControl.SetWebhookDispatcher(whDisp)
 	a.HTTPControl.SetTrustProxy(cfg.TrustProxy)
@@ -280,6 +303,8 @@ func (a *App) startInvocationRetention(parent context.Context, days int) {
 		defer ticker.Stop()
 		for {
 			purgeInvocations(ctx, a.Store, days)
+			// Delivery receipts only need to outlive webhook retries.
+			_, _ = a.Store.PruneWebhookDeliveries(ctx, time.Now().UTC().AddDate(0, 0, -7))
 			select {
 			case <-ctx.Done():
 				return
@@ -304,11 +329,96 @@ func purgeInvocations(ctx context.Context, st store.Store, days int) {
 	}
 }
 
+// startAuditCheckpoint anchors the audit chain tip once a day. The checkpoint
+// is written to an operator-provided file and/or POSTed to an external sink
+// (object storage, append-only service, timestamping authority) so that later
+// truncation or rewriting of the local audit table is detectable.
+func (a *App) startAuditCheckpoint(parent context.Context, path, sinkURL, sinkToken string) {
+	if (path == "" && sinkURL == "") || a.Store == nil || a.Config.Role == config.RoleData {
+		return
+	}
+	var client *http.Client
+	if sinkURL != "" {
+		client = &http.Client{
+			Transport:     &http.Transport{DialContext: a.netGuard.DialContext},
+			Timeout:       10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+	}
+	ctx, cancel := context.WithCancel(parent)
+	a.checkpointCancel = cancel
+	a.checkpointDone = make(chan struct{})
+	go func() {
+		defer close(a.checkpointDone)
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for {
+			writeAuditCheckpoint(ctx, a.Store, path, sinkURL, sinkToken, client)
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
+func writeAuditCheckpoint(ctx context.Context, st store.Store, path, sinkURL, sinkToken string, client *http.Client) {
+	events, err := st.ListAuditEvents(ctx, 1)
+	if err != nil || len(events) == 0 {
+		return
+	}
+	tip := events[0]
+	cp := audit.Checkpoint{
+		Version:        audit.CheckpointVersion,
+		Seq:            tip.Seq,
+		EventHash:      tip.EventHash,
+		EventCreatedAt: tip.CreatedAt,
+		ExportedAt:     time.Now().UTC(),
+	}
+	if path != "" {
+		_ = audit.WriteCheckpoint(path, cp)
+	}
+	if sinkURL != "" && client != nil {
+		postAuditCheckpoint(ctx, client, sinkURL, sinkToken, cp)
+	}
+}
+
+// postAuditCheckpoint pushes the signed-chain anchor to an external sink. The
+// sink is expected to store it append-only; delivery failures leave the local
+// checkpoint file in place and are retried on the next daily tick.
+func postAuditCheckpoint(ctx context.Context, client *http.Client, sinkURL, token string, cp audit.Checkpoint) {
+	body, err := json.Marshal(cp)
+	if err != nil {
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, sinkURL, bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return
+	}
+	_ = resp.Body.Close()
+}
+
 func (a *App) Close() error {
 	var errs []error
 	if a.retentionCancel != nil {
 		a.retentionCancel()
 		<-a.retentionDone
+	}
+	if a.checkpointCancel != nil {
+		a.checkpointCancel()
+		<-a.checkpointDone
+	}
+	if a.limiter != nil {
+		errs = append(errs, a.limiter.Close())
 	}
 	if a.webhooks != nil {
 		errs = append(errs, a.webhooks.Close())

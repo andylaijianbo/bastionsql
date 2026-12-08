@@ -3,7 +3,9 @@ package sqlstore
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -1213,6 +1215,35 @@ func (s *Store) scanDeviceCodeRow(row rowScanner) (*store.DeviceCodeRecord, erro
 	return &rec, nil
 }
 
+// snapshotSignKey derives a purpose-specific key so bundle signatures cannot
+// be replayed as audit chain MACs or parameter hashes.
+func (s *Store) snapshotSignKey() []byte {
+	mac := hmac.New(sha256.New, s.hmacKey)
+	_, _ = mac.Write([]byte("snapshot-sign-v1"))
+	return mac.Sum(nil)
+}
+
+func (s *Store) SignBundle(_ context.Context, payload []byte) (string, error) {
+	if len(payload) == 0 {
+		return "", berr.New(berr.CodeValidationFailed, "snapshot payload is required")
+	}
+	return "hmac-sha256:" + hash.HMACSHA256Hex(s.snapshotSignKey(), payload), nil
+}
+
+func (s *Store) VerifyBundle(_ context.Context, payload []byte, signature string) error {
+	if len(payload) == 0 || signature == "" {
+		return berr.New(berr.CodeValidationFailed, "snapshot payload and signature are required")
+	}
+	expected, err := s.SignBundle(context.Background(), payload)
+	if err != nil {
+		return err
+	}
+	if !hash.ConstantTimeEqual(expected, signature) {
+		return berr.New(berr.CodeValidationFailed, "snapshot signature verification failed")
+	}
+	return nil
+}
+
 func (s *Store) AppendAudit(ctx context.Context, ev audit.Event) (audit.Event, error) {
 	if ev.EventID == "" {
 		var rb [16]byte
@@ -1277,6 +1308,10 @@ func scanAudit(r rowScanner) (audit.Event, error) {
 	}
 	return ev, err
 }
+func (s *Store) GetAuditEvent(ctx context.Context, seq int64) (*audit.Event, error) {
+	return queryOne(ctx, s.db, s.q(`SELECT `+s.auditCols()+` FROM audit_events WHERE seq = ?`), scanAudit, seq)
+}
+
 func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]audit.Event, error) {
 	q := `SELECT ` + s.auditCols() + ` FROM audit_events`
 	if limit > 0 {
@@ -1519,4 +1554,55 @@ func (s *Store) ListWebhooks(ctx context.Context) ([]store.WebhookRecord, error)
 
 func (s *Store) DeleteWebhook(ctx context.Context, id string) error {
 	return s.deleteByID(ctx, "webhooks", "webhook.deleted", id)
+}
+
+func (s *Store) ClaimWebhookDelivery(ctx context.Context, rec store.WebhookDeliveryRecord, now, leaseUntil time.Time) (bool, error) {
+	if rec.DeliveryKey == "" || rec.WebhookID == "" || rec.EventID == "" {
+		return false, berr.New(berr.CodeValidationFailed, "webhook delivery key, webhook ID and event ID are required")
+	}
+	res, err := s.db.ExecContext(ctx, s.q(`
+		INSERT INTO webhook_deliveries
+			(delivery_key, webhook_id, event_id, event_type, status, attempts, lease_owner, lease_until, created_at, updated_at)
+		VALUES (?, ?, ?, ?, 'inflight', 1, ?, ?, ?, ?)
+		ON CONFLICT(delivery_key) DO NOTHING`),
+		rec.DeliveryKey, rec.WebhookID, rec.EventID, rec.EventType, rec.Owner,
+		s.timeArg(leaseUntil), s.timeArg(now), s.timeArg(now))
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		return true, nil
+	}
+	res, err = s.db.ExecContext(ctx, s.q(`
+		UPDATE webhook_deliveries
+		SET status = 'inflight', attempts = attempts + 1, lease_owner = ?, lease_until = ?, updated_at = ?
+		WHERE delivery_key = ? AND status <> 'delivered'
+			AND (lease_until IS NULL OR lease_until < ?)`),
+		rec.Owner, s.timeArg(leaseUntil), s.timeArg(now), rec.DeliveryKey, s.timeArg(now))
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+func (s *Store) CompleteWebhookDelivery(ctx context.Context, deliveryKey, owner, status string, now time.Time) error {
+	if status != "delivered" && status != "failed" {
+		return berr.New(berr.CodeValidationFailed, "webhook delivery status must be delivered or failed")
+	}
+	_, err := s.db.ExecContext(ctx, s.q(`
+		UPDATE webhook_deliveries
+		SET status = ?, lease_owner = '', lease_until = NULL, updated_at = ?
+		WHERE delivery_key = ? AND lease_owner = ?`),
+		status, s.timeArg(now), deliveryKey, owner)
+	return err
+}
+
+func (s *Store) PruneWebhookDeliveries(ctx context.Context, before time.Time) (int, error) {
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM webhook_deliveries WHERE updated_at < ?`), s.timeArg(before))
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
 }

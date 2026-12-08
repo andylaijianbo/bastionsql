@@ -24,6 +24,11 @@ type Config struct {
 	DataPlaneURL, OTLPEndpoint, CORSOrigins                         string
 	TLSCertFile, TLSKeyFile                                         string
 	InvocationRetentionDays                                         int
+	AuditCheckpointFile                                             string
+	AuditCheckpointURL, AuditCheckpointToken                        string
+	RedisURL                                                        string
+	PythonBin                                                       string
+	PythonTransformEnabled                                          bool
 	OIDCJWKSURL, OIDCIssuer, OIDCAudience                           string
 	OIDCDeptClaim, OIDCRegionClaim                                  string
 	AllowedHosts                                                    []string
@@ -59,6 +64,12 @@ func LoadFromEnv() Config {
 		TLSCertFile:             os.Getenv("BASTION_TLS_CERT_FILE"),
 		TLSKeyFile:              os.Getenv("BASTION_TLS_KEY_FILE"),
 		InvocationRetentionDays: envInt("BASTION_INVOCATION_RETENTION_DAYS", 90),
+		AuditCheckpointFile:     os.Getenv("BASTION_AUDIT_CHECKPOINT_FILE"),
+		AuditCheckpointURL:      os.Getenv("BASTION_AUDIT_CHECKPOINT_URL"),
+		AuditCheckpointToken:    os.Getenv("BASTION_AUDIT_CHECKPOINT_TOKEN"),
+		RedisURL:                os.Getenv("BASTION_REDIS_URL"),
+		PythonBin:               os.Getenv("BASTION_PYTHON_BIN"),
+		PythonTransformEnabled:  envBool("BASTION_PYTHON_TRANSFORM_ENABLED"),
 		OIDCJWKSURL:             os.Getenv("BASTION_OIDC_JWKS_URL"), OIDCIssuer: os.Getenv("BASTION_OIDC_ISSUER"), OIDCAudience: os.Getenv("BASTION_OIDC_AUDIENCE"),
 		OIDCDeptClaim: firstEnv("BASTION_OIDC_DEPT_CLAIM", "department"), OIDCRegionClaim: firstEnv("BASTION_OIDC_REGION_CLAIM", "region"),
 		AllowedHosts:   splitCSVEnv("BASTION_ALLOWED_HOSTS"),

@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState, type ErrorInfo, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -217,6 +217,9 @@ function AuthenticatedShell({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
+  const paletteTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const paletteDialogRef = useRef<HTMLDivElement | null>(null);
+  const paletteWasOpenRef = useRef(false);
   const [deviceRoute, setDeviceRoute] = useState<boolean>(() =>
     typeof window !== "undefined" && window.location.pathname === "/auth/device"
   );
@@ -254,6 +257,50 @@ function AuthenticatedShell({
       window.removeEventListener("keydown", onKeyDown);
     };
   }, []);
+
+  useEffect(() => {
+    if (paletteOpen) {
+      paletteWasOpenRef.current = true;
+      return;
+    }
+    if (paletteWasOpenRef.current) {
+      paletteWasOpenRef.current = false;
+      paletteTriggerRef.current?.focus();
+    }
+  }, [paletteOpen]);
+
+  const handlePaletteKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Tab") {
+      return;
+    }
+    const root = paletteDialogRef.current;
+    if (!root) {
+      return;
+    }
+    const focusables = Array.from(
+      root.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    );
+    if (focusables.length === 0) {
+      e.preventDefault();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey) {
+      if (active === first || !root.contains(active)) {
+        e.preventDefault();
+        last.focus();
+      }
+      return;
+    }
+    if (active === last || !root.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   const navigate = (tab: TabId, apiId?: string) => {
     if (apiId) {
@@ -464,6 +511,7 @@ function AuthenticatedShell({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              ref={paletteTriggerRef}
               onClick={() => {
                 setPaletteQuery("");
                 setPaletteOpen(true);
@@ -619,6 +667,11 @@ function AuthenticatedShell({
           onClick={() => setPaletteOpen(false)}
         >
           <div
+            ref={paletteDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("commandPalette.trigger")}
+            onKeyDown={handlePaletteKeyDown}
             style={{ boxShadow: "var(--shadow-card)" }}
             className="w-full max-w-lg overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)]"
             onClick={(e) => e.stopPropagation()}

@@ -24,6 +24,7 @@ Install frontend dependencies and build embedded assets:
 ```bash
 npm --prefix web ci
 npm --prefix web run typecheck
+npm --prefix web test
 npm --prefix web run build
 ```
 
@@ -49,10 +50,12 @@ Or use `make web`, `make build`, `make demo`, `make test`, and `make bench`.
 |---|---|---|
 | Go formatting | `gofmt -l internal cmd` (must print nothing) | Full Go workspace |
 | Go static check | `CGO_ENABLED=0 go vet ./...` | Full Go workspace |
-| Go unit & integration suite | `CGO_ENABLED=0 go test -p 2 -count=1 ./...` | All 38 tested Go packages |
+| Go unit & integration suite | `CGO_ENABLED=0 go test -p 2 -count=1 ./...` | All packages with tests |
 | Race detector | `CGO_ENABLED=1 go test -race -count=1 ./...` | Concurrency & race checks |
 | Hot-path benchmarks | `make bench` | Data plane, SQL AST, guardrails, crypto |
+| Frontend unit tests | `npm --prefix web test` | Vitest + Testing Library |
 | Frontend check & build | `npm --prefix web run typecheck && npm --prefix web run build` | TypeScript + Vite production bundle |
+| Load / soak (optional) | `make load` (needs k6 and a running demo) | `/svc/*` and `/mcp` latency & error rate |
 | Full browser E2E | `make e2e` | Playwright workflow against a fresh demo server |
 
 ## 5. Pull Request Checklist
@@ -60,5 +63,5 @@ Or use `make web`, `make build`, `make demo`, `make test`, and `make bench`.
 - [ ] `gofmt -l internal cmd` prints nothing, and `go vet ./...` plus
       `go test -p 2 -count=1 ./...` pass with zero failures.
 - [ ] `git diff go.mod go.sum` is unchanged unless explicitly discussed.
-- [ ] `npm --prefix web run typecheck && npm --prefix web run build` succeeds with zero `.map` files.
+- [ ] `npm --prefix web test` passes, and `npm --prefix web run typecheck && npm --prefix web run build` succeeds with zero `.map` files.
 - [ ] OpenAPI spec ([api/openapi/control-v1.yaml](api/openapi/control-v1.yaml)) and docs (`README.md`, `CHANGELOG.md`) match any API or CLI changes.

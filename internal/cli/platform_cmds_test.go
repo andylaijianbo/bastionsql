@@ -269,6 +269,9 @@ func TestCLIVersionInitAndDiff(t *testing.T) {
 }
 
 func TestCLIWave3SubcommandsFixesAndBackup(t *testing.T) {
+	// Snapshot export/import runs in separate CLI invocations, so the signing
+	// key must be stable across processes.
+	t.Setenv("BASTION_MASTER_KEY", "cli-wave3-master-key-0123456789abcdef")
 	ctx := context.Background()
 	kr, _ := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
 	dbDir := t.TempDir()
@@ -375,5 +378,18 @@ func TestCLIWave3SubcommandsFixesAndBackup(t *testing.T) {
 	}
 	if fi, statErr := os.Stat(backupOut); statErr != nil || fi.Size() == 0 {
 		t.Fatalf("expected non-empty SQLite backup file, got err=%v", statErr)
+	}
+
+	checkpointPath := filepath.Join(t.TempDir(), "audit-checkpoint.json")
+	if _, err := runCLI(t, "audit", "checkpoint", "--store-dsn", dbPath,
+		"--hmac-key", "cli-wave3-hmac-secret-0123456789", "--out", checkpointPath); err != nil {
+		t.Fatalf("audit checkpoint failed: %v", err)
+	}
+	if fi, statErr := os.Stat(checkpointPath); statErr != nil || fi.Size() == 0 {
+		t.Fatalf("expected a written audit checkpoint, got err=%v", statErr)
+	}
+	if _, err := runCLI(t, "audit", "verify", "--store-dsn", dbPath,
+		"--hmac-key", "cli-wave3-hmac-secret-0123456789", "--checkpoint", checkpointPath); err != nil {
+		t.Fatalf("audit verify --checkpoint failed: %v", err)
 	}
 }

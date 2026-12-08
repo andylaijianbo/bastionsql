@@ -353,7 +353,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 
 	execSQL, execParams, maxRows := ir.SQL, coercedParams, ir.Limits.MaxRows
 	dialectHint, dsEnvHint, hasHint := s.catalog.GetDialectHint(ctx, ir.DataSource)
-	if ir.Kind == contract.KindSQLRead {
+	if ir.Kind == contract.KindSQLRead || ir.Kind == contract.KindPythonTransform {
 		dialect := defaultStr(dialectHint, "postgresql")
 		if execSQL, execParams, err = guardrails.ApplyOBORowScope(execSQL, dialect, ir.Agentic, obo, execParams); err != nil {
 			return ConsumeResponse{}, err

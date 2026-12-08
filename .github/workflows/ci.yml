@@ -26,6 +26,7 @@ jobs:
         run: |
           npm --prefix web ci
           npm --prefix web run typecheck
+          npm --prefix web test
           npm --prefix web run build
           if find web/dist -name '*.map' | grep -q .; then
             echo "ERROR: sourcemap files leaked into web/dist"
