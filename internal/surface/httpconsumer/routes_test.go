@@ -1,9 +1,11 @@
 package httpconsumer_test
 
 import (
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +23,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store/migrations"
 	"github.com/bastionsql/bastionsql/internal/store/sqlite"
 	"github.com/bastionsql/bastionsql/internal/surface/httpconsumer"
+	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
 	_ "modernc.org/sqlite"
 )
@@ -221,5 +224,48 @@ func TestHTTPConsumerKeysetOpenAPIOBOAndBoundaries(t *testing.T) {
 	r.ServeHTTP(recBob, reqBob)
 	if recBob.Code != http.StatusOK || strings.Contains(recBob.Body.String(), "cn-east") || !strings.Contains(recBob.Body.String(), "us-west") {
 		t.Fatalf("unexpected Bob OBO response (%d): %s", recBob.Code, recBob.Body.String())
+	}
+	if recBob.Header().Get("X-RateLimit-Limit") == "" || recBob.Header().Get("X-RateLimit-Remaining") == "" || recBob.Header().Get("X-RateLimit-Reset") == "" {
+		t.Fatalf("expected X-RateLimit-* headers on /svc response, got %+v", recBob.Header())
+	}
+	if recBob.Header().Get("X-Bastion-Trace-Id") == "" {
+		t.Fatalf("expected X-Bastion-Trace-Id header on /svc response")
+	}
+
+	// 4. ETag 304 Not Modified & Gzip compression
+	etag := recBob.Header().Get("ETag")
+	if etag == "" {
+		t.Fatalf("expected ETag header on GET /svc response")
+	}
+	req304 := httptest.NewRequest(http.MethodGet, "/svc/v1/regional-orders", nil)
+	req304.Header.Set("Authorization", "Bearer "+fullSecret)
+	req304.Header.Set("X-Delegated-User-Token", bobTok)
+	req304.Header.Set("If-None-Match", etag)
+	rec304 := httptest.NewRecorder()
+	r.ServeHTTP(rec304, req304)
+	if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {
+		t.Fatalf("expected 304 Not Modified with empty body, got %d len=%d", rec304.Code, rec304.Body.Len())
+	}
+
+	gzRouter := chi.NewRouter()
+	gzRouter.Use(httpx.GzipMiddleware)
+	gzRouter.Mount("/", r)
+	reqGz := httptest.NewRequest(http.MethodGet, "/svc/v1/regional-orders", nil)
+	reqGz.Header.Set("Authorization", "Bearer "+fullSecret)
+	reqGz.Header.Set("X-Delegated-User-Token", bobTok)
+	reqGz.Header.Set("Accept-Encoding", "gzip")
+	recGz := httptest.NewRecorder()
+	gzRouter.ServeHTTP(recGz, reqGz)
+	if recGz.Code != http.StatusOK || recGz.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzip 200 response, got %d enc=%q", recGz.Code, recGz.Header().Get("Content-Encoding"))
+	}
+	gr, gErr := gzip.NewReader(recGz.Body)
+	if gErr != nil {
+		t.Fatalf("gzip NewReader: %v", gErr)
+	}
+	plain, _ := io.ReadAll(gr)
+	_ = gr.Close()
+	if !strings.Contains(string(plain), "us-west") {
+		t.Fatalf("decompressed gzip payload missing expected data: %s", string(plain))
 	}
 }

@@ -6,10 +6,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	lru "github.com/hashicorp/golang-lru/v2"
 	pg_query_go "github.com/pganalyze/pg_query_go/v6"
 	"github.com/pingcap/tidb/pkg/parser"
 	"github.com/pingcap/tidb/pkg/parser/ast"
@@ -18,7 +18,11 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// Analysis captures normalized AST security and structural metadata for a SQL string.
+const (
+	maxCacheableSQLLen = 256 * 1024
+	cacheShards        = 16
+)
+
 type Analysis struct {
 	IsValid             bool           `json:"isValid"`
 	IsMultiple          bool           `json:"isMultiple"`
@@ -35,32 +39,20 @@ type Analysis struct {
 	Error               string         `json:"error,omitempty"`
 }
 
-var blockedSideEffectFunctions = map[string]bool{
-	"pg_sleep":              true,
-	"pg_terminate_backend":  true,
-	"pg_cancel_backend":     true,
-	"pg_read_file":          true,
-	"pg_read_binary_file":   true,
-	"pg_ls_dir":             true,
-	"pg_stat_file":          true,
-	"pg_advisory_lock":      true,
-	"pg_advisory_xact_lock": true,
-	"pg_try_advisory_lock":  true,
-	"set_config":            true,
-	"nextval":               true,
-	"setval":                true,
-	"dblink":                true,
-	"dblink_exec":           true,
-	"lo_import":             true,
-	"lo_export":             true,
-	"lo_unlink":             true,
-	"benchmark":             true,
-	"load_file":             true,
-	"get_lock":              true,
-	"release_lock":          true,
-	"is_free_lock":          true,
-	"is_used_lock":          true,
-}
+var (
+	blockedSideEffectFunctions = map[string]bool{
+		"pg_sleep": true, "pg_sleep_for": true, "pg_sleep_until": true, "pg_terminate_backend": true,
+		"pg_cancel_backend": true, "pg_reload_conf": true, "pg_rotate_logfile": true, "pg_switch_wal": true,
+		"pg_logical_emit_message": true, "pg_read_file": true, "pg_read_binary_file": true, "pg_ls_dir": true,
+		"pg_stat_file": true, "pg_notify": true, "set_config": true, "nextval": true, "setval": true,
+		"query_to_xml": true, "table_to_xml": true, "database_to_xml": true, "schema_to_xml": true, "cursor_to_xml": true,
+		"dblink": true, "dblink_exec": true, "lo_import": true, "lo_export": true, "lo_unlink": true,
+		"sleep": true, "benchmark": true, "load_file": true, "get_lock": true, "release_lock": true,
+		"release_all_locks": true, "is_free_lock": true, "is_used_lock": true, "load_extension": true,
+		"fts3_tokenizer": true, "readfile": true, "writefile": true, "edit": true,
+	}
+	blockedFuncPrefixes = []string{"lo_", "dblink_", "pg_advisory_", "pg_try_advisory_", "pg_stat_reset", "pg_create_", "pg_drop_"}
+)
 
 func isSideEffectFuncName(name string) bool {
 	fn := strings.ToLower(strings.TrimSpace(name))
@@ -70,114 +62,228 @@ func isSideEffectFuncName(name string) bool {
 	if blockedSideEffectFunctions[fn] {
 		return true
 	}
-	return strings.HasPrefix(fn, "lo_") || strings.HasPrefix(fn, "dblink_")
+	for _, p := range blockedFuncPrefixes {
+		if strings.HasPrefix(fn, p) {
+			return true
+		}
+	}
+	return false
 }
 
-// Analyzer performs pure-Go dual-dialect SQL AST security analysis with bounded WASM concurrency.
+type analysisKey struct {
+	dialect uint8
+	sql     string
+}
+type cacheEntry struct {
+	res Analysis
+	ref atomic.Bool
+}
+type cacheShard struct {
+	mu       sync.RWMutex
+	items    map[analysisKey]*cacheEntry
+	ring     []analysisKey
+	pos, cap int
+}
+type inflightCall struct {
+	done chan struct{}
+	res  Analysis
+}
 type Analyzer struct {
-	cache    *lru.Cache[string, Analysis]
+	shards   [cacheShards]cacheShard
 	wasmSem  chan struct{}
 	tidbPool sync.Pool
+	sfMu     sync.Mutex
+	inflight map[analysisKey]*inflightCall
 }
 
-// NewAnalyzer builds an Analyzer with an LRU cache and bounded wazero worker pool.
-func NewAnalyzer(cacheSize int, maxWasmWorkers int) (*Analyzer, error) {
+func NewAnalyzer(cacheSize, maxWasmWorkers int) (*Analyzer, error) {
 	if cacheSize <= 0 {
 		cacheSize = 1024
 	}
 	if maxWasmWorkers <= 0 {
-		maxWasmWorkers = runtime.NumCPU()
-		if maxWasmWorkers < 2 {
-			maxWasmWorkers = 2
-		}
-		if maxWasmWorkers > 8 {
-			maxWasmWorkers = 8
-		}
+		maxWasmWorkers = min(max(runtime.NumCPU(), 2), 8)
 	}
-	cache, err := lru.New[string, Analysis](cacheSize)
-	if err != nil {
-		return nil, fmt.Errorf("init sqlast lru cache: %w", err)
+	perShard := max((cacheSize+cacheShards-1)/cacheShards, 8)
+	a := &Analyzer{
+		wasmSem:  make(chan struct{}, maxWasmWorkers),
+		inflight: make(map[analysisKey]*inflightCall),
+		tidbPool: sync.Pool{New: func() any { return parser.New() }},
 	}
-	return &Analyzer{
-		cache:   cache,
-		wasmSem: make(chan struct{}, maxWasmWorkers),
-		tidbPool: sync.Pool{
-			New: func() any { return parser.New() },
-		},
-	}, nil
+	for i := range a.shards {
+		a.shards[i] = cacheShard{items: make(map[analysisKey]*cacheEntry, perShard), ring: make([]analysisKey, perShard), cap: perShard}
+	}
+	return a, nil
 }
 
-// Warmup pre-compiles and initializes the embedded wasilibs/go-pgquery WASM runtime.
 func (a *Analyzer) Warmup() (time.Duration, error) {
 	start := time.Now()
 	a.wasmSem <- struct{}{}
+	defer func() { <-a.wasmSem }()
 	_, err := pg_query.Parse("SELECT 1")
-	<-a.wasmSem
 	return time.Since(start), err
 }
 
-// Analyze parses SQL under dialect ("postgresql", "mysql", or "sqlite") and evaluates safety invariants.
-func (a *Analyzer) Analyze(rawSQL string, dialect string) Analysis {
-	norm := NormalizeDialect(dialect)
-	cacheKey := norm + "\x00" + rawSQL
-	if cached, ok := a.cache.Get(cacheKey); ok {
-		return cached
-	}
-
-	var res Analysis
+func dialectID(norm string) uint8 {
 	switch norm {
 	case "postgresql":
-		res = a.analyzePostgres(rawSQL)
+		return 1
+	case "mysql":
+		return 2
+	case "sqlite":
+		return 3
+	}
+	return 0
+}
+
+func shardIdx(s string) int {
+	var h uint32 = 2166136261
+	for i := 0; i < min(len(s), 128); i++ {
+		h = (h ^ uint32(s[i])) * 16777619
+	}
+	return int(h & (cacheShards - 1))
+}
+
+func (a *Analyzer) cacheGet(key analysisKey) (Analysis, bool) {
+	sh := &a.shards[shardIdx(key.sql)]
+	sh.mu.RLock()
+	ent, ok := sh.items[key]
+	if ok {
+		if !ent.ref.Load() {
+			ent.ref.Store(true)
+		}
+		res := ent.res
+		sh.mu.RUnlock()
+		return res, true
+	}
+	sh.mu.RUnlock()
+	return Analysis{}, false
+}
+
+func (a *Analyzer) cachePut(key analysisKey, res Analysis) {
+	if !res.IsValid || len(key.sql) > maxCacheableSQLLen {
+		return
+	}
+	sh := &a.shards[shardIdx(key.sql)]
+	sh.mu.Lock()
+	if ent, exists := sh.items[key]; exists {
+		ent.res = res
+		ent.ref.Store(true)
+		sh.mu.Unlock()
+		return
+	}
+	for i := 0; i < sh.cap*2; i++ {
+		old := sh.ring[sh.pos]
+		if old.sql == "" {
+			break
+		}
+		if ent, ok := sh.items[old]; ok && ent.ref.Load() {
+			ent.ref.Store(false)
+			sh.pos = (sh.pos + 1) % sh.cap
+			continue
+		}
+		delete(sh.items, old)
+		break
+	}
+	if old := sh.ring[sh.pos]; old.sql != "" {
+		delete(sh.items, old)
+	}
+	sh.ring[sh.pos] = key
+	sh.pos = (sh.pos + 1) % sh.cap
+	ent := &cacheEntry{res: res}
+	ent.ref.Store(true)
+	sh.items[key] = ent
+	sh.mu.Unlock()
+}
+
+func (a *Analyzer) Analyze(rawSQL, dialect string) Analysis {
+	norm := NormalizeDialect(dialect)
+	did := dialectID(norm)
+	if did == 0 {
+		return Analysis{Error: fmt.Sprintf("unsupported SQL dialect %q", dialect)}
+	}
+	key := analysisKey{dialect: did, sql: rawSQL}
+	if cached, ok := a.cacheGet(key); ok {
+		return cached
+	}
+	a.sfMu.Lock()
+	if call, ok := a.inflight[key]; ok {
+		a.sfMu.Unlock()
+		<-call.done
+		return call.res
+	}
+	call := &inflightCall{done: make(chan struct{})}
+	a.inflight[key] = call
+	a.sfMu.Unlock()
+
+	var res Analysis
+	defer func() {
+		if r := recover(); r != nil {
+			res = Analysis{Error: fmt.Sprintf("SQL analysis panic: %v", r)}
+		}
+		call.res = res
+		a.sfMu.Lock()
+		delete(a.inflight, key)
+		a.sfMu.Unlock()
+		close(call.done)
+	}()
+
+	switch norm {
+	case "postgresql":
+		if drv, _, b, err := scanAndRewrite(rawSQL, "postgresql", false); err != nil {
+			res = Analysis{Error: err.Error()}
+		} else {
+			res = a.analyzeWithPgQuery(drv, drv, b)
+		}
+	case "sqlite":
+		if drv, pg, b, err := scanAndRewrite(rawSQL, "sqlite", true); err != nil {
+			res = Analysis{Error: err.Error()}
+		} else {
+			res = a.analyzeWithPgQuery(pg, drv, b)
+		}
 	case "mysql":
 		res = a.analyzeMySQL(rawSQL)
-	case "sqlite":
-		res = a.analyzeSQLite(rawSQL)
-	default:
-		res = Analysis{IsValid: false, Error: fmt.Sprintf("unsupported SQL dialect %q", dialect)}
 	}
-
-	a.cache.Add(cacheKey, res)
+	a.cachePut(key, res)
 	return res
 }
 
-// ValidateReadOnly fails closed unless SQL is a single read-only SELECT without side-effects or locking.
-func (a *Analyzer) ValidateReadOnly(rawSQL string, dialect string) (Analysis, error) {
-	an := a.Analyze(rawSQL, dialect)
+func checkCommonUnsafe(an Analysis, mode string) error {
 	if !an.IsValid {
-		return an, berr.New(berr.CodeSQLRejected, an.Error)
+		return berr.New(berr.CodeSQLRejected, an.Error)
 	}
 	if an.IsMultiple {
-		return an, berr.New(berr.CodeSQLRejected, "Multiple SQL statements are not permitted")
+		return berr.New(berr.CodeSQLRejected, "Multiple SQL statements are not permitted")
+	}
+	if an.HasSelectInto {
+		return berr.New(berr.CodeSQLRejected, "SELECT ... INTO / OUTFILE is not permitted")
+	}
+	if an.HasDataModifyingCTE {
+		return berr.New(berr.CodeSQLRejected, fmt.Sprintf("Data-modifying CTEs are not permitted in %s", mode))
+	}
+	if len(an.SideEffectFunctions) > 0 {
+		return berr.New(berr.CodeSQLRejected, fmt.Sprintf("Side-effect functions (%s) are not permitted", strings.Join(an.SideEffectFunctions, ", ")))
+	}
+	return nil
+}
+
+func (a *Analyzer) ValidateReadOnly(rawSQL, dialect string) (Analysis, error) {
+	an := a.Analyze(rawSQL, dialect)
+	if err := checkCommonUnsafe(an, "read-only SQL"); err != nil {
+		return an, err
+	}
+	if an.HasLockingClause {
+		return an, berr.New(berr.CodeSQLRejected, "Row-locking clauses (FOR UPDATE / FOR SHARE) are not permitted in read-only SQL")
 	}
 	if !an.IsReadOnly {
-		if an.HasLockingClause {
-			return an, berr.New(berr.CodeSQLRejected, "Row-locking clauses (FOR UPDATE / FOR SHARE) are not permitted in read-only SQL")
-		}
-		if an.HasSelectInto {
-			return an, berr.New(berr.CodeSQLRejected, "SELECT ... INTO / OUTFILE is not permitted")
-		}
-		if an.HasDataModifyingCTE {
-			return an, berr.New(berr.CodeSQLRejected, "Data-modifying CTEs (WITH ... INSERT/UPDATE/DELETE) are not permitted in read-only SQL")
-		}
-		if len(an.SideEffectFunctions) > 0 {
-			return an, berr.New(berr.CodeSQLRejected, fmt.Sprintf("Side-effect functions (%s) are not permitted", strings.Join(an.SideEffectFunctions, ", ")))
-		}
 		return an, berr.New(berr.CodeSQLRejected, fmt.Sprintf("Statement type %q is not permitted for read-only execution", an.StatementType))
 	}
 	return an, nil
 }
 
-// ValidateSingleWrite fails closed unless SQL is a single INSERT, UPDATE, or DELETE without side-effects.
-func (a *Analyzer) ValidateSingleWrite(rawSQL string, dialect string) (Analysis, error) {
+func (a *Analyzer) ValidateSingleWrite(rawSQL, dialect string) (Analysis, error) {
 	an := a.Analyze(rawSQL, dialect)
-	if !an.IsValid {
-		return an, berr.New(berr.CodeSQLRejected, an.Error)
-	}
-	if an.IsMultiple {
-		return an, berr.New(berr.CodeSQLRejected, "Multiple SQL statements are not permitted in write execution")
-	}
-	if len(an.SideEffectFunctions) > 0 {
-		return an, berr.New(berr.CodeSQLRejected, fmt.Sprintf("Side-effect functions (%s) are not permitted", strings.Join(an.SideEffectFunctions, ", ")))
+	if err := checkCommonUnsafe(an, "write execution"); err != nil {
+		return an, err
 	}
 	switch an.StatementType {
 	case "INSERT", "UPDATE", "DELETE":
@@ -187,56 +293,24 @@ func (a *Analyzer) ValidateSingleWrite(rawSQL string, dialect string) (Analysis,
 	}
 }
 
-func (a *Analyzer) analyzePostgres(rawSQL string) Analysis {
-	driverSQL, bindings, err := RewritePlaceholders(rawSQL, "postgresql")
-	if err != nil {
-		return Analysis{IsValid: false, Error: err.Error()}
-	}
-	return a.analyzeWithPgQuery(driverSQL, driverSQL, bindings)
-}
-
-func (a *Analyzer) analyzeSQLite(rawSQL string) Analysis {
-	driverSQL, bindings, err := RewritePlaceholders(rawSQL, "sqlite")
-	if err != nil {
-		return Analysis{IsValid: false, Error: err.Error()}
-	}
-	pgCheckSQL, _, err := RewritePlaceholders(rawSQL, "postgresql")
-	if err != nil {
-		return Analysis{IsValid: false, Error: err.Error()}
-	}
-	return a.analyzeWithPgQuery(pgCheckSQL, driverSQL, bindings)
-}
-
-func (a *Analyzer) analyzeWithPgQuery(pgSyntaxSQL string, driverSQL string, bindings []ParamBinding) Analysis {
+func (a *Analyzer) analyzeWithPgQuery(pgSyntaxSQL, driverSQL string, bindings []ParamBinding) Analysis {
 	a.wasmSem <- struct{}{}
-	tree, err := pg_query.Parse(pgSyntaxSQL)
-	<-a.wasmSem
+	tree, err := func() (*pg_query_go.ParseResult, error) { defer func() { <-a.wasmSem }(); return pg_query.Parse(pgSyntaxSQL) }()
 	if err != nil {
-		return Analysis{IsValid: false, Error: fmt.Sprintf("PostgreSQL AST parse error: %v", err)}
+		return Analysis{Error: fmt.Sprintf("PostgreSQL AST parse error: %v", err)}
 	}
 	if len(tree.Stmts) == 0 {
-		return Analysis{IsValid: false, Error: "SQL statement is empty"}
+		return Analysis{Error: "SQL statement is empty"}
 	}
 	if len(tree.Stmts) > 1 {
-		return Analysis{IsValid: false, IsMultiple: true, Error: "Multiple statements are not permitted"}
+		return Analysis{IsMultiple: true, Error: "Multiple statements are not permitted"}
 	}
-
 	rawStmt := tree.Stmts[0].GetStmt()
 	if rawStmt == nil {
-		return Analysis{IsValid: false, Error: "Empty AST statement"}
+		return Analysis{Error: "Empty AST statement"}
 	}
-
-	stmtType := classifyPgStmt(rawStmt)
-	res := Analysis{
-		IsValid:       true,
-		StatementType: stmtType,
-		DriverSQL:     driverSQL,
-		Bindings:      bindings,
-	}
-
-	tableSet := make(map[string]bool)
-	sideEffectSet := make(map[string]bool)
-
+	res := Analysis{IsValid: true, StatementType: classifyPgStmt(rawStmt), DriverSQL: driverSQL, Bindings: bindings, HasWhere: pgTopLevelHasWhere(rawStmt)}
+	tableSet, cteNames, sideEffectSet := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	walkPgProto(tree.ProtoReflect(), func(m protoreflect.Message) {
 		switch node := m.Interface().(type) {
 		case *pg_query_go.RangeVar:
@@ -253,22 +327,12 @@ func (a *Analyzer) analyzeWithPgQuery(pgSyntaxSQL string, driverSQL string, bind
 			if node.IntoClause != nil {
 				res.HasSelectInto = true
 			}
-			if node.WhereClause != nil {
-				res.HasWhere = true
-			}
-		case *pg_query_go.UpdateStmt:
-			if node.WhereClause != nil {
-				res.HasWhere = true
-			}
-		case *pg_query_go.DeleteStmt:
-			if node.WhereClause != nil {
-				res.HasWhere = true
-			}
 		case *pg_query_go.CommonTableExpr:
-			if q := node.GetCtequery(); q != nil {
-				if q.GetInsertStmt() != nil || q.GetUpdateStmt() != nil || q.GetDeleteStmt() != nil {
-					res.HasDataModifyingCTE = true
-				}
+			if node.Ctename != "" {
+				cteNames[strings.ToLower(node.Ctename)] = true
+			}
+			if q := node.GetCtequery(); q != nil && q.GetSelectStmt() == nil {
+				res.HasDataModifyingCTE = true
 			}
 		case *pg_query_go.FuncCall:
 			var parts []string
@@ -277,55 +341,49 @@ func (a *Analyzer) analyzeWithPgQuery(pgSyntaxSQL string, driverSQL string, bind
 					parts = append(parts, s.Sval)
 				}
 			}
-			fullName := strings.Join(parts, ".")
-			if fullName != "" && isSideEffectFuncName(fullName) {
+			if fullName := strings.Join(parts, "."); fullName != "" && isSideEffectFuncName(fullName) {
 				sideEffectSet[strings.ToLower(fullName)] = true
 			}
 		}
 	})
-
-	res.Tables = sortedKeys(tableSet)
-	res.SideEffectFunctions = sortedKeys(sideEffectSet)
-	res.IsReadOnly = res.StatementType == "SELECT" &&
-		!res.HasLockingClause &&
-		!res.HasSelectInto &&
-		!res.HasDataModifyingCTE &&
-		len(res.SideEffectFunctions) == 0
-
+	stripCTEs(tableSet, cteNames)
+	res.Tables, res.SideEffectFunctions = sortedKeys(tableSet), sortedKeys(sideEffectSet)
+	res.IsReadOnly = res.StatementType == "SELECT" && !res.HasLockingClause && !res.HasSelectInto && !res.HasDataModifyingCTE && len(res.SideEffectFunctions) == 0
 	return res
 }
 
-func classifyPgStmt(n *pg_query_go.Node) string {
-	switch {
-	case n.GetSelectStmt() != nil:
-		return "SELECT"
-	case n.GetInsertStmt() != nil:
-		return "INSERT"
-	case n.GetUpdateStmt() != nil:
-		return "UPDATE"
-	case n.GetDeleteStmt() != nil:
-		return "DELETE"
-	case n.GetCreateStmt() != nil:
-		return "CREATE"
-	case n.GetDropStmt() != nil:
-		return "DROP"
-	case n.GetAlterTableStmt() != nil:
-		return "ALTER"
-	case n.GetTruncateStmt() != nil:
-		return "TRUNCATE"
-	case n.GetCopyStmt() != nil:
-		return "COPY"
-	case n.GetDoStmt() != nil:
-		return "DO"
-	case n.GetCallStmt() != nil:
-		return "CALL"
-	case n.GetVariableSetStmt() != nil:
-		return "SET"
-	case n.GetTransactionStmt() != nil:
-		return "TRANSACTION"
-	default:
-		return "OTHER"
+func pgTopLevelHasWhere(n *pg_query_go.Node) bool {
+	if s := n.GetSelectStmt(); s != nil {
+		return s.WhereClause != nil
 	}
+	if u := n.GetUpdateStmt(); u != nil {
+		return u.WhereClause != nil
+	}
+	if d := n.GetDeleteStmt(); d != nil {
+		return d.WhereClause != nil
+	}
+	return false
+}
+
+func classifyPgStmt(n *pg_query_go.Node) string {
+	checks := []struct {
+		ok bool
+		t  string
+	}{
+		{n.GetSelectStmt() != nil, "SELECT"}, {n.GetInsertStmt() != nil, "INSERT"},
+		{n.GetUpdateStmt() != nil, "UPDATE"}, {n.GetDeleteStmt() != nil, "DELETE"},
+		{n.GetCreateStmt() != nil, "CREATE"}, {n.GetDropStmt() != nil, "DROP"},
+		{n.GetAlterTableStmt() != nil, "ALTER"}, {n.GetTruncateStmt() != nil, "TRUNCATE"},
+		{n.GetCopyStmt() != nil, "COPY"}, {n.GetDoStmt() != nil, "DO"},
+		{n.GetCallStmt() != nil, "CALL"}, {n.GetVariableSetStmt() != nil, "SET"},
+		{n.GetTransactionStmt() != nil, "TRANSACTION"},
+	}
+	for _, c := range checks {
+		if c.ok {
+			return c.t
+		}
+	}
+	return "OTHER"
 }
 
 func walkPgProto(msg protoreflect.Message, visit func(protoreflect.Message)) {
@@ -338,18 +396,14 @@ func walkPgProto(msg protoreflect.Message, visit func(protoreflect.Message)) {
 			return true
 		}
 		if fd.IsList() {
-			list := v.List()
-			for i := 0; i < list.Len(); i++ {
-				walkPgProto(list.Get(i).Message(), visit)
+			for i, l := 0, v.List(); i < l.Len(); i++ {
+				walkPgProto(l.Get(i).Message(), visit)
 			}
 			return true
 		}
 		if fd.IsMap() {
 			if fd.MapValue().Kind() == protoreflect.MessageKind {
-				v.Map().Range(func(_ protoreflect.MapKey, mv protoreflect.Value) bool {
-					walkPgProto(mv.Message(), visit)
-					return true
-				})
+				v.Map().Range(func(_ protoreflect.MapKey, mv protoreflect.Value) bool { walkPgProto(mv.Message(), visit); return true })
 			}
 			return true
 		}
@@ -359,82 +413,66 @@ func walkPgProto(msg protoreflect.Message, visit func(protoreflect.Message)) {
 }
 
 func (a *Analyzer) analyzeMySQL(rawSQL string) Analysis {
-	driverSQL, bindings, err := RewritePlaceholders(rawSQL, "mysql")
+	driverSQL, _, bindings, err := scanAndRewrite(rawSQL, "mysql", false)
 	if err != nil {
-		return Analysis{IsValid: false, Error: err.Error()}
+		return Analysis{Error: err.Error()}
 	}
-
 	p := a.tidbPool.Get().(*parser.Parser)
 	stmts, _, parseErr := p.Parse(driverSQL, "", "")
 	a.tidbPool.Put(p)
-
 	if parseErr != nil {
-		return Analysis{IsValid: false, Error: fmt.Sprintf("MySQL AST parse error: %v", parseErr)}
+		return Analysis{Error: fmt.Sprintf("MySQL AST parse error: %v", parseErr)}
 	}
 	if len(stmts) == 0 {
-		return Analysis{IsValid: false, Error: "SQL statement is empty"}
+		return Analysis{Error: "SQL statement is empty"}
 	}
 	if len(stmts) > 1 {
-		return Analysis{IsValid: false, IsMultiple: true, Error: "Multiple statements are not permitted"}
+		return Analysis{IsMultiple: true, Error: "Multiple statements are not permitted"}
 	}
-
 	stmt := stmts[0]
-	stmtType := classifyMySQLStmt(stmt)
-	res := Analysis{
-		IsValid:       true,
-		StatementType: stmtType,
-		DriverSQL:     driverSQL,
-		Bindings:      bindings,
+	v := &mysqlVisitor{tables: map[string]bool{}, cteNames: map[string]bool{}, sideEffects: map[string]bool{}}
+	stmt.Accept(v)
+	stripCTEs(v.tables, v.cteNames)
+	stmtType, hasWhere := classifyMySQLStmt(stmt)
+	sideEffects := sortedKeys(v.sideEffects)
+	return Analysis{
+		IsValid: true, StatementType: stmtType, DriverSQL: driverSQL, Bindings: bindings, HasWhere: hasWhere,
+		HasLockingClause: v.hasLocking, HasSelectInto: v.hasSelectInto, HasDataModifyingCTE: v.hasModifyingCTE,
+		Tables: sortedKeys(v.tables), SideEffectFunctions: sideEffects,
+		IsReadOnly: stmtType == "SELECT" && !v.hasLocking && !v.hasSelectInto && !v.hasModifyingCTE && !v.hasSessionMut && len(sideEffects) == 0,
 	}
-
-	visitor := &mysqlVisitor{
-		tables:      make(map[string]bool),
-		sideEffects: make(map[string]bool),
-	}
-	stmt.Accept(visitor)
-
-	res.HasWhere = visitor.hasWhere
-	res.HasLockingClause = visitor.hasLocking
-	res.HasSelectInto = visitor.hasSelectInto
-	res.Tables = sortedKeys(visitor.tables)
-	res.SideEffectFunctions = sortedKeys(visitor.sideEffects)
-	res.IsReadOnly = res.StatementType == "SELECT" &&
-		!res.HasLockingClause &&
-		!res.HasSelectInto &&
-		len(res.SideEffectFunctions) == 0
-
-	return res
 }
 
-func classifyMySQLStmt(stmt ast.StmtNode) string {
-	switch stmt.(type) {
-	case *ast.SelectStmt, *ast.SetOprStmt:
-		return "SELECT"
+func classifyMySQLStmt(stmt ast.StmtNode) (string, bool) {
+	switch s := stmt.(type) {
+	case *ast.SelectStmt:
+		return "SELECT", s.Where != nil
+	case *ast.SetOprStmt:
+		return "SELECT", false
 	case *ast.InsertStmt:
-		return "INSERT"
+		if s.IsReplace {
+			return "REPLACE", false
+		}
+		return "INSERT", false
 	case *ast.UpdateStmt:
-		return "UPDATE"
+		return "UPDATE", s.Where != nil
 	case *ast.DeleteStmt:
-		return "DELETE"
+		return "DELETE", s.Where != nil
 	case *ast.DropTableStmt, *ast.DropDatabaseStmt:
-		return "DROP"
+		return "DROP", false
 	case *ast.AlterTableStmt:
-		return "ALTER"
+		return "ALTER", false
 	case *ast.CreateTableStmt, *ast.CreateDatabaseStmt:
-		return "CREATE"
+		return "CREATE", false
 	case *ast.TruncateTableStmt:
-		return "TRUNCATE"
-	default:
-		return "OTHER"
+		return "TRUNCATE", false
 	}
+	return "OTHER", false
 }
 
 type mysqlVisitor struct {
-	tables        map[string]bool
-	sideEffects   map[string]bool
-	hasWhere      bool
-	hasLocking    bool
-	hasSelectInto bool
+	tables, cteNames, sideEffects                           map[string]bool
+	hasLocking, hasSelectInto, hasModifyingCTE, hasSessionMut bool
 }
 
 func (v *mysqlVisitor) Enter(n ast.Node) (ast.Node, bool) {
@@ -447,23 +485,20 @@ func (v *mysqlVisitor) Enter(n ast.Node) (ast.Node, bool) {
 			}
 			v.tables[name] = true
 		}
-	case *ast.SelectStmt:
-		if node.Where != nil {
-			v.hasWhere = true
+	case *ast.CommonTableExpression:
+		if node.Name.O != "" {
+			v.cteNames[strings.ToLower(node.Name.O)] = true
 		}
+	case *ast.SelectStmt:
 		if node.LockInfo != nil && node.LockInfo.LockType != ast.SelectLockNone {
 			v.hasLocking = true
 		}
 		if node.SelectIntoOpt != nil {
 			v.hasSelectInto = true
 		}
-	case *ast.UpdateStmt:
-		if node.Where != nil {
-			v.hasWhere = true
-		}
-	case *ast.DeleteStmt:
-		if node.Where != nil {
-			v.hasWhere = true
+	case *ast.VariableExpr:
+		if !node.IsSystem && node.Value != nil {
+			v.hasSessionMut = true
 		}
 	case *ast.FuncCallExpr:
 		if isSideEffectFuncName(node.FnName.L) {
@@ -472,9 +507,16 @@ func (v *mysqlVisitor) Enter(n ast.Node) (ast.Node, bool) {
 	}
 	return n, false
 }
+func (v *mysqlVisitor) Leave(n ast.Node) (ast.Node, bool) { return n, true }
 
-func (v *mysqlVisitor) Leave(n ast.Node) (ast.Node, bool) {
-	return n, true
+func stripCTEs(tables, cteNames map[string]bool) {
+	for cte := range cteNames {
+		for tbl := range tables {
+			if strings.EqualFold(tbl, cte) {
+				delete(tables, tbl)
+			}
+		}
+	}
 }
 
 func sortedKeys(m map[string]bool) []string {

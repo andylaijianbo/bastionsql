@@ -107,4 +107,24 @@ func TestConsumerMCPProgressiveDiscoveryAndResources(t *testing.T) {
 	if code != 200 || !strings.Contains(body, "commerce-orders") {
 		t.Fatalf("resources/read failed (%d): %s", code, body)
 	}
+	if strings.Contains(body, "SELECT order_id") || strings.Contains(body, "demo-db") {
+		t.Fatalf("resources/read leaked internal SQL/datasource details: %s", body)
+	}
+
+	// CIDR-restricted consumer over HTTP /mcp must receive ClientIP cleanly
+	_ = st.UpsertConsumer(ctx, store.ConsumerRecord{ID: "demo-ai", Name: "AI", Kind: "agent", Status: "active", AllowedCIDRs: []string{"127.0.0.1/32"}})
+	execSvc.InvalidateCatalog()
+	raw, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+		"params": map[string]any{"name": "bastion_invoke_api", "arguments": map[string]any{"apiId": "commerce-orders", "params": map[string]any{"status": "paid"}}},
+	})
+	reqAllow := httptest.NewRequest(http.MethodPost, "/mcp?env=prod", bytes.NewReader(raw))
+	reqAllow.RemoteAddr = "127.0.0.1:43210"
+	reqAllow.Header.Set("Authorization", "Bearer "+secret)
+	reqAllow.Header.Set("Content-Type", "application/json")
+	recAllow := httptest.NewRecorder()
+	r.ServeHTTP(recAllow, reqAllow)
+	if recAllow.Code != 200 || !strings.Contains(recAllow.Body.String(), "ord-1") {
+		t.Fatalf("expected CIDR-restricted consumer on /mcp to succeed from 127.0.0.1, got (%d): %s", recAllow.Code, recAllow.Body.String())
+	}
 }

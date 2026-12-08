@@ -3,32 +3,37 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"regexp"
 	"sync"
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/bastionsql/bastionsql/internal/store/sqlstore"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const NotifyChannel = "bastion_changes"
 
-// NotifyEventBus implements store.EventBus via PostgreSQL LISTEN/NOTIFY.
+var validIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
+
 type NotifyEventBus struct {
-	pool   *pgxpool.Pool
-	mu     sync.RWMutex
-	subs   map[chan store.DomainEvent]struct{}
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	*sqlstore.EventHub
+	pool    *pgxpool.Pool
+	channel string
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
 }
 
-// NewNotifyEventBus launches a background listener on NotifyChannel using pool.
-func NewNotifyEventBus(ctx context.Context, pool *pgxpool.Pool) *NotifyEventBus {
-	runCtx, cancel := context.WithCancel(ctx)
-	b := &NotifyEventBus{
-		pool:   pool,
-		subs:   make(map[chan store.DomainEvent]struct{}),
-		cancel: cancel,
+func NewNotifyEventBus(_ context.Context, pool *pgxpool.Pool, schema ...string) *NotifyEventBus {
+	chName := NotifyChannel
+	if len(schema) > 0 && validIdentRe.MatchString(schema[0]) {
+		if chName = NotifyChannel + "_" + schema[0]; len(chName) > 63 {
+			chName = chName[:63]
+		}
 	}
+	runCtx, cancel := context.WithCancel(context.Background())
+	b := &NotifyEventBus{EventHub: sqlstore.NewEventHub(), pool: pool, channel: chName, cancel: cancel}
 	b.wg.Add(1)
 	go b.listenLoop(runCtx)
 	return b
@@ -36,10 +41,8 @@ func NewNotifyEventBus(ctx context.Context, pool *pgxpool.Pool) *NotifyEventBus 
 
 func (b *NotifyEventBus) listenLoop(ctx context.Context) {
 	defer b.wg.Done()
-	for {
-		if ctx.Err() != nil {
-			return
-		}
+	reconnected := false
+	for ctx.Err() == nil {
 		conn, err := b.pool.Acquire(ctx)
 		if err != nil {
 			select {
@@ -49,9 +52,7 @@ func (b *NotifyEventBus) listenLoop(ctx context.Context) {
 				continue
 			}
 		}
-
-		_, err = conn.Exec(ctx, "LISTEN "+NotifyChannel)
-		if err != nil {
+		if _, err = conn.Exec(ctx, fmt.Sprintf(`LISTEN "%s"`, b.channel)); err != nil {
 			conn.Release()
 			select {
 			case <-ctx.Done():
@@ -60,30 +61,22 @@ func (b *NotifyEventBus) listenLoop(ctx context.Context) {
 				continue
 			}
 		}
-
+		if reconnected {
+			b.Dispatch(store.DomainEvent{Type: "snapshot.imported"})
+		}
+		reconnected = true
 		for {
 			notif, err := conn.Conn().WaitForNotification(ctx)
 			if err != nil {
 				break
 			}
 			var ev store.DomainEvent
-			if err := json.Unmarshal([]byte(notif.Payload), &ev); err != nil {
-				continue
+			if json.Unmarshal([]byte(notif.Payload), &ev) == nil {
+				b.Dispatch(ev)
 			}
-			b.dispatch(ev)
 		}
+		_, _ = conn.Exec(context.Background(), fmt.Sprintf(`UNLISTEN "%s"`, b.channel))
 		conn.Release()
-	}
-}
-
-func (b *NotifyEventBus) dispatch(ev store.DomainEvent) {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	for ch := range b.subs {
-		select {
-		case ch <- ev:
-		default:
-		}
 	}
 }
 
@@ -95,34 +88,8 @@ func (b *NotifyEventBus) Publish(ctx context.Context, ev store.DomainEvent) erro
 	if err != nil {
 		return err
 	}
-	_, err = b.pool.Exec(ctx, "SELECT pg_notify($1, $2)", NotifyChannel, string(raw))
+	_, err = b.pool.Exec(ctx, "SELECT pg_notify($1, $2)", b.channel, string(raw))
 	return err
 }
 
-func (b *NotifyEventBus) Subscribe(ctx context.Context) (<-chan store.DomainEvent, error) {
-	ch := make(chan store.DomainEvent, 64)
-	b.mu.Lock()
-	b.subs[ch] = struct{}{}
-	b.mu.Unlock()
-
-	go func() {
-		<-ctx.Done()
-		b.mu.Lock()
-		delete(b.subs, ch)
-		close(ch)
-		b.mu.Unlock()
-	}()
-	return ch, nil
-}
-
-func (b *NotifyEventBus) Close() error {
-	b.cancel()
-	b.wg.Wait()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for ch := range b.subs {
-		delete(b.subs, ch)
-		close(ch)
-	}
-	return nil
-}
+func (b *NotifyEventBus) Close() error { b.cancel(); b.wg.Wait(); return b.EventHub.Close() }

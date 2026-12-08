@@ -2,10 +2,17 @@ package datasource
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,18 +20,20 @@ import (
 	"time"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/go-sql-driver/mysql"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 )
 
+const dsCacheTTL = 15 * time.Second
+
 var dialerSeq atomic.Uint64
 
-// QueryResult represents a bounded read-only SQL execution result.
 type QueryResult struct {
 	Rows      []map[string]any `json:"rows"`
 	RowCount  int              `json:"rowCount"`
@@ -32,406 +41,631 @@ type QueryResult struct {
 	DriverSQL string           `json:"driverSql,omitempty"`
 }
 
-// Registry manages pooled DataSource connections for PostgreSQL, MySQL, and Demo/local SQLite,
-// enforcing NetGuard IP pinning and read-only session isolation.
-type Registry struct {
-	store    store.Store
-	netGuard *NetGuard
-
-	mu         sync.Mutex
-	pgPools    map[string]*pgPoolEntry
-	mysqlDBs   map[string]*sqlDBEntry
-	sqliteDBs  map[string]*sql.DB
-	dialNetKey string
-	dialOnce   sync.Once
+type dsCacheEntry struct {
+	dialect, status string
+	fp              string
+	conn            *store.DatasourceConnection
+	seq             uint64
+	expNano         int64
 }
 
-type pgPoolEntry struct {
-	fingerprint string
-	pool        *pgxpool.Pool
+type dsLoadCall struct {
+	done chan struct{}
+	ent  dsCacheEntry
+	err  error
 }
 
 type sqlDBEntry struct {
-	fingerprint string
-	db          *sql.DB
+	fp   string
+	db   *sql.DB
+	pool *pgxpool.Pool
 }
 
-// NewRegistry creates a DataSource Registry backed by metadataStore and netGuard.
+func (e *sqlDBEntry) close() {
+	if e.db != nil {
+		_ = e.db.Close()
+	}
+	if e.pool != nil {
+		e.pool.Close()
+	}
+}
+
+type sqliteEntry struct {
+	db      *sql.DB
+	roDB    *sql.DB
+	owned   bool
+	mu      sync.Mutex
+	roConn  *sql.Conn
+	roStmts map[string]*sql.Stmt
+}
+
+func (e *sqliteEntry) closeAll() {
+	e.releaseROConn()
+	if e.owned {
+		if e.roDB != nil {
+			_ = e.roDB.Close()
+		}
+		if e.db != nil {
+			_ = e.db.Close()
+		}
+	}
+}
+
+func (e *sqliteEntry) releaseROConnLocked() {
+	for k, st := range e.roStmts {
+		_ = st.Close()
+		delete(e.roStmts, k)
+	}
+	if e.roConn != nil {
+		_, _ = e.roConn.ExecContext(context.Background(), `PRAGMA query_only = OFF;`)
+		_ = e.roConn.Close()
+		e.roConn = nil
+	}
+}
+func (e *sqliteEntry) releaseROConn() { e.mu.Lock(); e.releaseROConnLocked(); e.mu.Unlock() }
+
+type Registry struct {
+	store          store.Store
+	netGuard       *NetGuard
+	cb             *guardrails.CircuitBreaker
+	httpTrans      *http.Transport
+	dsMu           sync.RWMutex
+	dsCache        map[string]dsCacheEntry
+	dsSfMu         sync.Mutex
+	dsInflight     map[string]*dsLoadCall
+	protectedPaths map[string]bool
+	mu             sync.Mutex
+	sqlDBs         map[string]*sqlDBEntry
+	sqliteDBs      map[string]*sqliteEntry
+	dialNetKey     string
+	dialOnce       sync.Once
+}
+
 func NewRegistry(metadataStore store.Store, netGuard *NetGuard) *Registry {
 	if netGuard == nil {
 		netGuard = NewNetGuard(nil, false)
 	}
 	return &Registry{
-		store:     metadataStore,
-		netGuard:  netGuard,
-		pgPools:   make(map[string]*pgPoolEntry),
-		mysqlDBs:  make(map[string]*sqlDBEntry),
-		sqliteDBs: make(map[string]*sql.DB),
+		store: metadataStore, netGuard: netGuard, cb: guardrails.NewCircuitBreaker(5, 15*time.Second),
+		httpTrans:      &http.Transport{DialContext: netGuard.DialContext, MaxIdleConnsPerHost: 16, IdleConnTimeout: 60 * time.Second},
+		dsCache:        make(map[string]dsCacheEntry),
+		dsInflight:     make(map[string]*dsLoadCall),
+		protectedPaths: make(map[string]bool),
+		sqlDBs:         make(map[string]*sqlDBEntry), sqliteDBs: make(map[string]*sqliteEntry),
 	}
 }
 
-// RegisterSQLiteDB attaches an existing in-memory or local SQLite *sql.DB (used by bastionsql demo and tests).
-func (r *Registry) RegisterSQLiteDB(dsID string, db *sql.DB) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.sqliteDBs[dsID] = db
+func extractSQLiteFilePath(dsn string) (string, bool) {
+	s := strings.TrimSpace(dsn)
+	if s == "" || s == ":memory:" || strings.Contains(s, "mode=memory") {
+		return "", false
+	}
+	if strings.HasPrefix(strings.ToLower(s), "file:") {
+		if u, err := url.Parse(s); err == nil && u.Path != "" {
+			s = u.Path
+			if runtime.GOOS == "windows" && len(s) >= 3 && s[0] == '/' && s[2] == ':' {
+				s = s[1:]
+			}
+		} else {
+			s = s[5:]
+			if idx := strings.IndexByte(s, '?'); idx >= 0 {
+				s = s[:idx]
+			}
+		}
+	}
+	abs, err := filepath.Abs(s)
+	if err != nil {
+		abs = filepath.Clean(s)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	if runtime.GOOS == "windows" {
+		abs = strings.ToLower(abs)
+	}
+	return abs, true
 }
 
-// GetMetadata returns the safe non-secret datasource record from the Store.
+func (r *Registry) SetProtectedPath(dsn string) {
+	p, ok := extractSQLiteFilePath(dsn)
+	if !ok {
+		return
+	}
+	r.mu.Lock()
+	r.protectedPaths[p] = true
+	r.mu.Unlock()
+}
+
+func (r *Registry) isProtectedSQLitePath(dsn string) bool {
+	p, ok := extractSQLiteFilePath(dsn)
+	if !ok {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.protectedPaths[p]
+}
+
+func (r *Registry) NetGuard() *NetGuard { return r.netGuard }
+
+func (r *Registry) RegisterSQLiteDB(dsID string, db *sql.DB) {
+	r.mu.Lock()
+	old := r.sqliteDBs[dsID]
+	r.sqliteDBs[dsID] = &sqliteEntry{db: db}
+	r.mu.Unlock()
+	if old != nil {
+		old.closeAll()
+	}
+}
+
+func retirePoolAsync(e *sqlDBEntry) {
+	if e != nil {
+		time.AfterFunc(30*time.Second, e.close)
+	}
+}
+
+func (r *Registry) Evict(dsID string) {
+	if r.cb != nil {
+		r.cb.Reset(dsID)
+	}
+	r.dsMu.Lock()
+	delete(r.dsCache, dsID)
+	r.dsMu.Unlock()
+	r.mu.Lock()
+	for _, prefix := range []string{"postgresql:", "mysql:"} {
+		if e, ok := r.sqlDBs[prefix+dsID]; ok {
+			delete(r.sqlDBs, prefix+dsID)
+			retirePoolAsync(e)
+		}
+	}
+	oldSQ := r.sqliteDBs[dsID]
+	delete(r.sqliteDBs, dsID)
+	r.mu.Unlock()
+	if oldSQ != nil {
+		oldSQ.closeAll()
+	}
+}
+
+func (r *Registry) Close() error {
+	r.dsMu.Lock()
+	clear(r.dsCache)
+	r.dsMu.Unlock()
+	r.mu.Lock()
+	dbs, sqs := r.sqlDBs, r.sqliteDBs
+	r.sqlDBs, r.sqliteDBs = make(map[string]*sqlDBEntry), make(map[string]*sqliteEntry)
+	r.mu.Unlock()
+	for _, e := range dbs {
+		e.close()
+	}
+	for _, e := range sqs {
+		e.closeAll()
+	}
+	if r.httpTrans != nil {
+		r.httpTrans.CloseIdleConnections()
+	}
+	return nil
+}
+
+func (r *Registry) storeSeq() uint64 {
+	if mp, ok := r.store.(interface{ MutationSeq() uint64 }); ok {
+		return mp.MutationSeq()
+	}
+	return 0
+}
 func (r *Registry) GetMetadata(ctx context.Context, dsID string) (*store.DatasourceRecord, error) {
 	rec, _, err := r.store.GetDatasource(ctx, dsID)
 	return rec, err
 }
 
-// ExecuteReadOnly runs a bounded, read-only SQL query against dsID with ordered driverArgs.
-func (r *Registry) ExecuteReadOnly(
-	ctx context.Context,
-	dsID string,
-	driverSQL string,
-	driverArgs []any,
-	timeoutMs int,
-	maxRows int,
-) (QueryResult, error) {
-	if maxRows <= 0 {
-		maxRows = 100
+func (r *Registry) loadDatasourceEntry(ctx context.Context, dsID string, checkStatus bool) (dsCacheEntry, error) {
+	seq, now := r.storeSeq(), time.Now().UnixNano()
+	r.dsMu.RLock()
+	ent, ok := r.dsCache[dsID]
+	r.dsMu.RUnlock()
+	if ok && ent.seq == seq && now < ent.expNano {
+		if checkStatus && ent.status == "unavailable" {
+			return dsCacheEntry{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is currently unavailable", dsID), map[string]any{"retry": true})
+		}
+		return ent, nil
 	}
-	if timeoutMs <= 0 {
-		timeoutMs = 3000
+
+	r.dsSfMu.Lock()
+	if call, exists := r.dsInflight[dsID]; exists {
+		r.dsSfMu.Unlock()
+		select {
+		case <-call.done:
+			if call.err != nil {
+				return dsCacheEntry{}, call.err
+			}
+			if checkStatus && call.ent.status == "unavailable" {
+				return dsCacheEntry{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is currently unavailable", dsID), map[string]any{"retry": true})
+			}
+			return call.ent, nil
+		case <-ctx.Done():
+			return dsCacheEntry{}, ctx.Err()
+		}
 	}
+	call := &dsLoadCall{done: make(chan struct{})}
+	r.dsInflight[dsID] = call
+	r.dsSfMu.Unlock()
+
+	defer func() {
+		r.dsSfMu.Lock()
+		delete(r.dsInflight, dsID)
+		r.dsSfMu.Unlock()
+		close(call.done)
+	}()
 
 	rec, connCfg, err := r.store.GetDatasource(ctx, dsID)
 	if err != nil {
-		return QueryResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to load datasource %q: %v", dsID, err), map[string]any{"retry": true})
+		call.err = berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to load datasource %q: %v", dsID, err), map[string]any{"retry": true})
+		return dsCacheEntry{}, call.err
 	}
 	if rec == nil || connCfg == nil {
-		return QueryResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is not registered", dsID), map[string]any{"retry": false})
+		call.err = berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is not registered", dsID))
+		return dsCacheEntry{}, call.err
 	}
-	if rec.Status == "unavailable" {
-		return QueryResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is currently unavailable", dsID), map[string]any{"retry": true})
+	ent = dsCacheEntry{
+		dialect: sqlast.NormalizeDialect(rec.Dialect),
+		status:  rec.Status,
+		fp:      connFingerprint(*connCfg),
+		conn:    connCfg,
+		seq:     r.storeSeq(),
+		expNano: time.Now().UnixNano() + int64(dsCacheTTL),
 	}
+	call.ent = ent
+	r.dsMu.Lock()
+	r.dsCache[dsID] = ent
+	r.dsMu.Unlock()
+	if checkStatus && rec.Status == "unavailable" {
+		return dsCacheEntry{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is currently unavailable", dsID), map[string]any{"retry": true})
+	}
+	return ent, nil
+}
 
-	dialect := sqlast.NormalizeDialect(rec.Dialect)
-	cleanSQL, err := sqlast.StripTrailingSemicolon(driverSQL, dialect)
+func (r *Registry) loadDatasource(ctx context.Context, dsID string, checkStatus bool) (string, *store.DatasourceConnection, error) {
+	ent, err := r.loadDatasourceEntry(ctx, dsID, checkStatus)
 	if err != nil {
-		return QueryResult{}, berr.New(berr.CodeSQLRejected, err.Error())
+		return "", nil, err
 	}
+	return ent.dialect, ent.conn, nil
+}
 
+func (r *Registry) prepareSQL(ctx context.Context, dsID, driverSQL string, timeoutMs int, checkStatus bool) (string, *store.DatasourceConnection, string, string, int, error) {
+	if timeoutMs <= 0 {
+		timeoutMs = 3000
+	}
+	ent, err := r.loadDatasourceEntry(ctx, dsID, checkStatus)
+	if err != nil {
+		return "", nil, "", "", 0, err
+	}
+	cleanSQL, err := sqlast.StripTrailingSemicolon(driverSQL, ent.dialect)
+	if err != nil {
+		return "", nil, "", "", 0, berr.New(berr.CodeSQLRejected, err.Error())
+	}
+	return ent.dialect, ent.conn, ent.fp, cleanSQL, timeoutMs, nil
+}
+
+func (r *Registry) recordCircuitOutcome(dsID string, err error) bool {
+	if r.cb == nil || dsID == "" {
+		return true
+	}
+	if err == nil {
+		r.cb.RecordSuccess(dsID)
+		return true
+	}
+	if be, ok := berr.AsBastionError(err); ok && (be.Code == berr.CodeDatasourceUnavailable || be.Code == berr.CodeTimeout) {
+		r.cb.RecordFailure(dsID)
+		return true
+	}
+	r.cb.ReleaseProbe(dsID)
+	return true
+}
+
+func (r *Registry) ExecuteReadOnly(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows int) (QueryResult, error) {
+	if maxRows <= 0 {
+		maxRows = 100
+	}
+	if err := r.cb.Allow(dsID); err != nil {
+		return QueryResult{}, err
+	}
+	cbHandled := false
+	defer func() {
+		if !cbHandled {
+			r.cb.ReleaseProbe(dsID)
+		}
+	}()
+	res, err := r.executeReadOnlyInner(ctx, dsID, driverSQL, driverArgs, timeoutMs, maxRows)
+	cbHandled = r.recordCircuitOutcome(dsID, err)
+	return res, err
+}
+
+func (r *Registry) executeReadOnlyInner(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows int) (QueryResult, error) {
+	dialect, connCfg, fp, cleanSQL, timeoutMs, err := r.prepareSQL(ctx, dsID, driverSQL, timeoutMs, true)
+	if err != nil {
+		return QueryResult{}, err
+	}
 	qCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
-
-	switch dialect {
-	case "postgresql":
-		return r.execPGReadOnly(qCtx, dsID, *connCfg, cleanSQL, driverArgs, timeoutMs, maxRows)
-	case "mysql":
-		return r.execMySQLReadOnly(qCtx, dsID, *connCfg, cleanSQL, driverArgs, maxRows)
-	case "sqlite":
+	if dialect == "sqlite" {
 		return r.execSQLiteReadOnly(qCtx, dsID, *connCfg, cleanSQL, driverArgs, maxRows)
-	default:
-		return QueryResult{}, berr.New(berr.CodeSQLRejected, fmt.Sprintf("Unsupported dialect %q", rec.Dialect))
 	}
-}
-
-// Close releases all pooled DataSource connections owned by this Registry.
-func (r *Registry) Close() error {
-	r.mu.Lock()
-	pg := r.pgPools
-	my := r.mysqlDBs
-	r.pgPools = make(map[string]*pgPoolEntry)
-	r.mysqlDBs = make(map[string]*sqlDBEntry)
-	r.mu.Unlock()
-
-	for _, entry := range pg {
-		entry.pool.Close()
-	}
-	for _, entry := range my {
-		_ = entry.db.Close()
-	}
-	return nil
-}
-
-func (r *Registry) getPGPool(ctx context.Context, dsID string, conn store.DatasourceConnection) (*pgxpool.Pool, error) {
-	connStr, host, err := buildPGConnString(conn)
-	if err != nil {
-		return nil, err
-	}
-	if err := r.netGuard.ValidateHost(host); err != nil {
-		return nil, err
-	}
-
-	r.mu.Lock()
-	if existing, ok := r.pgPools[dsID]; ok && existing.fingerprint == connStr {
-		r.mu.Unlock()
-		return existing.pool, nil
-	}
-	r.mu.Unlock()
-
-	cfg, err := pgxpool.ParseConfig(connStr)
-	if err != nil {
-		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Invalid PostgreSQL connection configuration: %v", err))
-	}
-	cfg.MaxConns = 10
-	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
-	cfg.ConnConfig.DialFunc = r.netGuard.DialContext
-	if conn.SSL != nil && conn.SSL.Enabled {
-		tlsCfg, _, tErr := BuildTLSConfig(host, conn.SSL)
-		if tErr != nil {
-			return nil, tErr
-		}
-		cfg.ConnConfig.TLSConfig = tlsCfg
-	}
-
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		return nil, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot initialize PostgreSQL pool for %q: %v", dsID, err), map[string]any{"retry": true})
-	}
-
-	r.mu.Lock()
-	if prev, ok := r.pgPools[dsID]; ok {
-		prev.pool.Close()
-	}
-	r.pgPools[dsID] = &pgPoolEntry{fingerprint: connStr, pool: pool}
-	r.mu.Unlock()
-	return pool, nil
-}
-
-func (r *Registry) execPGReadOnly(
-	ctx context.Context,
-	dsID string,
-	conn store.DatasourceConnection,
-	cleanSQL string,
-	driverArgs []any,
-	timeoutMs int,
-	maxRows int,
-) (QueryResult, error) {
-	pool, err := r.getPGPool(ctx, dsID, conn)
+	db, err := r.getNetworkSQLDBWithFP(qCtx, dialect, dsID, *connCfg, fp)
 	if err != nil {
 		return QueryResult{}, err
 	}
-
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	tx, err := db.BeginTx(qCtx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return QueryResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot open read-only PG transaction on %q: %v", dsID, err), map[string]any{"retry": true})
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-
-	if _, err := tx.Exec(ctx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs)); err != nil {
-		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Failed to apply statement_timeout: %v", err))
-	}
-
-	boundedSQL := fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT $%d", cleanSQL, len(driverArgs)+1)
-	args := append(append([]any(nil), driverArgs...), maxRows+1)
-
-	rows, err := tx.Query(ctx, boundedSQL, args...)
-	if err != nil {
-		if ctx.Err() != nil {
-			return QueryResult{}, berr.New(berr.CodeTimeout, fmt.Sprintf("Query execution exceeded timeout limit of %d ms", timeoutMs), map[string]any{"retry": true})
-		}
-		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Database query execution failed: %v", err))
-	}
-	defer rows.Close()
-
-	descs := rows.FieldDescriptions()
-	outRows := make([]map[string]any, 0, maxRows)
-	truncated := false
-
-	for rows.Next() {
-		if len(outRows) >= maxRows {
-			truncated = true
-			break
-		}
-		vals, err := rows.Values()
-		if err != nil {
-			return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Read PG row values: %v", err))
-		}
-		rowMap := make(map[string]any, len(descs))
-		for i, fd := range descs {
-			rowMap[string(fd.Name)] = normalizePGValue(vals[i])
-		}
-		outRows = append(outRows, rowMap)
-	}
-	if err := rows.Err(); err != nil {
-		if ctx.Err() != nil {
-			return QueryResult{}, berr.New(berr.CodeTimeout, fmt.Sprintf("Query execution exceeded timeout limit of %d ms", timeoutMs), map[string]any{"retry": true})
-		}
-		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Database query iteration failed: %v", err))
-	}
-	rows.Close()
-
-	if err := tx.Commit(ctx); err != nil {
-		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Commit PG read-only transaction: %v", err))
-	}
-
-	return QueryResult{
-		Rows:      outRows,
-		RowCount:  len(outRows),
-		Truncated: truncated,
-		DriverSQL: boundedSQL,
-	}, nil
-}
-
-func (r *Registry) ensureMySQLDialer() string {
-	r.dialOnce.Do(func() {
-		name := fmt.Sprintf("bastion_tcp_%d", dialerSeq.Add(1))
-		mysql.RegisterDialContext(name, func(ctx context.Context, addr string) (net.Conn, error) {
-			return r.netGuard.DialContext(ctx, "tcp", addr)
-		})
-		r.dialNetKey = name
-	})
-	return r.dialNetKey
-}
-
-func (r *Registry) getMySQLDB(dsID string, conn store.DatasourceConnection) (*sql.DB, error) {
-	dialNet := r.ensureMySQLDialer()
-	dsn, host, err := buildMySQLDSN(conn, dialNet)
-	if err != nil {
-		return nil, err
-	}
-	if conn.SSL != nil && conn.SSL.Enabled {
-		tlsCfg, tlsKey, tErr := BuildTLSConfig(host, conn.SSL)
-		if tErr != nil {
-			return nil, tErr
-		}
-		if tlsCfg != nil {
-			if err := mysql.RegisterTLSConfig(tlsKey, tlsCfg); err != nil {
-				return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Register MySQL TLS config: %v", err))
-			}
-			mCfg, _ := mysql.ParseDSN(dsn)
-			if mCfg != nil {
-				mCfg.TLSConfig = tlsKey
-				dsn = mCfg.FormatDSN()
-			}
-		}
-	}
-	if err := r.netGuard.ValidateHost(host); err != nil {
-		return nil, err
-	}
-
-	r.mu.Lock()
-	if existing, ok := r.mysqlDBs[dsID]; ok && existing.fingerprint == dsn {
-		r.mu.Unlock()
-		return existing.db, nil
-	}
-	r.mu.Unlock()
-
-	db, err := sql.Open("mysql", dsn)
-	if err != nil {
-		return nil, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot open MySQL pool for %q: %v", dsID, err), map[string]any{"retry": true})
-	}
-	db.SetMaxOpenConns(10)
-	db.SetConnMaxIdleTime(30 * time.Second)
-
-	r.mu.Lock()
-	if prev, ok := r.mysqlDBs[dsID]; ok {
-		_ = prev.db.Close()
-	}
-	r.mysqlDBs[dsID] = &sqlDBEntry{fingerprint: dsn, db: db}
-	r.mu.Unlock()
-	return db, nil
-}
-
-func (r *Registry) execMySQLReadOnly(
-	ctx context.Context,
-	dsID string,
-	conn store.DatasourceConnection,
-	cleanSQL string,
-	driverArgs []any,
-	maxRows int,
-) (QueryResult, error) {
-	db, err := r.getMySQLDB(dsID, conn)
-	if err != nil {
-		return QueryResult{}, err
-	}
-
-	sqlConn, err := db.Conn(ctx)
-	if err != nil {
-		return QueryResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot checkout MySQL connection for %q: %v", dsID, err), map[string]any{"retry": true})
-	}
-	defer func() { _ = sqlConn.Close() }()
-
-	if _, err := sqlConn.ExecContext(ctx, "SET SESSION TRANSACTION READ ONLY"); err != nil {
-		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Failed to set MySQL read-only session: %v", err))
-	}
-	tx, err := sqlConn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Failed to begin MySQL read-only tx: %v", err))
+		return QueryResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Open read-only tx on %q: %v", dsID, err), map[string]any{"retry": true})
 	}
 	defer func() { _ = tx.Rollback() }()
-
-	boundedSQL := fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT ?", cleanSQL)
-	args := append(append([]any(nil), driverArgs...), maxRows+1)
-
-	rows, err := tx.QueryContext(ctx, boundedSQL, args...)
-	if err != nil {
-		if ctx.Err() != nil {
-			return QueryResult{}, berr.New(berr.CodeTimeout, "MySQL query execution timed out", map[string]any{"retry": true})
+	var boundedSQL string
+	if dialect == "postgresql" {
+		if _, err := tx.ExecContext(qCtx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs)); err != nil {
+			return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Apply statement_timeout: %v", err))
 		}
-		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("MySQL query execution failed: %v", err))
+		boundedSQL = fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT $%d", cleanSQL, len(driverArgs)+1)
+	} else {
+		_, _ = tx.ExecContext(qCtx, fmt.Sprintf(`SET SESSION max_execution_time = %d`, timeoutMs))
+		boundedSQL = fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT ?", cleanSQL)
+	}
+	args := appendArg(driverArgs, maxRows+1)
+	rows, err := tx.QueryContext(qCtx, boundedSQL, args...)
+	if err != nil {
+		return QueryResult{}, wrapQueryErr(qCtx, err, timeoutMs, "Database query execution failed")
 	}
 	defer func() { _ = rows.Close() }()
-
 	res, err := collectSQLRows(rows, maxRows, boundedSQL)
 	if err != nil {
 		return QueryResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Commit MySQL read-only tx: %v", err))
+		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Commit read-only tx: %v", err))
 	}
 	return res, nil
 }
 
-func (r *Registry) execSQLiteReadOnly(
-	ctx context.Context,
-	dsID string,
-	conn store.DatasourceConnection,
-	cleanSQL string,
-	driverArgs []any,
-	maxRows int,
-) (QueryResult, error) {
+func appendArg(driverArgs []any, tail any) []any {
+	args := make([]any, len(driverArgs)+1)
+	copy(args, driverArgs)
+	args[len(driverArgs)] = tail
+	return args
+}
+
+func (r *Registry) getNetworkSQLDB(ctx context.Context, dialect, dsID string, conn store.DatasourceConnection) (*sql.DB, error) {
+	return r.getNetworkSQLDBWithFP(ctx, dialect, dsID, conn, connFingerprint(conn))
+}
+
+func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, dialect, dsID string, conn store.DatasourceConnection, fp string) (*sql.DB, error) {
+	if dialect != "postgresql" && dialect != "mysql" {
+		return nil, berr.New(berr.CodeSQLRejected, fmt.Sprintf("Unsupported dialect %q", dialect))
+	}
+	key := dialect + ":" + dsID
 	r.mu.Lock()
-	db := r.sqliteDBs[dsID]
+	if cur, ok := r.sqlDBs[key]; ok && cur.fp == fp {
+		r.mu.Unlock()
+		return cur.db, nil
+	}
 	r.mu.Unlock()
 
-	if db == nil {
-		dsn := conn.RawPath
-		if dsn == "" {
-			dsn = conn.Database
-		}
-		if dsn == "" {
-			return QueryResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("SQLite datasource %q has no path or registered handle", dsID))
-		}
-		opened, err := sql.Open("sqlite", dsn)
+	var entry *sqlDBEntry
+	if dialect == "postgresql" {
+		connStr, host, err := buildPGConnString(conn)
 		if err != nil {
-			return QueryResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Open SQLite datasource %q: %v", dsID, err))
+			return nil, err
 		}
-		opened.SetMaxOpenConns(1)
-		r.mu.Lock()
-		r.sqliteDBs[dsID] = opened
+		if err := r.netGuard.ValidateHost(host); err != nil {
+			return nil, err
+		}
+		cfg, err := pgxpool.ParseConfig(connStr)
+		if err != nil {
+			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Invalid PostgreSQL configuration: %v", err))
+		}
+		cfg.MaxConns, cfg.ConnConfig.ConnectTimeout, cfg.ConnConfig.DialFunc = 10, 5*time.Second, r.netGuard.DialContext
+		if conn.SSL != nil && conn.SSL.Enabled {
+			if cfg.ConnConfig.TLSConfig, _, err = BuildTLSConfig(host, conn.SSL, r.netGuard.DevInsecure); err != nil {
+				return nil, err
+			}
+		}
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			return nil, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot initialize PostgreSQL pool for %q: %v", dsID, err), map[string]any{"retry": true})
+		}
+		entry = &sqlDBEntry{fp: fp, db: stdlib.OpenDBFromPool(pool), pool: pool}
+	} else {
+		dsn, host, err := buildMySQLDSN(conn, r.ensureMySQLDialer())
+		if err != nil {
+			return nil, err
+		}
+		if err := r.netGuard.ValidateHost(host); err != nil {
+			return nil, err
+		}
+		if conn.SSL != nil && conn.SSL.Enabled {
+			tlsCfg, tlsKey, tErr := BuildTLSConfig(host, conn.SSL, r.netGuard.DevInsecure)
+			if tErr != nil {
+				return nil, tErr
+			}
+			if tlsCfg != nil {
+				if err := mysql.RegisterTLSConfig(tlsKey, tlsCfg); err != nil {
+					return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Register MySQL TLS config: %v", err))
+				}
+				if mCfg, _ := mysql.ParseDSN(dsn); mCfg != nil {
+					mCfg.TLSConfig = tlsKey
+					dsn = mCfg.FormatDSN()
+				}
+			}
+		}
+		db, err := sql.Open("mysql", dsn)
+		if err != nil {
+			return nil, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot open MySQL pool for %q: %v", dsID, err), map[string]any{"retry": true})
+		}
+		db.SetMaxOpenConns(10)
+		db.SetConnMaxIdleTime(30 * time.Second)
+		entry = &sqlDBEntry{fp: fp, db: db}
+	}
+	r.mu.Lock()
+	if cur, ok := r.sqlDBs[key]; ok && cur.fp == fp {
 		r.mu.Unlock()
-		db = opened
+		entry.close()
+		return cur.db, nil
+	} else if ok {
+		retirePoolAsync(cur)
 	}
+	r.sqlDBs[key] = entry
+	r.mu.Unlock()
+	return entry.db, nil
+}
 
-	sqlConn, err := db.Conn(ctx)
+func (r *Registry) ensureMySQLDialer() string {
+	r.dialOnce.Do(func() {
+		key := fmt.Sprintf("bastion_tcp_%d", dialerSeq.Add(1))
+		mysql.RegisterDialContext(key, func(ctx context.Context, addr string) (net.Conn, error) { return r.netGuard.DialContext(ctx, "tcp", addr) })
+		r.dialNetKey = key
+	})
+	return r.dialNetKey
+}
+
+func buildSQLiteReadOnlyDSN(dsn string) string {
+	s := strings.TrimSpace(dsn)
+	if strings.HasPrefix(strings.ToLower(s), "file:") {
+		if u, err := url.Parse(s); err == nil {
+			q := u.Query()
+			q.Set("mode", "ro")
+			u.RawQuery = q.Encode()
+			return u.String()
+		}
+	}
+	abs, err := filepath.Abs(s)
 	if err != nil {
-		return QueryResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Checkout SQLite connection %q: %v", dsID, err))
+		abs = filepath.Clean(s)
 	}
-	defer func() { _ = sqlConn.Close() }()
+	return "file:" + filepath.ToSlash(abs) + "?mode=ro"
+}
 
-	if _, err := sqlConn.ExecContext(ctx, `PRAGMA query_only = ON;`); err != nil {
-		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Enable SQLite query_only: %v", err))
+func (r *Registry) getSQLiteEntry(dsID string, conn store.DatasourceConnection) (*sqliteEntry, error) {
+	r.mu.Lock()
+	if e := r.sqliteDBs[dsID]; e != nil {
+		r.mu.Unlock()
+		return e, nil
 	}
-	defer func() {
-		_, _ = sqlConn.ExecContext(context.Background(), `PRAGMA query_only = OFF;`)
-	}()
-
-	boundedSQL := fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT ?", cleanSQL)
-	args := append(append([]any(nil), driverArgs...), maxRows+1)
-
-	rows, err := sqlConn.QueryContext(ctx, boundedSQL, args...)
+	r.mu.Unlock()
+	dsn := strings.TrimSpace(conn.RawPath)
+	if dsn == "" {
+		dsn = strings.TrimSpace(conn.ConnectionString)
+	}
+	if dsn == "" || dsn == ":memory:" {
+		return nil, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("SQLite datasource %q is not registered or lacks path", dsID))
+	}
+	if r.isProtectedSQLitePath(dsn) {
+		return nil, berr.New(berr.CodeForbidden, "SQLite datasource cannot target the BastionSQL metadata database")
+	}
+	opened, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("SQLite query failed: %v", err))
+		return nil, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Open SQLite datasource %q: %v", dsID, err))
+	}
+	opened.SetMaxOpenConns(1)
+	isFile := !strings.Contains(dsn, ":memory:") && !strings.Contains(dsn, "mode=memory")
+	var roOpened *sql.DB
+	if isFile {
+		_, _ = opened.Exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;`)
+		if ro, roErr := sql.Open("sqlite", buildSQLiteReadOnlyDSN(dsn)); roErr == nil {
+			ro.SetMaxOpenConns(min(max(runtime.NumCPU(), 2), 8))
+			if _, pErr := ro.Exec(`PRAGMA busy_timeout = 5000; PRAGMA query_only = ON;`); pErr == nil {
+				roOpened = ro
+			} else {
+				_ = ro.Close()
+			}
+		}
+	}
+	r.mu.Lock()
+	if e := r.sqliteDBs[dsID]; e != nil {
+		r.mu.Unlock()
+		_ = opened.Close()
+		if roOpened != nil {
+			_ = roOpened.Close()
+		}
+		return e, nil
+	}
+	entry := &sqliteEntry{db: opened, roDB: roOpened, owned: true}
+	r.sqliteDBs[dsID] = entry
+	r.mu.Unlock()
+	return entry, nil
+}
+
+func (r *Registry) getSQLiteDB(dsID string, conn store.DatasourceConnection) (*sql.DB, error) {
+	e, err := r.getSQLiteEntry(dsID, conn)
+	if err != nil {
+		return nil, err
+	}
+	return e.db, nil
+}
+
+func (r *Registry) execSQLiteReadOnly(ctx context.Context, dsID string, conn store.DatasourceConnection, cleanSQL string, driverArgs []any, maxRows int) (QueryResult, error) {
+	entry, err := r.getSQLiteEntry(dsID, conn)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	boundedSQL := "SELECT * FROM (\n" + cleanSQL + "\n) AS bastion_bounded LIMIT ?"
+	if entry.roDB != nil {
+		rows, err := entry.roDB.QueryContext(ctx, boundedSQL, appendArg(driverArgs, maxRows+1)...)
+		if err != nil {
+			return QueryResult{}, wrapQueryErr(ctx, err, 0, "SQLite query failed")
+		}
+		defer func() { _ = rows.Close() }()
+		return collectSQLRows(rows, maxRows, boundedSQL)
+	}
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	ensureConn := func() error {
+		if entry.roConn != nil {
+			return nil
+		}
+		c, err := entry.db.Conn(ctx)
+		if err != nil {
+			return berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Checkout SQLite connection %q: %v", dsID, err))
+		}
+		if _, err := c.ExecContext(ctx, `PRAGMA query_only = ON;`); err != nil {
+			_ = c.Close()
+			return berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Enable SQLite query_only: %v", err))
+		}
+		entry.roConn = c
+		return nil
+	}
+	if err := ensureConn(); err != nil {
+		return QueryResult{}, err
+	}
+	if entry.roStmts == nil {
+		entry.roStmts = make(map[string]*sql.Stmt, 16)
+	}
+	stmt := entry.roStmts[boundedSQL]
+	if stmt == nil {
+		if len(entry.roStmts) >= 128 {
+			for k, st := range entry.roStmts {
+				_ = st.Close()
+				delete(entry.roStmts, k)
+			}
+		}
+		stmt, err = entry.roConn.PrepareContext(ctx, boundedSQL)
+		if errors.Is(err, sql.ErrConnDone) {
+			entry.releaseROConnLocked()
+			if err = ensureConn(); err != nil {
+				return QueryResult{}, err
+			}
+			entry.roStmts = make(map[string]*sql.Stmt, 16)
+			stmt, err = entry.roConn.PrepareContext(ctx, boundedSQL)
+		}
+		if err != nil {
+			return QueryResult{}, wrapQueryErr(ctx, err, 0, "SQLite query failed")
+		}
+		entry.roStmts[boundedSQL] = stmt
+	}
+	rows, err := stmt.QueryContext(ctx, appendArg(driverArgs, maxRows+1)...)
+	if err != nil {
+		_ = stmt.Close()
+		delete(entry.roStmts, boundedSQL)
+		return QueryResult{}, wrapQueryErr(ctx, err, 0, "SQLite query failed")
 	}
 	defer func() { _ = rows.Close() }()
-
 	return collectSQLRows(rows, maxRows, boundedSQL)
 }
 
@@ -440,42 +674,39 @@ func collectSQLRows(rows *sql.Rows, maxRows int, driverSQL string) (QueryResult,
 	if err != nil {
 		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Read result columns: %v", err))
 	}
-	outRows := make([]map[string]any, 0, maxRows)
-	truncated := false
-
+	outRows, dest, ptrs, truncated := make([]map[string]any, 0, min(maxRows, 64)), make([]any, len(cols)), make([]any, len(cols)), false
+	for i := range dest {
+		ptrs[i] = &dest[i]
+	}
 	for rows.Next() {
 		if len(outRows) >= maxRows {
 			truncated = true
 			break
 		}
-		dest := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range dest {
-			ptrs[i] = &dest[i]
-		}
 		if err := rows.Scan(ptrs...); err != nil {
 			return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Scan SQL row: %v", err))
 		}
-		rowMap := make(map[string]any, len(cols))
+		rm := make(map[string]any, len(cols))
 		for i, col := range cols {
-			rowMap[col] = normalizeSQLValue(dest[i])
+			rm[col] = normalizeSQLValue(dest[i])
 		}
-		outRows = append(outRows, rowMap)
+		outRows = append(outRows, rm)
 	}
 	if err := rows.Err(); err != nil {
-		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Iterate SQL rows: %v", err))
+		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("SQL row iteration failed: %v", err))
 	}
-
-	return QueryResult{
-		Rows:      outRows,
-		RowCount:  len(outRows),
-		Truncated: truncated,
-		DriverSQL: driverSQL,
-	}, nil
+	return QueryResult{Rows: outRows, RowCount: len(outRows), Truncated: truncated, DriverSQL: driverSQL}, nil
 }
 
 func normalizeSQLValue(v any) any {
 	switch val := v.(type) {
+	case pgtype.Numeric:
+		if f, err := val.Float64Value(); err == nil && f.Valid {
+			return f.Float64
+		}
+		return val
+	case [16]byte:
+		return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", val[0:4], val[4:6], val[6:8], val[8:10], val[10:16])
 	case []byte:
 		return string(val)
 	case time.Time:
@@ -485,127 +716,100 @@ func normalizeSQLValue(v any) any {
 	}
 }
 
-func normalizePGValue(v any) any {
-	switch val := v.(type) {
-	case pgtype.Numeric:
-		if !val.Valid {
-			return nil
-		}
-		if f, err := val.Float64Value(); err == nil && f.Valid {
-			return f.Float64
-		}
-		return fmt.Sprint(val)
-	case [16]byte:
-		return fmt.Sprintf("%x-%x-%x-%x-%x", val[0:4], val[4:6], val[6:8], val[8:10], val[10:16])
-	case []byte:
-		return string(val)
-	case time.Time:
-		return val.UTC().Format(time.RFC3339Nano)
-	default:
-		return val
+func wrapQueryErr(ctx context.Context, err error, timeoutMs int, msg string) error {
+	if ctx.Err() != nil {
+		return berr.New(berr.CodeTimeout, fmt.Sprintf("Query execution exceeded timeout limit of %d ms", timeoutMs), map[string]any{"retry": true})
 	}
+	return berr.New(berr.CodeExecutionFailed, fmt.Sprintf("%s: %v", msg, err))
+}
+
+func connFingerprint(conn store.DatasourceConnection) string {
+	b, _ := json.Marshal(conn)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 func buildPGConnString(conn store.DatasourceConnection) (string, string, error) {
 	if conn.ConnectionString != "" {
 		u, err := url.Parse(conn.ConnectionString)
-		if err != nil {
+		if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
 			return "", "", berr.New(berr.CodeValidationFailed, "Invalid PostgreSQL connectionString")
 		}
-		if u.Scheme != "postgres" && u.Scheme != "postgresql" {
-			return "", "", berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported PostgreSQL scheme %q", u.Scheme))
+		if u.Query().Has("host") || strings.ContainsAny(u.Host, ",/") || u.Hostname() == "" {
+			return "", "", berr.New(berr.CodeValidationFailed, "Multi-host or socket override PostgreSQL URLs are not permitted")
 		}
 		return conn.ConnectionString, u.Hostname(), nil
 	}
-	host := conn.Host
-	if host == "" {
-		return "", "", berr.New(berr.CodeValidationFailed, "PostgreSQL host is required")
+	if conn.Host == "" || strings.ContainsAny(conn.Host, ",/") {
+		return "", "", berr.New(berr.CodeValidationFailed, "Valid single PostgreSQL host is required")
 	}
 	port := conn.Port
 	if port <= 0 {
 		port = 5432
 	}
-	u := &url.URL{
-		Scheme: "postgres",
-		Host:   fmt.Sprintf("%s:%d", host, port),
-		Path:   "/" + strings.TrimPrefix(conn.Database, "/"),
-	}
+	u := &url.URL{Scheme: "postgres", Host: net.JoinHostPort(conn.Host, strconv.Itoa(port)), Path: "/" + strings.TrimPrefix(conn.Database, "/")}
 	if conn.User != "" {
+		u.User = url.User(conn.User)
 		if conn.Password != "" {
 			u.User = url.UserPassword(conn.User, conn.Password)
-		} else {
-			u.User = url.User(conn.User)
 		}
 	}
-	q := u.Query()
 	if conn.SSL != nil && conn.SSL.Enabled {
-		mode := conn.SSL.Mode
-		if mode == "" {
-			mode = "require"
+		m := conn.SSL.Mode
+		if m == "" {
+			m = "require"
 		}
-		q.Set("sslmode", mode)
+		u.RawQuery = "sslmode=" + url.QueryEscape(m)
 	}
-	u.RawQuery = q.Encode()
-	return u.String(), host, nil
+	return u.String(), conn.Host, nil
 }
 
 func buildMySQLDSN(conn store.DatasourceConnection, dialNet string) (string, string, error) {
-	if conn.ConnectionString != "" {
-		raw := strings.TrimSpace(conn.ConnectionString)
-		var cfg *mysql.Config
-		var err error
+	var cfg *mysql.Config
+	var host string
+	if raw := strings.TrimSpace(conn.ConnectionString); raw != "" {
 		if strings.HasPrefix(raw, "mysql://") {
-			u, perr := url.Parse(raw)
-			if perr != nil {
+			u, err := url.Parse(raw)
+			if err != nil || u.Hostname() == "" {
 				return "", "", berr.New(berr.CodeValidationFailed, "Invalid MySQL connection URL")
 			}
 			port := u.Port()
 			if port == "" {
 				port = "3306"
 			}
-			pwd, _ := u.User.Password()
-			cfg = mysql.NewConfig()
-			cfg.User = u.User.Username()
-			cfg.Passwd = pwd
-			cfg.Net = dialNet
-			cfg.Addr = u.Hostname() + ":" + port
-			cfg.DBName = strings.TrimPrefix(u.Path, "/")
-			cfg.ParseTime = true
-			if sslMode := u.Query().Get("ssl-mode"); sslMode != "" && !strings.EqualFold(sslMode, "DISABLED") {
+			cfg, host = mysql.NewConfig(), u.Hostname()
+			if u.User != nil {
+				cfg.User = u.User.Username()
+				cfg.Passwd, _ = u.User.Password()
+			}
+			cfg.Addr, cfg.DBName = net.JoinHostPort(host, port), strings.TrimPrefix(u.Path, "/")
+			if sm := u.Query().Get("ssl-mode"); sm != "" && !strings.EqualFold(sm, "DISABLED") {
 				cfg.TLSConfig = "true"
 			}
-			return cfg.FormatDSN(), u.Hostname(), nil
+		} else {
+			var err error
+			if cfg, err = mysql.ParseDSN(raw); err != nil {
+				return "", "", berr.New(berr.CodeValidationFailed, fmt.Sprintf("Invalid MySQL DSN: %v", err))
+			}
+			host = cfg.Addr
+			if h, _, sErr := net.SplitHostPort(cfg.Addr); sErr == nil {
+				host = h
+			}
 		}
-		cfg, err = mysql.ParseDSN(raw)
-		if err != nil {
-			return "", "", berr.New(berr.CodeValidationFailed, fmt.Sprintf("Invalid MySQL DSN: %v", err))
+	} else {
+		if conn.Host == "" {
+			return "", "", berr.New(berr.CodeValidationFailed, "MySQL host is required")
 		}
-		host := cfg.Addr
-		if idx := strings.LastIndexByte(host, ':'); idx > 0 {
-			host = host[:idx]
+		port := conn.Port
+		if port <= 0 {
+			port = 3306
 		}
-		cfg.Net = dialNet
-		cfg.ParseTime = true
-		return cfg.FormatDSN(), host, nil
+		host, cfg = conn.Host, mysql.NewConfig()
+		cfg.User, cfg.Passwd, cfg.Addr, cfg.DBName = conn.User, conn.Password, net.JoinHostPort(host, strconv.Itoa(port)), conn.Database
+		if conn.SSL != nil && conn.SSL.Enabled {
+			cfg.TLSConfig = "true"
+		}
 	}
-
-	host := conn.Host
-	if host == "" {
-		return "", "", berr.New(berr.CodeValidationFailed, "MySQL host is required")
-	}
-	port := conn.Port
-	if port <= 0 {
-		port = 3306
-	}
-	cfg := mysql.NewConfig()
-	cfg.User = conn.User
-	cfg.Passwd = conn.Password
-	cfg.Net = dialNet
-	cfg.Addr = host + ":" + strconv.Itoa(port)
-	cfg.DBName = conn.Database
-	cfg.ParseTime = true
-	if conn.SSL != nil && conn.SSL.Enabled {
-		cfg.TLSConfig = "true"
-	}
+	cfg.Net, cfg.ParseTime, cfg.AllowAllFiles, cfg.MultiStatements = dialNet, true, false, false
 	return cfg.FormatDSN(), host, nil
 }

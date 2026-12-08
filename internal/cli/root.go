@@ -14,6 +14,9 @@ type AssetsBundle struct {
 	MigrationsFS fs.FS
 	ConfigFS     fs.FS
 	AdrFS        fs.FS
+	Version      string
+	Commit       string
+	BuildDate    string
 }
 
 // NewRootCmd constructs the bastionsql CLI root command.
@@ -24,6 +27,11 @@ func NewRootCmd(assets AssetsBundle) *cobra.Command {
 		SilenceUsage: true,
 	}
 
+	var opts cliOpts
+	root.PersistentFlags().StringVar(&opts.Server, "server", "", "BastionSQL Control Plane URL (env: BASTION_SERVER)")
+	root.PersistentFlags().StringVar(&opts.Token, "token", "", "Author token (env: BASTION_TOKEN)")
+	root.PersistentFlags().StringVarP(&opts.Output, "output", "o", "table", "Output format: table | json | yaml")
+
 	root.AddCommand(
 		newDemoCmd(assets),
 		newServerCmd(assets),
@@ -33,6 +41,7 @@ func NewRootCmd(assets AssetsBundle) *cobra.Command {
 		newStoreCmd(assets),
 		newAuditCmd(assets),
 	)
+	addPlatformCmds(root, &opts, assets)
 
 	return root
 }

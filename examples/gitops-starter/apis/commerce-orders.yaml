@@ -1,0 +1,50 @@
+api:
+  id: commerce-orders
+  name: Commerce Orders Query
+  description: List paid or shipped commerce orders with masked customer emails and keyset pagination.
+  kind: sql-read
+  toolset: commerce
+  method: GET
+  path: /commerce/orders
+  dataSource: demo-commerce
+  limits:
+    timeoutMs: 3000
+    maxRows: 50
+  pagination:
+    mode: keyset
+    defaultPageSize: 3
+    maxPageSize: 50
+    orderBy:
+      - column: id
+        direction: ASC
+sql: SELECT id, order_no, customer_email, status, total_cents, region, created_at FROM orders WHERE (:status = '' OR status = :status)
+params:
+  - name: status
+    type: STRING
+    source: QUERY
+    required: false
+    default: ""
+fields:
+  - name: id
+    type: INTEGER
+    permission: Allowed
+  - name: order_no
+    type: TEXT
+    permission: Allowed
+  - name: customer_email
+    type: TEXT
+    permission: Masked
+    mask: email
+    sensitive: true
+  - name: status
+    type: TEXT
+    permission: Allowed
+  - name: total_cents
+    type: INTEGER
+    permission: Allowed
+  - name: region
+    type: TEXT
+    permission: Allowed
+  - name: created_at
+    type: TEXT
+    permission: Allowed

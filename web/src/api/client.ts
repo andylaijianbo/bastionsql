@@ -1,8 +1,5 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { paths } from "./schema";
-
-export type ApiPaths = paths;
 
 export interface BastionApiErrorPayload {
   code: string;
@@ -70,6 +67,12 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
   }
 
   if (!res.ok) {
+    if (res.status === 401 && !url.startsWith("/auth/")) {
+      inMemoryCsrfToken = "";
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("bastion:unauthorized"));
+      }
+    }
     const errObj =
       parsed && typeof parsed === "object" && "error" in parsed
         ? ((parsed as { error: BastionApiErrorPayload }).error || { code: "HTTP_ERROR", message: `HTTP ${res.status}` })
@@ -89,6 +92,7 @@ export interface AccountInfo {
   department?: string;
   region?: string;
   status: string;
+  permissions?: string[];
 }
 
 export interface SessionPayload {
@@ -147,7 +151,9 @@ export interface ParamDef {
   source?: string;
   required: boolean;
   default?: unknown;
+  example?: string;
   pattern?: string;
+  enum?: string[];
 }
 
 export interface FieldDef {
@@ -169,8 +175,12 @@ export interface APIDefinitionPayload {
     path: string;
     dataSource?: string;
     limits?: { timeoutMs?: number; maxRows?: number; batchThreshold?: number };
-    pagination?: { mode: string; defaultPageSize?: number; orderBy?: { column: string; direction: string }[] };
+    pagination?: { mode: string; defaultPageSize?: number; maxPageSize?: number; orderBy?: { column: string; direction: string }[] };
+    cache?: { enabled: boolean; ttlSeconds?: number; maxEntries?: number };
+    deprecated?: boolean;
+    sunsetAt?: string;
     agentic?: { oboEnabled: boolean; oboRequired: boolean; rowScope?: { regionColumn?: string; departmentColumn?: string } };
+    upstream?: { url: string; method?: string; headers?: Record<string, string> };
   };
   sql?: string;
   params?: ParamDef[];
@@ -253,9 +263,22 @@ export interface ConsumerItem {
   name: string;
   kind: string;
   team?: string;
+  allowedCidrs?: string[];
   status: string;
-  credentials?: { id: string; name: string; prefix: string; createdAt: string }[];
+  credentials?: { id: string; name: string; prefix: string; revokedAt?: string; expiresAt?: string; createdAt: string }[];
   createdAt: string;
+}
+
+export interface WebhookRecord {
+  id: string;
+  name: string;
+  url: string;
+  events: string[];
+  hasSecret?: boolean;
+  enabled: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AccessBindingItem {
@@ -266,6 +289,26 @@ export interface AccessBindingItem {
   allowedFields: string[];
   rateLimitPerMin: number;
   approvedBy: string;
+  revokedAt?: string;
+  expiresAt?: string;
+}
+
+export interface AccessRequestItem {
+  id: string;
+  consumerId: string;
+  apiId: string;
+  environment: string;
+  requestedFields: string[];
+  rateLimitPerMin: number;
+  reason?: string;
+  state: string;
+  requestedBy: string;
+  reviewedBy?: string;
+  reviewComment?: string;
+  bindingId?: string;
+  createdAt: string;
+  updatedAt: string;
+  reviewedAt?: string;
 }
 
 export interface InvocationItem {
@@ -294,6 +337,70 @@ export interface AuditEventItem {
   prevHash: string;
   eventHash: string;
   createdAt: string;
+}
+
+export type ComponentKind = "param_schema" | "mask_profile" | "row_scope" | "guardrail_profile";
+
+export interface ComponentRecord {
+  id: string;
+  kind: ComponentKind;
+  name: string;
+  description?: string;
+  spec: Record<string, unknown>;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuthorTokenRecord {
+  id: string;
+  accountId: string;
+  name: string;
+  prefix: string;
+  revokedAt?: string;
+  expiresAt?: string;
+  createdAt: string;
+}
+
+export interface PermissionSpec {
+  key: string;
+  category: string;
+  label: string;
+  description: string;
+}
+
+export interface RoleRecord {
+  id: string;
+  name: string;
+  description?: string;
+  permissions: string[];
+  createdBy: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface RolesPayload {
+  permissions: PermissionSpec[];
+  builtin: RoleRecord[];
+  custom: RoleRecord[];
+}
+
+export interface PolicyRule {
+  id: string;
+  appliesTo?: string;
+  outcome: string;
+  requiredRole?: string;
+  requiredCount: number;
+  environments?: string[];
+}
+
+export interface PolicyInfo {
+  version: string;
+  adr: string;
+  adrFile?: string;
+  source?: string;
+  hash: string;
+  rules: PolicyRule[];
 }
 
 // High-level API client methods
@@ -347,6 +454,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ targetVersion, environment }),
     }),
+  purgeAPICache: (id: string) =>
+    apiFetch<{ purged: number; apiId: string }>(`/api/v1/apis/${encodeURIComponent(id)}/cache/purge`, {
+      method: "POST",
+    }),
 
   listCandidates: (apiId = "") =>
     apiFetch<{ items: CandidateItem[] }>(`/api/v1/candidates${apiId ? `?apiId=${encodeURIComponent(apiId)}` : ""}`),
@@ -371,8 +482,13 @@ export const api = {
     apiFetch<ReleaseItem>(`/api/v1/candidates/${encodeURIComponent(candId)}/activate`, { method: "POST" }),
 
   listConsumers: () => apiFetch<{ items: ConsumerItem[] }>("/api/v1/consumers"),
-  createConsumer: (payload: { id?: string; name: string; kind: string; team?: string }) =>
+  createConsumer: (payload: { id?: string; name: string; kind: string; team?: string; allowedCidrs?: string[] }) =>
     apiFetch<ConsumerItem>("/api/v1/consumers", { method: "POST", body: JSON.stringify(payload) }),
+  updateConsumerStatus: (id: string, status: "active" | "disabled") =>
+    apiFetch<ConsumerItem>(`/api/v1/consumers/${encodeURIComponent(id)}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status }),
+    }),
   issueCredential: (consumerId: string, name: string) =>
     apiFetch<{ credentialId: string; token: string; prefix: string }>(
       `/api/v1/consumers/${encodeURIComponent(consumerId)}/credentials`,
@@ -383,10 +499,102 @@ export const api = {
   upsertBinding: (payload: { consumerId: string; apiId: string; environment: string; allowedFields?: string[]; rateLimitPerMin?: number }) =>
     apiFetch<AccessBindingItem>("/api/v1/bindings", { method: "POST", body: JSON.stringify(payload) }),
 
+  getCatalogOpenAPI: (apiId = "", env = "prod") => {
+    const qs = new URLSearchParams();
+    if (apiId) qs.set("apiId", apiId);
+    if (env) qs.set("env", env);
+    return apiFetch<Record<string, unknown>>(`/api/v1/catalog/openapi?${qs.toString()}`);
+  },
+  listAccessRequests: (state = "") =>
+    apiFetch<{ items: AccessRequestItem[] }>(`/api/v1/access-requests${state ? `?state=${encodeURIComponent(state)}` : ""}`),
+  createAccessRequest: (payload: {
+    consumerId: string;
+    apiId: string;
+    environment: string;
+    requestedFields?: string[];
+    rateLimitPerMin?: number;
+    reason?: string;
+  }) => apiFetch<AccessRequestItem>("/api/v1/access-requests", { method: "POST", body: JSON.stringify(payload) }),
+  approveAccessRequest: (id: string, comment = "") =>
+    apiFetch<{ request: AccessRequestItem; binding?: AccessBindingItem }>(
+      `/api/v1/access-requests/${encodeURIComponent(id)}/approve`,
+      { method: "POST", body: JSON.stringify({ comment }) }
+    ),
+  rejectAccessRequest: (id: string, comment = "") =>
+    apiFetch<{ request: AccessRequestItem }>(
+      `/api/v1/access-requests/${encodeURIComponent(id)}/reject`,
+      { method: "POST", body: JSON.stringify({ comment }) }
+    ),
+
   listAccounts: () => apiFetch<{ items: AccountInfo[] }>("/api/v1/accounts"),
+  upsertAccount: (payload: {
+    id?: string;
+    name: string;
+    kind?: string;
+    roles: string[];
+    team?: string;
+    department?: string;
+    region?: string;
+    status?: string;
+    password?: string;
+  }) => apiFetch<AccountInfo>("/api/v1/accounts", { method: "POST", body: JSON.stringify(payload) }),
+  updateAccountStatus: (id: string, status: "active" | "disabled") =>
+    apiFetch<AccountInfo>(`/api/v1/accounts/${encodeURIComponent(id)}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status }),
+    }),
+  listAuthorTokens: (accountId: string) =>
+    apiFetch<{ items: AuthorTokenRecord[] }>(`/api/v1/accounts/${encodeURIComponent(accountId)}/tokens`),
+  issueAuthorToken: (accountId: string, name: string, expiresInDays = 90) =>
+    apiFetch<{ tokenId: string; accountId: string; name: string; prefix: string; token: string; expiresAt?: string }>(
+      `/api/v1/accounts/${encodeURIComponent(accountId)}/tokens`,
+      { method: "POST", body: JSON.stringify({ name, expiresInDays }) }
+    ),
+  revokeAuthorToken: (id: string) =>
+    apiFetch<{ revoked: boolean; id: string }>(`/api/v1/author-tokens/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  revokeConsumerCredential: (id: string) =>
+    apiFetch<{ revoked: boolean; id: string }>(`/api/v1/credentials/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  revokeBinding: (id: string) =>
+    apiFetch<{ revoked: boolean; id: string }>(`/api/v1/bindings/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  listRoles: () => apiFetch<RolesPayload>("/api/v1/roles"),
+  upsertRole: (payload: { id: string; name: string; description?: string; permissions: string[] }) =>
+    apiFetch<RoleRecord>("/api/v1/roles", { method: "POST", body: JSON.stringify(payload) }),
+  deleteRole: (id: string) =>
+    apiFetch<{ deleted: boolean; id: string }>(`/api/v1/roles/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  getPolicy: () => apiFetch<{ policy: PolicyInfo | null }>("/api/v1/policy"),
+
+  listComponents: (kind = "") =>
+    apiFetch<{ items: ComponentRecord[] }>(`/api/v1/components${kind ? `?kind=${encodeURIComponent(kind)}` : ""}`),
+  upsertComponent: (payload: { id?: string; kind: ComponentKind; name: string; description?: string; spec: Record<string, unknown> }) =>
+    apiFetch<ComponentRecord>("/api/v1/components", { method: "POST", body: JSON.stringify(payload) }),
+  deleteComponent: (id: string) =>
+    apiFetch<{ deleted: boolean; id: string }>(`/api/v1/components/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  listWebhooks: () => apiFetch<{ items: WebhookRecord[] }>("/api/v1/webhooks"),
+  upsertWebhook: (payload: { id?: string; name: string; url: string; events?: string[]; secret?: string; enabled?: boolean }) =>
+    apiFetch<WebhookRecord>("/api/v1/webhooks", { method: "POST", body: JSON.stringify(payload) }),
+  deleteWebhook: (id: string) =>
+    apiFetch<{ deleted: boolean; id: string }>(`/api/v1/webhooks/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  testWebhook: (id: string) =>
+    apiFetch<{ delivered: boolean; status: number; id: string }>(`/api/v1/webhooks/${encodeURIComponent(id)}/test`, { method: "POST" }),
+
+  approveDevice: (userCode: string, approve: boolean) =>
+    apiFetch<{ approved: boolean; userCode: string }>("/auth/device/approve", {
+      method: "POST",
+      body: JSON.stringify({ userCode, approve }),
+    }),
+
   listInvocations: () => apiFetch<{ items: InvocationItem[] }>("/api/v1/invocations?limit=100"),
   listAudit: () => apiFetch<{ verified: boolean; count: number; items: AuditEventItem[]; verifyError?: string }>("/api/v1/audit"),
   exportSnapshot: () => apiFetch<Record<string, unknown>>("/api/v1/snapshot/export"),
+  importSnapshot: (payload: Record<string, unknown>) =>
+    apiFetch<Record<string, unknown>>("/api/v1/snapshot/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 // Subscribe to Control Plane SSE domain events and invalidate affected TanStack Query caches.
@@ -398,11 +606,38 @@ export function useDomainEvents(enabled: boolean): void {
       return;
     }
     const es = new EventSource("/api/v1/events", { withCredentials: true });
-    const onDomain = () => {
-      void qc.invalidateQueries({ queryKey: ["apis"] });
-      void qc.invalidateQueries({ queryKey: ["apiDetail"] });
-      void qc.invalidateQueries({ queryKey: ["candidates"] });
-      void qc.invalidateQueries({ queryKey: ["bindings"] });
+    const onDomain = (msg: MessageEvent) => {
+      let evType = "";
+      try {
+        const parsed = JSON.parse(String(msg.data || "{}")) as { type?: string };
+        evType = parsed.type || "";
+      } catch {
+        // fallback to targeted refresh
+      }
+      if (!evType || evType.startsWith("datasource")) {
+        void qc.invalidateQueries({ queryKey: ["datasources"] });
+      }
+      if (!evType || evType.startsWith("api") || evType.startsWith("release") || evType.startsWith("candidate")) {
+        void qc.invalidateQueries({ queryKey: ["apis"] });
+        void qc.invalidateQueries({ queryKey: ["apiDetail"] });
+        void qc.invalidateQueries({ queryKey: ["candidates"] });
+      }
+      if (!evType || evType.startsWith("consumer") || evType.startsWith("binding") || evType.startsWith("access_request")) {
+        void qc.invalidateQueries({ queryKey: ["consumers"] });
+        void qc.invalidateQueries({ queryKey: ["bindings"] });
+        void qc.invalidateQueries({ queryKey: ["accessRequests"] });
+      }
+      if (!evType || evType.startsWith("component")) {
+        void qc.invalidateQueries({ queryKey: ["components"] });
+      }
+      if (!evType || evType.startsWith("account") || evType.startsWith("role")) {
+        void qc.invalidateQueries({ queryKey: ["accounts"] });
+        void qc.invalidateQueries({ queryKey: ["roles"] });
+        void qc.invalidateQueries({ queryKey: ["authorTokens"] });
+      }
+      if (!evType || evType.startsWith("webhook")) {
+        void qc.invalidateQueries({ queryKey: ["webhooks"] });
+      }
       void qc.invalidateQueries({ queryKey: ["audit"] });
       void qc.invalidateQueries({ queryKey: ["invocations"] });
     };

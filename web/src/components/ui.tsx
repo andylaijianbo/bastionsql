@@ -1,0 +1,197 @@
+import { useState, type ReactNode } from "react";
+import { AlertTriangle, Check, CheckCircle2, Copy, XCircle } from "lucide-react";
+
+export type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger" | "violet";
+
+const badgeToneStyle: Record<BadgeTone, string> = {
+  neutral:
+    "bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]",
+  accent:
+    "bg-[var(--accent-soft)] text-[var(--accent-fg)] border-[var(--accent-border)]",
+  success:
+    "bg-[var(--success-soft)] text-[var(--success-fg)] border-[var(--success-border)]",
+  warning:
+    "bg-[var(--warning-soft)] text-[var(--warning-fg)] border-[var(--warning-border)]",
+  danger:
+    "bg-[var(--danger-soft)] text-[var(--danger-fg)] border-[var(--danger-border)]",
+  violet:
+    "bg-[var(--violet-soft)] text-[var(--violet-fg)] border-[var(--violet-border)]",
+};
+
+export function Badge({
+  children,
+  tone = "neutral",
+  className = "",
+}: {
+  children: ReactNode;
+  tone?: BadgeTone;
+  className?: string;
+}) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium leading-tight ${badgeToneStyle[tone]} ${className}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function MethodBadge({ method }: { method: string }) {
+  const upper = (method || "GET").toUpperCase();
+  const tone: BadgeTone =
+    upper === "GET"
+      ? "accent"
+      : upper === "POST"
+      ? "success"
+      : upper === "PUT" || upper === "PATCH"
+      ? "warning"
+      : upper === "DELETE"
+      ? "danger"
+      : "neutral";
+  return <Badge tone={tone}>{upper}</Badge>;
+}
+
+export function PageHeader({
+  title,
+  subtitle,
+  actions,
+}: {
+  title: string;
+  subtitle?: string;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
+      <div className="min-w-0">
+        <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">{title}</h1>
+        {subtitle && <p className="mt-1 text-sm text-[var(--text-secondary)]">{subtitle}</p>}
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
+    </div>
+  );
+}
+
+export function Panel({
+  title,
+  subtitle,
+  action,
+  children,
+  className = "",
+  noPad = false,
+}: {
+  title?: ReactNode;
+  subtitle?: string;
+  action?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  noPad?: boolean;
+}) {
+  return (
+    <section
+      style={{ boxShadow: "var(--shadow-card)" }}
+      className={`rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] ${className}`}
+    >
+      {(title || action) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
+          <div className="min-w-0">
+            {title && (
+              <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                {title}
+              </div>
+            )}
+            {subtitle && <div className="mt-0.5 text-xs text-[var(--text-muted)]">{subtitle}</div>}
+          </div>
+          {action && <div className="flex items-center gap-2">{action}</div>}
+        </div>
+      )}
+      <div className={noPad ? "" : "p-4"}>{children}</div>
+    </section>
+  );
+}
+
+export function CopyButton({
+  value,
+  label = "Copy",
+  copiedLabel = "Copied",
+}: {
+  value: string;
+  label?: string;
+  copiedLabel?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const onCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Ignore clipboard failures in restricted browsers.
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => void onCopy()}
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+    >
+      {copied ? <Check className="h-3 w-3 text-[var(--success-fg)]" /> : <Copy className="h-3 w-3" />}
+      <span>{copied ? copiedLabel : label}</span>
+    </button>
+  );
+}
+
+export function NoticeBanner({
+  kind,
+  text,
+}: {
+  kind: "ok" | "err" | "warn";
+  text: string;
+}) {
+  const styles =
+    kind === "ok"
+      ? "border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-fg)]"
+      : kind === "warn"
+      ? "border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning-fg)]"
+      : "border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-fg)]";
+  const Icon = kind === "ok" ? CheckCircle2 : kind === "warn" ? AlertTriangle : XCircle;
+  return (
+    <div className={`flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${styles}`}>
+      <Icon className="h-4 w-4 shrink-0" />
+      <span className="min-w-0 break-words">{text}</span>
+    </div>
+  );
+}
+
+export function EmptyState({
+  icon,
+  title,
+  description,
+}: {
+  icon: ReactNode;
+  title: string;
+  description?: string;
+}) {
+  return (
+    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-inset)] px-6 py-10 text-center">
+      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]">
+        {icon}
+      </div>
+      <div className="text-sm font-medium text-[var(--text-primary)]">{title}</div>
+      {description && <p className="mt-1 max-w-sm text-xs text-[var(--text-muted)]">{description}</p>}
+    </div>
+  );
+}
+
+export const inputCls =
+  "w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition focus:border-[var(--accent)] focus:outline-none";
+
+export const selectCls =
+  "rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] transition focus:border-[var(--accent)] focus:outline-none";
+
+export const btnSecondaryCls =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50";
+
+export const btnPrimaryCls =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[var(--accent-hover)] disabled:opacity-50";

@@ -1,10 +1,27 @@
 # Changelog
 
-All notable changes to DataAPI Studio are documented in this file.
+All notable changes to BastionSQL are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Security, Performance & Production Hardening — BastionSQL Go Platform
+- **Security & Concurrency Hardening**:
+  - RBAC tightening (`internal/governance/`): restricted `CanManageIAM` to `platform-admin` / `security-admin`, stopped non-human service accounts from holding `iam:manage` or `api:approve`, prevented custom DB roles from shadowing built-ins, and enforced explicit RBAC across `/api/v1/snapshot/*`, `/accounts`, `/datasources`, `/consumers`, `/bindings`, `/access-requests`, `/invocations`, and `/audit`.
+  - Redacted SnapshotBundle hardening (`internal/kernel/bundle/`): stripped `api.upstream.headers` on `Export` and enforced strict role ID, permission, CIDR, and canonical hash validation on `Import`.
+  - Network & OIDC hardening: blocked unallowlisted literal private/loopback IPs in `NetGuard`, added coalesced singleflight JWKS refresh + bounded 1024-entry JWT verification cache in `OIDCVerifier`, implemented lock-free closed fast-path + `ReleaseProbe` in `CircuitBreaker`, added right-to-left proxy-hop-aware `X-Forwarded-For` verification, SQLite metadata file protection (`SetProtectedPath`), WAL split `roDB`, SQL write tautology rejection, and derived subkey KDF + fail-closed `BASTION_MASTER_KEY` in `server` mode.
+  - Clean worker/SSE/EventHub/SQLAST shutdown with zero channel panics or goroutine leaks.
+- **Engine & Data Plane Performance (`docs/benchmarks.md`)**:
+  - Dedicated read-only SQLite `roDB` pool (`?mode=ro`), multi-row `RecordInvocationsBatch` (128-row / 15ms linger flusher), single-canonicalization `AppendAudit`, granular `dataSeq` catalog invalidation, and N+1 elimination in `handleListConsumers` and `WebhookDispatcher`.
+  - 16-shard LRU+TTL `ResponseCache` with zero-clone immutable `RawData` on cache hit (~2.55x parallel HTTP cache-hit speedup, `80.3 us/op`) and streaming precomputed ETag (`304 Not Modified`).
+  - O(1) `byToolNameEnv` dispatch in MCP Consumer (`76.8 us/op` direct parallel), 16-shard lock-free-read second-chance Clock cache in `sqlast.Analyzer` (`244-286 ns/op`, 0 allocs), 32-shard `WindowCounter` (`105.5 ns/op`, 0 allocs with `CircuitBreaker`), 64-byte padded Prometheus counters, non-STW `runtime/metrics` heap reporting, and 32-span batched OTLP export.
+- **CLI, Workbench UI, Deployments & Docs**:
+  - Added CLI subcommands (`doctor`, `datasource ls|create|test|schema`, `snapshot export|import`, `review reject|acceptance`, `consumer binding ls|create`, `user token ls`), `-o yaml`, `bastionsql.yaml` project manifest loading, and online SQLite `VACUUM INTO` backups.
+  - Upgraded React 19 Workbench with `PermissionProvider`/`useCan`, `React.lazy` route splitting + `manualChunks` (`281 kB` initial JS, 0 sourcemaps), `Cmd/Ctrl+K` Command Palette, URL hash routing, `http-upstream` API modal, Snapshot Import UI, and CodeMirror `Compartment` preservation.
+  - Hardened `deploy/Dockerfile` (multi-arch `TARGETARCH`, `/data` ownership), `deploy/helm/bastionsql` (split-plane Services + restricted `securityContext`), `deploy/docker-compose.split.yml`, root `Makefile`, `.goreleaser.yaml`, GitHub release workflow, and synced `api/openapi/control-v1.yaml`.
+
+### Legacy Pre-Go Prototype History (DataAPI Studio Node Prototype)
 
 ### Changed & Optimized — Hot-Path Performance (`48x–363x`), Code Deduplication, Hardening & ADR-0041
 - **Hot-Path Optimization & Microbenchmarks (`scripts/bench/hot-paths.js`, `npm run bench`)**:

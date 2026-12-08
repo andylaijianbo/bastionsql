@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -28,45 +29,19 @@ const (
 var (
 	adrPattern    = regexp.MustCompile(`^\d{4}$`)
 	ruleIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$`)
-
-	validEnvs = map[string]bool{
-		"dev":  true,
-		"test": true,
-		"prod": true,
-	}
-
-	validOutcomes = map[string]bool{
-		"Block":    true,
-		"Approval": true,
-		"Warning":  true,
-		"Passed":   true,
-	}
-
-	validRoles = map[string]bool{
-		"developer-owner": true,
-		"reviewer":        true,
-		"api-admin":       true,
-		"platform-admin":  true,
-	}
-
-	builtinRules = map[string]Rule{
-		"R1": {ID: "R1", Outcome: "Block", RequiredCount: 0},
+	validEnvs     = map[string]bool{"dev": true, "test": true, "prod": true}
+	outcomeRank   = map[string]int{"Block": 3, "Approval": 2, "Warning": 1, "Passed": 0}
+	roleRank      = map[string]int{"developer-owner": 1, "reviewer": 2, "api-admin": 3, "platform-admin": 4}
+	builtinRules  = map[string]Rule{
+		"R1": {ID: "R1", Outcome: "Block"},
 		"R2": {ID: "R2", Outcome: "Approval", RequiredRole: "reviewer", RequiredCount: 1},
 		"R3": {ID: "R3", Outcome: "Approval", RequiredRole: "api-admin", RequiredCount: 1},
 		"R4": {ID: "R4", Outcome: "Approval", RequiredRole: "platform-admin", RequiredCount: 1},
 		"R5": {ID: "R5", Outcome: "Approval", RequiredRole: "platform-admin", RequiredCount: 1},
-		"R6": {ID: "R6", Outcome: "Warning", RequiredCount: 0},
-	}
-
-	outcomeRank = map[string]int{
-		"Block":    3,
-		"Approval": 2,
-		"Warning":  1,
-		"Passed":   0,
+		"R6": {ID: "R6", Outcome: "Warning"},
 	}
 )
 
-// Rule defines a normalized approval policy rule.
 type Rule struct {
 	ID            string   `json:"id"`
 	AppliesTo     string   `json:"appliesTo,omitempty"`
@@ -76,7 +51,14 @@ type Rule struct {
 	Environments  []string `json:"environments,omitempty"`
 }
 
-// Policy represents a validated, canonicalized approval policy.
+type Decision struct {
+	Blocked       bool
+	BlockReason   string
+	RequiredRole  string
+	RequiredCount int
+	MatchedRules  []string
+}
+
 type Policy struct {
 	Version string `json:"version"`
 	ADR     string `json:"adr"`
@@ -84,12 +66,6 @@ type Policy struct {
 	Source  string `json:"source"`
 	Rules   []Rule `json:"rules"`
 	Hash    string `json:"hash"`
-}
-
-type rawPolicy struct {
-	Version any       `yaml:"version"`
-	ADR     any       `yaml:"adr"`
-	Rules   []rawRule `yaml:"rules"`
 }
 
 type rawRule struct {
@@ -101,7 +77,30 @@ type rawRule struct {
 	Environment   any    `yaml:"environment"`
 }
 
-// LoadFromFS loads and strictly validates a policy YAML file and its ADR reference using io/fs.FS.
+func (p *Policy) Evaluate(env string, ruleHits []string) Decision {
+	d := Decision{RequiredRole: "reviewer", RequiredCount: 1}
+	if p == nil || len(ruleHits) == 0 {
+		return d
+	}
+	for _, r := range p.Rules {
+		if (len(r.Environments) > 0 && !slices.Contains(r.Environments, env)) || (!slices.Contains(ruleHits, r.ID) && (r.AppliesTo == "" || !slices.Contains(ruleHits, r.AppliesTo))) {
+			continue
+		}
+		d.MatchedRules = append(d.MatchedRules, r.ID)
+		if r.Outcome == "Block" {
+			d.Blocked, d.BlockReason = true, fmt.Sprintf("Blocked by policy rule %s", r.ID)
+		} else if r.Outcome == "Approval" {
+			if r.RequiredRole != "" && roleRank[r.RequiredRole] > roleRank[d.RequiredRole] {
+				d.RequiredRole = r.RequiredRole
+			}
+			if r.RequiredCount > d.RequiredCount {
+				d.RequiredCount = r.RequiredCount
+			}
+		}
+	}
+	return d
+}
+
 func LoadFromFS(policyFS fs.FS, policyFile string, adrFS fs.FS, source string) (*Policy, error) {
 	if policyFS == nil {
 		return nil, errors.New("policy filesystem is required")
@@ -116,33 +115,30 @@ func LoadFromFS(policyFS fs.FS, policyFile string, adrFS fs.FS, source string) (
 	return ParseAndValidate(data, adrFS, source)
 }
 
-// LoadFromOSFile loads a policy file from disk and validates its ADR against adrDir or fallbackAdrFS.
-func LoadFromOSFile(filePath string, adrDir string, fallbackAdrFS fs.FS) (*Policy, error) {
+func LoadFromOSFile(filePath, adrDir string, fallbackAdrFS fs.FS) (*Policy, error) {
 	if strings.TrimSpace(filePath) == "" {
 		return nil, errors.New("policy file path must not be empty")
 	}
-	info, err := os.Stat(filePath)
+	f, err := os.Open(filePath)
 	if err != nil {
-		return nil, fmt.Errorf("stat policy file %q: %w", filePath, err)
+		return nil, fmt.Errorf("open policy file %q: %w", filePath, err)
 	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("policy path %q is not a regular file", filePath)
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("invalid policy file %q", filePath)
 	}
-	if info.Size() > MaxPolicyBytes {
-		return nil, fmt.Errorf("policy file exceeds max size (%d > %d bytes)", info.Size(), MaxPolicyBytes)
-	}
-	data, err := os.ReadFile(filePath)
+	data, err := io.ReadAll(io.LimitReader(f, MaxPolicyBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read policy file %q: %w", filePath, err)
 	}
-	var adrFS fs.FS = fallbackAdrFS
+	adrFS := fallbackAdrFS
 	if strings.TrimSpace(adrDir) != "" {
 		adrFS = os.DirFS(filepath.Clean(adrDir))
 	}
 	return ParseAndValidate(data, adrFS, filePath)
 }
 
-// ParseAndValidate strictly parses policy YAML, rejects aliases/unknown keys, and verifies ADR presence.
 func ParseAndValidate(data []byte, adrFS fs.FS, source string) (*Policy, error) {
 	if len(data) > MaxPolicyBytes {
 		return nil, fmt.Errorf("approval policy exceeds max size (%d bytes)", MaxPolicyBytes)
@@ -150,56 +146,56 @@ func ParseAndValidate(data []byte, adrFS fs.FS, source string) (*Policy, error) 
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, errors.New("approval policy content is empty")
 	}
-
 	dec := yaml.NewDecoder(bytes.NewReader(data))
-	var doc yaml.Node
+	var doc, extra yaml.Node
 	if err := dec.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("parse approval policy YAML: %w", err)
 	}
-	var extra yaml.Node
 	if err := dec.Decode(&extra); err != io.EOF {
 		return nil, errors.New("approval policy must contain exactly one YAML document")
 	}
-
 	if err := rejectAliases(&doc, 0); err != nil {
 		return nil, err
 	}
-
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, errors.New("approval policy root must be a YAML mapping")
 	}
-
 	root := doc.Content[0]
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		key := root.Content[i].Value
-		switch key {
-		case "version", "adr", "rules":
-		default:
-			return nil, fmt.Errorf("unknown top-level key %q in approval policy", key)
+		if k := root.Content[i].Value; k != "version" && k != "adr" && k != "rules" {
+			return nil, fmt.Errorf("unknown top-level key %q in approval policy", k)
 		}
 	}
-
-	var parsed rawPolicy
-	decStrict := yaml.NewDecoder(bytes.NewReader(data))
-	decStrict.KnownFields(true)
-	if err := decStrict.Decode(&parsed); err != nil {
+	var parsed struct {
+		Version any       `yaml:"version"`
+		ADR     any       `yaml:"adr"`
+		Rules   []rawRule `yaml:"rules"`
+	}
+	if err := root.Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("decode approval policy schema: %w", err)
 	}
-
 	versionStr, err := normalizeVersion(parsed.Version)
 	if err != nil {
 		return nil, err
 	}
-
 	if len(parsed.Rules) > MaxRules {
 		return nil, fmt.Errorf("approval policy exceeds max rules (%d)", MaxRules)
 	}
-
+	if parsed.ADR == nil {
+		return nil, errors.New("approval policy 'adr' reference is required")
+	}
+	adrRef := strings.TrimSpace(fmt.Sprint(parsed.ADR))
+	if !adrPattern.MatchString(adrRef) {
+		return nil, fmt.Errorf("approval policy 'adr' must be a four-digit ADR number, got %q", adrRef)
+	}
+	adrFile, err := resolveADR(adrFS, adrRef)
+	if err != nil {
+		return nil, err
+	}
 	effective := make(map[string]Rule, len(builtinRules)+len(parsed.Rules))
 	for id, br := range builtinRules {
 		effective[id] = br
 	}
-
 	seenIDs := make(map[string]bool, len(parsed.Rules))
 	for i, rr := range parsed.Rules {
 		if seenIDs[rr.ID] {
@@ -212,40 +208,21 @@ func ParseAndValidate(data []byte, adrFS fs.FS, source string) (*Policy, error) 
 		}
 		effective[norm.ID] = norm
 	}
-
 	rules := make([]Rule, 0, len(effective))
 	for _, r := range effective {
 		rules = append(rules, r)
 	}
 	sort.Slice(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })
-
-	var adrRef string
-	var adrFile string
-	if parsed.ADR != nil {
-		adrRef = fmt.Sprint(parsed.ADR)
-		if !adrPattern.MatchString(adrRef) {
-			return nil, fmt.Errorf("approval policy 'adr' must be a four-digit ADR number, got %q", adrRef)
-		}
-		matched, err := resolveADR(adrFS, adrRef)
-		if err != nil {
-			return nil, err
-		}
-		adrFile = matched
-	}
-
-	pol := &Policy{
-		Version: versionStr,
-		ADR:     adrRef,
-		ADRFile: adrFile,
-		Source:  source,
-		Rules:   rules,
-	}
-	hash, err := computeHash(pol)
+	b, err := json.Marshal(struct {
+		ADR     string `json:"adr,omitempty"`
+		Rules   []Rule `json:"rules"`
+		Version string `json:"version"`
+	}{ADR: adrRef, Rules: rules, Version: versionStr})
 	if err != nil {
 		return nil, err
 	}
-	pol.Hash = hash
-	return pol, nil
+	sum := sha256.Sum256(b)
+	return &Policy{Version: versionStr, ADR: adrRef, ADRFile: adrFile, Source: source, Rules: rules, Hash: "sha256:" + hex.EncodeToString(sum[:])}, nil
 }
 
 func rejectAliases(node *yaml.Node, depth int) error {
@@ -258,8 +235,8 @@ func rejectAliases(node *yaml.Node, depth int) error {
 	if node.Kind == yaml.AliasNode || node.Anchor != "" {
 		return errors.New("approval policy YAML anchors and aliases are not allowed")
 	}
-	for _, child := range node.Content {
-		if err := rejectAliases(child, depth+1); err != nil {
+	for _, c := range node.Content {
+		if err := rejectAliases(c, depth+1); err != nil {
 			return err
 		}
 	}
@@ -269,16 +246,15 @@ func rejectAliases(node *yaml.Node, depth int) error {
 func normalizeVersion(v any) (string, error) {
 	switch val := v.(type) {
 	case string:
-		trimmed := strings.TrimSpace(val)
-		if trimmed == "" || len(val) > MaxVersionLen {
-			return "", errors.New("approval policy 'version' must be a non-empty string (max 64 chars)")
+		if t := strings.TrimSpace(val); t != "" && len(t) <= MaxVersionLen {
+			return t, nil
 		}
-		return val, nil
+		return "", errors.New("approval policy 'version' must be a non-empty string (max 64 chars)")
 	case int:
-		if val < 0 {
-			return "", errors.New("approval policy 'version' must be non-negative")
+		if val >= 0 {
+			return fmt.Sprintf("%d", val), nil
 		}
-		return fmt.Sprintf("%d", val), nil
+		return "", errors.New("approval policy 'version' must be non-negative")
 	default:
 		return "", errors.New("approval policy 'version' is required and must be a string or integer")
 	}
@@ -290,56 +266,31 @@ func normalizeRule(rr rawRule, index int) (Rule, error) {
 	}
 	base, isBuiltin := builtinRules[rr.ID]
 	if rr.AppliesTo != "" {
-		if _, ok := builtinRules[rr.AppliesTo]; !ok {
-			return Rule{}, fmt.Errorf("policy rule %q appliesTo must reference a built-in rule id", rr.ID)
+		if _, ok := builtinRules[rr.AppliesTo]; !ok || rr.AppliesTo == rr.ID || isBuiltin {
+			return Rule{}, fmt.Errorf("policy rule %q has invalid appliesTo %q", rr.ID, rr.AppliesTo)
 		}
-		if rr.AppliesTo == rr.ID {
-			return Rule{}, fmt.Errorf("policy rule %q cannot apply to itself", rr.ID)
-		}
-	}
-	if isBuiltin && rr.AppliesTo != "" {
-		return Rule{}, fmt.Errorf("built-in rule %q cannot declare appliesTo", rr.ID)
-	}
-	if !isBuiltin && rr.AppliesTo == "" {
+	} else if !isBuiltin {
 		return Rule{}, fmt.Errorf("enterprise rule %q must declare appliesTo", rr.ID)
 	}
-
 	outcome := rr.Outcome
 	if outcome == "" {
-		if isBuiltin {
-			outcome = base.Outcome
-		} else {
-			outcome = "Approval"
-		}
+		outcome = map[bool]string{true: base.Outcome, false: "Approval"}[isBuiltin]
 	}
-	if !validOutcomes[outcome] {
+	if _, ok := outcomeRank[outcome]; !ok {
 		return Rule{}, fmt.Errorf("policy rule %q has invalid outcome %q", rr.ID, outcome)
 	}
-	if isBuiltin && outcomeRank[outcome] < outcomeRank[base.Outcome] {
-		return Rule{}, fmt.Errorf("policy rule %q cannot weaken built-in outcome %q to %q", rr.ID, base.Outcome, outcome)
+	if (isBuiltin && outcomeRank[outcome] < outcomeRank[base.Outcome]) || (!isBuiltin && outcome != "Approval") {
+		return Rule{}, fmt.Errorf("policy rule %q has disallowed outcome %q", rr.ID, outcome)
 	}
-	if !isBuiltin && outcome != "Approval" {
-		return Rule{}, fmt.Errorf("enterprise rule %q must have outcome 'Approval'", rr.ID)
-	}
-
-	requiresApproval := outcome == "Approval"
-	role := rr.RequiredRole
-	if role == "" && requiresApproval && isBuiltin {
+	reqApp := outcome == "Approval"
+	role, count := rr.RequiredRole, 0
+	if role == "" && reqApp && isBuiltin {
 		role = base.RequiredRole
 	}
-	if requiresApproval {
-		if !validRoles[role] {
+	if reqApp {
+		if roleRank[role] == 0 || (isBuiltin && base.Outcome == "Approval" && role != base.RequiredRole) {
 			return Rule{}, fmt.Errorf("policy rule %q has invalid requiredRole %q", rr.ID, role)
 		}
-		if isBuiltin && base.Outcome == "Approval" && role != base.RequiredRole {
-			return Rule{}, fmt.Errorf("policy rule %q cannot change built-in approver role %q", rr.ID, base.RequiredRole)
-		}
-	} else if role != "" {
-		return Rule{}, fmt.Errorf("policy rule %q with outcome %q cannot require a role", rr.ID, outcome)
-	}
-
-	count := 0
-	if requiresApproval {
 		count = 1
 		if rr.RequiredCount != nil {
 			count = *rr.RequiredCount
@@ -347,23 +298,14 @@ func normalizeRule(rr rawRule, index int) (Rule, error) {
 		if count < 1 || count > MaxRequiredCount {
 			return Rule{}, fmt.Errorf("policy rule %q requiredCount must be 1..%d", rr.ID, MaxRequiredCount)
 		}
-	} else if rr.RequiredCount != nil && *rr.RequiredCount != 0 {
-		return Rule{}, fmt.Errorf("policy rule %q with outcome %q cannot require an approval count", rr.ID, outcome)
+	} else if role != "" || (rr.RequiredCount != nil && *rr.RequiredCount != 0) {
+		return Rule{}, fmt.Errorf("policy rule %q with outcome %q cannot require role or count", rr.ID, outcome)
 	}
-
 	envs, err := normalizeEnvironments(rr.Environment, rr.ID)
 	if err != nil {
 		return Rule{}, err
 	}
-
-	return Rule{
-		ID:            rr.ID,
-		AppliesTo:     rr.AppliesTo,
-		Outcome:       outcome,
-		RequiredRole:  role,
-		RequiredCount: count,
-		Environments:  envs,
-	}, nil
+	return Rule{ID: rr.ID, AppliesTo: rr.AppliesTo, Outcome: outcome, RequiredRole: role, RequiredCount: count, Environments: envs}, nil
 }
 
 func normalizeEnvironments(raw any, ruleID string) ([]string, error) {
@@ -388,8 +330,7 @@ func normalizeEnvironments(raw any, ruleID string) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("policy rule %q environment must be a string or string list", ruleID)
 	}
-	seen := make(map[string]bool, len(items))
-	out := make([]string, 0, len(items))
+	seen, out := make(map[string]bool, len(items)), make([]string, 0, len(items))
 	for _, env := range items {
 		if !validEnvs[env] {
 			return nil, fmt.Errorf("policy rule %q has invalid environment %q", ruleID, env)
@@ -411,29 +352,14 @@ func resolveADR(adrFS fs.FS, adrRef string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read ADR directory: %w", err)
 	}
-	prefix := adrRef + "-"
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasPrefix(entry.Name(), prefix) && strings.HasSuffix(entry.Name(), ".md") {
-			return entry.Name(), nil
+	var matches []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), adrRef+"-") && strings.HasSuffix(e.Name(), ".md") {
+			matches = append(matches, e.Name())
 		}
 	}
-	return "", fmt.Errorf("approval policy references ADR %s, but no matching %s-*.md document exists", adrRef, adrRef)
-}
-
-func computeHash(pol *Policy) (string, error) {
-	type canonicalPayload struct {
-		ADR     string `json:"adr,omitempty"`
-		Rules   []Rule `json:"rules"`
-		Version string `json:"version"`
+	if len(matches) != 1 {
+		return "", fmt.Errorf("approval policy requires unique ADR %s-*.md document (found %d)", adrRef, len(matches))
 	}
-	b, err := json.Marshal(canonicalPayload{
-		ADR:     pol.ADR,
-		Rules:   pol.Rules,
-		Version: pol.Version,
-	})
-	if err != nil {
-		return "", fmt.Errorf("marshal canonical policy: %w", err)
-	}
-	sum := sha256.Sum256(b)
-	return "sha256:" + hex.EncodeToString(sum[:]), nil
+	return matches[0], nil
 }

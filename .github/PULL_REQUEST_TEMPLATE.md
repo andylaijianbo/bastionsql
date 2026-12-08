@@ -4,16 +4,16 @@
 
 ## Scope & Architecture Checklist
 
-- [ ] New or modified runtime modules in `src/` use strict erasable Node 22 TypeScript (`.ts`) cleanly checked by `npm run typecheck`.
-- [ ] Security boundaries preserved: least-privilege field intersection, fail-closed `ACTIONS` authorization, read-only SQL checks (`sql-read`), SSRF checks (`http-upstream`), and AST/process sandboxing (`python-transform`).
-- [ ] Human review authority preserved (`approve` / `activate` / `rollback` remain excluded from `/mcp-author`).
-- [ ] Relevant documentation updated (`README.md`, `docs/architecture.md`, `CHANGELOG.md`, or ADRs).
+- [ ] Go changes keep `CGO_ENABLED=0` static build compatibility and zero unplanned additions to `go.mod` / `go.sum`.
+- [ ] Security boundaries preserved: Control/Data Plane token isolation (`bsql_a_*` vs `bsql_c_*`), least-privilege field intersection, read-only AST firewall (`sql-read`), SSRF DNS pinning (`NetGuard`), and OBO anti-spoofing.
+- [ ] Human governance authority preserved (`approve` / `activate` / `rollback` remain excluded from `/mcp-author`).
+- [ ] Frontend (`web/src/`) changes pass `npm --prefix web run typecheck && npm --prefix web run build` cleanly with zero sourcemaps and bilingual EN/ZH parity.
+- [ ] Relevant documentation or OpenAPI spec updated (`README.md`, `docs/architecture.md`, `api/openapi/control-v1.yaml`, `CHANGELOG.md`).
 
 ## Verification
 
-<!-- Paste exact commands run and observed pass counts (do not omit skipped or filtered tests): -->
-- [ ] `npm run typecheck`
-- [ ] `npm run check:policy-adr`
-- [ ] `npm run test:unit`
-- [ ] `npm run test:e2e`
-- [ ] `npx playwright test` (if UI/Workbench/HTTP surfaces touched)
+<!-- Paste exact commands run and observed pass counts: -->
+- [ ] `go vet ./...`
+- [ ] `CGO_ENABLED=0 go test -p 2 -count=1 ./...`
+- [ ] `npm --prefix web run typecheck && npm --prefix web run build`
+- [ ] `node tests/e2e-go/workbench.spec.mjs` (if UI/Control Plane touched)

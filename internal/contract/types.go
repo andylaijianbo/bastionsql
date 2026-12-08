@@ -1,10 +1,7 @@
 package contract
 
-import (
-	"github.com/bastionsql/bastionsql/internal/kernel/params"
-)
+import "github.com/bastionsql/bastionsql/internal/kernel/params"
 
-// CapabilityKind enumerates supported execution backends in BastionSQL v1.0.
 type CapabilityKind string
 
 const (
@@ -13,7 +10,6 @@ const (
 	KindHTTPUpstream CapabilityKind = "http-upstream"
 )
 
-// FieldPermission controls output field visibility.
 type FieldPermission string
 
 const (
@@ -22,12 +18,17 @@ const (
 	FieldMasked  FieldPermission = "Masked"
 )
 
-// APIDefinition is the canonical authored definition ({api, sql, params, fields}).
 type APIDefinition struct {
 	API    APIMeta           `json:"api"`
 	SQL    string            `json:"sql,omitempty"`
 	Params []params.ParamDef `json:"params,omitempty"`
 	Fields []FieldDef        `json:"fields,omitempty"`
+}
+
+type CacheConfig struct {
+	Enabled    bool `json:"enabled"`
+	TTLSeconds int  `json:"ttlSeconds,omitempty"`
+	MaxEntries int  `json:"maxEntries,omitempty"`
 }
 
 type APIMeta struct {
@@ -44,6 +45,9 @@ type APIMeta struct {
 	Agentic     *AgenticConfig    `json:"agentic,omitempty"`
 	Limits      LimitsConfig      `json:"limits"`
 	Upstream    *UpstreamConfig   `json:"upstream,omitempty"`
+	Cache       *CacheConfig      `json:"cache,omitempty"`
+	Deprecated  bool              `json:"deprecated,omitempty"`
+	SunsetAt    string            `json:"sunsetAt,omitempty"`
 }
 
 type LimitsConfig struct {
@@ -65,9 +69,9 @@ type PaginationConfig struct {
 }
 
 type AgenticConfig struct {
-	OBOEnabled  bool           `json:"oboEnabled"`
-	OBORequired bool           `json:"oboRequired"`
-	RowScope    *RowScopeSpec  `json:"rowScope,omitempty"`
+	OBOEnabled  bool          `json:"oboEnabled"`
+	OBORequired bool          `json:"oboRequired"`
+	RowScope    *RowScopeSpec `json:"rowScope,omitempty"`
 }
 
 type RowScopeSpec struct {
@@ -90,15 +94,13 @@ type FieldDef struct {
 	Exposure   string          `json:"exposure,omitempty"`
 }
 
-// CapabilityIR is the single compiled contract source of truth used across
-// HTTP execution, OpenAPI 3.1 catalogs, and MCP tool projections.
 type CapabilityIR struct {
 	APIID      string            `json:"apiId"`
 	ToolName   string            `json:"toolName"`
 	Name       string            `json:"name"`
 	Desc       string            `json:"description,omitempty"`
 	Kind       CapabilityKind    `json:"kind"`
-	SideEffect string            `json:"sideEffect"` // "read" | "write"
+	SideEffect string            `json:"sideEffect"`
 	Method     string            `json:"method"`
 	Path       string            `json:"path"`
 	Toolset    string            `json:"toolset,omitempty"`
@@ -109,13 +111,17 @@ type CapabilityIR struct {
 	Limits     LimitsConfig      `json:"limits"`
 	Pagination *PaginationConfig `json:"pagination,omitempty"`
 	Agentic    *AgenticConfig    `json:"agentic,omitempty"`
+	Upstream   *UpstreamConfig   `json:"upstream,omitempty"`
+	Cache      *CacheConfig      `json:"cache,omitempty"`
+	Deprecated bool              `json:"deprecated,omitempty"`
+	SunsetAt   string            `json:"sunsetAt,omitempty"`
 }
 
-// EffectiveContract represents CapabilityIR intersected with a consumer's AccessBinding.
 type EffectiveContract struct {
 	IR              *CapabilityIR `json:"ir"`
 	Environment     string        `json:"environment"`
 	EffectiveFields []FieldDef    `json:"effectiveFields"`
 	DeniedFields    []string      `json:"deniedFields"`
+	ExplicitFields  bool          `json:"explicitFields"`
 	RateLimitPerMin int           `json:"rateLimitPerMin"`
 }

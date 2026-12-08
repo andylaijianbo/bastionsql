@@ -2,13 +2,12 @@ package app
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -29,24 +28,22 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store/idempotency"
 	"github.com/bastionsql/bastionsql/internal/store/postgres"
 	"github.com/bastionsql/bastionsql/internal/store/sqlite"
-	"github.com/bastionsql/bastionsql/internal/surface/httpconsumer"
 	"github.com/bastionsql/bastionsql/internal/surface/httpcontrol"
+	"github.com/bastionsql/bastionsql/internal/surface/httpconsumer"
+	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/bastionsql/bastionsql/internal/surface/mcpauthor"
 	"github.com/bastionsql/bastionsql/internal/surface/mcpconsumer"
 	"github.com/bastionsql/bastionsql/internal/surface/ops"
 	"github.com/bastionsql/bastionsql/internal/surface/webui"
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Assets holds the embedded filesystems needed by App.
 type Assets struct {
-	WebFS        fs.FS
-	MigrationsFS fs.FS
-	ConfigFS     fs.FS
-	AdrFS        fs.FS
+	WebFS, MigrationsFS, ConfigFS, AdrFS fs.FS
+	Version, Commit, BuildDate           string
 }
 
-// App is the wired BastionSQL runtime holding Storage, Engines, Governance, and HTTP/MCP surfaces.
 type App struct {
 	Config       config.Config
 	Store        store.Store
@@ -66,7 +63,7 @@ type App struct {
 	wasmWarmupMs  int64
 	schemaVersion string
 	otlp          *observability.Exporter
-	sqlDB         interface{ Close() error }
+	webhooks      *governance.WebhookDispatcher
 }
 
 func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) {
@@ -74,7 +71,6 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		return nil, err
 	}
 	cfg.Role = config.NormalizeRole(cfg.Role)
-
 	kr, err := crypto.NewKeyRing(cfg.MasterKeyID, []byte(cfg.MasterKey))
 	if err != nil {
 		return nil, fmt.Errorf("init keyring: %w", err)
@@ -85,32 +81,24 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 
 	var st store.Store
 	var ledger *idempotency.Ledger
+	var pgPool *pgxpool.Pool
 	var migStatus sqlite.MigrationStatus
-
-	switch strings.ToLower(cfg.StoreDialect) {
-	case "postgres", "postgresql":
-		pgStore, err := postgres.NewStore(ctx, postgres.Options{
-			ConnURL:      cfg.PGURL,
-			Schema:       cfg.PGSchema,
-			MigrationsFS: assets.MigrationsFS,
-			KeyRing:      kr,
-			HMACKey:      []byte(cfg.AuditHMACKey),
-		})
+	if d := strings.ToLower(cfg.StoreDialect); d == "postgres" || d == "postgresql" {
+		pgStore, err := postgres.NewStore(ctx, postgres.Options{ConnURL: cfg.PGURL, Schema: cfg.PGSchema, MigrationsFS: assets.MigrationsFS, KeyRing: kr, HMACKey: []byte(cfg.AuditHMACKey)})
 		if err != nil {
 			return nil, err
 		}
-		st = pgStore
-		ledger = idempotency.NewPostgresLedger(pgStore.Pool())
-		migStatus = sqlite.MigrationStatus{Dialect: "postgresql", MigrationsApplied: 3, LatestVersion: "0003_runtime_tables.sql"}
-	default:
+		st, pgPool, ledger = pgStore, pgStore.Pool(), idempotency.NewPostgresLedger(pgStore.Pool())
+		migStatus = pgStore.MigrationStatus()
+	} else {
 		sqStore, err := sqlite.NewStore(ctx, cfg.StoreDSN, assets.MigrationsFS, kr, []byte(cfg.AuditHMACKey))
 		if err != nil {
 			return nil, err
 		}
-		st = sqStore
-		ledger = idempotency.NewSQLiteLedger(sqStore.DB())
-		migStatus, _ = sqlite.Migrate(ctx, sqStore.DB(), assets.MigrationsFS)
+		st, ledger = sqStore, idempotency.NewSQLiteLedger(sqStore.DB())
+		migStatus = sqStore.MigrationStatus()
 	}
+	closeOnErr := func(msg string, err error) (*App, error) { _ = st.Close(); return nil, fmt.Errorf("%s: %w", msg, err) }
 
 	var pol *policy.Policy
 	if strings.TrimSpace(cfg.ApprovalPolicyFile) != "" {
@@ -119,25 +107,23 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		pol, err = policy.LoadFromFS(assets.ConfigFS, "approval-policy.yaml", assets.AdrFS, "embedded")
 	}
 	if err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("load approval policy: %w", err)
+		return closeOnErr("load approval policy", err)
 	}
-
 	analyzer, err := sqlast.NewAnalyzer(1024, 0)
 	if err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("init sqlast analyzer: %w", err)
+		return closeOnErr("init sqlast analyzer", err)
 	}
 	warmupDur, err := analyzer.Warmup()
 	if err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("warmup sqlast wasm: %w", err)
+		return closeOnErr("warmup sqlast wasm", err)
 	}
 
-	netGuard := datasource.NewNetGuard(nil, cfg.AllowPrivateIP)
-	dsRegistry := datasource.NewRegistry(st, netGuard)
-
-	ticketVerifier := func(ctx context.Context, ticketID, apiID, env string, estimatedRows int) error {
+	netGuard := datasource.NewNetGuard(cfg.AllowedHosts, cfg.AllowPrivateIP)
+	dsReg := datasource.NewRegistry(st, netGuard)
+	if !strings.EqualFold(cfg.StoreDialect, "postgres") && !strings.EqualFold(cfg.StoreDialect, "postgresql") {
+		dsReg.SetProtectedPath(cfg.StoreDSN)
+	}
+	ticketVerifier := func(ctx context.Context, ticketID, apiID, env string, estRows int) error {
 		t, err := st.GetWriteTicket(ctx, ticketID)
 		if err != nil {
 			return err
@@ -145,93 +131,104 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		if t == nil {
 			return berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write ticket %q not found", ticketID))
 		}
-		if t.APIID != apiID || t.Environment != env {
-			return berr.New(berr.CodeForbidden, "Write ticket scope does not match API or environment")
+		if t.APIID != apiID || t.Environment != env || t.ConsumedAt != nil || (t.ExpiresAt != nil && t.ExpiresAt.Before(time.Now().UTC())) {
+			return berr.New(berr.CodeForbidden, "Write ticket invalid, expired, or consumed")
 		}
-		if t.ConsumedAt != nil {
-			return berr.New(berr.CodeForbidden, "Write ticket already consumed")
-		}
-		if t.ExpiresAt != nil && t.ExpiresAt.Before(time.Now().UTC()) {
-			return berr.New(berr.CodeForbidden, "Write ticket expired")
-		}
-		if estimatedRows > t.MaxEstimatedRows {
-			return berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Estimated rows (%d) exceed ticket limit (%d)", estimatedRows, t.MaxEstimatedRows))
+		if estRows > t.MaxEstimatedRows {
+			return berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Estimated rows (%d) exceed ticket limit (%d)", estRows, t.MaxEstimatedRows))
 		}
 		return st.ConsumeWriteTicket(ctx, ticketID)
 	}
 
-	readExec := executor.NewSQLReadExecutor(dsRegistry, analyzer)
-	writeExec := executor.NewSQLWriteExecutor(executor.SQLWriteOptions{
-		Datasources:  dsRegistry,
-		Analyzer:     analyzer,
-		Ledger:       ledger,
-		Store:        st,
-		VerifyTicket: ticketVerifier,
-	})
-	httpExec := executor.NewHTTPUpstreamExecutor(netGuard)
-	execReg := executor.NewRegistry(readExec, writeExec, httpExec)
-
-	limiter := ratelimit.NewLimiter(nil)
-	loopBreaker := guardrails.NewLoopBreaker(nil, 30*time.Second, 5)
-	execSvc := engine.NewExecutionService(st, execReg, limiter, loopBreaker, []byte(cfg.ParamHashKey))
-
-	govSvc := governance.NewService(st, pol, governance.Options{
-		AllowSelfApproval: cfg.AllowSelfApproval,
-		EditLockTTL:       5 * time.Minute,
-	})
-
-	a := &App{
-		Config:        cfg,
-		Store:         st,
-		KeyRing:       kr,
-		Policy:        pol,
-		Analyzer:      analyzer,
-		Datasources:   dsRegistry,
-		ExecService:   execSvc,
-		Governance:    govSvc,
-		Metrics:       &ops.Metrics{},
-		wasmWarmupMs:  warmupDur.Milliseconds(),
-		schemaVersion: migStatus.LatestVersion,
+	execReg := executor.NewRegistry(
+		executor.NewSQLReadExecutor(dsReg, analyzer),
+		executor.NewSQLWriteExecutor(executor.SQLWriteOptions{Datasources: dsReg, Analyzer: analyzer, Ledger: ledger, Store: st, VerifyTicket: ticketVerifier}),
+		executor.NewHTTPUpstreamExecutor(netGuard),
+	)
+	limiter := ratelimit.NewLimiter(pgPool)
+	execSvc := engine.NewExecutionService(st, execReg, limiter, guardrails.NewLoopBreaker(pgPool, 30*time.Second, 5), []byte(cfg.ParamHashKey))
+	if strings.TrimSpace(cfg.OIDCJWKSURL) != "" {
+		oidcClient := &http.Client{
+			Transport: &http.Transport{DialContext: netGuard.DialContext},
+			Timeout:   5 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 3 {
+					return errors.New("too many OIDC JWKS redirects")
+				}
+				if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+					return berr.New(berr.CodeForbidden, "Unsupported redirect scheme")
+				}
+				if err := netGuard.ValidateHost(req.URL.Hostname()); err != nil {
+					return err
+				}
+				if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+					req.Header.Del("Authorization")
+				}
+				return nil
+			},
+		}
+		execSvc.SetOIDCVerifier(guardrails.NewOIDCVerifier(guardrails.OIDCConfig{
+			JWKSURL:     cfg.OIDCJWKSURL,
+			Issuer:      cfg.OIDCIssuer,
+			Audience:    cfg.OIDCAudience,
+			DeptClaim:   cfg.OIDCDeptClaim,
+			RegionClaim: cfg.OIDCRegionClaim,
+			HTTPClient:  oidcClient,
+		}))
 	}
-
+	govSvc := governance.NewService(st, pol, governance.Options{AllowSelfApproval: cfg.AllowSelfApproval, EditLockTTL: 5 * time.Minute})
+	whClient := &http.Client{
+		Transport:     &http.Transport{DialContext: netGuard.DialContext},
+		Timeout:       5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	whDisp := governance.NewWebhookDispatcher(st, whClient, func(rawURL string) error {
+		u, err := url.Parse(strings.TrimSpace(rawURL))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			return berr.New(berr.CodeValidationFailed, "Webhook URL must use http or https scheme")
+		}
+		return netGuard.ValidateHost(u.Hostname())
+	})
+	a := &App{
+		Config: cfg, Store: st, KeyRing: kr, Policy: pol, Analyzer: analyzer, Datasources: dsReg,
+		ExecService: execSvc, Governance: govSvc, Metrics: &ops.Metrics{}, wasmWarmupMs: warmupDur.Milliseconds(), schemaVersion: migStatus.LatestVersion,
+		webhooks: whDisp,
+	}
 	if cfg.OTLPEndpoint != "" {
 		a.otlp = observability.NewExporter(cfg.OTLPEndpoint, nil)
 	}
-
-	a.HTTPControl = httpcontrol.NewHandler(st, govSvc, execSvc, dsRegistry, a)
-	a.MCPAuthor = mcpauthor.NewHandler(st, govSvc, execSvc, dsRegistry)
+	a.HTTPControl = httpcontrol.NewHandler(st, govSvc, execSvc, dsReg, a, limiter)
+	a.HTTPControl.SetWebhookDispatcher(whDisp)
+	a.HTTPControl.SetTrustProxy(cfg.TrustProxy)
+	a.MCPAuthor = mcpauthor.NewHandler(st, govSvc, execSvc, dsReg)
 	a.MCPConsumer = mcpconsumer.NewHandler(st, execSvc)
-	a.HTTPConsumer, err = httpconsumer.NewHandler(ctx, st, execSvc, "http://"+cfg.ListenAddr)
-	if err != nil {
+	a.MCPConsumer.SetTrustProxy(cfg.TrustProxy)
+	dpBaseURL := strings.TrimSpace(cfg.DataPlaneURL)
+	if dpBaseURL == "" && strings.TrimSpace(cfg.ListenAddr) != "" && !strings.HasPrefix(strings.TrimSpace(cfg.ListenAddr), ":") {
+		dpBaseURL = "http://" + strings.TrimSpace(cfg.ListenAddr)
+	}
+	if a.HTTPConsumer, err = httpconsumer.NewHandler(ctx, st, execSvc, dpBaseURL); err != nil {
 		_ = a.Close()
 		return nil, err
 	}
-
-	// Wire decoupled HTTP+MCP dual-channel acceptance runner inside composition root.
-	govSvc.SetAcceptanceRunner(&inProcessAcceptanceRunner{
-		execSvc:     execSvc,
-		mcpConsumer: a.MCPConsumer,
-	})
+	a.HTTPConsumer.SetTrustProxy(cfg.TrustProxy)
+	govSvc.SetAcceptanceRunner(&inProcessAcceptanceRunner{execSvc: execSvc, mcpConsumer: a.MCPConsumer})
 
 	r := chi.NewRouter()
-	r.Use(a.Metrics.Middleware)
-	ops.Mount(r, ops.ReadinessInfo{
-		Mode:         cfg.Mode,
-		Role:         cfg.Role,
-		Dialect:      st.Dialect(),
-		WasmWarmupMs: a.wasmWarmupMs,
-		Policy:       pol,
-		Store:        migStatus,
-	}, a.Metrics)
+	r.Use(httpx.SecurityAndCORSMiddleware(cfg.CORSOrigins), observability.Middleware(a.otlp), a.Metrics.Middleware, httpx.GzipMiddleware)
+	var pingFn func(context.Context) error
+	if p, ok := st.(interface{ Ping(context.Context) error }); ok {
+		pingFn = p.Ping
+	}
+	ops.Mount(r, ops.ReadinessInfo{Version: assets.Version, Mode: cfg.Mode, Role: cfg.Role, Dialect: st.Dialect(), WasmWarmupMs: a.wasmWarmupMs, Policy: pol, Store: migStatus, Ping: pingFn, DroppedInvocations: execSvc.DroppedInvocations}, a.Metrics)
 
 	if cfg.Role == config.RoleAll || cfg.Role == config.RoleControl {
 		a.HTTPControl.Mount(r)
 		a.MCPAuthor.Mount(r)
 		if cfg.Role == config.RoleControl {
-			// Explicitly reject Data Plane paths instead of letting WebUI SPA fallback serve 200 HTML.
-			r.HandleFunc("/mcp", roleDisabled404("Data plane (/mcp) disabled on --role=control"))
-			r.HandleFunc("/svc", roleDisabled404("Data plane (/svc) disabled on --role=control"))
-			r.HandleFunc("/svc/*", roleDisabled404("Data plane (/svc/*) disabled on --role=control"))
+			for _, p := range []string{"/mcp", "/svc", "/svc/*"} {
+				r.HandleFunc(p, roleDisabled404("Data plane disabled on --role=control"))
+			}
 		}
 		if assets.WebFS != nil {
 			uiHandler, uiErr := webui.NewHandler(assets.WebFS)
@@ -242,17 +239,15 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 			r.Handle("/*", uiHandler)
 		}
 	}
-
 	if cfg.Role == config.RoleAll || cfg.Role == config.RoleData {
 		a.HTTPConsumer.Mount(r)
 		a.MCPConsumer.Mount(r)
 		if cfg.Role == config.RoleData {
-			r.HandleFunc("/auth/*", roleDisabled404("Control plane (/auth/*) disabled on --role=data"))
-			r.HandleFunc("/api/*", roleDisabled404("Control plane (/api/*) disabled on --role=data"))
-			r.HandleFunc("/mcp-author", roleDisabled404("Control plane (/mcp-author) disabled on --role=data"))
+			for _, p := range []string{"/auth/*", "/api/*", "/mcp-author"} {
+				r.HandleFunc(p, roleDisabled404("Control plane disabled on --role=data"))
+			}
 		}
 	}
-
 	a.Router = r
 	return a, nil
 }
@@ -265,28 +260,27 @@ func (a *App) DataPlaneURL() string  { return a.Config.DataPlaneURL }
 
 func (a *App) Close() error {
 	var errs []error
+	if a.webhooks != nil {
+		errs = append(errs, a.webhooks.Close())
+	}
+	if a.ExecService != nil {
+		errs = append(errs, a.ExecService.Close())
+	}
 	if a.Datasources != nil {
 		errs = append(errs, a.Datasources.Close())
 	}
+	if a.otlp != nil {
+		errs = append(errs, a.otlp.Close())
+	}
 	if a.Store != nil {
 		errs = append(errs, a.Store.Close())
-	}
-	if a.sqlDB != nil {
-		errs = append(errs, a.sqlDB.Close())
 	}
 	return errors.Join(errs...)
 }
 
 func roleDisabled404(msg string) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"error": map[string]string{
-				"code":    berr.CodeNotFound,
-				"message": msg,
-			},
-		})
+		httpx.WriteJSON(w, http.StatusNotFound, map[string]any{"error": map[string]string{"code": berr.CodeNotFound, "message": msg}})
 	}
 }
 
@@ -295,81 +289,35 @@ type inProcessAcceptanceRunner struct {
 	mcpConsumer *mcpconsumer.Handler
 }
 
-func (r *inProcessAcceptanceRunner) buildOverrides(env string, capIR *contract.CapabilityIR) (*store.ConsumerRecord, *store.AccessBindingRecord, *store.ReleaseRecord, error) {
-	def := contract.APIDefinition{
+func (r *inProcessAcceptanceRunner) buildReq(env string, capIR *contract.CapabilityIR, params map[string]any, fields []string, obo *store.AccountRecord, dryRun bool, ch string) (engine.ConsumeRequest, error) {
+	defBytes, err := json.Marshal(contract.APIDefinition{
 		API: contract.APIMeta{
-			ID:          capIR.APIID,
-			Name:        capIR.Name,
-			Description: capIR.Desc,
-			Kind:        capIR.Kind,
-			Toolset:     capIR.Toolset,
-			Method:      capIR.Method,
-			Path:        capIR.Path,
-			DataSource:  capIR.DataSource,
-			Pagination:  capIR.Pagination,
-			Agentic:     capIR.Agentic,
-			Limits:      capIR.Limits,
+			ID: capIR.APIID, Name: capIR.Name, Description: capIR.Desc, Kind: capIR.Kind, Toolset: capIR.Toolset,
+			Method: capIR.Method, Path: capIR.Path, DataSource: capIR.DataSource, Pagination: capIR.Pagination, Agentic: capIR.Agentic, Limits: capIR.Limits,
 		},
-		SQL:    capIR.SQL,
-		Params: capIR.Params,
-		Fields: capIR.Fields,
-	}
-	defBytes, err := json.Marshal(def)
+		SQL: capIR.SQL, Params: capIR.Params, Fields: capIR.Fields,
+	})
 	if err != nil {
-		return nil, nil, nil, err
+		return engine.ConsumeRequest{}, err
 	}
 	cons := &store.ConsumerRecord{ID: "acceptance-runner", Name: "Acceptance Runner", Kind: "agent", Status: "active"}
-	binding := &store.AccessBindingRecord{
-		ID:              "acceptance-binding",
-		ConsumerID:      cons.ID,
-		APIID:           capIR.APIID,
-		Environment:     env,
-		RateLimitPerMin: 1000,
-		ApprovedBy:      "acceptance",
-	}
-	rel := &store.ReleaseRecord{
-		APIID:          capIR.APIID,
-		ReleaseNo:      0,
-		Environment:    env,
-		DefinitionJSON: defBytes,
-	}
-	return cons, binding, rel, nil
+	mode := map[bool]string{true: "dry-run", false: "consume"}[dryRun]
+	return engine.ConsumeRequest{
+		ConsumerOverride: cons, BindingOverride: &store.AccessBindingRecord{ID: "acceptance-binding", ConsumerID: cons.ID, APIID: capIR.APIID, Environment: env, RateLimitPerMin: 1000, ApprovedBy: "acceptance"},
+		ReleaseOverride: &store.ReleaseRecord{APIID: capIR.APIID, ReleaseNo: 0, Environment: env, DefinitionJSON: defBytes},
+		OBOAccountOverride: obo, APIID: capIR.APIID, Environment: env, Channel: ch, Params: params, RequestedFields: fields,
+		IdempotencyKey: fmt.Sprintf("accept_%s_%s_%s", capIR.APIID, ch, httpx.RandomHex(6)), Mode: mode,
+	}, nil
 }
 
-func (r *inProcessAcceptanceRunner) InvokeHTTP(
-	ctx context.Context,
-	env string,
-	capIR *contract.CapabilityIR,
-	params map[string]any,
-	fields []string,
-	oboUser *store.AccountRecord,
-	dryRun bool,
-) (int, map[string]any, error) {
-	cons, binding, rel, err := r.buildOverrides(env, capIR)
+func (r *inProcessAcceptanceRunner) InvokeHTTP(ctx context.Context, env string, capIR *contract.CapabilityIR, params map[string]any, fields []string, obo *store.AccountRecord, dryRun bool) (int, map[string]any, error) {
+	req, err := r.buildReq(env, capIR, params, fields, obo, dryRun, "http")
 	if err != nil {
 		return 500, nil, err
 	}
-	mode := "consume"
-	if dryRun {
-		mode = "dry-run"
-	}
-	resp, execErr := r.execSvc.ExecuteConsume(ctx, engine.ConsumeRequest{
-		ConsumerOverride:   cons,
-		BindingOverride:    binding,
-		ReleaseOverride:    rel,
-		OBOAccountOverride: oboUser,
-		APIID:              capIR.APIID,
-		Environment:        env,
-		Channel:            "http",
-		Params:             params,
-		RequestedFields:    fields,
-		IdempotencyKey:     acceptanceIdemKey(capIR.APIID, "http"),
-		Mode:               mode,
-	})
+	resp, execErr := r.execSvc.ExecuteConsume(ctx, req)
 	if execErr != nil {
 		if be, ok := berr.AsBastionError(execErr); ok {
-			// For OBO-required endpoints when runner invokes without an explicit bearer token,
-			// we treat structured OBO gate enforcement or delegate appropriately.
 			return be.HTTPStatus, map[string]any{"error": be}, nil
 		}
 		return 500, nil, execErr
@@ -380,39 +328,10 @@ func (r *inProcessAcceptanceRunner) InvokeHTTP(
 	return http.StatusOK, out, nil
 }
 
-func (r *inProcessAcceptanceRunner) InvokeMCP(
-	ctx context.Context,
-	env string,
-	capIR *contract.CapabilityIR,
-	params map[string]any,
-	fields []string,
-	oboUser *store.AccountRecord,
-	dryRun bool,
-) (bool, map[string]any, error) {
-	cons, binding, rel, err := r.buildOverrides(env, capIR)
+func (r *inProcessAcceptanceRunner) InvokeMCP(ctx context.Context, env string, capIR *contract.CapabilityIR, params map[string]any, fields []string, obo *store.AccountRecord, dryRun bool) (bool, map[string]any, error) {
+	req, err := r.buildReq(env, capIR, params, fields, obo, dryRun, "mcp")
 	if err != nil {
 		return true, nil, err
 	}
-	mode := "consume"
-	if dryRun {
-		mode = "dry-run"
-	}
-	return r.mcpConsumer.InvokeToolForAcceptance(ctx, engine.ConsumeRequest{
-		ConsumerOverride:   cons,
-		BindingOverride:    binding,
-		ReleaseOverride:    rel,
-		OBOAccountOverride: oboUser,
-		APIID:              capIR.APIID,
-		Environment:        env,
-		Params:             params,
-		RequestedFields:    fields,
-		IdempotencyKey:     acceptanceIdemKey(capIR.APIID, "mcp"),
-		Mode:               mode,
-	})
-}
-
-func acceptanceIdemKey(apiID, channel string) string {
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	return fmt.Sprintf("accept_%s_%s_%s", apiID, channel, hex.EncodeToString(b[:]))
+	return r.mcpConsumer.InvokeToolForAcceptance(ctx, req)
 }

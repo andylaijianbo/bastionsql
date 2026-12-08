@@ -7,20 +7,18 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"strings"
 	"time"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
-	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/jackc/pgx/v5"
 )
 
 var (
-	whereWordRe     = regexp.MustCompile(`(?i)\bWHERE\b`)
-	returningWordRe = regexp.MustCompile(`(?i)\bRETURNING\b`)
+	whereWordRe      = regexp.MustCompile(`(?i)\bWHERE\b`)
+	whereTautologyRe = regexp.MustCompile(`(?i)\bWHERE\s+(1\s*=\s*1|TRUE)\s*(;|$)`)
+	returningWordRe  = regexp.MustCompile(`(?i)\bRETURNING\b`)
 )
 
-// WriteResult captures rows/affected count returned by a transactional DML write.
 type WriteResult struct {
 	Rows      []map[string]any `json:"rows"`
 	RowCount  int              `json:"rowCount"`
@@ -28,385 +26,178 @@ type WriteResult struct {
 	DriverSQL string           `json:"driverSql,omitempty"`
 }
 
-// EstimateWriteRows runs read-only EXPLAIN estimation on PG/MySQL or safe heuristic on SQLite.
-func (r *Registry) EstimateWriteRows(
-	ctx context.Context,
-	dsID string,
-	driverSQL string,
-	driverArgs []any,
-	timeoutMs int,
-) (int, error) {
-	if timeoutMs <= 0 {
-		timeoutMs = 3000
-	}
-	rec, connCfg, err := r.store.GetDatasource(ctx, dsID)
+func (r *Registry) EstimateWriteRows(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs int) (int, error) {
+	dialect, connCfg, fp, cleanSQL, timeoutMs, err := r.prepareSQL(ctx, dsID, driverSQL, timeoutMs, false)
 	if err != nil {
-		return 0, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to load datasource %q: %v", dsID, err), map[string]any{"retry": true})
+		return 0, err
 	}
-	if rec == nil || connCfg == nil {
-		return 0, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is not registered", dsID))
-	}
-
-	dialect := sqlast.NormalizeDialect(rec.Dialect)
-	cleanSQL, err := sqlast.StripTrailingSemicolon(driverSQL, dialect)
-	if err != nil {
-		return 0, berr.New(berr.CodeSQLRejected, err.Error())
-	}
-
-	qCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
-	defer cancel()
-
-	switch dialect {
-	case "postgresql":
-		return r.estimatePGWriteRows(qCtx, dsID, *connCfg, cleanSQL, driverArgs, timeoutMs)
-	case "mysql":
-		return r.estimateMySQLWriteRows(qCtx, dsID, *connCfg, cleanSQL, driverArgs)
-	case "sqlite":
-		if whereWordRe.MatchString(cleanSQL) {
+	if dialect == "sqlite" {
+		if whereWordRe.MatchString(cleanSQL) && !whereTautologyRe.MatchString(strings.TrimSpace(cleanSQL)) {
 			return 1, nil
 		}
 		return 10, nil
-	default:
-		return 0, berr.New(berr.CodeSQLRejected, fmt.Sprintf("Unsupported dialect %q", rec.Dialect))
 	}
+	qCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
+	defer cancel()
+	db, err := r.getNetworkSQLDBWithFP(qCtx, dialect, dsID, *connCfg, fp)
+	if err != nil {
+		return 0, err
+	}
+	if dialect == "postgresql" {
+		tx, err := db.BeginTx(qCtx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return 0, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Open PG EXPLAIN tx: %v", err), map[string]any{"retry": true})
+		}
+		defer func() { _ = tx.Rollback() }()
+		_, _ = tx.ExecContext(qCtx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs))
+		var rawPlan string
+		if err := tx.QueryRowContext(qCtx, "EXPLAIN (FORMAT JSON) "+cleanSQL, driverArgs...).Scan(&rawPlan); err != nil {
+			return 0, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("PG EXPLAIN failed: %v", err))
+		}
+		_ = tx.Commit()
+		return extractPGPlanRows(rawPlan), nil
+	}
+	var rawPlan string
+	if err := db.QueryRowContext(qCtx, "EXPLAIN FORMAT=JSON "+cleanSQL, driverArgs...).Scan(&rawPlan); err != nil {
+		return 0, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("MySQL EXPLAIN failed: %v", err))
+	}
+	return extractMySQLRows(rawPlan), nil
 }
 
-// ExecuteWrite executes a single DML statement inside a transaction on the target business database.
-func (r *Registry) ExecuteWrite(
-	ctx context.Context,
-	dsID string,
-	driverSQL string,
-	driverArgs []any,
-	timeoutMs int,
-	maxRows int,
-) (WriteResult, error) {
+func (r *Registry) ExecuteWrite(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows int) (WriteResult, error) {
 	if maxRows <= 0 {
 		maxRows = 100
 	}
-	if timeoutMs <= 0 {
-		timeoutMs = 3000
+	if err := r.cb.Allow(dsID); err != nil {
+		return WriteResult{}, err
 	}
+	cbHandled := false
+	defer func() {
+		if !cbHandled {
+			r.cb.ReleaseProbe(dsID)
+		}
+	}()
+	res, err := r.executeWriteInner(ctx, dsID, driverSQL, driverArgs, timeoutMs, maxRows)
+	cbHandled = r.recordCircuitOutcome(dsID, err)
+	return res, err
+}
 
-	rec, connCfg, err := r.store.GetDatasource(ctx, dsID)
+func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows int) (WriteResult, error) {
+	dialect, connCfg, fp, cleanSQL, timeoutMs, err := r.prepareSQL(ctx, dsID, driverSQL, timeoutMs, true)
 	if err != nil {
-		return WriteResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to load datasource %q: %v", dsID, err), map[string]any{"retry": true})
+		return WriteResult{}, err
 	}
-	if rec == nil || connCfg == nil {
-		return WriteResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is not registered", dsID))
-	}
-	if rec.Status == "unavailable" {
-		return WriteResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is unavailable", dsID), map[string]any{"retry": true})
-	}
-
-	dialect := sqlast.NormalizeDialect(rec.Dialect)
-	cleanSQL, err := sqlast.StripTrailingSemicolon(driverSQL, dialect)
-	if err != nil {
-		return WriteResult{}, berr.New(berr.CodeSQLRejected, err.Error())
-	}
-
 	qCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
 
-	switch dialect {
-	case "postgresql":
-		return r.execPGWrite(qCtx, dsID, *connCfg, cleanSQL, driverArgs, timeoutMs, maxRows)
-	case "mysql":
-		return r.execMySQLWrite(qCtx, dsID, *connCfg, cleanSQL, driverArgs, maxRows)
-	case "sqlite":
-		return r.execSQLiteWrite(qCtx, dsID, *connCfg, cleanSQL, driverArgs, maxRows)
-	default:
-		return WriteResult{}, berr.New(berr.CodeSQLRejected, fmt.Sprintf("Unsupported dialect %q", rec.Dialect))
-	}
-}
-
-func (r *Registry) estimatePGWriteRows(
-	ctx context.Context,
-	dsID string,
-	conn store.DatasourceConnection,
-	cleanSQL string,
-	driverArgs []any,
-	timeoutMs int,
-) (int, error) {
-	pool, err := r.getPGPool(ctx, dsID, conn)
-	if err != nil {
-		return 0, err
-	}
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return 0, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Open PG EXPLAIN tx: %v", err), map[string]any{"retry": true})
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-
-	if _, err := tx.Exec(ctx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs)); err != nil {
-		return 0, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Set statement_timeout: %v", err))
-	}
-
-	var rawPlan string
-	if err := tx.QueryRow(ctx, "EXPLAIN (FORMAT JSON) "+cleanSQL, driverArgs...).Scan(&rawPlan); err != nil {
-		return 0, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("PG EXPLAIN failed: %v", err))
-	}
-	_ = tx.Commit(ctx)
-	return extractPGExplainPlanRows(rawPlan), nil
-}
-
-func (r *Registry) execPGWrite(
-	ctx context.Context,
-	dsID string,
-	conn store.DatasourceConnection,
-	cleanSQL string,
-	driverArgs []any,
-	timeoutMs int,
-	maxRows int,
-) (WriteResult, error) {
-	pool, err := r.getPGPool(ctx, dsID, conn)
-	if err != nil {
+	var db *sql.DB
+	if dialect == "sqlite" {
+		entry, sErr := r.getSQLiteEntry(dsID, *connCfg)
+		if sErr != nil {
+			return WriteResult{}, sErr
+		}
+		if entry.roDB == nil {
+			entry.mu.Lock()
+			defer entry.mu.Unlock()
+			entry.releaseROConnLocked()
+		}
+		db = entry.db
+	} else if db, err = r.getNetworkSQLDBWithFP(qCtx, dialect, dsID, *connCfg, fp); err != nil {
 		return WriteResult{}, err
 	}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return WriteResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Open PG write tx: %v", err), map[string]any{"retry": true})
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
 
-	if _, err := tx.Exec(ctx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs)); err != nil {
-		return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Set write statement_timeout: %v", err))
+	tx, err := db.BeginTx(qCtx, nil)
+	if err != nil {
+		return WriteResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Open write tx: %v", err), map[string]any{"retry": true})
+	}
+	defer func() { _ = tx.Rollback() }()
+	if dialect == "postgresql" {
+		if _, err := tx.ExecContext(qCtx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs)); err != nil {
+			return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Set write statement_timeout: %v", err))
+		}
+	} else if dialect == "mysql" {
+		_, _ = tx.ExecContext(qCtx, fmt.Sprintf(`SET SESSION max_execution_time = %d`, timeoutMs))
 	}
 
 	var outRows []map[string]any
 	var rowCount int
 	var truncated bool
-
-	if returningWordRe.MatchString(cleanSQL) {
-		rows, err := tx.Query(ctx, cleanSQL, driverArgs...)
+	if dialect != "mysql" && returningWordRe.MatchString(cleanSQL) {
+		rows, err := tx.QueryContext(qCtx, cleanSQL, driverArgs...)
 		if err != nil {
-			return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("PG write query failed: %v", err))
-		}
-		descs := rows.FieldDescriptions()
-		for rows.Next() {
-			rowCount++
-			if len(outRows) >= maxRows {
-				truncated = true
-				continue
-			}
-			vals, err := rows.Values()
-			if err != nil {
-				rows.Close()
-				return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Read PG write row: %v", err))
-			}
-			rm := make(map[string]any, len(descs))
-			for i, fd := range descs {
-				rm[string(fd.Name)] = normalizePGValue(vals[i])
-			}
-			outRows = append(outRows, rm)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("PG write iteration failed: %v", err))
-		}
-		rows.Close()
-	} else {
-		tag, err := tx.Exec(ctx, cleanSQL, driverArgs...)
-		if err != nil {
-			return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("PG write execution failed: %v", err))
-		}
-		rowCount = int(tag.RowsAffected())
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Commit PG write tx: %v", err))
-	}
-
-	if outRows == nil {
-		outRows = []map[string]any{}
-	}
-	return WriteResult{
-		Rows:      outRows,
-		RowCount:  rowCount,
-		Truncated: truncated,
-		DriverSQL: cleanSQL,
-	}, nil
-}
-
-func (r *Registry) estimateMySQLWriteRows(
-	ctx context.Context,
-	dsID string,
-	conn store.DatasourceConnection,
-	cleanSQL string,
-	driverArgs []any,
-) (int, error) {
-	db, err := r.getMySQLDB(dsID, conn)
-	if err != nil {
-		return 0, err
-	}
-	var rawPlan string
-	if err := db.QueryRowContext(ctx, "EXPLAIN FORMAT=JSON "+cleanSQL, driverArgs...).Scan(&rawPlan); err != nil {
-		return 1, nil
-	}
-	return extractMySQLExplainRows(rawPlan), nil
-}
-
-func (r *Registry) execMySQLWrite(
-	ctx context.Context,
-	dsID string,
-	conn store.DatasourceConnection,
-	cleanSQL string,
-	driverArgs []any,
-	maxRows int,
-) (WriteResult, error) {
-	db, err := r.getMySQLDB(dsID, conn)
-	if err != nil {
-		return WriteResult{}, err
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return WriteResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Open MySQL write tx: %v", err), map[string]any{"retry": true})
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	res, err := tx.ExecContext(ctx, cleanSQL, driverArgs...)
-	if err != nil {
-		return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("MySQL write execution failed: %v", err))
-	}
-	affected, _ := res.RowsAffected()
-	if err := tx.Commit(); err != nil {
-		return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Commit MySQL write tx: %v", err))
-	}
-	return WriteResult{
-		Rows:      []map[string]any{},
-		RowCount:  int(affected),
-		Truncated: false,
-		DriverSQL: cleanSQL,
-	}, nil
-}
-
-func (r *Registry) execSQLiteWrite(
-	ctx context.Context,
-	dsID string,
-	conn store.DatasourceConnection,
-	cleanSQL string,
-	driverArgs []any,
-	maxRows int,
-) (WriteResult, error) {
-	r.mu.Lock()
-	db := r.sqliteDBs[dsID]
-	r.mu.Unlock()
-
-	if db == nil {
-		dsn := conn.RawPath
-		if dsn == "" {
-			dsn = conn.Database
-		}
-		if dsn == "" {
-			return WriteResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("SQLite datasource %q has no handle", dsID))
-		}
-		opened, err := sql.Open("sqlite", dsn)
-		if err != nil {
-			return WriteResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Open SQLite datasource %q: %v", dsID, err))
-		}
-		opened.SetMaxOpenConns(1)
-		r.mu.Lock()
-		r.sqliteDBs[dsID] = opened
-		r.mu.Unlock()
-		db = opened
-	}
-
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Open SQLite write tx: %v", err))
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var outRows []map[string]any
-	var rowCount int
-	var truncated bool
-
-	if returningWordRe.MatchString(cleanSQL) {
-		rows, err := tx.QueryContext(ctx, cleanSQL, driverArgs...)
-		if err != nil {
-			return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("SQLite write query failed: %v", err))
+			return WriteResult{}, wrapQueryErr(qCtx, err, timeoutMs, "Write query failed")
 		}
 		res, colErr := collectSQLRows(rows, maxRows, cleanSQL)
 		_ = rows.Close()
 		if colErr != nil {
 			return WriteResult{}, colErr
 		}
-		outRows = res.Rows
-		rowCount = res.RowCount
-		truncated = res.Truncated
+		outRows, rowCount, truncated = res.Rows, res.RowCount, res.Truncated
 	} else {
-		res, err := tx.ExecContext(ctx, cleanSQL, driverArgs...)
+		res, err := tx.ExecContext(qCtx, cleanSQL, driverArgs...)
 		if err != nil {
-			return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("SQLite write execution failed: %v", err))
+			return WriteResult{}, wrapQueryErr(qCtx, err, timeoutMs, "Write execution failed")
 		}
-		affected, _ := res.RowsAffected()
-		rowCount = int(affected)
+		n, _ := res.RowsAffected()
+		rowCount = int(n)
 	}
-
 	if err := tx.Commit(); err != nil {
-		return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Commit SQLite write tx: %v", err))
+		return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Commit write tx: %v", err)).WithCause(err)
 	}
 	if outRows == nil {
 		outRows = []map[string]any{}
 	}
-	return WriteResult{
-		Rows:      outRows,
-		RowCount:  rowCount,
-		Truncated: truncated,
-		DriverSQL: cleanSQL,
-	}, nil
+	return WriteResult{Rows: outRows, RowCount: rowCount, Truncated: truncated, DriverSQL: cleanSQL}, nil
 }
 
-func extractPGExplainPlanRows(raw string) int {
+func extractPGPlanRows(raw string) int {
 	var parsed []map[string]any
-	if err := json.Unmarshal([]byte(raw), &parsed); err != nil || len(parsed) == 0 {
-		return 1
-	}
-	plan, ok := parsed[0]["Plan"].(map[string]any)
-	if !ok {
-		return 1
-	}
-	if rows, ok := plan["Plan Rows"].(float64); ok && rows >= 0 {
-		return int(math.Round(rows))
+	if json.Unmarshal([]byte(raw), &parsed) == nil && len(parsed) > 0 {
+		if plan, _ := parsed[0]["Plan"].(map[string]any); plan != nil {
+			if n := walkExplainNum(plan, false); n > 0 {
+				return n
+			}
+		}
 	}
 	return 1
 }
 
-func extractMySQLExplainRows(raw string) int {
+func extractMySQLRows(raw string) int {
 	var parsed any
-	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return 1
-	}
-	if n, ok := findMySQLRows(parsed); ok && n >= 0 {
-		return n
+	if json.Unmarshal([]byte(raw), &parsed) == nil {
+		if n := walkExplainNum(parsed, true); n >= 0 {
+			return n
+		}
 	}
 	return 1
 }
 
-func findMySQLRows(v any) (int, bool) {
+func walkExplainNum(v any, mysqlMode bool) int {
 	switch node := v.(type) {
 	case map[string]any:
-		if tbl, ok := node["table"].(map[string]any); ok {
-			for _, key := range []string{"rows_examined_per_scan", "rows_produced_per_join", "rows"} {
-				if f, ok := tbl[key].(float64); ok && f >= 0 {
-					return int(math.Round(f)), true
+		best := 0
+		if !mysqlMode {
+			if f, ok := node["Plan Rows"].(float64); ok && f > 0 {
+				best = int(math.Round(f))
+			}
+		} else if tbl, ok := node["table"].(map[string]any); ok {
+			for _, k := range []string{"rows_examined_per_scan", "rows_produced_per_join", "rows"} {
+				if f, ok := tbl[k].(float64); ok && f >= 0 {
+					best = int(math.Round(f))
+					break
 				}
 			}
 		}
 		for _, child := range node {
-			if n, ok := findMySQLRows(child); ok {
-				return n, true
-			}
+			best = max(best, walkExplainNum(child, mysqlMode))
 		}
+		return best
 	case []any:
 		sum := 0
-		found := false
-		for _, item := range node {
-			if n, ok := findMySQLRows(item); ok {
-				sum += n
-				found = true
-			}
+		for _, it := range node {
+			sum += walkExplainNum(it, mysqlMode)
 		}
-		return sum, found
+		return sum
 	}
-	return 0, false
+	return 0
 }

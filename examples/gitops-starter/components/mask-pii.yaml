@@ -1,0 +1,25 @@
+id: comp_mask_pii_standard
+kind: mask_profile
+name: Standard PII Field Masking
+description: Masks email and phone fields and denies raw SSN last-4 exposure.
+spec:
+  fields:
+    - name: customer_email
+      type: TEXT
+      permission: Masked
+      mask: email
+      sensitive: true
+    - name: email
+      type: TEXT
+      permission: Masked
+      mask: email
+      sensitive: true
+    - name: phone
+      type: TEXT
+      permission: Masked
+      mask: phone
+      sensitive: true
+    - name: ssn_last4
+      type: TEXT
+      permission: Denied
+      sensitive: true

@@ -10,34 +10,27 @@ import (
 	"time"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/jackc/pgx/v5"
+	"github.com/bastionsql/bastionsql/internal/store/sqlstore"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
-// State represents the 3-state + aborted write idempotency machine.
 type State string
+type ClaimStatus string
 
 const (
 	StateInFlight  State = "IN_FLIGHT"
 	StateCompleted State = "COMPLETED"
 	StateUncertain State = "UNCERTAIN"
 	StateAborted   State = "ABORTED"
-)
 
-type ClaimStatus string
-
-const (
 	ClaimAcquired  ClaimStatus = "acquired"
 	ClaimCompleted ClaimStatus = "completed"
 )
 
 type ClaimRequest struct {
-	DatasourceID string
-	APIID        string
-	Key          string
-	Fingerprint  string
-	LeaseOwner   string
-	LeaseTTL     time.Duration
+	DatasourceID, APIID, Key, Fingerprint, LeaseOwner string
+	LeaseTTL                                          time.Duration
 }
 
 type ClaimResult struct {
@@ -46,336 +39,152 @@ type ClaimResult struct {
 	ResponseJSON   json.RawMessage
 }
 
-// Ledger persists cross-instance write idempotency leases in PostgreSQL 16 or SQLite.
 type Ledger struct {
-	pgPool *pgxpool.Pool
-	sqDB   *sql.DB
-	sqMu   sync.Mutex
+	db      *sql.DB
+	dialect sqlstore.Dialect
+	mu      sync.Mutex
 }
 
 func NewPostgresLedger(pool *pgxpool.Pool) *Ledger {
-	return &Ledger{pgPool: pool}
+	if pool == nil {
+		return &Ledger{}
+	}
+	return &Ledger{db: stdlib.OpenDBFromPool(pool), dialect: sqlstore.PGDialect{}}
+}
+func NewSQLiteLedger(db *sql.DB) *Ledger { return &Ledger{db: db, dialect: sqlstore.SQLiteDialect{}} }
+
+func (l *Ledger) q(q string) string        { return l.dialect.Rebind(q) }
+func (l *Ledger) jsonCast(ph string) string { if l.dialect.IsPG() { return ph + "::jsonb" }; return ph }
+func (l *Ledger) textCast(c string) string  { if l.dialect.IsPG() { return c + "::text" }; return c }
+func (l *Ledger) timeArg(t time.Time) any   { if l.dialect.IsPG() { return t.UTC() }; return t.UTC().Format(sqlstore.StorageTimeFmt) }
+func (l *Ledger) lockSQLite() func() {
+	if l.dialect != nil && !l.dialect.IsPG() {
+		l.mu.Lock()
+		return l.mu.Unlock
+	}
+	return func() {}
 }
 
-func NewSQLiteLedger(db *sql.DB) *Ledger {
-	return &Ledger{sqDB: db}
-}
-
-// Claim atomically acquires an IN_FLIGHT lease or returns a completed replay.
-// Expired IN_FLIGHT leases transition to UNCERTAIN and fail closed with 409 BASTION_IDEMPOTENCY_UNCERTAIN.
 func (l *Ledger) Claim(ctx context.Context, req ClaimRequest) (ClaimResult, error) {
+	if l.db == nil || l.dialect == nil {
+		return ClaimResult{}, berr.New(berr.CodeDatasourceUnavailable, "Idempotency ledger is not initialized")
+	}
 	if req.LeaseTTL <= 0 {
 		req.LeaseTTL = 30 * time.Second
 	}
 	if req.LeaseOwner == "" {
 		req.LeaseOwner = "bastion-instance"
 	}
-	if l.pgPool != nil {
-		return l.claimPG(ctx, req)
-	}
-	if l.sqDB != nil {
-		return l.claimSQLite(ctx, req)
-	}
-	return ClaimResult{}, berr.New(berr.CodeDatasourceUnavailable, "Idempotency ledger is not initialized")
-}
-
-func (l *Ledger) Complete(ctx context.Context, dsID, apiID, key string, status int, responseJSON json.RawMessage) error {
-	if len(responseJSON) == 0 {
-		responseJSON = json.RawMessage(`{}`)
-	}
-	if l.pgPool != nil {
-		_, err := l.pgPool.Exec(ctx, `
-			UPDATE write_idempotency
-			SET state = 'COMPLETED',
-				response_status = $4,
-				response_json = $5::jsonb,
-				error_code = NULL,
-				updated_at = NOW()
-			WHERE datasource_id = $1 AND api_id = $2 AND idempotency_key = $3
-		`, dsID, apiID, key, status, string(responseJSON))
-		return err
-	}
-	l.sqMu.Lock()
-	defer l.sqMu.Unlock()
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := l.sqDB.ExecContext(ctx, `
-		UPDATE write_idempotency
-		SET state = 'COMPLETED',
-			response_status = ?,
-			response_json = ?,
-			error_code = NULL,
-			updated_at = ?
-		WHERE datasource_id = ? AND api_id = ? AND idempotency_key = ?
-	`, status, string(responseJSON), now, dsID, apiID, key)
-	return err
-}
-
-func (l *Ledger) Abort(ctx context.Context, dsID, apiID, key, errCode string) error {
-	if l.pgPool != nil {
-		_, err := l.pgPool.Exec(ctx, `
-			UPDATE write_idempotency
-			SET state = 'ABORTED',
-				error_code = $4,
-				updated_at = NOW()
-			WHERE datasource_id = $1 AND api_id = $2 AND idempotency_key = $3 AND state = 'IN_FLIGHT'
-		`, dsID, apiID, key, errCode)
-		return err
-	}
-	l.sqMu.Lock()
-	defer l.sqMu.Unlock()
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := l.sqDB.ExecContext(ctx, `
-		UPDATE write_idempotency
-		SET state = 'ABORTED',
-			error_code = ?,
-			updated_at = ?
-		WHERE datasource_id = ? AND api_id = ? AND idempotency_key = ? AND state = 'IN_FLIGHT'
-	`, errCode, now, dsID, apiID, key)
-	return err
-}
-
-func (l *Ledger) MarkUncertain(ctx context.Context, dsID, apiID, key, errCode string) error {
-	if l.pgPool != nil {
-		_, err := l.pgPool.Exec(ctx, `
-			UPDATE write_idempotency
-			SET state = 'UNCERTAIN',
-				error_code = $4,
-				updated_at = NOW()
-			WHERE datasource_id = $1 AND api_id = $2 AND idempotency_key = $3
-		`, dsID, apiID, key, errCode)
-		return err
-	}
-	l.sqMu.Lock()
-	defer l.sqMu.Unlock()
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := l.sqDB.ExecContext(ctx, `
-		UPDATE write_idempotency
-		SET state = 'UNCERTAIN',
-			error_code = ?,
-			updated_at = ?
-		WHERE datasource_id = ? AND api_id = ? AND idempotency_key = ?
-	`, errCode, now, dsID, apiID, key)
-	return err
-}
-
-func (l *Ledger) claimPG(ctx context.Context, req ClaimRequest) (ClaimResult, error) {
-	tx, err := l.pgPool.Begin(ctx)
+	defer l.lockSQLite()()
+	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
-		return ClaimResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Begin PG idempotency claim: %v", err), map[string]any{"retry": true})
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-
-	expiresAt := time.Now().UTC().Add(req.LeaseTTL)
-	tag, err := tx.Exec(ctx, `
-		INSERT INTO write_idempotency (datasource_id, api_id, idempotency_key, request_fingerprint, state, lease_owner, lease_expires_at)
-		VALUES ($1, $2, $3, $4, 'IN_FLIGHT', $5, $6)
-		ON CONFLICT (datasource_id, api_id, idempotency_key) DO NOTHING
-	`, req.DatasourceID, req.APIID, req.Key, req.Fingerprint, req.LeaseOwner, expiresAt)
-	if err != nil {
-		return ClaimResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Insert PG idempotency lease: %v", err))
-	}
-	if tag.RowsAffected() == 1 {
-		if err := tx.Commit(ctx); err != nil {
-			return ClaimResult{}, err
-		}
-		return ClaimResult{Status: ClaimAcquired}, nil
-	}
-
-	// Row already exists: lock it exclusively FOR UPDATE and evaluate state machine.
-	var fp, stateStr string
-	var leaseExp time.Time
-	var respStatus *int
-	var respJSON *string
-	err = tx.QueryRow(ctx, `
-		SELECT request_fingerprint, state, lease_expires_at, response_status, response_json::text
-		FROM write_idempotency
-		WHERE datasource_id = $1 AND api_id = $2 AND idempotency_key = $3
-		FOR UPDATE
-	`, req.DatasourceID, req.APIID, req.Key).Scan(&fp, &stateStr, &leaseExp, &respStatus, &respJSON)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ClaimResult{}, berr.New(berr.CodeIdempotencyInProgress, "Concurrent idempotency state transition in progress", map[string]any{"retry": true})
-	}
-	if err != nil {
-		return ClaimResult{}, err
-	}
-
-	if fp != req.Fingerprint {
-		return ClaimResult{}, berr.New(berr.CodeValidationFailed, "Idempotency-Key reuse with different SQL or parameters is not permitted")
-	}
-
-	switch State(stateStr) {
-	case StateCompleted:
-		if err := tx.Commit(ctx); err != nil {
-			return ClaimResult{}, err
-		}
-		st := 200
-		if respStatus != nil {
-			st = *respStatus
-		}
-		var raw json.RawMessage
-		if respJSON != nil {
-			raw = json.RawMessage(*respJSON)
-		}
-		return ClaimResult{Status: ClaimCompleted, ResponseStatus: st, ResponseJSON: raw}, nil
-
-	case StateAborted:
-		if _, err := tx.Exec(ctx, `
-			UPDATE write_idempotency
-			SET state = 'IN_FLIGHT',
-				lease_owner = $4,
-				lease_expires_at = $5,
-				error_code = NULL,
-				updated_at = NOW()
-			WHERE datasource_id = $1 AND api_id = $2 AND idempotency_key = $3
-		`, req.DatasourceID, req.APIID, req.Key, req.LeaseOwner, expiresAt); err != nil {
-			return ClaimResult{}, err
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return ClaimResult{}, err
-		}
-		return ClaimResult{Status: ClaimAcquired}, nil
-
-	case StateInFlight:
-		if leaseExp.After(time.Now().UTC()) {
-			_ = tx.Commit(ctx)
-			return ClaimResult{}, berr.New(
-				berr.CodeIdempotencyInProgress,
-				"A write request with this Idempotency-Key is currently in progress",
-				map[string]any{"retry": true},
-			).WithRemediation("retry_later", "Wait briefly and retry with the same Idempotency-Key.", true)
-		}
-		// Expired IN_FLIGHT lease: business commit outcome is unknown -> transition to UNCERTAIN (fail closed!).
-		if _, err := tx.Exec(ctx, `
-			UPDATE write_idempotency
-			SET state = 'UNCERTAIN',
-				error_code = $4,
-				updated_at = NOW()
-			WHERE datasource_id = $1 AND api_id = $2 AND idempotency_key = $3
-		`, req.DatasourceID, req.APIID, req.Key, berr.CodeIdempotencyUncertain); err != nil {
-			return ClaimResult{}, err
-		}
-		_ = tx.Commit(ctx)
-		return ClaimResult{}, berr.New(
-			berr.CodeIdempotencyUncertain,
-			"Previous write lease expired before completion confirmation; refusing automatic replay to prevent duplicate mutation",
-			map[string]any{"retry": false},
-		).WithRemediation("reconcile_write", "Inspect target database state and audit log before issuing a new Idempotency-Key.", false)
-
-	case StateUncertain:
-		_ = tx.Commit(ctx)
-		return ClaimResult{}, berr.New(
-			berr.CodeIdempotencyUncertain,
-			"Write idempotency state is UNCERTAIN after prior incomplete execution; refusing automatic replay",
-			map[string]any{"retry": false},
-		).WithRemediation("reconcile_write", "Inspect target database state and audit log before issuing a new Idempotency-Key.", false)
-
-	default:
-		return ClaimResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Unknown idempotency state %q", stateStr))
-	}
-}
-
-func (l *Ledger) claimSQLite(ctx context.Context, req ClaimRequest) (ClaimResult, error) {
-	l.sqMu.Lock()
-	defer l.sqMu.Unlock()
-
-	tx, err := l.sqDB.BeginTx(ctx, nil)
-	if err != nil {
-		return ClaimResult{}, err
+		return ClaimResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Begin idempotency claim: %v", err), map[string]any{"retry": true})
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	now := time.Now().UTC()
-	nowStr := now.Format(time.RFC3339Nano)
-	expStr := now.Add(req.LeaseTTL).Format(time.RFC3339Nano)
-
-	res, err := tx.ExecContext(ctx, `
-		INSERT OR IGNORE INTO write_idempotency
-			(datasource_id, api_id, idempotency_key, request_fingerprint, state, lease_owner, lease_expires_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 'IN_FLIGHT', ?, ?, ?, ?)
-	`, req.DatasourceID, req.APIID, req.Key, req.Fingerprint, req.LeaseOwner, expStr, nowStr, nowStr)
+	exp := now.Add(req.LeaseTTL)
+	res, err := tx.ExecContext(ctx, l.q(`
+		INSERT INTO write_idempotency (datasource_id, api_id, idempotency_key, request_fingerprint, state, lease_owner, lease_expires_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, 'IN_FLIGHT', ?, ?, ?, ?) ON CONFLICT (datasource_id, api_id, idempotency_key) DO NOTHING
+	`), req.DatasourceID, req.APIID, req.Key, req.Fingerprint, req.LeaseOwner, l.timeArg(exp), l.timeArg(now), l.timeArg(now))
 	if err != nil {
-		return ClaimResult{}, err
+		return ClaimResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Insert idempotency lease: %v", err))
 	}
 	if n, _ := res.RowsAffected(); n == 1 {
-		if err := tx.Commit(); err != nil {
-			return ClaimResult{}, err
-		}
-		return ClaimResult{Status: ClaimAcquired}, nil
+		return ClaimResult{Status: ClaimAcquired}, tx.Commit()
 	}
 
-	var fp, stateStr, leaseExpStr string
+	sel := `SELECT request_fingerprint, state, lease_expires_at, response_status, ` + l.textCast("response_json") + ` FROM write_idempotency WHERE datasource_id = ? AND api_id = ? AND idempotency_key = ?`
+	if l.dialect.IsPG() {
+		sel += ` FOR UPDATE`
+	}
+	var fp, stateStr string
+	var leaseExpRaw any
 	var respStatus sql.NullInt64
 	var respJSON sql.NullString
-	err = tx.QueryRowContext(ctx, `
-		SELECT request_fingerprint, state, lease_expires_at, response_status, response_json
-		FROM write_idempotency
-		WHERE datasource_id = ? AND api_id = ? AND idempotency_key = ?
-	`, req.DatasourceID, req.APIID, req.Key).Scan(&fp, &stateStr, &leaseExpStr, &respStatus, &respJSON)
-	if err != nil {
+	if err := tx.QueryRowContext(ctx, l.q(sel), req.DatasourceID, req.APIID, req.Key).Scan(&fp, &stateStr, &leaseExpRaw, &respStatus, &respJSON); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ClaimResult{}, berr.New(berr.CodeIdempotencyInProgress, "Concurrent idempotency transition in progress", map[string]any{"retry": true})
+		}
 		return ClaimResult{}, err
 	}
-
 	if fp != req.Fingerprint {
 		return ClaimResult{}, berr.New(berr.CodeValidationFailed, "Idempotency-Key reuse with different SQL or parameters is not permitted")
 	}
-
 	switch State(stateStr) {
 	case StateCompleted:
-		_ = tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return ClaimResult{}, err
+		}
 		st := 200
 		if respStatus.Valid {
 			st = int(respStatus.Int64)
 		}
-		var raw json.RawMessage
-		if respJSON.Valid {
-			raw = json.RawMessage(respJSON.String)
-		}
-		return ClaimResult{Status: ClaimCompleted, ResponseStatus: st, ResponseJSON: raw}, nil
-
+		return ClaimResult{Status: ClaimCompleted, ResponseStatus: st, ResponseJSON: json.RawMessage(respJSON.String)}, nil
 	case StateAborted:
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE write_idempotency
-			SET state = 'IN_FLIGHT', lease_owner = ?, lease_expires_at = ?, error_code = NULL, updated_at = ?
-			WHERE datasource_id = ? AND api_id = ? AND idempotency_key = ?
-		`, req.LeaseOwner, expStr, nowStr, req.DatasourceID, req.APIID, req.Key); err != nil {
+		if _, err := tx.ExecContext(ctx, l.q(`UPDATE write_idempotency SET state='IN_FLIGHT', lease_owner=?, lease_expires_at=?, error_code=NULL, updated_at=? WHERE datasource_id=? AND api_id=? AND idempotency_key=?`),
+			req.LeaseOwner, l.timeArg(exp), l.timeArg(now), req.DatasourceID, req.APIID, req.Key); err != nil {
 			return ClaimResult{}, err
 		}
-		if err := tx.Commit(); err != nil {
-			return ClaimResult{}, err
-		}
-		return ClaimResult{Status: ClaimAcquired}, nil
-
+		return ClaimResult{Status: ClaimAcquired}, tx.Commit()
 	case StateInFlight:
-		leaseExp, _ := time.Parse(time.RFC3339Nano, leaseExpStr)
-		if leaseExp.After(now) {
-			_ = tx.Commit()
-			return ClaimResult{}, berr.New(
-				berr.CodeIdempotencyInProgress,
-				"A write request with this Idempotency-Key is currently in progress",
-				map[string]any{"retry": true},
-			)
+		if leaseExp, ok, _ := sqlstore.ParseTime(leaseExpRaw); ok && leaseExp.After(now) {
+			if err := tx.Commit(); err != nil {
+				return ClaimResult{}, err
+			}
+			return ClaimResult{}, berr.New(berr.CodeIdempotencyInProgress, "A write request with this Idempotency-Key is currently in progress", map[string]any{"retry": true}).
+				WithRemediation("retry_later", "Wait briefly and retry with the same Idempotency-Key.", true)
 		}
-		_, _ = tx.ExecContext(ctx, `
-			UPDATE write_idempotency
-			SET state = 'UNCERTAIN', error_code = ?, updated_at = ?
-			WHERE datasource_id = ? AND api_id = ? AND idempotency_key = ?
-		`, berr.CodeIdempotencyUncertain, nowStr, req.DatasourceID, req.APIID, req.Key)
+		if _, err := tx.ExecContext(ctx, l.q(`UPDATE write_idempotency SET state='UNCERTAIN', error_code=?, updated_at=? WHERE datasource_id=? AND api_id=? AND idempotency_key=? AND state='IN_FLIGHT'`),
+			berr.CodeIdempotencyUncertain, l.timeArg(now), req.DatasourceID, req.APIID, req.Key); err != nil {
+			return ClaimResult{}, err
+		}
 		_ = tx.Commit()
-		return ClaimResult{}, berr.New(
-			berr.CodeIdempotencyUncertain,
-			"Previous write lease expired before completion confirmation; refusing automatic replay to prevent duplicate mutation",
-			map[string]any{"retry": false},
-		)
-
+		return ClaimResult{}, uncertainErr("Previous write lease expired before completion confirmation; refusing automatic replay to prevent duplicate mutation")
 	case StateUncertain:
 		_ = tx.Commit()
-		return ClaimResult{}, berr.New(
-			berr.CodeIdempotencyUncertain,
-			"Write idempotency state is UNCERTAIN after prior incomplete execution; refusing automatic replay",
-			map[string]any{"retry": false},
-		)
-
+		return ClaimResult{}, uncertainErr("Write idempotency state is UNCERTAIN after prior incomplete execution; refusing automatic replay")
 	default:
 		return ClaimResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Unknown idempotency state %q", stateStr))
 	}
+}
+
+func uncertainErr(msg string) error {
+	return berr.New(berr.CodeIdempotencyUncertain, msg, map[string]any{"retry": false}).
+		WithRemediation("reconcile_write", "Inspect target database state and audit log before issuing a new Idempotency-Key.", false)
+}
+
+func (l *Ledger) Complete(ctx context.Context, dsID, apiID, key string, status int, responseJSON json.RawMessage, leaseOwner ...string) error {
+	if len(responseJSON) == 0 {
+		responseJSON = json.RawMessage(`{}`)
+	}
+	return l.transition(ctx, dsID, apiID, key, leaseOwner, `state='COMPLETED', response_status=?, response_json=`+l.jsonCast("?")+`, error_code=NULL, updated_at=?`, true, status, string(responseJSON), l.timeArg(time.Now().UTC()))
+}
+func (l *Ledger) Abort(ctx context.Context, dsID, apiID, key, errCode string, leaseOwner ...string) error {
+	return l.transition(ctx, dsID, apiID, key, leaseOwner, `state='ABORTED', error_code=?, updated_at=?`, true, errCode, l.timeArg(time.Now().UTC()))
+}
+func (l *Ledger) MarkUncertain(ctx context.Context, dsID, apiID, key, errCode string, leaseOwner ...string) error {
+	return l.transition(ctx, dsID, apiID, key, leaseOwner, `state='UNCERTAIN', error_code=?, updated_at=?`, false, errCode, l.timeArg(time.Now().UTC()))
+}
+
+func (l *Ledger) transition(ctx context.Context, dsID, apiID, key string, leaseOwner []string, setClause string, checkAffected bool, setArgs ...any) error {
+	if l.db == nil {
+		return nil
+	}
+	defer l.lockSQLite()()
+	where, args := `datasource_id=? AND api_id=? AND idempotency_key=? AND state='IN_FLIGHT'`, append(setArgs, dsID, apiID, key)
+	if len(leaseOwner) > 0 && leaseOwner[0] != "" {
+		where, args = where+` AND lease_owner=?`, append(args, leaseOwner[0])
+	}
+	res, err := l.db.ExecContext(ctx, l.q(`UPDATE write_idempotency SET `+setClause+` WHERE `+where), args...)
+	if err != nil {
+		return err
+	}
+	if checkAffected {
+		if n, _ := res.RowsAffected(); n == 0 {
+			return berr.New(berr.CodeIdempotencyUncertain, "Idempotency lease is no longer IN_FLIGHT or owned by this worker")
+		}
+	}
+	return nil
 }

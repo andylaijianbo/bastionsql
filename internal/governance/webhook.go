@@ -1,0 +1,286 @@
+package governance
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/bastionsql/bastionsql/internal/store"
+)
+
+// WebhookDispatcher delivers control-plane domain events asynchronously to subscribed HMAC-signed webhook endpoints.
+type WebhookDispatcher struct {
+	store       store.Store
+	client      *http.Client
+	validateURL func(string) error
+	ch          chan store.DomainEvent
+	stopCh      chan struct{}
+	stopOnce    sync.Once
+	closed      atomic.Bool
+	cancelSub   context.CancelFunc
+	wg          sync.WaitGroup
+	hookMu      sync.RWMutex
+	hooks       []store.WebhookRecord
+	hooksLoaded bool
+	hooksSeq    uint64
+	hooksAt     time.Time
+}
+
+func NewWebhookDispatcher(st store.Store, client *http.Client, validateURL func(string) error) *WebhookDispatcher {
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Second}
+	}
+	d := &WebhookDispatcher{
+		store:       st,
+		client:      client,
+		validateURL: validateURL,
+		ch:          make(chan store.DomainEvent, 256),
+		stopCh:      make(chan struct{}),
+	}
+	for i := 0; i < 2; i++ {
+		d.wg.Add(1)
+		go d.worker()
+	}
+	if st != nil && st.EventBus() != nil {
+		subCtx, cancel := context.WithCancel(context.Background())
+		if ch, err := st.EventBus().Subscribe(subCtx); err == nil && ch != nil {
+			d.cancelSub = cancel
+			d.wg.Add(1)
+			go func() {
+				defer d.wg.Done()
+				for {
+					select {
+					case <-subCtx.Done():
+						return
+					case ev, ok := <-ch:
+						if !ok {
+							return
+						}
+						d.Enqueue(ev)
+					}
+				}
+			}()
+		} else {
+			cancel()
+		}
+	}
+	return d
+}
+
+func (d *WebhookDispatcher) Enqueue(ev store.DomainEvent) {
+	if d == nil || d.closed.Load() || ev.Type == "" {
+		return
+	}
+	select {
+	case d.ch <- ev:
+	default:
+	}
+}
+
+func (d *WebhookDispatcher) Close() error {
+	if d == nil {
+		return nil
+	}
+	d.stopOnce.Do(func() {
+		d.closed.Store(true)
+		if d.cancelSub != nil {
+			d.cancelSub()
+		}
+		close(d.stopCh)
+		d.wg.Wait()
+	})
+	return nil
+}
+
+func (d *WebhookDispatcher) worker() {
+	defer d.wg.Done()
+	handle := func(ev store.DomainEvent) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		d.dispatchEvent(ctx, ev)
+		cancel()
+	}
+	for {
+		select {
+		case ev := <-d.ch:
+			handle(ev)
+		case <-d.stopCh:
+			for {
+				select {
+				case ev := <-d.ch:
+					handle(ev)
+				default:
+					return
+				}
+			}
+		}
+	}
+}
+
+func (d *WebhookDispatcher) InvalidateCache() {
+	d.hookMu.Lock()
+	d.hooks = nil
+	d.hooksLoaded = false
+	d.hookMu.Unlock()
+}
+
+func (d *WebhookDispatcher) storeSeq() uint64 {
+	if mp, ok := d.store.(interface{ MutationSeq() uint64 }); ok {
+		return mp.MutationSeq()
+	}
+	return 0
+}
+
+func (d *WebhookDispatcher) loadEnabledHooks(ctx context.Context, forceRefresh bool) ([]store.WebhookRecord, error) {
+	seq, now := d.storeSeq(), time.Now()
+	if !forceRefresh {
+		d.hookMu.RLock()
+		if d.hooksLoaded && d.hooksSeq == seq && now.Sub(d.hooksAt) < 30*time.Second {
+			hooks := d.hooks
+			d.hookMu.RUnlock()
+			return hooks, nil
+		}
+		d.hookMu.RUnlock()
+	}
+
+	list, err := d.store.ListWebhooks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var resolved []store.WebhookRecord
+	for _, hk := range list {
+		if !hk.Enabled {
+			continue
+		}
+		if full, gErr := d.store.GetWebhook(ctx, hk.ID); gErr == nil && full != nil && full.Enabled {
+			resolved = append(resolved, *full)
+		}
+	}
+	d.hookMu.Lock()
+	d.hooks = resolved
+	d.hooksLoaded = true
+	d.hooksSeq = d.storeSeq()
+	d.hooksAt = now
+	d.hookMu.Unlock()
+	return resolved, nil
+}
+
+func (d *WebhookDispatcher) dispatchEvent(ctx context.Context, ev store.DomainEvent) {
+	if d.store == nil {
+		return
+	}
+	force := strings.HasPrefix(ev.Type, "webhook.")
+	if force {
+		d.InvalidateCache()
+	}
+	hooks, err := d.loadEnabledHooks(ctx, force)
+	if err != nil || len(hooks) == 0 {
+		return
+	}
+	var payload []byte
+	for _, hk := range hooks {
+		if !hk.Enabled || !webhookMatchesEvent(hk.Events, ev.Type) {
+			continue
+		}
+		if payload == nil {
+			payload, err = json.Marshal(ev)
+			if err != nil {
+				return
+			}
+		}
+		_, _ = d.deliverWithRetry(ctx, hk, ev.Type, payload, 3)
+	}
+}
+
+func (d *WebhookDispatcher) SendTest(ctx context.Context, webhookID string) (int, error) {
+	if d.store == nil {
+		return 0, fmt.Errorf("store not initialized")
+	}
+	hk, err := d.store.GetWebhook(ctx, webhookID)
+	if err != nil {
+		return 0, err
+	}
+	if hk == nil {
+		return 0, store.ErrNotFound
+	}
+	ev := store.DomainEvent{
+		Type:      "webhook.test",
+		EmittedAt: time.Now().UTC(),
+		Payload:   map[string]any{"webhookId": hk.ID, "name": hk.Name},
+	}
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return 0, err
+	}
+	return d.deliverWithRetry(ctx, *hk, ev.Type, payload, 1)
+}
+
+func (d *WebhookDispatcher) deliverWithRetry(ctx context.Context, hk store.WebhookRecord, evType string, payload []byte, maxAttempts int) (int, error) {
+	if d.validateURL != nil {
+		if err := d.validateURL(hk.URL); err != nil {
+			return 0, err
+		}
+	}
+	deliveryID := newRandomID("del_")
+	var lastStatus int
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return lastStatus, ctx.Err()
+			case <-time.After(time.Duration(attempt) * 75 * time.Millisecond):
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, hk.URL, bytes.NewReader(payload))
+		if err != nil {
+			return 0, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Bastion-Event", evType)
+		req.Header.Set("X-Bastion-Delivery", deliveryID)
+		if hk.Secret != "" {
+			mac := hmac.New(sha256.New, []byte(hk.Secret))
+			_, _ = mac.Write(payload)
+			req.Header.Set("X-Bastion-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+		}
+		resp, err := d.client.Do(req)
+		if err == nil {
+			lastStatus = resp.StatusCode
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			_ = resp.Body.Close()
+			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				return resp.StatusCode, nil
+			}
+			lastErr = fmt.Errorf("webhook returned HTTP %d", resp.StatusCode)
+		} else {
+			lastErr = err
+		}
+	}
+	return lastStatus, lastErr
+}
+
+func webhookMatchesEvent(patterns []string, evType string) bool {
+	if len(patterns) == 0 {
+		return true
+	}
+	for _, p := range patterns {
+		p = strings.TrimSpace(p)
+		if p == "*" || p == evType {
+			return true
+		}
+		if strings.HasSuffix(p, ".*") && strings.HasPrefix(evType, strings.TrimSuffix(p, "*")) {
+			return true
+		}
+	}
+	return false
+}

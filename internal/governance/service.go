@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,19 +20,16 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 )
 
-// Governance actor origin values.
 const (
 	ViaHTTP      = "http"
 	ViaMCPAuthor = "mcp_author"
 )
 
-// Options configures GovernanceService behavior.
 type Options struct {
 	AllowSelfApproval bool
 	EditLockTTL       time.Duration
 }
 
-// ImpactDiff summarizes schema/capability changes relative to the current active release.
 type ImpactDiff struct {
 	HasBaseRelease  bool     `json:"hasBaseRelease"`
 	SQLChanged      bool     `json:"sqlChanged"`
@@ -45,18 +43,16 @@ type ImpactDiff struct {
 	IsWriteEndpoint bool     `json:"isWriteEndpoint,omitempty"`
 }
 
-// CandidateRiskBundle is stored inside CandidateRecord.RiskJSON.
 type CandidateRiskBundle struct {
-	RiskLevel    string            `json:"riskLevel"`
-	RequiredRole string            `json:"requiredRole,omitempty"`
-	RuleHits     []string          `json:"ruleHits,omitempty"`
-	Reasons      []string          `json:"reasons,omitempty"`
-	Diff         ImpactDiff        `json:"diff"`
-	Acceptance   *AcceptanceReport `json:"acceptance,omitempty"`
+	RiskLevel     string            `json:"riskLevel"`
+	RequiredRole  string            `json:"requiredRole,omitempty"`
+	RequiredCount int               `json:"requiredCount,omitempty"`
+	RuleHits      []string          `json:"ruleHits,omitempty"`
+	Reasons       []string          `json:"reasons,omitempty"`
+	Diff          ImpactDiff        `json:"diff"`
+	Acceptance    *AcceptanceReport `json:"acceptance,omitempty"`
 }
 
-// Service implements API drafting, edit locks, impact analysis, acceptance execution,
-// ADR-0031 approval gating, release activation, and immutable rollback.
 type Service struct {
 	store             store.Store
 	policyMu          sync.RWMutex
@@ -64,6 +60,10 @@ type Service struct {
 	runner            AcceptanceChannelRunner
 	allowSelfApproval bool
 	editLockTTL       time.Duration
+	roleMu            sync.RWMutex
+	roleCache         map[string]map[string]bool
+	roleSeq           uint64
+	roleExpNano       int64
 }
 
 func NewService(st store.Store, pol *policy.Policy, opts Options) *Service {
@@ -71,88 +71,172 @@ func NewService(st store.Store, pol *policy.Policy, opts Options) *Service {
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
-	return &Service{
-		store:             st,
-		policy:            pol,
-		allowSelfApproval: opts.AllowSelfApproval,
-		editLockTTL:       ttl,
+	return &Service{store: st, policy: pol, allowSelfApproval: opts.AllowSelfApproval, editLockTTL: ttl}
+}
+
+func (s *Service) SetAcceptanceRunner(r AcceptanceChannelRunner) { s.policyMu.Lock(); s.runner = r; s.policyMu.Unlock() }
+func (s *Service) Policy() *policy.Policy                          { s.policyMu.RLock(); p := s.policy; s.policyMu.RUnlock(); return p }
+func (s *Service) ReloadPolicy(pol *policy.Policy)                 { s.policyMu.Lock(); s.policy = pol; s.policyMu.Unlock() }
+
+func (s *Service) rolePermissions(ctx context.Context) map[string]map[string]bool {
+	var seq uint64
+	if mp, ok := s.store.(interface{ MutationSeq() uint64 }); ok {
+		seq = mp.MutationSeq()
+	}
+	now := time.Now().UnixNano()
+	s.roleMu.RLock()
+	if s.roleCache != nil && s.roleSeq == seq && now < s.roleExpNano {
+		c := s.roleCache
+		s.roleMu.RUnlock()
+		return c
+	}
+	s.roleMu.RUnlock()
+
+	built := make(map[string]map[string]bool)
+	builtinIDs := make(map[string]bool)
+	for _, r := range BuiltinRoles() {
+		id := strings.ToLower(r.ID)
+		builtinIDs[id] = true
+		pm := make(map[string]bool, len(r.Permissions))
+		for _, p := range r.Permissions {
+			pm[p] = true
+		}
+		built[id] = pm
+	}
+	if s.store != nil {
+		if custom, err := s.store.ListRoles(ctx); err == nil {
+			for _, r := range custom {
+				id := strings.ToLower(strings.TrimSpace(r.ID))
+				if id == "" || builtinIDs[id] {
+					continue
+				}
+				pm := make(map[string]bool, len(r.Permissions))
+				for _, p := range r.Permissions {
+					pm[p] = true
+				}
+				built[id] = pm
+			}
+		}
+	}
+	s.roleMu.Lock()
+	s.roleCache, s.roleSeq, s.roleExpNano = built, seq, now+int64(5*time.Second)
+	s.roleMu.Unlock()
+	return built
+}
+
+func isHumanOnlyPerm(perm string) bool {
+	switch perm {
+	case "api:approve", "api:activate", "iam:manage", "datasource:manage", "consumer:manage", "component:manage", "access:request":
+		return true
+	default:
+		return false
 	}
 }
 
-// SetAcceptanceRunner wires the dual-plane HTTP+MCP acceptance runner during composition.
-func (s *Service) SetAcceptanceRunner(r AcceptanceChannelRunner) {
-	s.policyMu.Lock()
-	defer s.policyMu.Unlock()
-	s.runner = r
-}
-
-func (s *Service) Policy() *policy.Policy {
-	s.policyMu.RLock()
-	defer s.policyMu.RUnlock()
-	return s.policy
-}
-
-func (s *Service) ReloadPolicy(pol *policy.Policy) {
-	s.policyMu.Lock()
-	defer s.policyMu.Unlock()
-	s.policy = pol
-}
-
-// SaveAPIDraft validates and compiles an API definition (never mutating active releases directly),
-// enforcing exclusive edit locks when the API already has an active release or an existing lock.
-func (s *Service) SaveAPIDraft(
-	ctx context.Context,
-	actor *store.AccountRecord,
-	via string,
-	apiID string,
-	def contract.APIDefinition,
-	acceptanceCases []AcceptanceCase,
-) (*store.APIRecord, *contract.CapabilityIR, error) {
-	if !CanEditDraft(actor) {
-		return nil, nil, berr.New(berr.CodeForbidden, "Account does not have authoring permissions")
+func (s *Service) EffectivePermissions(ctx context.Context, acc *store.AccountRecord) []string {
+	if acc == nil || !strings.EqualFold(acc.Status, "active") {
+		return nil
 	}
-	if apiID == "" {
+	rm := s.rolePermissions(ctx)
+	isHuman := strings.EqualFold(acc.Kind, "human")
+	set := make(map[string]bool)
+	for _, roleName := range acc.Roles {
+		for p := range rm[strings.ToLower(strings.TrimSpace(roleName))] {
+			if isHumanOnlyPerm(p) && !isHuman {
+				continue
+			}
+			set[p] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for p := range set {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (s *Service) HasPermission(ctx context.Context, acc *store.AccountRecord, perm string) bool {
+	if acc == nil || !strings.EqualFold(acc.Status, "active") {
+		return false
+	}
+	if isHumanOnlyPerm(perm) && !strings.EqualFold(acc.Kind, "human") {
+		return false
+	}
+	rm := s.rolePermissions(ctx)
+	for _, roleName := range acc.Roles {
+		if rm[strings.ToLower(strings.TrimSpace(roleName))][perm] {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) checkEditLock(ctx context.Context, apiID, actorID string) error {
+	lock, err := s.store.GetEditLock(ctx, apiID)
+	if err != nil {
+		return err
+	}
+	if lock != nil && lock.HolderID != actorID {
+		return berr.New(berr.CodeLockHeld, fmt.Sprintf("API %q is locked for editing by %s", apiID, lock.HolderName), map[string]any{
+			"holderId": lock.HolderID, "holderName": lock.HolderName, "expiresAt": lock.ExpiresAt,
+		})
+	}
+	return nil
+}
+
+func (s *Service) getCandidateOrErr(ctx context.Context, candID string) (*store.CandidateRecord, error) {
+	cand, err := s.store.GetCandidate(ctx, candID)
+	if err != nil {
+		return nil, err
+	}
+	if cand == nil {
+		return nil, berr.New(berr.CodeNotFound, fmt.Sprintf("Candidate %q not found", candID))
+	}
+	return cand, nil
+}
+
+func requireHumanLifecycle(via, action string, ok bool, roleErr string) error {
+	if via == ViaMCPAuthor {
+		return berr.New(berr.CodeForbidden, fmt.Sprintf("AI authoring tools (/mcp-author) cannot %s releases", action))
+	}
+	if !ok {
+		return berr.New(berr.CodeForbidden, roleErr)
+	}
+	return nil
+}
+
+func (s *Service) SaveAPIDraft(ctx context.Context, actor *store.AccountRecord, via, apiID string, def contract.APIDefinition, acceptanceCases []AcceptanceCase) (*store.APIRecord, *contract.CapabilityIR, error) {
+	if !s.HasPermission(ctx, actor, "api:edit") {
+		return nil, nil, berr.New(berr.CodeForbidden, "Account does not have api:edit permission")
+	}
+	if apiID = strings.TrimSpace(apiID); apiID == "" {
 		apiID = strings.TrimSpace(def.API.ID)
 	}
 	if apiID == "" {
 		return nil, nil, berr.New(berr.CodeValidationFailed, "apiId is required")
 	}
 	def.API.ID = apiID
-
 	capIR, err := contract.CompileCapabilityIR(apiID, def)
 	if err != nil {
 		return nil, nil, err
 	}
-
 	existing, err := s.store.GetAPI(ctx, apiID)
 	if err != nil {
 		return nil, nil, err
 	}
 	if existing != nil {
-		lock, lErr := s.store.GetEditLock(ctx, apiID)
-		if lErr != nil {
-			return nil, nil, lErr
-		}
-		if lock != nil && lock.HolderID != actor.ID {
-			return nil, nil, berr.New(berr.CodeLockHeld, fmt.Sprintf("API %q is locked for editing by %s", apiID, lock.HolderName), map[string]any{
-				"holderId":   lock.HolderID,
-				"holderName": lock.HolderName,
-				"expiresAt":  lock.ExpiresAt,
-			})
+		if err := s.checkEditLock(ctx, apiID, actor.ID); err != nil {
+			return nil, nil, err
 		}
 	}
-
-	casesStr := "[]"
+	casesStr, activeNo, ownerTeam, ownerID := "[]", 0, actor.Team, actor.ID
 	if acceptanceCases != nil {
 		b, _ := json.Marshal(acceptanceCases)
 		casesStr = string(b)
 	} else if existing != nil && existing.AcceptanceCases != "" {
 		casesStr = existing.AcceptanceCases
 	}
-
-	activeNo := 0
-	ownerTeam := actor.Team
-	ownerID := actor.ID
 	if existing != nil {
 		activeNo = existing.ActiveReleaseNo
 		if existing.OwnerTeam != "" {
@@ -162,44 +246,29 @@ func (s *Service) SaveAPIDraft(
 			ownerID = existing.OwnerID
 		}
 	}
-
 	name := strings.TrimSpace(def.API.Name)
 	if name == "" {
 		name = apiID
 	}
-
-	rec := store.APIRecord{
-		ID:              apiID,
-		Name:            name,
-		OwnerTeam:       ownerTeam,
-		OwnerID:         ownerID,
-		ActiveReleaseNo: activeNo,
-		AcceptanceCases: casesStr,
-	}
+	rec := store.APIRecord{ID: apiID, Name: name, OwnerTeam: ownerTeam, OwnerID: ownerID, ActiveReleaseNo: activeNo, AcceptanceCases: casesStr}
 	if err := s.store.UpsertAPI(ctx, rec); err != nil {
 		return nil, nil, err
 	}
-
-	s.appendAudit(ctx, actor.ID, "api.draft_saved", "api", apiID, "API draft saved", map[string]any{
-		"via":          via,
-		"compiledKind": capIR.Kind,
-	})
-
-	saved, err := s.store.GetAPI(ctx, apiID)
-	return saved, capIR, err
+	s.appendAudit(ctx, actor.ID, "api.draft_saved", "api", apiID, "API draft saved", map[string]any{"via": via, "compiledKind": capIR.Kind})
+	return &rec, capIR, nil
 }
 
 func (s *Service) AcquireEditLock(ctx context.Context, actor *store.AccountRecord, apiID string) (*store.EditLockRecord, error) {
-	if !CanEditDraft(actor) {
-		return nil, berr.New(berr.CodeForbidden, "Account does not have authoring permissions")
+	if !s.HasPermission(ctx, actor, "api:edit") {
+		return nil, berr.New(berr.CodeForbidden, "Account does not have api:edit permission")
 	}
 	lock, err := s.store.AcquireEditLock(ctx, apiID, actor.ID, actor.Name, s.editLockTTL)
 	if errors.Is(err, store.ErrEditLockHeld) {
-		return lock, berr.New(berr.CodeLockHeld, fmt.Sprintf("API %q is currently locked by %s", apiID, lock.HolderName), map[string]any{
-			"holderId":   lock.HolderID,
-			"holderName": lock.HolderName,
-			"expiresAt":  lock.ExpiresAt,
-		})
+		holder, det := "another author", map[string]any(nil)
+		if lock != nil {
+			holder, det = lock.HolderName, map[string]any{"holderId": lock.HolderID, "holderName": lock.HolderName, "expiresAt": lock.ExpiresAt}
+		}
+		return lock, berr.New(berr.CodeLockHeld, fmt.Sprintf("API %q is currently locked by %s", apiID, holder), det)
 	}
 	if err != nil {
 		return nil, err
@@ -209,45 +278,30 @@ func (s *Service) AcquireEditLock(ctx context.Context, actor *store.AccountRecor
 }
 
 func (s *Service) ReleaseEditLock(ctx context.Context, actor *store.AccountRecord, apiID string) error {
-	if actor == nil {
-		return berr.New(berr.CodeUnauthenticated, "Authentication required")
+	if actor == nil || !strings.EqualFold(actor.Status, "active") {
+		return berr.New(berr.CodeUnauthenticated, "Active authentication required")
 	}
-	force := CanActivateOrRollback(actor)
-	err := s.store.ReleaseEditLock(ctx, apiID, actor.ID, force)
-	if errors.Is(err, store.ErrEditLockHeld) {
+	if err := s.store.ReleaseEditLock(ctx, apiID, actor.ID, s.HasPermission(ctx, actor, "api:activate")); errors.Is(err, store.ErrEditLockHeld) {
 		return berr.New(berr.CodeLockHeld, "Cannot release an edit lock held by another author")
-	}
-	if err != nil {
+	} else if err != nil {
 		return err
 	}
 	s.appendAudit(ctx, actor.ID, "api.lock_released", "api", apiID, "Edit lock released", nil)
 	return nil
 }
 
-// ProposeCandidate compiles the draft definition, runs ADR-0031 impact analysis + policy evaluation,
-// and runs HTTP+MCP acceptance checks before saving a PROPOSED CandidateRecord.
-func (s *Service) ProposeCandidate(
-	ctx context.Context,
-	actor *store.AccountRecord,
-	via string,
-	apiID string,
-	env string,
-	def contract.APIDefinition,
-	extraCases []AcceptanceCase,
-) (*store.CandidateRecord, *CandidateRiskBundle, error) {
-	if !CanPropose(actor) {
-		return nil, nil, berr.New(berr.CodeForbidden, "Account cannot propose release candidates")
+func (s *Service) ProposeCandidate(ctx context.Context, actor *store.AccountRecord, via, apiID, env string, def contract.APIDefinition, extraCases []AcceptanceCase) (*store.CandidateRecord, *CandidateRiskBundle, error) {
+	if !s.HasPermission(ctx, actor, "api:propose") {
+		return nil, nil, berr.New(berr.CodeForbidden, "Account does not have api:propose permission")
 	}
 	if env == "" {
 		env = "dev"
 	}
 	def.API.ID = apiID
-
 	capIR, err := contract.CompileCapabilityIR(apiID, def)
 	if err != nil {
 		return nil, nil, err
 	}
-
 	defBytes, err := json.Marshal(def)
 	if err != nil {
 		return nil, nil, err
@@ -256,111 +310,67 @@ func (s *Service) ProposeCandidate(
 	if err != nil {
 		return nil, nil, err
 	}
-
 	apiRec, err := s.store.GetAPI(ctx, apiID)
 	if err != nil {
 		return nil, nil, err
 	}
 	if apiRec == nil {
-		// Ensure API record exists for this candidate
-		if _, _, err := s.SaveAPIDraft(ctx, actor, via, apiID, def, extraCases); err != nil {
+		if apiRec, _, err = s.SaveAPIDraft(ctx, actor, via, apiID, def, nil); err != nil {
 			return nil, nil, err
 		}
-		apiRec, _ = s.store.GetAPI(ctx, apiID)
 	}
-
-	lock, err := s.store.GetEditLock(ctx, apiID)
-	if err != nil {
+	if err := s.checkEditLock(ctx, apiID, actor.ID); err != nil {
 		return nil, nil, err
 	}
-	if lock != nil && lock.HolderID != actor.ID {
-		return nil, nil, berr.New(berr.CodeLockHeld, fmt.Sprintf("API %q edit lock is held by %s", apiID, lock.HolderName))
-	}
-
 	activeRel, err := s.store.GetActiveRelease(ctx, apiID, env)
 	if err != nil {
 		return nil, nil, err
 	}
-	baseReleaseNo := 0
+	baseNo := 0
 	var baseDef *contract.APIDefinition
 	if activeRel != nil {
-		baseReleaseNo = activeRel.ReleaseNo
+		baseNo = activeRel.ReleaseNo
 		var parsed contract.APIDefinition
-		if uErr := json.Unmarshal(activeRel.DefinitionJSON, &parsed); uErr == nil {
+		if json.Unmarshal(activeRel.DefinitionJSON, &parsed) == nil {
 			baseDef = &parsed
 		}
 	}
-
-	risk := s.evaluateImpact(env, baseDef, &def)
-
-	// Run acceptance cases across HTTP and MCP if runner is available.
-	cases := append([]AcceptanceCase{}, parseAcceptanceCases("")...)
-	if apiRec != nil {
-		cases = append(cases, parseAcceptanceCases(apiRec.AcceptanceCases)...)
+	risk, err := s.evaluateImpact(env, baseDef, &def)
+	if err != nil {
+		return nil, nil, err
 	}
-	if len(extraCases) > 0 {
-		cases = append(cases, extraCases...)
+	var cases []AcceptanceCase
+	if apiRec != nil && apiRec.AcceptanceCases != "" {
+		if cases, err = parseAcceptanceCases(apiRec.AcceptanceCases); err != nil {
+			return nil, nil, berr.New(berr.CodeValidationFailed, err.Error())
+		}
 	}
-	if len(cases) > 0 {
+	if cases = append(cases, extraCases...); len(cases) > 0 {
 		rep := s.runAcceptance(ctx, env, capIR, cases)
 		risk.Acceptance = &rep
 	}
-
 	riskBytes, _ := json.Marshal(risk)
-	polHash := ""
-	if pol := s.Policy(); pol != nil {
-		polHash = pol.Hash
-	}
-
 	cand := store.CandidateRecord{
-		ID:             newRandomID("cand_"),
-		APIID:          apiID,
-		Environment:    env,
-		BaseReleaseNo:  baseReleaseNo,
-		State:          "PROPOSED",
-		ProposedBy:     actor.ID,
-		ProposedVia:    via,
-		DefinitionJSON: defBytes,
-		DefinitionHash: defHash,
-		PolicyHash:     polHash,
-		RiskJSON:       riskBytes,
+		ID: newRandomID("cand_"), APIID: apiID, Environment: env, BaseReleaseNo: baseNo, State: "PROPOSED",
+		ProposedBy: actor.ID, ProposedVia: via, DefinitionJSON: defBytes, DefinitionHash: defHash, PolicyHash: s.policyHash(), RiskJSON: riskBytes,
 	}
 	if err := s.store.CreateCandidate(ctx, cand); err != nil {
 		return nil, nil, err
 	}
-
-	s.appendAudit(ctx, actor.ID, "candidate.proposed", "candidate", cand.ID, "Release candidate proposed", map[string]any{
-		"apiId":          apiID,
-		"environment":    env,
-		"via":            via,
-		"baseReleaseNo":  baseReleaseNo,
-		"definitionHash": defHash,
-		"riskLevel":      risk.RiskLevel,
-	})
-	_ = s.store.EventBus().Publish(ctx, store.DomainEvent{
-		Type:        "candidate.proposed",
-		APIID:       apiID,
-		Environment: env,
-		Payload:     map[string]any{"candidateId": cand.ID, "riskLevel": risk.RiskLevel},
-	})
-
-	created, err := s.store.GetCandidate(ctx, cand.ID)
-	return created, &risk, err
+	s.auditPublish(ctx, actor.ID, "candidate.proposed", "candidate", cand.ID, "Release candidate proposed",
+		map[string]any{"apiId": apiID, "environment": env, "via": via, "baseReleaseNo": baseNo, "definitionHash": defHash, "riskLevel": risk.RiskLevel},
+		"candidate.proposed", apiID, env, map[string]any{"candidateId": cand.ID, "riskLevel": risk.RiskLevel})
+	return &cand, &risk, nil
 }
 
-// RunCandidateAcceptance executes or re-runs HTTP and MCP acceptance checks on an existing candidate.
 func (s *Service) RunCandidateAcceptance(ctx context.Context, actor *store.AccountRecord, candID string) (*store.CandidateRecord, *AcceptanceReport, error) {
-	if actor == nil {
-		return nil, nil, berr.New(berr.CodeUnauthenticated, "Authentication required")
+	if !s.HasPermission(ctx, actor, "api:edit") {
+		return nil, nil, berr.New(berr.CodeForbidden, "Account does not have api:edit permission")
 	}
-	cand, err := s.store.GetCandidate(ctx, candID)
+	cand, err := s.getCandidateOrErr(ctx, candID)
 	if err != nil {
 		return nil, nil, err
 	}
-	if cand == nil {
-		return nil, nil, berr.New(berr.CodeNotFound, fmt.Sprintf("Candidate %q not found", candID))
-	}
-
 	var def contract.APIDefinition
 	if err := json.Unmarshal(cand.DefinitionJSON, &def); err != nil {
 		return nil, nil, err
@@ -369,56 +379,37 @@ func (s *Service) RunCandidateAcceptance(ctx context.Context, actor *store.Accou
 	if err != nil {
 		return nil, nil, err
 	}
-
-	apiRec, _ := s.store.GetAPI(ctx, cand.APIID)
 	var cases []AcceptanceCase
-	if apiRec != nil {
-		cases = parseAcceptanceCases(apiRec.AcceptanceCases)
+	if apiRec, _ := s.store.GetAPI(ctx, cand.APIID); apiRec != nil && apiRec.AcceptanceCases != "" {
+		if cases, err = parseAcceptanceCases(apiRec.AcceptanceCases); err != nil {
+			return nil, nil, berr.New(berr.CodeValidationFailed, err.Error())
+		}
 	}
-	if len(cases) == 0 {
-		// Default smoke case if API has no custom acceptance cases configured.
-		cases = []AcceptanceCase{{Name: "default-smoke", DryRun: capIR.Kind == contract.KindSQLWrite}}
-	}
-
 	rep := s.runAcceptance(ctx, cand.Environment, capIR, cases)
-
 	var risk CandidateRiskBundle
 	_ = json.Unmarshal(cand.RiskJSON, &risk)
 	risk.Acceptance = &rep
 	riskBytes, _ := json.Marshal(risk)
-
 	if err := s.store.UpdateCandidateState(ctx, cand.ID, cand.State, riskBytes); err != nil {
 		return nil, nil, err
 	}
-	updated, err := s.store.GetCandidate(ctx, cand.ID)
-	return updated, &rep, err
+	cand.RiskJSON = riskBytes
+	return cand, &rep, nil
 }
 
-// ApproveCandidate records a human reviewer's Approved or ChangesRequested decision.
-// Explicitly refuses non-human / mcp_author invocations and checks Separation of Duties.
-func (s *Service) ApproveCandidate(
-	ctx context.Context,
-	actor *store.AccountRecord,
-	via string,
-	candID string,
-	decision string,
-	comment string,
-) (*store.CandidateRecord, error) {
-	if via == ViaMCPAuthor {
-		return nil, berr.New(berr.CodeForbidden, "AI authoring tools (/mcp-author) cannot approve or reject release candidates")
+func (s *Service) ApproveCandidate(ctx context.Context, actor *store.AccountRecord, via, candID, decision, comment string) (*store.CandidateRecord, error) {
+	if err := requireHumanLifecycle(via, "approve or reject", true, ""); err != nil {
+		return nil, err
 	}
-	cand, err := s.store.GetCandidate(ctx, candID)
+	cand, err := s.getCandidateOrErr(ctx, candID)
 	if err != nil {
 		return nil, err
 	}
-	if cand == nil {
-		return nil, berr.New(berr.CodeNotFound, fmt.Sprintf("Candidate %q not found", candID))
-	}
-
 	var risk CandidateRiskBundle
 	_ = json.Unmarshal(cand.RiskJSON, &risk)
-
-	if !CanApprove(actor, risk.RequiredRole) {
+	reqRole := strings.ToLower(strings.TrimSpace(risk.RequiredRole))
+	allowedApprove := CanApprove(actor, risk.RequiredRole) || ((reqRole == "" || reqRole == RoleReviewer || reqRole == RoleDeveloper) && s.HasPermission(ctx, actor, "api:approve"))
+	if !allowedApprove {
 		return nil, berr.New(berr.CodeForbidden, fmt.Sprintf("Human reviewer with role >= %q is required to approve", risk.RequiredRole))
 	}
 	if !s.allowSelfApproval && actor.ID == cand.ProposedBy {
@@ -427,82 +418,77 @@ func (s *Service) ApproveCandidate(
 	if cand.State != "PROPOSED" {
 		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Candidate %q in state %q cannot be reviewed", candID, cand.State))
 	}
-
-	normDecision := "Approved"
-	nextState := "APPROVED"
-	if strings.EqualFold(decision, "ChangesRequested") || strings.EqualFold(decision, "REJECTED") || strings.EqualFold(decision, "Reject") {
-		normDecision = "ChangesRequested"
-		nextState = "REJECTED"
-	}
-
-	polHash := ""
-	if pol := s.Policy(); pol != nil {
-		polHash = pol.Hash
-	}
-	if cand.PolicyHash != "" && polHash != "" && cand.PolicyHash != polHash && normDecision == "Approved" {
-		return nil, berr.New(berr.CodeApprovalStale, "Approval policy changed since candidate proposal; re-propose candidate against current policy")
-	}
-
-	app := store.ApprovalRecord{
-		ID:             newRandomID("appr_"),
-		CandidateID:    cand.ID,
-		APIID:          cand.APIID,
-		Environment:    cand.Environment,
-		DefinitionHash: cand.DefinitionHash,
-		PolicyHash:     polHash,
-		BaseReleaseNo:  cand.BaseReleaseNo,
-		ReviewerID:     actor.ID,
-		Decision:       normDecision,
-		Comment:        comment,
-	}
-	if err := s.store.CreateApproval(ctx, app); err != nil {
-		return nil, err
-	}
-	if err := s.store.UpdateCandidateState(ctx, cand.ID, nextState, nil); err != nil {
-		return nil, err
-	}
-
-	s.appendAudit(ctx, actor.ID, "candidate."+strings.ToLower(nextState), "candidate", cand.ID, "Candidate review recorded", map[string]any{
-		"decision":       normDecision,
-		"definitionHash": cand.DefinitionHash,
-		"policyHash":     polHash,
-		"comment":        comment,
-	})
-	_ = s.store.EventBus().Publish(ctx, store.DomainEvent{
-		Type:        "candidate." + strings.ToLower(nextState),
-		APIID:       cand.APIID,
-		Environment: cand.Environment,
-		Payload:     map[string]any{"candidateId": cand.ID},
-	})
-
-	return s.store.GetCandidate(ctx, cand.ID)
-}
-
-// ActivateCandidate promotes an APPROVED candidate into an immutable ReleaseRecord and publishes EventBus invalidation.
-func (s *Service) ActivateCandidate(ctx context.Context, actor *store.AccountRecord, via string, candID string) (*store.ReleaseRecord, error) {
-	if via == ViaMCPAuthor {
-		return nil, berr.New(berr.CodeForbidden, "AI authoring tools (/mcp-author) cannot activate releases")
-	}
-	if !CanActivateOrRollback(actor) {
-		return nil, berr.New(berr.CodeForbidden, "Reviewer or admin role is required to activate a release")
-	}
-
-	cand, err := s.store.GetCandidate(ctx, candID)
+	normDecision, nextState, err := normalizeReviewDecision(decision)
 	if err != nil {
 		return nil, err
 	}
-	if cand == nil {
-		return nil, berr.New(berr.CodeNotFound, fmt.Sprintf("Candidate %q not found", candID))
+	polHash := s.policyHash()
+	if cand.PolicyHash != "" && polHash != "" && cand.PolicyHash != polHash && normDecision == "Approved" {
+		return nil, berr.New(berr.CodeApprovalStale, "Approval policy changed since candidate proposal; re-propose candidate against current policy")
+	}
+	approvals, err := s.store.ListApprovals(ctx, cand.ID)
+	if err != nil {
+		return nil, err
+	}
+	distinct := map[string]bool{actor.ID: true}
+	for _, a := range approvals {
+		if a.Decision == "Approved" && a.DefinitionHash == cand.DefinitionHash && (polHash == "" || a.PolicyHash == polHash) {
+			if a.ReviewerID == actor.ID && normDecision == "Approved" {
+				return nil, berr.New(berr.CodeValidationFailed, "Reviewer has already approved this candidate version")
+			}
+			distinct[a.ReviewerID] = true
+		}
+	}
+	if normDecision == "Approved" && len(distinct) < max(risk.RequiredCount, 1) {
+		nextState = "PROPOSED"
+	}
+	if err := s.store.CreateApproval(ctx, store.ApprovalRecord{
+		ID: newRandomID("appr_"), CandidateID: cand.ID, APIID: cand.APIID, Environment: cand.Environment,
+		DefinitionHash: cand.DefinitionHash, PolicyHash: polHash, BaseReleaseNo: cand.BaseReleaseNo, ReviewerID: actor.ID, Decision: normDecision, Comment: comment,
+	}); err != nil {
+		return nil, err
+	}
+	if nextState != cand.State {
+		if err := s.store.UpdateCandidateState(ctx, cand.ID, nextState, nil); err != nil {
+			return nil, err
+		}
+		cand.State = nextState
+	}
+	evType := "candidate." + strings.ToLower(nextState)
+	s.auditPublish(ctx, actor.ID, evType, "candidate", cand.ID, "Candidate review recorded",
+		map[string]any{"decision": normDecision, "definitionHash": cand.DefinitionHash, "policyHash": polHash, "comment": comment},
+		evType, cand.APIID, cand.Environment, map[string]any{"candidateId": cand.ID})
+	return cand, nil
+}
+
+func normalizeReviewDecision(decision string) (string, string, error) {
+	switch strings.ToLower(strings.TrimSpace(decision)) {
+	case "", "approved", "approve":
+		return "Approved", "APPROVED", nil
+	case "changesrequested", "changes_requested", "rejected", "reject":
+		return "ChangesRequested", "REJECTED", nil
+	default:
+		return "", "", berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported review decision %q", decision))
+	}
+}
+
+func (s *Service) ActivateCandidate(ctx context.Context, actor *store.AccountRecord, via, candID string) (*store.ReleaseRecord, error) {
+	if err := requireHumanLifecycle(via, "activate", s.HasPermission(ctx, actor, "api:activate"), "api:activate permission is required to activate a release"); err != nil {
+		return nil, err
+	}
+	cand, err := s.getCandidateOrErr(ctx, candID)
+	if err != nil {
+		return nil, err
 	}
 	if cand.State != "APPROVED" {
 		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Candidate %q must be APPROVED before activation (current state: %s)", candID, cand.State))
 	}
-
-	// Verify matching approval still matches current policy hash and current active release base.
-	polHash := ""
-	if pol := s.Policy(); pol != nil {
-		polHash = pol.Hash
+	var risk CandidateRiskBundle
+	_ = json.Unmarshal(cand.RiskJSON, &risk)
+	if risk.Acceptance != nil && !risk.Acceptance.Passed {
+		return nil, berr.New(berr.CodeAcceptanceFailed, "Candidate cannot be activated while dual-channel acceptance checks are failing")
 	}
+	polHash := s.policyHash()
 	activeRel, err := s.store.GetActiveRelease(ctx, cand.APIID, cand.Environment)
 	if err != nil {
 		return nil, err
@@ -514,71 +500,41 @@ func (s *Service) ActivateCandidate(ctx context.Context, actor *store.AccountRec
 	if cand.BaseReleaseNo != curRelNo {
 		return nil, berr.New(berr.CodeApprovalStale, fmt.Sprintf("Stale candidate: baseReleaseNo=%d no longer matches active release=%d", cand.BaseReleaseNo, curRelNo))
 	}
-
 	approvals, err := s.store.ListApprovals(ctx, cand.ID)
 	if err != nil {
 		return nil, err
 	}
-	validApproval := false
+	validReviewers := map[string]bool{}
 	for _, a := range approvals {
-		if a.Decision == "Approved" && a.DefinitionHash == cand.DefinitionHash && (polHash == "" || a.PolicyHash == polHash) {
-			validApproval = true
-			break
+		if a.Decision == "ChangesRequested" && a.DefinitionHash == cand.DefinitionHash {
+			return nil, berr.New(berr.CodeApprovalStale, "Candidate has a ChangesRequested review")
+		}
+		if a.Decision == "Approved" && a.DefinitionHash == cand.DefinitionHash && a.BaseReleaseNo == cand.BaseReleaseNo &&
+			(polHash == "" || a.PolicyHash == polHash) && (s.allowSelfApproval || a.ReviewerID != cand.ProposedBy) {
+			validReviewers[a.ReviewerID] = true
 		}
 	}
-	if !validApproval {
-		return nil, berr.New(berr.CodeForbidden, "No valid human approval matches candidate definitionHash and current policyHash")
+	if len(validReviewers) < max(risk.RequiredCount, 1) {
+		return nil, berr.New(berr.CodeForbidden, fmt.Sprintf("Requires %d valid human approval(s) matching definitionHash and current policyHash", max(risk.RequiredCount, 1)))
 	}
-
-	nextRelNo := curRelNo + 1
-	rel := store.ReleaseRecord{
-		APIID:          cand.APIID,
-		ReleaseNo:      nextRelNo,
-		Environment:    cand.Environment,
-		CandidateID:    cand.ID,
-		DefinitionJSON: cand.DefinitionJSON,
-		DefinitionHash: cand.DefinitionHash,
-		CreatedBy:      actor.ID,
-	}
-	if err := s.store.CreateRelease(ctx, rel); err != nil {
+	rel := store.ReleaseRecord{APIID: cand.APIID, ReleaseNo: curRelNo + 1, Environment: cand.Environment, CandidateID: cand.ID, DefinitionJSON: cand.DefinitionJSON, DefinitionHash: cand.DefinitionHash, CreatedBy: actor.ID}
+	if err := s.publishRelease(ctx, actor.ID, rel, "release.activated", "Release activated", map[string]any{"candidateId": cand.ID, "definitionHash": cand.DefinitionHash, "policyHash": polHash}); err != nil {
 		return nil, err
 	}
 	if err := s.store.UpdateCandidateState(ctx, cand.ID, "ACTIVATED", nil); err != nil {
 		return nil, err
 	}
-	if apiRec, _ := s.store.GetAPI(ctx, cand.APIID); apiRec != nil {
-		apiRec.ActiveReleaseNo = nextRelNo
-		_ = s.store.UpsertAPI(ctx, *apiRec)
-	}
 	_ = s.store.ReleaseEditLock(ctx, cand.APIID, actor.ID, true)
-
-	s.appendAudit(ctx, actor.ID, "release.activated", "release", fmt.Sprintf("%s@%s#v%d", cand.APIID, cand.Environment, nextRelNo), "Release activated", map[string]any{
-		"candidateId":    cand.ID,
-		"definitionHash": cand.DefinitionHash,
-		"policyHash":     polHash,
-	})
-	_ = s.store.EventBus().Publish(ctx, store.DomainEvent{
-		Type:        "release.activated",
-		APIID:       cand.APIID,
-		Environment: cand.Environment,
-		Payload:     map[string]any{"releaseNo": nextRelNo, "candidateId": cand.ID},
-	})
-
-	return s.store.GetActiveRelease(ctx, cand.APIID, cand.Environment)
+	return &rel, nil
 }
 
-// RollbackRelease appends a new immutable release copying targetVersion's exact definition and invalidates Data Plane caches.
-func (s *Service) RollbackRelease(ctx context.Context, actor *store.AccountRecord, via string, apiID, env string, targetVersion int) (*store.ReleaseRecord, error) {
-	if via == ViaMCPAuthor {
-		return nil, berr.New(berr.CodeForbidden, "AI authoring tools (/mcp-author) cannot rollback active releases")
-	}
-	if !CanActivateOrRollback(actor) {
-		return nil, berr.New(berr.CodeForbidden, "Reviewer or admin role is required to rollback releases")
+func (s *Service) RollbackRelease(ctx context.Context, actor *store.AccountRecord, via, apiID, env string, targetVersion int) (*store.ReleaseRecord, error) {
+	if err := requireHumanLifecycle(via, "rollback", s.HasPermission(ctx, actor, "api:activate"), "api:activate permission is required to rollback releases"); err != nil {
+		return nil, err
 	}
 	if env == "" {
 		env = "dev"
 	}
-
 	target, err := s.store.GetReleaseVersion(ctx, apiID, env, targetVersion)
 	if err != nil {
 		return nil, err
@@ -586,7 +542,6 @@ func (s *Service) RollbackRelease(ctx context.Context, actor *store.AccountRecor
 	if target == nil {
 		return nil, berr.New(berr.CodeNotFound, fmt.Sprintf("Release v%d for %s@%s not found", targetVersion, apiID, env))
 	}
-
 	curActive, err := s.store.GetActiveRelease(ctx, apiID, env)
 	if err != nil {
 		return nil, err
@@ -595,297 +550,379 @@ func (s *Service) RollbackRelease(ctx context.Context, actor *store.AccountRecor
 	if curActive != nil {
 		nextRelNo = curActive.ReleaseNo + 1
 	}
-
-	rel := store.ReleaseRecord{
-		APIID:          apiID,
-		ReleaseNo:      nextRelNo,
-		Environment:    env,
-		CandidateID:    fmt.Sprintf("rollback-from-v%d", targetVersion),
-		DefinitionJSON: target.DefinitionJSON,
-		DefinitionHash: target.DefinitionHash,
-		CreatedBy:      actor.ID,
-	}
-	if err := s.store.CreateRelease(ctx, rel); err != nil {
-		return nil, err
-	}
-	if apiRec, _ := s.store.GetAPI(ctx, apiID); apiRec != nil {
-		apiRec.ActiveReleaseNo = nextRelNo
-		_ = s.store.UpsertAPI(ctx, *apiRec)
-	}
-
-	s.appendAudit(ctx, actor.ID, "release.rolled_back", "release", fmt.Sprintf("%s@%s#v%d", apiID, env, nextRelNo), "Release rolled back", map[string]any{
-		"targetVersion": targetVersion,
-		"newReleaseNo":  nextRelNo,
-	})
-	_ = s.store.EventBus().Publish(ctx, store.DomainEvent{
-		Type:        "release.rolled_back",
-		APIID:       apiID,
-		Environment: env,
-		Payload:     map[string]any{"releaseNo": nextRelNo, "targetVersion": targetVersion},
-	})
-
-	return s.store.GetActiveRelease(ctx, apiID, env)
+	rel := store.ReleaseRecord{APIID: apiID, ReleaseNo: nextRelNo, Environment: env, CandidateID: fmt.Sprintf("rollback-from-v%d", targetVersion), DefinitionJSON: target.DefinitionJSON, DefinitionHash: target.DefinitionHash, CreatedBy: actor.ID}
+	return &rel, s.publishRelease(ctx, actor.ID, rel, "release.rolled_back", "Release rolled back", map[string]any{"targetVersion": targetVersion, "newReleaseNo": nextRelNo})
 }
 
-func (s *Service) evaluateImpact(env string, base *contract.APIDefinition, cand *contract.APIDefinition) CandidateRiskBundle {
-	diff := ImpactDiff{
-		HasBaseRelease:  base != nil,
-		IsWriteEndpoint: cand.API.Kind == contract.KindSQLWrite,
+func (s *Service) SubmitAccessRequest(ctx context.Context, actor *store.AccountRecord, consumerID, apiID, env string, requestedFields []string, rateLimitPerMin int, reason string) (*store.AccessRequestRecord, error) {
+	if !s.HasPermission(ctx, actor, "access:request") {
+		return nil, berr.New(berr.CodeForbidden, "access:request permission is required to submit access requests")
 	}
-	var reasons []string
-	var ruleHits []string
-	requiredRole := RoleReviewer
-	riskLevel := "LOW"
+	consumerID, apiID = strings.TrimSpace(consumerID), strings.TrimSpace(apiID)
+	if consumerID == "" || apiID == "" {
+		return nil, berr.New(berr.CodeValidationFailed, "consumerId and apiId are required")
+	}
+	if env = strings.TrimSpace(env); env == "" {
+		env = "prod"
+	}
+	cons, err := s.store.GetConsumer(ctx, consumerID)
+	if err != nil {
+		return nil, err
+	}
+	if cons == nil {
+		return nil, berr.New(berr.CodeNotFound, fmt.Sprintf("Consumer %q not found", consumerID))
+	}
+	rel, err := s.store.GetActiveRelease(ctx, apiID, env)
+	if err != nil {
+		return nil, err
+	}
+	if rel == nil {
+		return nil, berr.New(berr.CodeNotFound, fmt.Sprintf("No active release for API %q in environment %q", apiID, env))
+	}
+	var def contract.APIDefinition
+	if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
+		return nil, err
+	}
+	fieldByLower := make(map[string]contract.FieldDef, len(def.Fields))
+	for _, f := range def.Fields {
+		fieldByLower[strings.ToLower(f.Name)] = f
+	}
+	var cleanFields []string
+	seenFields := make(map[string]bool, len(requestedFields))
+	for _, rf := range requestedFields {
+		trimmed := strings.TrimSpace(rf)
+		if trimmed == "" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		if len(fieldByLower) > 0 {
+			f, ok := fieldByLower[lower]
+			if !ok {
+				return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Requested field %q is not defined on API %q", trimmed, apiID))
+			}
+			if f.Permission == contract.FieldDenied {
+				return nil, berr.New(berr.CodeFieldDenied, fmt.Sprintf("Field %q is permanently Denied by API contract", f.Name))
+			}
+			trimmed = f.Name
+		}
+		if !seenFields[trimmed] {
+			seenFields[trimmed] = true
+			cleanFields = append(cleanFields, trimmed)
+		}
+	}
+	if rateLimitPerMin <= 0 {
+		rateLimitPerMin = 120
+	} else if rateLimitPerMin > 10000 {
+		rateLimitPerMin = 10000
+	}
+	req := store.AccessRequestRecord{
+		ID: newRandomID("areq_"), ConsumerID: consumerID, APIID: apiID, Environment: env,
+		RequestedFields: cleanFields, RateLimitPerMin: rateLimitPerMin, Reason: strings.TrimSpace(reason),
+		State: "PENDING", RequestedBy: actor.ID,
+	}
+	if err := s.store.CreateAccessRequest(ctx, req); err != nil {
+		return nil, err
+	}
+	s.auditPublish(ctx, actor.ID, "access_request.submitted", "access_request", req.ID, "Consumer access request submitted",
+		map[string]any{"consumerId": consumerID, "apiId": apiID, "environment": env, "requestedFields": cleanFields, "rateLimitPerMin": rateLimitPerMin},
+		"access_request.submitted", apiID, env, map[string]any{"requestId": req.ID, "consumerId": consumerID})
+	return s.store.GetAccessRequest(ctx, req.ID)
+}
 
+func (s *Service) ReviewAccessRequest(ctx context.Context, actor *store.AccountRecord, via, reqID, decision, comment string) (*store.AccessRequestRecord, *store.AccessBindingRecord, error) {
+	if err := requireHumanLifecycle(via, "review access requests", s.HasPermission(ctx, actor, "api:approve"), "api:approve permission is required to review access requests"); err != nil {
+		return nil, nil, err
+	}
+	req, err := s.store.GetAccessRequest(ctx, reqID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if req == nil {
+		return nil, nil, berr.New(berr.CodeNotFound, fmt.Sprintf("Access request %q not found", reqID))
+	}
+	if req.State != "PENDING" {
+		return nil, nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Access request %q in state %q has already been reviewed", reqID, req.State))
+	}
+	if !s.allowSelfApproval && actor.ID == req.RequestedBy {
+		return nil, nil, berr.New(berr.CodeForbidden, "Separation of duties violation: requester cannot self-approve this access request")
+	}
+	norm := strings.ToLower(strings.TrimSpace(decision))
+	var nextState, evType string
+	switch norm {
+	case "", "approve", "approved":
+		nextState, evType = "APPROVED", "access_request.approved"
+	case "reject", "rejected":
+		nextState, evType = "REJECTED", "access_request.rejected"
+	default:
+		return nil, nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported access request decision %q", decision))
+	}
+	var binding *store.AccessBindingRecord
+	var bindingID string
+	if nextState == "APPROVED" {
+		b := store.AccessBindingRecord{
+			ID: newRandomID("bind_"), ConsumerID: req.ConsumerID, APIID: req.APIID, Environment: req.Environment,
+			AllowedFields: req.RequestedFields, RateLimitPerMin: req.RateLimitPerMin, ApprovedBy: actor.ID,
+		}
+		if err := s.store.UpsertBinding(ctx, b); err != nil {
+			return nil, nil, err
+		}
+		bindingID = b.ID
+		binding, _ = s.store.GetBinding(ctx, req.ConsumerID, req.APIID, req.Environment)
+	}
+	if err := s.store.ReviewAccessRequest(ctx, req.ID, nextState, actor.ID, strings.TrimSpace(comment), bindingID); err != nil {
+		return nil, nil, err
+	}
+	s.auditPublish(ctx, actor.ID, evType, "access_request", req.ID, "Consumer access request "+strings.ToLower(nextState),
+		map[string]any{"consumerId": req.ConsumerID, "apiId": req.APIID, "environment": req.Environment, "bindingId": bindingID, "comment": comment},
+		evType, req.APIID, req.Environment, map[string]any{"requestId": req.ID, "state": nextState, "bindingId": bindingID})
+	updated, err := s.store.GetAccessRequest(ctx, req.ID)
+	return updated, binding, err
+}
+
+func (s *Service) publishRelease(ctx context.Context, actorID string, rel store.ReleaseRecord, eventType, summary string, auditMeta map[string]any) error {
+	if err := s.store.CreateRelease(ctx, rel); err != nil {
+		return err
+	}
+	if apiRec, _ := s.store.GetAPI(ctx, rel.APIID); apiRec != nil {
+		apiRec.ActiveReleaseNo = rel.ReleaseNo
+		_ = s.store.UpsertAPI(ctx, *apiRec)
+	}
+	s.auditPublish(ctx, actorID, eventType, "release", fmt.Sprintf("%s@%s#v%d", rel.APIID, rel.Environment, rel.ReleaseNo), summary, auditMeta,
+		eventType, rel.APIID, rel.Environment, map[string]any{"releaseNo": rel.ReleaseNo, "candidateId": rel.CandidateID})
+	return nil
+}
+
+func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition) (CandidateRiskBundle, error) {
+	diff := ImpactDiff{HasBaseRelease: base != nil, IsWriteEndpoint: cand.API.Kind == contract.KindSQLWrite}
+	var reasons, ruleHits []string
+	requiredRole, riskLevel := RoleReviewer, "LOW"
+	raiseRole := func(r string) {
+		if roleRank(r) > roleRank(requiredRole) {
+			requiredRole = r
+		}
+	}
 	if base == nil {
 		diff.SQLChanged = true
-		reasons = append(reasons, "Initial release candidate for environment "+env)
+		reasons, ruleHits = append(reasons, "Initial release candidate for environment "+env), append(ruleHits, "R2")
 	} else {
 		if strings.TrimSpace(base.SQL) != strings.TrimSpace(cand.SQL) {
-			diff.SQLChanged = true
-			reasons = append(reasons, "SQL template modified")
+			diff.SQLChanged, reasons, ruleHits = true, append(reasons, "SQL template modified"), append(ruleHits, "R2")
+		}
+		if base.API.DataSource != cand.API.DataSource {
+			reasons, riskLevel, ruleHits = append(reasons, fmt.Sprintf("Datasource changed %q -> %q", base.API.DataSource, cand.API.DataSource)), "HIGH", append(ruleHits, "R4")
+			raiseRole(RolePlatformAdmin)
 		}
 		if base.API.Kind != cand.API.Kind {
-			diff.KindChanged = true
-			reasons = append(reasons, fmt.Sprintf("Capability kind changed %s -> %s", base.API.Kind, cand.API.Kind))
-			riskLevel = "HIGH"
-			requiredRole = RoleAPIAdmin
+			diff.KindChanged, reasons, riskLevel, ruleHits = true, append(reasons, fmt.Sprintf("Capability kind changed %s -> %s", base.API.Kind, cand.API.Kind)), "HIGH", append(ruleHits, "R3")
+			raiseRole(RoleAPIAdmin)
 		}
-
-		baseFields := map[string]contract.FieldDef{}
+		baseF, candF := make(map[string]contract.FieldDef, len(base.Fields)), make(map[string]bool, len(cand.Fields))
 		for _, f := range base.Fields {
-			baseFields[f.Name] = f
+			baseF[f.Name] = f
 		}
-		candFields := map[string]contract.FieldDef{}
 		for _, f := range cand.Fields {
-			candFields[f.Name] = f
-			bf, ok := baseFields[f.Name]
-			if !ok {
+			candF[f.Name] = true
+			if bf, ok := baseF[f.Name]; !ok {
 				diff.AddedFields = append(diff.AddedFields, f.Name)
-			} else if permRank(f.Permission) > permRank(bf.Permission) || (bf.Mask != "" && f.Mask == "") {
-				diff.WidenedFields = append(diff.WidenedFields, f.Name)
-				reasons = append(reasons, fmt.Sprintf("Field %q visibility widened (%s -> %s)", f.Name, bf.Permission, f.Permission))
-				riskLevel = "HIGH"
-				ruleHits = append(ruleHits, "R3")
-				requiredRole = RoleAPIAdmin
+				if f.Permission != contract.FieldDenied {
+					reasons, ruleHits = append(reasons, fmt.Sprintf("Exposed field %q added (%s)", f.Name, f.Permission)), append(ruleHits, "R2")
+					if f.Permission == contract.FieldAllowed && riskLevel == "LOW" {
+						riskLevel = "MEDIUM"
+					}
+				}
+			} else if permRank(f.Permission) > permRank(bf.Permission) || (bf.Mask != "" && f.Mask != bf.Mask) {
+				diff.WidenedFields, reasons, riskLevel, ruleHits = append(diff.WidenedFields, f.Name), append(reasons, fmt.Sprintf("Field %q visibility widened (%s -> %s)", f.Name, bf.Permission, f.Permission)), "HIGH", append(ruleHits, "R3")
+				raiseRole(RoleAPIAdmin)
 			}
 		}
 		for _, f := range base.Fields {
-			if _, ok := candFields[f.Name]; !ok {
-				diff.RemovedFields = append(diff.RemovedFields, f.Name)
-				reasons = append(reasons, fmt.Sprintf("Field %q removed from contract", f.Name))
+			if !candF[f.Name] {
+				diff.RemovedFields, reasons, ruleHits = append(diff.RemovedFields, f.Name), append(reasons, fmt.Sprintf("Field %q removed from contract", f.Name)), append(ruleHits, "R2")
 				if riskLevel == "LOW" {
 					riskLevel = "MEDIUM"
 				}
 			}
 		}
-
-		baseParams := map[string]bool{}
+		baseP, candP := make(map[string]bool, len(base.Params)), make(map[string]bool, len(cand.Params))
 		for _, p := range base.Params {
-			baseParams[p.Name] = true
+			baseP[p.Name] = true
 		}
-		candParams := map[string]bool{}
 		for _, p := range cand.Params {
-			candParams[p.Name] = true
-			if !baseParams[p.Name] {
+			candP[p.Name] = true
+			if !baseP[p.Name] {
 				diff.AddedParams = append(diff.AddedParams, p.Name)
 			}
 		}
 		for _, p := range base.Params {
-			if !candParams[p.Name] {
-				diff.RemovedParams = append(diff.RemovedParams, p.Name)
+			if !candP[p.Name] {
+				diff.RemovedParams, ruleHits = append(diff.RemovedParams, p.Name), append(ruleHits, "R3")
 			}
 		}
-
-		baseOBO := base.API.Agentic != nil && base.API.Agentic.OBORequired
-		candOBO := cand.API.Agentic != nil && cand.API.Agentic.OBORequired
-		if baseOBO && !candOBO {
-			diff.WeakenedOBO = true
-			reasons = append(reasons, "OBO identity enforcement weakened")
-			riskLevel = "HIGH"
-			ruleHits = append(ruleHits, "R4")
-			requiredRole = RolePlatformAdmin
+		if base.API.Agentic != nil && base.API.Agentic.OBORequired && (cand.API.Agentic == nil || !cand.API.Agentic.OBORequired) {
+			diff.WeakenedOBO, reasons, riskLevel, ruleHits = true, append(reasons, "OBO identity enforcement weakened"), "HIGH", append(ruleHits, "R4")
+			raiseRole(RolePlatformAdmin)
 		}
-	}
-
-	if (diff.SQLChanged || len(diff.RemovedFields) > 0) && len(ruleHits) == 0 {
-		ruleHits = append(ruleHits, "R2")
+		if !equalRowScope(base.API.Agentic, cand.API.Agentic) {
+			reasons, riskLevel, ruleHits = append(reasons, "OBO row-level tenant isolation modified"), "HIGH", append(ruleHits, "R4")
+			raiseRole(RolePlatformAdmin)
+		}
+		if !equalUpstream(base.API.Upstream, cand.API.Upstream) {
+			reasons, riskLevel, ruleHits = append(reasons, "HTTP upstream target or headers modified"), "HIGH", append(ruleHits, "R4")
+			raiseRole(RolePlatformAdmin)
+		}
+		if cand.API.Limits.MaxRows > base.API.Limits.MaxRows ||
+			cand.API.Limits.TimeoutMs > base.API.Limits.TimeoutMs ||
+			(base.API.Limits.BatchThreshold > 0 && (cand.API.Limits.BatchThreshold == 0 || cand.API.Limits.BatchThreshold > base.API.Limits.BatchThreshold)) {
+			reasons, ruleHits = append(reasons, "Execution guardrail limits relaxed"), append(ruleHits, "R3")
+			if riskLevel == "LOW" {
+				riskLevel = "MEDIUM"
+			}
+			raiseRole(RoleAPIAdmin)
+		}
 	}
 	if diff.IsWriteEndpoint {
 		if riskLevel == "LOW" {
 			riskLevel = "MEDIUM"
 		}
-		ruleHits = append(ruleHits, "R2")
-		reasons = append(reasons, "Write capability modifies target data")
+		reasons, ruleHits = append(reasons, "Write capability modifies target data"), append(ruleHits, "R2")
 	}
-
-	// Overlay explicit rules from active ADR-0031 approval-policy.yaml only when matching rule triggers.
+	requiredCount := 1
 	if pol := s.Policy(); pol != nil {
-		for _, r := range pol.Rules {
-			if len(r.Environments) > 0 && !containsString(r.Environments, env) {
-				continue
-			}
-			if !containsString(ruleHits, r.ID) {
-				continue
-			}
-			if r.Outcome == "Approval" {
-				if r.RequiredRole != "" && roleRank(r.RequiredRole) > roleRank(requiredRole) {
-					requiredRole = r.RequiredRole
-				}
-			}
+		dec := pol.Evaluate(env, ruleHits)
+		if dec.Blocked {
+			return CandidateRiskBundle{}, berr.New(berr.CodeCompatibilityBlocked, dec.BlockReason)
 		}
+		if dec.RequiredRole != "" {
+			raiseRole(dec.RequiredRole)
+		}
+		requiredCount = max(requiredCount, dec.RequiredCount)
+		ruleHits = append(ruleHits, dec.MatchedRules...)
 	}
-
-	return CandidateRiskBundle{
-		RiskLevel:    riskLevel,
-		RequiredRole: requiredRole,
-		RuleHits:     dedupeStrings(ruleHits),
-		Reasons:      reasons,
-		Diff:         diff,
-	}
+	return CandidateRiskBundle{RiskLevel: riskLevel, RequiredRole: requiredRole, RequiredCount: requiredCount, RuleHits: dedupeStrings(ruleHits), Reasons: reasons, Diff: diff}, nil
 }
 
 func (s *Service) runAcceptance(ctx context.Context, env string, capIR *contract.CapabilityIR, cases []AcceptanceCase) AcceptanceReport {
-	rep := AcceptanceReport{
-		ExecutedAt: time.Now().UTC(),
-		Passed:     true,
-		Cases:      make([]AcceptanceCaseResult, 0, len(cases)),
+	rep := AcceptanceReport{ExecutedAt: time.Now().UTC(), Passed: true, Cases: make([]AcceptanceCaseResult, 0, len(cases))}
+	if len(cases) == 0 {
+		return rep
 	}
-
 	s.policyMu.RLock()
 	runner := s.runner
 	s.policyMu.RUnlock()
-
 	if runner == nil {
 		rep.Passed = false
 		for _, c := range cases {
-			rep.Cases = append(rep.Cases, AcceptanceCaseResult{
-				Name:   c.Name,
-				Passed: false,
-				Error:  "acceptance channel runner is not configured",
-			})
+			rep.Cases = append(rep.Cases, AcceptanceCaseResult{Name: c.Name, Error: "AcceptanceChannelRunner not configured"})
 		}
 		return rep
 	}
-
 	for _, c := range cases {
 		var oboUser *store.AccountRecord
 		if c.OBOUserID != "" {
-			u, _ := s.store.GetAccount(ctx, c.OBOUserID)
-			oboUser = u
+			oboUser, _ = s.store.GetAccount(ctx, c.OBOUserID)
 		}
-		dryRun := c.DryRun
-		if capIR.Kind == contract.KindSQLWrite {
-			dryRun = true
+		dryRun := c.DryRun || capIR.Kind == contract.KindSQLWrite
+		httpStatus, httpPayload, httpErr := runner.InvokeHTTP(ctx, env, capIR, c.Params, c.Fields, oboUser, dryRun)
+		httpOK := httpErr == nil && httpStatus >= 200 && httpStatus < 300
+		if httpErr == nil && httpPayload != nil {
+			if _, hasErr := httpPayload["error"]; hasErr {
+				httpOK = false
+			}
 		}
-
-		status, httpPayload, httpErr := runner.InvokeHTTP(ctx, env, capIR, c.Params, c.Fields, oboUser, dryRun)
-		httpOK := httpErr == nil && status >= 200 && status < 300
-		casePassHTTP, msgHTTP := evaluatePayloadAssertions(c, httpOK, httpPayload)
+		httpPass, httpMsg := evaluatePayloadAssertions(c, httpOK, httpPayload)
 		if httpErr != nil {
-			casePassHTTP = false
-			msgHTTP = httpErr.Error()
+			httpPass, httpMsg = false, httpErr.Error()
 		}
-
 		mcpIsErr, mcpPayload, mcpErr := runner.InvokeMCP(ctx, env, capIR, c.Params, c.Fields, oboUser, dryRun)
 		mcpOK := mcpErr == nil && !mcpIsErr
-		casePassMCP, msgMCP := evaluatePayloadAssertions(c, mcpOK, mcpPayload)
+		mcpPass, mcpMsg := evaluatePayloadAssertions(c, mcpOK, mcpPayload)
 		if mcpErr != nil {
-			casePassMCP = false
-			msgMCP = mcpErr.Error()
+			mcpPass, mcpMsg = false, mcpErr.Error()
 		}
-
-		passed := casePassHTTP && casePassMCP
-		if !passed {
+		casePass := httpPass && mcpPass
+		if !casePass {
 			rep.Passed = false
 		}
-		errParts := []string{}
-		if !casePassHTTP && msgHTTP != "" {
-			errParts = append(errParts, "http: "+msgHTTP)
+		var errs []string
+		if !httpPass {
+			errs = append(errs, "http: "+httpMsg)
 		}
-		if !casePassMCP && msgMCP != "" {
-			errParts = append(errParts, "mcp: "+msgMCP)
+		if !mcpPass {
+			errs = append(errs, "mcp: "+mcpMsg)
 		}
-
-		rep.Cases = append(rep.Cases, AcceptanceCaseResult{
-			Name:       c.Name,
-			Passed:     passed,
-			HTTPStatus: status,
-			HTTPOK:     httpOK,
-			MCPOK:      mcpOK,
-			Error:      strings.Join(errParts, "; "),
-		})
+		rep.Cases = append(rep.Cases, AcceptanceCaseResult{Name: c.Name, Passed: casePass, HTTPStatus: httpStatus, HTTPOK: httpOK, MCPOK: mcpOK, Error: strings.Join(errs, "; ")})
 	}
 	return rep
 }
 
+func (s *Service) policyHash() string {
+	if p := s.Policy(); p != nil {
+		return p.Hash
+	}
+	return ""
+}
 func permRank(p contract.FieldPermission) int {
-	switch p {
-	case contract.FieldDenied:
-		return 0
-	case contract.FieldMasked:
-		return 1
-	case contract.FieldAllowed:
-		return 2
-	default:
-		return 2
-	}
+	return map[contract.FieldPermission]int{contract.FieldDenied: 1, contract.FieldMasked: 2, contract.FieldAllowed: 3}[p]
 }
-
 func roleRank(role string) int {
-	switch strings.ToLower(strings.TrimSpace(role)) {
-	case RolePlatformAdmin, RoleAdmin:
-		return 3
-	case RoleAPIAdmin:
-		return 2
-	case RoleReviewer:
-		return 1
-	default:
-		return 0
-	}
+	return map[string]int{RoleDeveloper: 1, RoleReviewer: 2, RoleAPIAdmin: 3, RolePlatformAdmin: 4, RoleAdmin: 4}[strings.ToLower(strings.TrimSpace(role))]
 }
-
-func containsString(list []string, target string) bool {
-	for _, s := range list {
-		if s == target {
-			return true
-		}
-	}
-	return false
-}
-
 func dedupeStrings(in []string) []string {
-	seen := make(map[string]bool, len(in))
-	var out []string
-	for _, s := range in {
-		if s == "" || seen[s] {
-			continue
+	seen, out := make(map[string]bool, len(in)), make([]string, 0, len(in))
+	for _, v := range in {
+		if v != "" && !seen[v] {
+			seen[v], out = true, append(out, v)
 		}
-		seen[s] = true
-		out = append(out, s)
 	}
 	return out
 }
-
 func (s *Service) appendAudit(ctx context.Context, actorID, action, resType, resID, summary string, meta map[string]any) {
-	metaBytes := []byte("{}")
-	if len(meta) > 0 {
-		if b, err := json.Marshal(meta); err == nil {
-			metaBytes = b
-		}
+	metaBytes, _ := json.Marshal(meta)
+	_, _ = s.store.AppendAudit(ctx, audit.Event{EventID: newRandomID("evt_"), ActorID: actorID, Action: action, ResourceType: resType, ResourceID: resID, Summary: summary, MetadataJSON: string(metaBytes)})
+}
+func (s *Service) auditPublish(ctx context.Context, actorID, action, resType, resID, summary string, auditMeta map[string]any, evType, apiID, env string, evPayload map[string]any) {
+	s.appendAudit(ctx, actorID, action, resType, resID, summary, auditMeta)
+	_ = s.store.EventBus().Publish(ctx, store.DomainEvent{Type: evType, APIID: apiID, Environment: env, Payload: evPayload})
+}
+func newRandomID(prefix string) string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
 	}
-	_, _ = s.store.AppendAudit(ctx, audit.Event{
-		ActorID:      actorID,
-		Action:       action,
-		ResourceType: resType,
-		ResourceID:   resID,
-		Summary:      summary,
-		MetadataJSON: string(metaBytes),
-	})
+	return prefix + hex.EncodeToString(b[:])
 }
 
-func newRandomID(prefix string) string {
-	b := make([]byte, 8)
-	_, _ = rand.Read(b)
-	return prefix + hex.EncodeToString(b)
+func equalRowScope(a, b *contract.AgenticConfig) bool {
+	var ra, rb *contract.RowScopeSpec
+	if a != nil {
+		ra = a.RowScope
+	}
+	if b != nil {
+		rb = b.RowScope
+	}
+	if ra == nil && rb == nil {
+		return true
+	}
+	if ra == nil || rb == nil {
+		return false
+	}
+	return ra.DepartmentColumn == rb.DepartmentColumn && ra.RegionColumn == rb.RegionColumn
+}
+
+func equalUpstream(a, b *contract.UpstreamConfig) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	if a.URL != b.URL || a.Method != b.Method || len(a.Headers) != len(b.Headers) {
+		return false
+	}
+	for k, v := range a.Headers {
+		if bv, ok := b.Headers[k]; !ok || bv != v {
+			return false
+		}
+	}
+	return true
 }

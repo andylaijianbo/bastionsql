@@ -21,10 +21,15 @@ spec:
         prometheus.io/path: "/metrics"
         prometheus.io/port: "4174"
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
         - name: bastionsql
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
           args: ["server", "--role=all", "--listen=0.0.0.0:4174"]
           ports:
             - name: http
@@ -34,6 +39,16 @@ spec:
               value: {{ .Values.env.storeDialect | quote }}
             - name: BASTION_ALLOW_PRIVATE_IP
               value: {{ .Values.env.allowPrivateIp | quote }}
+            - name: BASTION_TRUST_PROXY
+              value: {{ .Values.env.trustProxy | quote }}
+            {{- if .Values.env.allowedHosts }}
+            - name: BASTION_ALLOWED_HOSTS
+              value: {{ .Values.env.allowedHosts | quote }}
+            {{- end }}
+            {{- if .Values.env.dataPlaneUrl }}
+            - name: BASTION_DATA_PLANE_URL
+              value: {{ .Values.env.dataPlaneUrl | quote }}
+            {{- end }}
             - name: BASTION_PG_URL
               valueFrom:
                 secretKeyRef:
@@ -49,6 +64,11 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.env.existingSecret }}
                   key: audit-hmac-key
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: data
+              mountPath: /data
           livenessProbe:
             httpGet:
               path: /healthz
@@ -59,4 +79,9 @@ spec:
               port: http
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: data
+          emptyDir: {}
 {{- end }}

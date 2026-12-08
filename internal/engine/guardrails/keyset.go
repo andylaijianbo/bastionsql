@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
@@ -16,83 +18,95 @@ import (
 
 var validSQLIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 
-// KeysetCursor binds pagination position and version identity via HMAC-SHA256.
 type KeysetCursor struct {
 	APIID          string `json:"apiId"`
+	Environment    string `json:"env,omitempty"`
 	ReleaseNo      int    `json:"releaseNo"`
 	DefinitionHash string `json:"definitionHash"`
 	Values         []any  `json:"values"`
-	Sig            string `json:"sig"`
+	Sig            string `json:"-"`
+}
+
+type cursorWire struct {
+	APIID          string            `json:"apiId"`
+	Environment    string            `json:"env,omitempty"`
+	ReleaseNo      int               `json:"releaseNo"`
+	DefinitionHash string            `json:"definitionHash"`
+	Values         []json.RawMessage `json:"values"`
 }
 
 func EncodeKeysetCursor(hmacKey []byte, c KeysetCursor) (string, error) {
-	c.Sig = ""
-	sig, err := signCursor(hmacKey, c)
+	payload, err := json.Marshal(c)
 	if err != nil {
 		return "", err
 	}
-	c.Sig = sig
-	b, err := json.Marshal(c)
-	if err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
+	p64 := base64.RawURLEncoding.EncodeToString(payload)
+	return p64 + "." + signCursorBytes(hmacKey, p64), nil
 }
 
-func DecodeKeysetCursor(hmacKey []byte, rawCursor string, apiID string, releaseNo int, defHash string) (*KeysetCursor, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(rawCursor))
+func DecodeKeysetCursor(hmacKey []byte, rawCursor, apiID string, releaseNo int, defHash string) (*KeysetCursor, error) {
+	trimmed := strings.TrimSpace(rawCursor)
+	dot := strings.IndexByte(trimmed, '.')
+	if dot <= 0 || dot+1 >= len(trimmed) {
+		return nil, berr.New(berr.CodeValidationFailed, "Invalid pagination cursor encoding")
+	}
+	p64, sig64 := trimmed[:dot], trimmed[dot+1:]
+	if !hmac.Equal([]byte(sig64), []byte(signCursorBytes(hmacKey, p64))) {
+		return nil, berr.New(berr.CodeValidationFailed, "Pagination cursor signature is invalid")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(p64)
 	if err != nil {
 		return nil, berr.New(berr.CodeValidationFailed, "Invalid pagination cursor encoding")
 	}
-	var c KeysetCursor
-	if err := json.Unmarshal(raw, &c); err != nil {
+	var w cursorWire
+	if json.Unmarshal(raw, &w) != nil {
 		return nil, berr.New(berr.CodeValidationFailed, "Invalid pagination cursor payload")
 	}
-	expectedSig, err := signCursor(hmacKey, KeysetCursor{
-		APIID:          c.APIID,
-		ReleaseNo:      c.ReleaseNo,
-		DefinitionHash: c.DefinitionHash,
-		Values:         c.Values,
-	})
-	if err != nil || !hmac.Equal([]byte(c.Sig), []byte(expectedSig)) {
-		return nil, berr.New(berr.CodeValidationFailed, "Pagination cursor signature is invalid")
+	vals := make([]any, len(w.Values))
+	for i, rv := range w.Values {
+		if len(rv) > 0 && ((rv[0] >= '0' && rv[0] <= '9') || rv[0] == '-') {
+			if iv, err := strconv.ParseInt(string(rv), 10, 64); err == nil {
+				vals[i] = iv
+				continue
+			}
+		}
+		var v any
+		if json.Unmarshal(rv, &v) != nil {
+			return nil, berr.New(berr.CodeValidationFailed, "Invalid pagination cursor payload")
+		}
+		if f, ok := v.(float64); ok && f == math.Trunc(f) && math.Abs(f) <= math.MaxInt64 {
+			v = int64(f)
+		}
+		vals[i] = v
 	}
-	if c.APIID != apiID || c.ReleaseNo != releaseNo || c.DefinitionHash != defHash {
+	if w.APIID != apiID || w.ReleaseNo != releaseNo || w.DefinitionHash != defHash {
 		return nil, berr.New(berr.CodeValidationFailed, "Pagination cursor does not match active API release")
 	}
-	return &c, nil
+	return &KeysetCursor{APIID: w.APIID, Environment: w.Environment, ReleaseNo: w.ReleaseNo, DefinitionHash: w.DefinitionHash, Values: vals, Sig: sig64}, nil
 }
 
-func signCursor(hmacKey []byte, c KeysetCursor) (string, error) {
-	b, err := json.Marshal(struct {
-		APIID          string `json:"apiId"`
-		ReleaseNo      int    `json:"releaseNo"`
-		DefinitionHash string `json:"definitionHash"`
-		Values         []any  `json:"values"`
-	}{c.APIID, c.ReleaseNo, c.DefinitionHash, c.Values})
-	if err != nil {
-		return "", err
-	}
+func signCursorBytes(hmacKey []byte, payloadB64 string) string {
 	mac := hmac.New(sha256.New, hmacKey)
-	_, _ = mac.Write(b)
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+	_, _ = mac.Write([]byte(payloadB64))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// ApplyKeysetPagination wraps SQL with deterministic keyset predicate and ORDER BY.
-func ApplyKeysetPagination(
-	rawSQL string,
-	dialect string,
-	cfg *contract.PaginationConfig,
-	cursor *KeysetCursor,
-	requestedLimit int,
-	params map[string]any,
-) (wrappedSQL string, pageSize int, outParams map[string]any, err error) {
+func quoteIdent(dialect, col string) (string, error) {
+	switch sqlast.NormalizeDialect(dialect) {
+	case "mysql":
+		return "`" + col + "`", nil
+	case "postgresql", "postgres", "sqlite":
+		return `"` + col + `"`, nil
+	default:
+		return "", berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported dialect %q for SQL identifier quoting", dialect))
+	}
+}
+
+func ApplyKeysetPagination(rawSQL, dialect string, cfg *contract.PaginationConfig, cursor *KeysetCursor, requestedLimit int, params map[string]any) (wrappedSQL string, pageSize int, outParams map[string]any, err error) {
 	if cfg == nil || !strings.EqualFold(cfg.Mode, "keyset") || len(cfg.OrderBy) == 0 {
 		return rawSQL, requestedLimit, params, nil
 	}
-
-	pageSize = requestedLimit
-	if pageSize <= 0 {
+	if pageSize = requestedLimit; pageSize <= 0 {
 		pageSize = cfg.DefaultPageSize
 	}
 	if pageSize <= 0 {
@@ -101,90 +115,64 @@ func ApplyKeysetPagination(
 	if cfg.MaxPageSize > 0 && pageSize > cfg.MaxPageSize {
 		pageSize = cfg.MaxPageSize
 	}
-
 	cleanSQL, err := sqlast.StripTrailingSemicolon(rawSQL, dialect)
 	if err != nil {
 		return "", 0, nil, berr.New(berr.CodeSQLRejected, err.Error())
 	}
-
-	outParams = make(map[string]any, len(params)+len(cfg.OrderBy))
-	for k, v := range params {
-		outParams[k] = v
-	}
-
-	orderParts := make([]string, 0, len(cfg.OrderBy))
-	for _, ob := range cfg.OrderBy {
+	quotedCols, orderParts := make([]string, len(cfg.OrderBy)), make([]string, len(cfg.OrderBy))
+	for i, ob := range cfg.OrderBy {
 		if !validSQLIdentRe.MatchString(ob.Column) {
 			return "", 0, nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Invalid keyset orderBy column %q", ob.Column))
+		}
+		q, err := quoteIdent(dialect, ob.Column)
+		if err != nil {
+			return "", 0, nil, err
 		}
 		dir := "ASC"
 		if strings.EqualFold(ob.Direction, "DESC") {
 			dir = "DESC"
 		}
-		orderParts = append(orderParts, fmt.Sprintf(`"%s" %s`, ob.Column, dir))
+		quotedCols[i], orderParts[i] = q, q+" "+dir
 	}
-
+	outParams = make(map[string]any, len(params)+len(cfg.OrderBy))
+	for k, v := range params {
+		outParams[k] = v
+	}
 	whereClause := ""
 	if cursor != nil {
 		if len(cursor.Values) != len(cfg.OrderBy) {
 			return "", 0, nil, berr.New(berr.CodeValidationFailed, "Cursor tuple arity mismatch")
 		}
-		// Single or lexicographic tuple comparison for uniform ASC/DESC directions
-		var conds []string
-		for i := 0; i < len(cfg.OrderBy); i++ {
-			paramName := fmt.Sprintf("__bastion_ks_%d", i)
-			outParams[paramName] = cursor.Values[i]
-		}
-		if len(cfg.OrderBy) == 1 {
+		conds := make([]string, len(cfg.OrderBy))
+		for i := range cfg.OrderBy {
+			if cursor.Values[i] == nil {
+				return "", 0, nil, berr.New(berr.CodeValidationFailed, "Keyset cursor values must not be null")
+			}
+			outParams[fmt.Sprintf("__bastion_ks_%d", i)] = cursor.Values[i]
 			op := ">"
-			if strings.EqualFold(cfg.OrderBy[0].Direction, "DESC") {
+			if strings.EqualFold(cfg.OrderBy[i].Direction, "DESC") {
 				op = "<"
 			}
-			whereClause = fmt.Sprintf(`WHERE "%s" %s :__bastion_ks_0`, cfg.OrderBy[0].Column, op)
-		} else {
-			for i := range cfg.OrderBy {
-				var eqParts []string
-				for j := 0; j < i; j++ {
-					eqParts = append(eqParts, fmt.Sprintf(`"%s" = :__bastion_ks_%d`, cfg.OrderBy[j].Column, j))
-				}
-				op := ">"
-				if strings.EqualFold(cfg.OrderBy[i].Direction, "DESC") {
-					op = "<"
-				}
-				cmpPart := fmt.Sprintf(`"%s" %s :__bastion_ks_%d`, cfg.OrderBy[i].Column, op, i)
-				if len(eqParts) > 0 {
-					conds = append(conds, "("+strings.Join(eqParts, " AND ")+" AND "+cmpPart+")")
-				} else {
-					conds = append(conds, cmpPart)
-				}
+			cmp := fmt.Sprintf("%s %s :__bastion_ks_%d", quotedCols[i], op, i)
+			if i == 0 {
+				conds[i] = cmp
+				continue
 			}
+			eqs := make([]string, i)
+			for j := 0; j < i; j++ {
+				eqs[j] = fmt.Sprintf("%s = :__bastion_ks_%d", quotedCols[j], j)
+			}
+			conds[i] = "(" + strings.Join(eqs, " AND ") + " AND " + cmp + ")"
+		}
+		if len(conds) == 1 {
+			whereClause = "WHERE " + conds[0]
+		} else {
 			whereClause = "WHERE (" + strings.Join(conds, " OR ") + ")"
 		}
 	}
-
-	// Note: for MySQL identifier safety use unquoted column names since validSQLIdentRe enforces ^[A-Za-z_][A-Za-z0-9_]*$
-	if sqlast.NormalizeDialect(dialect) == "mysql" {
-		orderParts = make([]string, 0, len(cfg.OrderBy))
-		for _, ob := range cfg.OrderBy {
-			dir := "ASC"
-			if strings.EqualFold(ob.Direction, "DESC") {
-				dir = "DESC"
-			}
-			orderParts = append(orderParts, fmt.Sprintf("`%s` %s", ob.Column, dir))
-		}
-		whereClause = strings.ReplaceAll(whereClause, `"`, "`")
-	}
-
-	wrappedSQL = fmt.Sprintf(
-		"SELECT * FROM (\n%s\n) AS bastion_ks %s ORDER BY %s",
-		cleanSQL,
-		whereClause,
-		strings.Join(orderParts, ", "),
-	)
-	return wrappedSQL, pageSize, outParams, nil
+	return fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_ks %s ORDER BY %s", cleanSQL, whereClause, strings.Join(orderParts, ", ")), pageSize, outParams, nil
 }
 
-// ExtractNextCursorValues reads the keyset column values from the last returned row.
 func ExtractNextCursorValues(lastRow map[string]any, cfg *contract.PaginationConfig) ([]any, bool) {
 	if lastRow == nil || cfg == nil || len(cfg.OrderBy) == 0 {
 		return nil, false
@@ -192,7 +180,7 @@ func ExtractNextCursorValues(lastRow map[string]any, cfg *contract.PaginationCon
 	vals := make([]any, len(cfg.OrderBy))
 	for i, ob := range cfg.OrderBy {
 		v, ok := lastRow[ob.Column]
-		if !ok {
+		if !ok || v == nil {
 			return nil, false
 		}
 		vals[i] = v

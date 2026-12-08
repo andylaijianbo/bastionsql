@@ -2,53 +2,38 @@
 
 ## Security Model Summary
 
-DataAPI Studio is designed as a governed execution boundary between AI agents, human developers, and enterprise data sources. Its core controls include:
+BastionSQL is engineered as a governed zero-trust boundary between AI agents, human developers, and enterprise databases or internal APIs. Core security controls include:
 
-1. **Control / Data Plane Isolation (`--role=control|data|all`)**
-   - Studio Server supports splitting traffic between Control Plane instances (`--role=control`: `/manage/*`, `/auth/*`, static workbench, `/mcp-author`) and Data Plane instances (`--role=data`: `/svc/*`, `/mcp`).
-   - Operational probes (`/healthz`, `/readyz`, `/metrics`) live on the dedicated `ops` surface; `/metrics` requires a dedicated metrics service token or `platform-admin` credential.
-   - Authoring and consumption tokens are strictly separated: `/mcp-author` rejects consumer credentials (`dapi_*`), and consumer channels (`/svc/*`, `/mcp`) never expose authoring or approval operations ([ADR-0016](docs/adr/0016-ai-authoring-and-consumption.md), [ADR-0040](docs/adr/0040-agentic-discovery-authoring-mcp-and-guardrails.md)).
+1. **Control / Data Plane & Token Isolation (`--role=control|data|all`)**
+   - Control Plane (`/api/v1/*`, `/auth/*`, `/mcp-author`, static workbench) accepts human cookie+CSRF sessions or author bearer tokens (`bsql_a_*`) and explicitly rejects consumer credentials (`bsql_c_*`) with `403`.
+   - Data Plane (`/svc/*`, `/mcp`) accepts scoped consumer credentials (`bsql_c_*`) and rejects author tokens (`bsql_a_*`) with `401`.
+   - Authoring MCP (`/mcp-author`) exposes strictly 6 authoring tools and refuses `approve`, `activate`, and `rollback` with `BASTION_FORBIDDEN` (`403`).
 
-2. **Studio Server Single Authority ([ADR-0018](docs/adr/0018-central-instance-owns-publication.md), [ADR-0039](docs/adr/0039-studio-server-single-authority-and-typescript-migration.md))**
-   - Local Workspaces (`apis/*`) are drafts only. All candidate hashing, risk evaluation, distinct-reviewer non-self-approval (`SQLAPI_SELF_APPROVAL`), environment-scoped release activation (`dev` / `test` / `prod`), rollback, consumer credentials, and execution happen exclusively in Studio Server (`src/server/`).
-   - Authorization is centralized in a fail-closed policy table ([src/server/authorization/index.ts](src/server/authorization/index.ts), [ADR-0037](docs/adr/0037-authorization-table-and-scopes.md)).
+2. **Governance, RBAC & Separation of Duties**
+   - Built-in RBAC (`platform-admin`, `security-admin`, `api-admin`, `reviewer`, `author`, `viewer`) plus custom DB roles that cannot shadow built-ins. Service (`kind: service`) accounts cannot hold `iam:manage` or `api:approve`.
+   - Separation of Duties prevents candidate proposers from self-approving releases (`BASTION_ALLOW_SELF_APPROVAL=false` by default). Exclusive edit locks prevent conflicting concurrent contract edits.
+   - Redacted Snapshot Bundles strip upstream HTTP headers on export (`bundle.Export`), reject arbitrary unhashed overrides on import (`bundle.Import`), and fail closed in `server` mode if `BASTION_MASTER_KEY` is missing.
 
-3. **SSRF, SQL AST, OBO & Field Permission Enforcement**
-   - **SSRF Protection ([src/server/datasource/net.js](src/server/datasource/net.js))**: Normalizes IPv4 and IPv6 (including IPv4-mapped IPv6), blocks link-local and cloud metadata addresses (`169.254.169.254`, `fd00:ec2::254`), and enforces `allowedHosts` and private-network rules across datasource connections, webhook notification channels, and `http-upstream` capability executors.
-   - **SQL AST Analysis ([src/kernel/sql/index.js](src/kernel/sql/index.js))**: Uses dialect-aware AST parsing (`node-sql-parser`) to block `multiStatements`, locking reads (`FOR UPDATE`/`SHARE`), `SELECT INTO`, and dangerous side-effect functions; parameters are always bound, never string-concatenated. Read capabilities execute inside read-only transactions, and write capabilities (`sql-write`) gate batch mutations above `batchThreshold` unless an `approvalTicketId` is present.
-   - **On-Behalf-Of (OBO) Delegation & Anti-Spoofing**: Caller parameters prefixed with `__actor_` are rejected (`SQLAPI_PARAM_INVALID`). When `delegatedUser` context is resolved, `allowedFields` are intersected with the consumer Access Binding allowlist and `__actor_id` / `__actor_team` are server-injected for declared system parameters.
-   - **Field Permissions & Masking**: `Denied` columns are stripped from consumer schemas (`tools/list`, `resources/read`, `/svc/_catalog`, `/svc/_openapi`) and execution output; requesting a `Denied` field explicitly fails with `SQLAPI_FIELD_DENIED`. Fields configured with `exposure: "mask"` apply deterministic redaction (`redact`, `partial`, or `hash`).
+3. **SSRF, SQL AST, OBO & Runtime Guardrails**
+   - **SSRF DNS Pinning (`internal/engine/datasource/netpin.go`)**: Validates and pins resolved IPs at dial time, blocking metadata/link-local addresses (`169.254.169.254`, `fd00:ec2::254`) and unallowlisted private IPs/hostnames across datasources, webhooks, OIDC JWKS, and HTTP upstreams.
+   - **WASM SQL AST Firewall (`internal/kernel/sqlast/`)**: Validates SQL using `wasilibs/go-pgquery` (PostgreSQL/SQLite) and `tidb/pkg/parser` (MySQL), blocking multi-statements, locking clauses (`FOR UPDATE`/`SHARE`), `SELECT INTO`, data-modifying CTEs, side-effect functions, and writes lacking `WHERE` (or tautological `WHERE 1=1`).
+   - **On-Behalf-Of (OBO) Row-Level Isolation & OIDC**: Rejects caller-supplied `__actor_*` / `__bastion_obo_*` / `__bastion_ks_*` parameter spoofing, enforces `X-Delegated-User-Token` (`bsql_a_*` or OIDC RS256/ES256 JWT verified via coalesced JWKS), and injects server-owned row predicates.
+   - **Field Masking, CIDRs & Rate Limiting**: `Denied` fields are omitted from OpenAPI/MCP schemas and execution output (`BASTION_FIELD_DENIED` if requested). Consumer CIDR allowlists support trusted-proxy right-to-left `X-Forwarded-For` verification when `--trust-proxy` is enabled.
 
-4. **Tamper-Evident Audit Hash Chain & Envelope Encryption**
-   - Every invocation and governance mutation is recorded atomically with a hash-chained audit sequence (`sequence`, `prevHash`, `bodyHash`, `hmac`, `keyVersion`) ([ADR-0033](docs/adr/0033-audit-integrity-and-external-checkpoints.md)).
-   - Operators verify integrity and detect tail deletion against externally stored signed checkpoints via `dataapi audit checkpoint` and `dataapi audit verify`.
-   - Datasource credentials are encrypted at rest with a versioned key ring ([ADR-0034](docs/adr/0034-versioned-key-provider-and-rotation.md)), kept separate from the audit HMAC key.
-
-For the full asset inventory, trust boundaries, and known limitations, see [docs/security/threat-model.md](docs/security/threat-model.md) and [docs/security/supply-chain-threat-model.md](docs/security/supply-chain-threat-model.md).
+4. **Tamper-Evident Audit Chain & Encryption at Rest**
+   - Governance mutations are recorded atomically in an HMAC-SHA256 hash-chained audit ledger (`bastionsql audit verify`, `/api/v1/audit`). Subkeys for audit HMAC and parameter hashing are derived cleanly via HKDF-style domain-separated HMAC (`deriveSubkeyHex`).
+   - Datasource credentials and webhook secrets are encrypted at rest with versioned AES-256-GCM keys (`bastionsql key rotate`).
 
 ## Supported Versions
 
 | Version / Branch | Status | Security Support |
 |---|---|---|
 | `1.x` (`main`) | Active | Supported — receives security fixes and supply-chain updates |
-| `src/serve/server.js` (`dataapi serve`) | Deprecated | Legacy local prototype surface only; unsupported for production use ([ADR-0039](docs/adr/0039-studio-server-single-authority-and-typescript-migration.md)) |
 
 ## Reporting a Vulnerability
 
 **Do not open a public GitHub issue for suspected security vulnerabilities.**
 
-Please report security issues privately through one of the following channels:
+Please report security issues privately through GitHub Security Advisories (**Security → Advisories → Report a vulnerability**) or private maintainer contact with subject `[SECURITY] BastionSQL Vulnerability Report`.
 
-1. **GitHub Security Advisories**: Use the repository's **Security → Advisories → Report a vulnerability** workflow on GitHub.
-2. **Direct Maintainer Contact**: If GitHub Advisories are unavailable in your mirror/fork, contact the repository maintainers privately with the subject `[SECURITY] DataAPI Studio Vulnerability Report`.
-
-When reporting, please include:
-- A clear description of the vulnerability and affected component/endpoint (e.g., `/svc`, `/mcp`, `/mcp-author`, `/manage`, `src/kernel/sql/`, or deployment artifacts).
-- Reproduction steps or a minimal proof-of-concept.
-- Assessment of impact (e.g., cross-team access, field permission bypass, SSRF, SQL injection, token leakage, or denial of service).
-
-### Disclosure & Response Process
-
-- We aim to acknowledge receipt within **2 business days** and provide an initial triage assessment within **5 business days**.
-- Confirmed vulnerabilities are patched with regression tests (matching our `tests/server/security-regression.test.js` discipline) and documented in release notes before public disclosure.
-- Please review [docs/security/threat-model.md](docs/security/threat-model.md) before reporting to check documented trust boundaries and out-of-scope deployment items.
+Please include affected endpoints/packages, reproduction steps or PoC, and impact assessment. We aim to acknowledge within **2 business days** and provide initial triage within **5 business days**.

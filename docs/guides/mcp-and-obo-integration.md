@@ -43,7 +43,7 @@ BastionSQL exposes two strictly isolated Streamable HTTP MCP endpoints (`2026-07
 
 ## 2. Official Node.js SDK (`@modelcontextprotocol/sdk`)
 
-Verified in [tests/interop/node/mcp-interop.mjs](file:///e:/evework/dataapi-studio-prototype/tests/interop/node/mcp-interop.mjs):
+Verified in [tests/interop/node/mcp-interop.mjs](../../tests/interop/node/mcp-interop.mjs):
 
 ```js
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -66,14 +66,14 @@ console.log(result.structuredContent);
 
 ## 3. Official Python SDK (`mcp >= 2.3.0`)
 
-Verified in [tests/interop/python/test_mcp_interop.py](file:///e:/evework/dataapi-studio-prototype/tests/interop/python/test_mcp_interop.py):
+Verified in [tests/interop/python/test_mcp_interop.py](../../tests/interop/python/test_mcp_interop.py):
 
 ```python
-import httpx2
+import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-async with httpx2.AsyncClient(headers={"Authorization": "Bearer bsql_c_demo_ai_assistant_01"}) as http:
+async with httpx.AsyncClient(headers={"Authorization": "Bearer bsql_c_demo_ai_assistant_01"}) as http:
     async with streamable_http_client("http://127.0.0.1:4174/mcp?env=prod", http_client=http) as (r, w):
         async with ClientSession(r, w) as session:
             await session.initialize()

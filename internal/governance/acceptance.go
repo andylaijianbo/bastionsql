@@ -11,31 +11,11 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
-// AcceptanceChannelRunner executes a compiled candidate CapabilityIR across real HTTP and MCP surfaces.
-// Implemented in internal/app to avoid governance <-> surface circular package dependencies.
 type AcceptanceChannelRunner interface {
-	InvokeHTTP(
-		ctx context.Context,
-		env string,
-		capIR *contract.CapabilityIR,
-		params map[string]any,
-		fields []string,
-		oboUser *store.AccountRecord,
-		dryRun bool,
-	) (statusCode int, payload map[string]any, err error)
-
-	InvokeMCP(
-		ctx context.Context,
-		env string,
-		capIR *contract.CapabilityIR,
-		params map[string]any,
-		fields []string,
-		oboUser *store.AccountRecord,
-		dryRun bool,
-	) (isError bool, payload map[string]any, err error)
+	InvokeHTTP(ctx context.Context, env string, capIR *contract.CapabilityIR, params map[string]any, fields []string, oboUser *store.AccountRecord, dryRun bool) (int, map[string]any, error)
+	InvokeMCP(ctx context.Context, env string, capIR *contract.CapabilityIR, params map[string]any, fields []string, oboUser *store.AccountRecord, dryRun bool) (bool, map[string]any, error)
 }
 
-// AcceptanceCase defines a saved or candidate-level verification assertion executed across HTTP & MCP.
 type AcceptanceCase struct {
 	Name          string         `json:"name"`
 	Params        map[string]any `json:"params,omitempty"`
@@ -48,7 +28,6 @@ type AcceptanceCase struct {
 	ForbiddenCols []string       `json:"forbiddenFields,omitempty"`
 }
 
-// AcceptanceCaseResult summarizes one case's HTTP + MCP verification result.
 type AcceptanceCaseResult struct {
 	Name       string `json:"name"`
 	Passed     bool   `json:"passed"`
@@ -58,30 +37,26 @@ type AcceptanceCaseResult struct {
 	Error      string `json:"error,omitempty"`
 }
 
-// AcceptanceReport aggregates all case outcomes for a candidate.
 type AcceptanceReport struct {
 	ExecutedAt time.Time              `json:"executedAt"`
 	Passed     bool                   `json:"passed"`
 	Cases      []AcceptanceCaseResult `json:"cases"`
 }
 
-func parseAcceptanceCases(rawJSON string) []AcceptanceCase {
-	rawJSON = strings.TrimSpace(rawJSON)
-	if rawJSON == "" || rawJSON == "[]" || rawJSON == "null" {
-		return nil
+func parseAcceptanceCases(rawJSON string) ([]AcceptanceCase, error) {
+	if s := strings.TrimSpace(rawJSON); s == "" || s == "[]" || s == "null" {
+		return nil, nil
+	} else {
+		var out []AcceptanceCase
+		if err := json.Unmarshal([]byte(s), &out); err != nil {
+			return nil, fmt.Errorf("invalid acceptanceCases JSON: %w", err)
+		}
+		return out, nil
 	}
-	var out []AcceptanceCase
-	if err := json.Unmarshal([]byte(rawJSON), &out); err != nil {
-		return nil
-	}
-	return out
 }
 
 func evaluatePayloadAssertions(c AcceptanceCase, ok bool, payload map[string]any) (bool, string) {
-	wantOK := true
-	if c.ExpectOK != nil {
-		wantOK = *c.ExpectOK
-	}
+	wantOK := c.ExpectOK == nil || *c.ExpectOK
 	if ok != wantOK {
 		errMsg := fmt.Sprintf("expected ok=%v got ok=%v", wantOK, ok)
 		if errObj, has := payload["error"]; has {
@@ -93,29 +68,29 @@ func evaluatePayloadAssertions(c AcceptanceCase, ok bool, payload map[string]any
 	if !wantOK {
 		return true, ""
 	}
-	var rows []any
-	if r, ok := payload["data"].([]any); ok {
-		rows = r
-	} else if dataMap, hasData := payload["data"].(map[string]any); hasData {
-		if r, ok := dataMap["rows"].([]any); ok {
-			rows = r
+	rows, _ := payload["data"].([]any)
+	if rows == nil {
+		if m, has := payload["data"].(map[string]any); has {
+			rows, _ = m["rows"].([]any)
 		}
-	} else if r, ok := payload["rows"].([]any); ok {
-		rows = r
 	}
-	if c.ExpectMinRows > 0 && len(rows) < c.ExpectMinRows {
-		return false, fmt.Sprintf("expected at least %d rows, got %d", c.ExpectMinRows, len(rows))
+	if len(rows) < c.ExpectMinRows {
+		return false, fmt.Sprintf("expected >= %d row(s), got %d", c.ExpectMinRows, len(rows))
 	}
-	if len(rows) > 0 && (len(c.ExpectFields) > 0 || len(c.ForbiddenCols) > 0) {
-		if first, isMap := rows[0].(map[string]any); isMap {
-			for _, f := range c.ExpectFields {
-				if _, exists := first[f]; !exists {
-					return false, fmt.Sprintf("missing expected field %q", f)
+	for _, rawRow := range rows {
+		if m, isMap := rawRow.(map[string]any); isMap {
+			for _, forbid := range c.ForbiddenCols {
+				if _, exists := m[forbid]; exists {
+					return false, fmt.Sprintf("forbidden column %q leaked into response row", forbid)
 				}
 			}
-			for _, f := range c.ForbiddenCols {
-				if _, exists := first[f]; exists {
-					return false, fmt.Sprintf("forbidden field %q leaked in output", f)
+		}
+	}
+	if len(rows) > 0 {
+		if first, isMap := rows[0].(map[string]any); isMap {
+			for _, reqCol := range c.ExpectFields {
+				if _, exists := first[reqCol]; !exists {
+					return false, fmt.Sprintf("expected field %q missing from first row", reqCol)
 				}
 			}
 		}

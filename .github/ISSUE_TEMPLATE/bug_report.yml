@@ -1,11 +1,11 @@
 name: Bug Report
-description: Report a reproducible bug in DataAPI Studio (CLI, Server, MCP, Executors, or Workbench)
+description: Report a reproducible bug in BastionSQL (CLI, Server, MCP, Guardrails, or Workbench)
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
-      value: Thank you for reporting an issue. Please do not include credentials, tokens (`dapi_*` / `dpat_*`), or database secrets.
+      value: Thank you for reporting an issue. Please do not include credentials, tokens (`bsql_a_*` / `bsql_c_*`), or database secrets.
   - type: textarea
     id: summary
     attributes:
@@ -18,14 +18,14 @@ body:
     attributes:
       label: Component / Surface
       options:
-        - Studio Server / Manage HTTP (/manage/*)
+        - Control Plane HTTP (/api/v1/*, /auth/*)
         - Consumer HTTP (/svc/*)
         - Consumer MCP (/mcp)
         - Authoring MCP (/mcp-author)
-        - Executors (sql-read / sql-write / http-upstream / python-transform)
-        - DataSource Adapters (PostgreSQL / MySQL)
-        - CLI (dataapi)
-        - Workbench UI
+        - Executors & Guardrails (sql-read / sql-write / http-upstream)
+        - SQL AST Firewall (pgquery WASM / TiDB MySQL)
+        - CLI (bastionsql)
+        - Workbench UI (web/)
         - Deployment / Helm / Docker
     validations:
       required: true
@@ -34,7 +34,7 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Run `node src/cli/bin.js ...`
+        1. Run `bastionsql ...`
         2. Send request to `...`
         3. Observe error code / traceback
     validations:
@@ -44,9 +44,9 @@ body:
     attributes:
       label: Environment
       value: |
-        - Node.js version:
-        - OS:
-        - Store backend (`postgres` / `sqlite` / `memory`):
+        - BastionSQL version (`bastionsql version`):
+        - OS / Arch:
+        - Store backend (`sqlite` / `postgresql`):
         - Deployment role (`all` / `control` / `data`):
     validations:
       required: true

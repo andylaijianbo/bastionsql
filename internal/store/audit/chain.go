@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -13,7 +14,6 @@ const (
 	TimestampFormat = "2006-01-02T15:04:05.000000Z"
 )
 
-// Event is a single tamper-evident audit entry in the HMAC hash chain.
 type Event struct {
 	Seq          int64  `json:"seq"`
 	EventID      string `json:"eventId"`
@@ -28,14 +28,15 @@ type Event struct {
 	CreatedAt    string `json:"createdAt"`
 }
 
-// ComputeEventHash deterministically calculates the HMAC-SHA256 link for ev.
 func ComputeEventHash(ev Event, hmacKey []byte) (string, error) {
 	if len(hmacKey) == 0 {
 		return "", fmt.Errorf("audit hmac key is required")
 	}
 	var metaObj any = map[string]any{}
 	if ev.MetadataJSON != "" {
-		if err := json.Unmarshal([]byte(ev.MetadataJSON), &metaObj); err != nil {
+		dec := json.NewDecoder(bytes.NewBufferString(ev.MetadataJSON))
+		dec.UseNumber()
+		if dec.Decode(&metaObj) != nil {
 			metaObj = ev.MetadataJSON
 		}
 	}
@@ -44,16 +45,9 @@ func ComputeEventHash(ev Event, hmacKey []byte) (string, error) {
 		createdAt = ts.UTC().Format(TimestampFormat)
 	}
 	payload, err := hash.CanonicalJSON(map[string]any{
-		"seq":          ev.Seq,
-		"eventId":      ev.EventID,
-		"actorId":      ev.ActorID,
-		"action":       ev.Action,
-		"resourceType": ev.ResourceType,
-		"resourceId":   ev.ResourceID,
-		"summary":      ev.Summary,
-		"metadata":     metaObj,
-		"prevHash":     ev.PrevHash,
-		"createdAt":    createdAt,
+		"seq": ev.Seq, "eventId": ev.EventID, "actorId": ev.ActorID, "action": ev.Action,
+		"resourceType": ev.ResourceType, "resourceId": ev.ResourceID, "summary": ev.Summary,
+		"metadata": metaObj, "prevHash": ev.PrevHash, "createdAt": createdAt,
 	})
 	if err != nil {
 		return "", err
@@ -61,24 +55,44 @@ func ComputeEventHash(ev Event, hmacKey []byte) (string, error) {
 	return "hmac-sha256:" + hash.HMACSHA256Hex(hmacKey, payload), nil
 }
 
-// VerifyChain validates sequential linkage and HMAC integrity across events.
-func VerifyChain(events []Event, hmacKey []byte) error {
+type ChainVerifier struct {
+	hmacKey      []byte
+	expectedSeq  int64
+	expectedPrev string
+}
+
+func NewChainVerifier(hmacKey []byte) (*ChainVerifier, error) {
 	if len(hmacKey) == 0 {
-		return fmt.Errorf("audit hmac key is required")
+		return nil, fmt.Errorf("audit hmac key is required")
 	}
-	expectedPrev := GenesisHash
-	for i, ev := range events {
-		if ev.PrevHash != expectedPrev {
-			return fmt.Errorf("audit chain break at index %d (seq %d): expected prevHash %q, got %q", i, ev.Seq, expectedPrev, ev.PrevHash)
+	return &ChainVerifier{hmacKey: hmacKey, expectedSeq: 1, expectedPrev: GenesisHash}, nil
+}
+
+func (v *ChainVerifier) Step(ev Event) error {
+	if ev.Seq != v.expectedSeq || ev.PrevHash != v.expectedPrev {
+		return fmt.Errorf("audit chain sequence/prevHash mismatch at seq %d", ev.Seq)
+	}
+	expectedHash, err := ComputeEventHash(ev, v.hmacKey)
+	if err != nil {
+		return fmt.Errorf("compute hash at seq %d: %w", ev.Seq, err)
+	}
+	if !hash.ConstantTimeEqual(ev.EventHash, expectedHash) {
+		return fmt.Errorf("audit chain tamper detected at seq %d", ev.Seq)
+	}
+	v.expectedSeq++
+	v.expectedPrev = ev.EventHash
+	return nil
+}
+
+func VerifyChain(events []Event, hmacKey []byte) error {
+	v, err := NewChainVerifier(hmacKey)
+	if err != nil {
+		return err
+	}
+	for _, ev := range events {
+		if err := v.Step(ev); err != nil {
+			return err
 		}
-		expectedHash, err := ComputeEventHash(ev, hmacKey)
-		if err != nil {
-			return fmt.Errorf("compute hash at index %d: %w", i, err)
-		}
-		if !hash.ConstantTimeEqual(ev.EventHash, expectedHash) {
-			return fmt.Errorf("audit chain tamper detected at index %d (seq %d)", i, ev.Seq)
-		}
-		expectedPrev = ev.EventHash
 	}
 	return nil
 }

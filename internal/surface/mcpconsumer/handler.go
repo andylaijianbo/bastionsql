@@ -4,226 +4,172 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine"
+	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/bastionsql/bastionsql/internal/surface/httpx"
+	"github.com/bastionsql/bastionsql/internal/surface/mcptransport"
 	"github.com/go-chi/chi/v5"
 )
 
-var SupportedProtocolVersions = []string{
-	"2026-07-28",
-	"2025-11-25",
-	"2025-06-18",
-	"2025-03-26",
-	"2024-11-05",
-}
-
-const LatestProtocolVersion = "2026-07-28"
-
-// Handler exposes the Data Plane Streamable HTTP MCP endpoint at /mcp.
 type Handler struct {
-	store   store.Store
-	execSvc *engine.ExecutionService
+	store      store.Store
+	execSvc    *engine.ExecutionService
+	trustProxy bool
 }
 
 func NewHandler(st store.Store, execSvc *engine.ExecutionService) *Handler {
 	return &Handler{store: st, execSvc: execSvc}
 }
-
-func (h *Handler) Mount(r chi.Router) {
-	r.Post("/mcp", h.handlePost)
-	r.Get("/mcp", h.handleGet)
-}
-
-type jsonRPCRequest struct {
-	JSONRPC string         `json:"jsonrpc"`
-	ID      any            `json:"id,omitempty"`
-	Method  string         `json:"method"`
-	Params  map[string]any `json:"params,omitempty"`
-}
-
-type jsonRPCResponse struct {
-	JSONRPC string `json:"jsonrpc"`
-	ID      any    `json:"id"`
-	Result  any    `json:"result,omitempty"`
-	Error   any    `json:"error,omitempty"`
-}
+func (h *Handler) SetTrustProxy(trust bool) { h.trustProxy = trust }
+func (h *Handler) Mount(r chi.Router)       { r.Post("/mcp", h.handlePost); r.Get("/mcp", h.handleGet) }
 
 func (h *Handler) handleGet(w http.ResponseWriter, r *http.Request) {
-	// Streamable HTTP SSE stream stub for 2024-11-05 / 2025-* session probes
-	if _, err := h.authenticateConsumer(r); err != nil {
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+	cons, err := h.execSvc.AuthenticateConsumer(r.Context(), httpx.ExtractBearerToken(r))
+	if err != nil {
+		httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(": bastion-mcp-stream\n\n"))
+	if err := guardrails.CheckCIDRAllowlist(guardrails.ExtractClientIP(r, h.trustProxy), cons.AllowedCIDRs); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	mcptransport.WriteSSEStub(w, "bastion-mcp-stream")
+}
+
+type clientIPCtxKey struct{}
+
+func contextWithClientIP(ctx context.Context, ip string) context.Context {
+	return context.WithValue(ctx, clientIPCtxKey{}, ip)
+}
+
+func clientIPFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(clientIPCtxKey{}).(string)
+	return v
+}
+
+type consumerAgenticDTO struct {
+	OBOEnabled  bool `json:"oboEnabled"`
+	OBORequired bool `json:"oboRequired"`
+}
+
+type consumerContractDTO struct {
+	APIID           string                  `json:"apiId"`
+	ToolName        string                  `json:"toolName"`
+	Name            string                  `json:"name"`
+	Description     string                  `json:"description,omitempty"`
+	Kind            contract.CapabilityKind `json:"kind"`
+	SideEffect      string                  `json:"sideEffect"`
+	Method          string                  `json:"method"`
+	Path            string                  `json:"path"`
+	Environment     string                  `json:"environment"`
+	Deprecated      bool                    `json:"deprecated,omitempty"`
+	SunsetAt        string                  `json:"sunsetAt,omitempty"`
+	Params          any                     `json:"params,omitempty"`
+	EffectiveFields []contract.FieldDef     `json:"effectiveFields"`
+	Limits          contract.LimitsConfig   `json:"limits"`
+	Agentic         *consumerAgenticDTO     `json:"agentic,omitempty"`
+	RateLimitPerMin int                     `json:"rateLimitPerMin"`
+}
+
+func toConsumerContractDTO(c contract.EffectiveContract) consumerContractDTO {
+	var ag *consumerAgenticDTO
+	if c.IR.Agentic != nil {
+		ag = &consumerAgenticDTO{OBOEnabled: c.IR.Agentic.OBOEnabled, OBORequired: c.IR.Agentic.OBORequired}
+	}
+	return consumerContractDTO{
+		APIID:           c.IR.APIID,
+		ToolName:        c.IR.ToolName,
+		Name:            c.IR.Name,
+		Description:     c.IR.Desc,
+		Kind:            c.IR.Kind,
+		SideEffect:      c.IR.SideEffect,
+		Method:          c.IR.Method,
+		Path:            c.IR.Path,
+		Environment:     c.Environment,
+		Deprecated:      c.IR.Deprecated,
+		SunsetAt:        c.IR.SunsetAt,
+		Params:          c.IR.Params,
+		EffectiveFields: c.EffectiveFields,
+		Limits:          c.IR.Limits,
+		Agentic:         ag,
+		RateLimitPerMin: c.RateLimitPerMin,
+	}
 }
 
 func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request) {
-	token := extractBearer(r)
-	consumer, err := h.execSvc.AuthenticateConsumer(r.Context(), token)
+	tok := httpx.ExtractBearerToken(r)
+	cons, err := h.execSvc.AuthenticateConsumer(r.Context(), tok)
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      nil,
-			Error: map[string]any{
-				"code":    -32001,
-				"message": err.Error(),
-			},
-		})
+		mcptransport.WriteError(w, http.StatusUnauthorized, nil, -32001, err.Error())
 		return
 	}
-
-	body, err := io.ReadAll(io.LimitReader(r.Body, 2*1024*1024))
-	if err != nil {
-		http.Error(w, "read body failed", http.StatusBadRequest)
+	clientIP := guardrails.ExtractClientIP(r, h.trustProxy)
+	if err := guardrails.CheckCIDRAllowlist(clientIP, cons.AllowedCIDRs); err != nil {
+		mcptransport.WriteError(w, http.StatusForbidden, nil, -32001, err.Error())
 		return
 	}
-	var req jsonRPCRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      nil,
-			Error:   map[string]any{"code": -32700, "message": "Parse error"},
-		})
+	req, ok := mcptransport.ReadRequest(w, r)
+	if !ok {
 		return
 	}
-
-	env := strings.TrimSpace(r.URL.Query().Get("env"))
-	if env == "" {
-		env = "prod"
-	}
-	mode := strings.TrimSpace(r.URL.Query().Get("mode"))
-	if mode == "" {
-		mode = "progressive"
-	}
-	delegatedToken := r.Header.Get("X-Delegated-User-Token")
-	sessionID := r.Header.Get("Mcp-Session-Id")
-	if sessionID == "" {
-		sessionID = r.Header.Get("X-Agent-Session-Id")
-	}
-
-	resp := h.HandleRPC(r.Context(), consumer, token, env, mode, delegatedToken, sessionID, req)
-	if resp == nil {
-		w.WriteHeader(http.StatusAccepted)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	if pv := r.Header.Get("MCP-Protocol-Version"); pv != "" {
-		w.Header().Set("MCP-Protocol-Version", pv)
-	}
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(resp)
+	q := r.URL.Query()
+	ctx := contextWithClientIP(r.Context(), clientIP)
+	resp := h.HandleRPC(ctx, cons, tok, httpx.FirstNonEmpty(q.Get("env"), "prod"), httpx.FirstNonEmpty(q.Get("mode"), "progressive"),
+		r.Header.Get("X-Delegated-User-Token"), httpx.FirstNonEmpty(r.Header.Get("Mcp-Session-Id"), r.Header.Get("X-Agent-Session-Id")), req)
+	mcptransport.WriteResponse(w, r, resp)
 }
 
-func (h *Handler) HandleRPC(
-	ctx context.Context,
-	consumer *store.ConsumerRecord,
-	consumerToken string,
-	env string,
-	mode string,
-	delegatedToken string,
-	sessionID string,
-	req jsonRPCRequest,
-) *jsonRPCResponse {
+func (h *Handler) HandleRPC(ctx context.Context, consumer *store.ConsumerRecord, consumerToken, env, mode, delegatedToken, sessionID string, req mcptransport.Request) *mcptransport.Response {
+	caps := map[string]any{"tools": map[string]any{"listChanged": true}, "resources": map[string]any{"listChanged": true}}
 	switch req.Method {
 	case "notifications/initialized":
 		return nil
-
 	case "ping":
-		return &jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}
-
+		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}
 	case "initialize":
-		requested, _ := req.Params["protocolVersion"].(string)
-		negotiated := negotiateVersion(requested)
-		return &jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result: map[string]any{
-				"protocolVersion": negotiated,
-				"serverInfo": map[string]string{
-					"name":    "bastionsql-consumer-mcp",
-					"version": "1.0.0",
-				},
-				"capabilities": map[string]any{
-					"tools":     map[string]any{"listChanged": true},
-					"resources": map[string]any{"listChanged": true},
-				},
-			},
-		}
-
+		pv, _ := req.Params["protocolVersion"].(string)
+		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{
+			"protocolVersion": mcptransport.NegotiateVersion(pv), "serverInfo": map[string]string{"name": "bastionsql-consumer-mcp", "version": "1.0.0"}, "capabilities": caps,
+		}}
 	case "server/discover":
-		return &jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result: map[string]any{
-				"resultType":        "complete",
-				"supportedVersions": SupportedProtocolVersions,
-				"capabilities": map[string]any{
-					"tools":     map[string]any{"listChanged": true},
-					"resources": map[string]any{"listChanged": true},
-				},
-			},
-		}
-
+		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{
+			"resultType": "complete", "supportedVersions": mcptransport.SupportedProtocolVersions, "capabilities": caps,
+		}}
 	case "tools/list":
 		tools, err := h.listTools(ctx, consumer.ID, env, mode)
 		if err != nil {
-			return rpcError(req.ID, -32603, err.Error())
+			return mcptransport.ErrorResponse(req.ID, -32603, err.Error())
 		}
-		return &jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result:  map[string]any{"tools": tools},
-		}
-
+		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"tools": tools}}
 	case "tools/call":
 		toolName, _ := req.Params["name"].(string)
 		args, _ := req.Params["arguments"].(map[string]any)
 		if args == nil {
 			args = map[string]any{}
 		}
-		res := h.callTool(ctx, consumer, consumerToken, env, delegatedToken, sessionID, toolName, args)
-		return &jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: res}
-
+		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: h.callTool(ctx, consumer, consumerToken, env, delegatedToken, sessionID, toolName, args)}
 	case "resources/list":
-		resources, err := h.listResources(ctx, consumer.ID, env)
+		res, err := h.listResources(ctx, consumer.ID, env)
 		if err != nil {
-			return rpcError(req.ID, -32603, err.Error())
+			return mcptransport.ErrorResponse(req.ID, -32603, err.Error())
 		}
-		return &jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"resources": resources}}
-
+		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"resources": res}}
 	case "resources/read":
 		uri, _ := req.Params["uri"].(string)
 		content, err := h.readResource(ctx, consumer.ID, env, uri)
 		if err != nil {
-			return rpcError(req.ID, -32002, err.Error())
+			return mcptransport.ErrorResponse(req.ID, -32002, err.Error())
 		}
-		return &jsonRPCResponse{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result: map[string]any{
-				"contents": []map[string]any{
-					{"uri": uri, "mimeType": "application/json", "text": content},
-				},
-			},
-		}
-
+		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"contents": []map[string]any{{"uri": uri, "mimeType": "application/json", "text": content}}}}
 	default:
-		return rpcError(req.ID, -32601, fmt.Sprintf("Method %q not found", req.Method))
+		return mcptransport.ErrorResponse(req.ID, -32601, fmt.Sprintf("Method %q not found", req.Method))
 	}
 }
 
@@ -233,199 +179,94 @@ func (h *Handler) listTools(ctx context.Context, consumerID, env, mode string) (
 		if err != nil {
 			return nil, err
 		}
-		out := make([]map[string]any, 0, len(contracts))
-		for _, c := range contracts {
-			out = append(out, projectDirectTool(c))
+		out := make([]map[string]any, len(contracts))
+		for i, c := range contracts {
+			out[i] = projectDirectTool(c)
 		}
 		return out, nil
 	}
-
 	return []map[string]any{
-		{
-			"name":        "bastion_discover_apis",
-			"description": "Discover governed SQL APIs authorized for this consumer (optional toolset filter).",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"toolset": map[string]any{"type": "string", "description": "Optional domain toolset filter."},
-				},
+		{"name": "bastion_discover_apis", "description": "Discover governed SQL APIs authorized for this consumer (optional toolset filter).", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"toolset": map[string]any{"type": "string"}}}},
+		{"name": "bastion_describe_api", "description": "Inspect parameter contract, effective response fields, and execution limits for an authorized API.", "inputSchema": map[string]any{"type": "object", "required": []string{"apiId"}, "properties": map[string]any{"apiId": map[string]any{"type": "string"}}}},
+		{"name": "bastion_invoke_api", "description": "Invoke an authorized governed SQL API with validated parameters, OBO isolation, and guardrails.", "inputSchema": map[string]any{
+			"type": "object", "required": []string{"apiId"},
+			"properties": map[string]any{
+				"apiId": map[string]any{"type": "string"}, "params": map[string]any{"type": "object"},
+				"fields": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "cursor": map[string]any{"type": "string"},
+				"mode": map[string]any{"type": "string", "enum": []string{"consume", "dry-run"}}, "idempotencyKey": map[string]any{"type": "string"}, "approvalTicketId": map[string]any{"type": "string"},
 			},
-		},
-		{
-			"name":        "bastion_describe_api",
-			"description": "Inspect parameter contract, effective response fields, and execution limits for an authorized API.",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"apiId"},
-				"properties": map[string]any{
-					"apiId": map[string]any{"type": "string"},
-				},
-			},
-		},
-		{
-			"name":        "bastion_invoke_api",
-			"description": "Invoke an authorized governed SQL API with validated parameters, OBO isolation, and guardrails.",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"apiId"},
-				"properties": map[string]any{
-					"apiId":            map[string]any{"type": "string"},
-					"params":           map[string]any{"type": "object"},
-					"fields":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-					"cursor":           map[string]any{"type": "string"},
-					"mode":             map[string]any{"type": "string", "enum": []string{"consume", "dry-run"}},
-					"idempotencyKey":   map[string]any{"type": "string"},
-					"approvalTicketId": map[string]any{"type": "string"},
-				},
-			},
-		},
+		}},
 	}, nil
 }
 
-func (h *Handler) callTool(
-	ctx context.Context,
-	consumer *store.ConsumerRecord,
-	consumerToken string,
-	env string,
-	delegatedToken string,
-	sessionID string,
-	toolName string,
-	args map[string]any,
-) map[string]any {
+func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, consumerToken, env, delegatedToken, sessionID, toolName string, args map[string]any) map[string]any {
 	switch toolName {
 	case "bastion_discover_apis":
-		toolsetFilter, _ := args["toolset"].(string)
+		toolset, _ := args["toolset"].(string)
 		contracts, err := h.loadContracts(ctx, consumer.ID, env)
 		if err != nil {
-			return toolErrorResult(err)
+			return mcptransport.ToolError(err, true)
 		}
 		var apis []map[string]any
 		for _, c := range contracts {
-			if toolsetFilter != "" && c.IR.Toolset != toolsetFilter {
-				continue
+			if toolset == "" || c.IR.Toolset == toolset {
+				apis = append(apis, map[string]any{"apiId": c.IR.APIID, "toolName": c.IR.ToolName, "name": c.IR.Name, "description": c.IR.Desc, "kind": c.IR.Kind, "sideEffect": c.IR.SideEffect, "toolset": c.IR.Toolset})
 			}
-			apis = append(apis, map[string]any{
-				"apiId":       c.IR.APIID,
-				"toolName":    c.IR.ToolName,
-				"name":        c.IR.Name,
-				"description": c.IR.Desc,
-				"kind":        c.IR.Kind,
-				"sideEffect":  c.IR.SideEffect,
-				"toolset":     c.IR.Toolset,
-			})
 		}
-		return toolSuccessResult(map[string]any{"apis": apis})
-
+		return mcptransport.ToolOK(map[string]any{"apis": apis})
 	case "bastion_describe_api":
 		apiID, _ := args["apiId"].(string)
-		contracts, err := h.loadContracts(ctx, consumer.ID, env)
+		rt, err := h.execSvc.Catalog().GetByToolNameEnv(ctx, apiID, env)
 		if err != nil {
-			return toolErrorResult(err)
+			return mcptransport.ToolError(err, true)
 		}
-		for _, c := range contracts {
-			if c.IR.APIID == apiID || c.IR.ToolName == apiID {
-				return toolSuccessResult(map[string]any{
-					"apiId":           c.IR.APIID,
-					"toolName":        c.IR.ToolName,
-					"kind":            c.IR.Kind,
-					"params":          c.IR.Params,
-					"effectiveFields": c.EffectiveFields,
-					"limits":          c.IR.Limits,
-					"agentic":         c.IR.Agentic,
-				})
+		if rt != nil && rt.IR != nil {
+			if b, bErr := h.execSvc.Catalog().GetBindingCached(ctx, consumer.ID, rt.APIID, env); bErr == nil && b != nil && b.RevokedAt == nil && (b.ExpiresAt == nil || !b.ExpiresAt.Before(time.Now().UTC())) {
+				eff := contract.ProjectEffectiveFields(rt.IR, env, b.AllowedFields, b.RateLimitPerMin)
+				return mcptransport.ToolOK(map[string]any{"apiId": rt.IR.APIID, "toolName": rt.IR.ToolName, "kind": rt.IR.Kind, "params": rt.IR.Params, "effectiveFields": eff.EffectiveFields, "limits": rt.IR.Limits, "agentic": rt.IR.Agentic})
 			}
 		}
-		return toolErrorResult(berr.New(berr.CodeForbidden, fmt.Sprintf("API %q is not authorized or does not exist", apiID)))
-
+		return mcptransport.ToolError(berr.New(berr.CodeForbidden, fmt.Sprintf("API %q is not authorized or does not exist", apiID)), true)
 	case "bastion_invoke_api":
 		apiID, _ := args["apiId"].(string)
-		paramsMap, _ := args["params"].(map[string]any)
-		if paramsMap == nil {
-			paramsMap = map[string]any{}
+		p, _ := args["params"].(map[string]any)
+		if p == nil {
+			p = map[string]any{}
 		}
-		var reqFields []string
-		if rawFields, ok := args["fields"].([]any); ok {
-			for _, f := range rawFields {
-				if s, ok := f.(string); ok {
-					reqFields = append(reqFields, s)
-				}
-			}
+		rt, _ := h.execSvc.Catalog().GetByToolNameEnv(ctx, apiID, env)
+		if rt != nil {
+			apiID = rt.APIID
 		}
-		cursor, _ := args["cursor"].(string)
-		mode, _ := args["mode"].(string)
-		idemKey, _ := args["idempotencyKey"].(string)
-		ticketID, _ := args["approvalTicketId"].(string)
-
-		return h.invokeBoundAPI(ctx, consumer, consumerToken, env, delegatedToken, sessionID, apiID, paramsMap, reqFields, cursor, mode, idemKey, ticketID)
-
+		return h.invokeBoundAPI(ctx, consumer, consumerToken, env, delegatedToken, sessionID, apiID, rt, p, args)
 	default:
-		// Direct bound tool call: toolName maps from apiId (underscores -> hyphens) or matches IR.ToolName
 		apiID := strings.ReplaceAll(toolName, "_", "-")
-		contracts, _ := h.loadContracts(ctx, consumer.ID, env)
-		for _, c := range contracts {
-			if c.IR.ToolName == toolName || c.IR.APIID == toolName {
-				apiID = c.IR.APIID
-				break
-			}
+		rt, _ := h.execSvc.Catalog().GetByToolNameEnv(ctx, toolName, env)
+		if rt != nil {
+			apiID = rt.APIID
 		}
-		paramsCopy := make(map[string]any, len(args))
+		p := make(map[string]any, len(args))
 		for k, v := range args {
-			if k == "fields" || k == "cursor" || k == "mode" || k == "idempotencyKey" || k == "approvalTicketId" {
+			switch k {
+			case "fields", "cursor", "mode", "idempotencyKey", "approvalTicketId":
 				continue
 			}
-			paramsCopy[k] = v
+			p[k] = v
 		}
-		var reqFields []string
-		if rawFields, ok := args["fields"].([]any); ok {
-			for _, f := range rawFields {
-				if s, ok := f.(string); ok {
-					reqFields = append(reqFields, s)
-				}
-			}
-		}
-		cursor, _ := args["cursor"].(string)
-		mode, _ := args["mode"].(string)
-		idemKey, _ := args["idempotencyKey"].(string)
-		ticketID, _ := args["approvalTicketId"].(string)
-
-		return h.invokeBoundAPI(ctx, consumer, consumerToken, env, delegatedToken, sessionID, apiID, paramsCopy, reqFields, cursor, mode, idemKey, ticketID)
+		return h.invokeBoundAPI(ctx, consumer, consumerToken, env, delegatedToken, sessionID, apiID, rt, p, args)
 	}
 }
 
-func (h *Handler) invokeBoundAPI(
-	ctx context.Context,
-	consumer *store.ConsumerRecord,
-	consumerToken string,
-	env string,
-	delegatedToken string,
-	sessionID string,
-	apiID string,
-	paramsMap map[string]any,
-	reqFields []string,
-	cursor string,
-	mode string,
-	idemKey string,
-	ticketID string,
-) map[string]any {
+func (h *Handler) invokeBoundAPI(ctx context.Context, consumer *store.ConsumerRecord, consumerToken, env, delegatedToken, sessionID, apiID string, rt *engine.CompiledRoute, paramsMap, metaArgs map[string]any) map[string]any {
+	str := func(k string) string { s, _ := metaArgs[k].(string); return s }
 	resp, err := h.execSvc.ExecuteConsume(ctx, engine.ConsumeRequest{
-		CredentialToken:    consumerToken,
-		ConsumerOverride:   consumer,
-		APIID:              apiID,
-		Environment:        env,
-		Channel:            "mcp",
-		Params:             paramsMap,
-		RequestedFields:    reqFields,
-		DelegatedUserToken: delegatedToken,
-		IdempotencyKey:     idemKey,
-		ApprovalTicketID:   ticketID,
-		AgentSessionID:     sessionID,
-		Cursor:             cursor,
-		Mode:               mode,
+		CredentialToken: consumerToken, ConsumerOverride: consumer, ClientIP: clientIPFromContext(ctx), APIID: apiID, Environment: env, Channel: "mcp",
+		CompiledRouteOverride: rt, Params: paramsMap, RequestedFields: mcptransport.StringSliceArg(metaArgs, "fields"), DelegatedUserToken: delegatedToken,
+		IdempotencyKey: str("idempotencyKey"), ApprovalTicketID: str("approvalTicketId"), AgentSessionID: sessionID, Cursor: str("cursor"), Mode: str("mode"),
 	})
 	if err != nil {
-		return toolErrorResult(err)
+		return mcptransport.ToolError(err, true)
 	}
-	return toolSuccessResult(resp)
+	return mcptransport.ToolOK(resp)
 }
 
 func (h *Handler) listResources(ctx context.Context, consumerID, env string) ([]map[string]any, error) {
@@ -433,21 +274,9 @@ func (h *Handler) listResources(ctx context.Context, consumerID, env string) ([]
 	if err != nil {
 		return nil, err
 	}
-	out := []map[string]any{
-		{
-			"uri":         "bastion://catalog/summary",
-			"name":        "Consumer Catalog Summary",
-			"description": "Summary of all governed APIs authorized for this consumer.",
-			"mimeType":    "application/json",
-		},
-	}
+	out := []map[string]any{{"uri": "bastion://catalog/summary", "name": "Consumer API Catalog Summary", "description": "Authorized APIs, parameters, and effective fields for this consumer.", "mimeType": "application/json"}}
 	for _, c := range contracts {
-		out = append(out, map[string]any{
-			"uri":         fmt.Sprintf("bastion://apis/%s/contract", c.IR.APIID),
-			"name":        c.IR.Name,
-			"description": c.IR.Desc,
-			"mimeType":    "application/json",
-		})
+		out = append(out, map[string]any{"uri": fmt.Sprintf("bastionsql://contracts/%s/%s", c.Environment, c.IR.APIID), "name": c.IR.Name, "description": c.IR.Desc, "mimeType": "application/json"})
 	}
 	return out, nil
 }
@@ -458,170 +287,77 @@ func (h *Handler) readResource(ctx context.Context, consumerID, env, uri string)
 		return "", err
 	}
 	if uri == "bastion://catalog/summary" {
-		var items []map[string]any
-		for _, c := range contracts {
-			items = append(items, map[string]any{
-				"apiId":       c.IR.APIID,
-				"toolName":    c.IR.ToolName,
-				"kind":        c.IR.Kind,
-				"environment": c.Environment,
-			})
+		dtos := make([]consumerContractDTO, len(contracts))
+		for i, c := range contracts {
+			dtos[i] = toConsumerContractDTO(c)
 		}
-		b, _ := json.MarshalIndent(map[string]any{"apis": items}, "", "  ")
+		b, _ := json.MarshalIndent(map[string]any{"consumerId": consumerID, "environment": env, "apis": dtos}, "", "  ")
 		return string(b), nil
 	}
-	if strings.HasPrefix(uri, "bastion://apis/") && strings.HasSuffix(uri, "/contract") {
-		apiID := strings.TrimSuffix(strings.TrimPrefix(uri, "bastion://apis/"), "/contract")
-		for _, c := range contracts {
-			if c.IR.APIID == apiID {
-				b, _ := json.MarshalIndent(c, "", "  ")
-				return string(b), nil
-			}
+	for _, c := range contracts {
+		if fmt.Sprintf("bastionsql://contracts/%s/%s", c.Environment, c.IR.APIID) == uri {
+			b, _ := json.MarshalIndent(toConsumerContractDTO(c), "", "  ")
+			return string(b), nil
 		}
 	}
-	return "", fmt.Errorf("resource %q not found or unauthorized", uri)
+	return "", berr.New(berr.CodeNotFound, fmt.Sprintf("Resource %q not found or forbidden", uri))
 }
 
 func (h *Handler) loadContracts(ctx context.Context, consumerID, env string) ([]contract.EffectiveContract, error) {
-	bindings, err := h.store.ListBindings(ctx, store.BindingFilter{
-		ConsumerID:  consumerID,
-		Environment: env,
-	})
+	env = httpx.FirstNonEmpty(env, "prod")
+	routes, err := h.execSvc.Catalog().Routes(ctx, env)
 	if err != nil {
 		return nil, err
 	}
-	var out []contract.EffectiveContract
-	for _, b := range bindings {
-		if b.RevokedAt != nil {
+	out := make([]contract.EffectiveContract, 0, len(routes))
+	for _, rt := range routes {
+		if rt.IR == nil {
 			continue
 		}
-		rel, err := h.store.GetActiveRelease(ctx, b.APIID, b.Environment)
-		if err != nil || rel == nil {
-			continue
+		if b, err := h.execSvc.Catalog().GetBindingCached(ctx, consumerID, rt.APIID, env); err == nil && b != nil && b.RevokedAt == nil {
+			out = append(out, contract.ProjectEffectiveFields(rt.IR, env, b.AllowedFields, b.RateLimitPerMin))
 		}
-		var def contract.APIDefinition
-		if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
-			continue
-		}
-		ir, err := contract.CompileCapabilityIR(b.APIID, def)
-		if err != nil {
-			continue
-		}
-		out = append(out, contract.ProjectEffectiveFields(ir, b.Environment, b.AllowedFields, b.RateLimitPerMin))
 	}
 	return out, nil
 }
 
-func projectDirectTool(c contract.EffectiveContract) map[string]any {
-	props := make(map[string]any, len(c.IR.Params)+1)
-	var req []string
-	for _, p := range c.IR.Params {
-		props[p.Name] = map[string]any{"type": "string"}
-		if p.Required {
-			req = append(req, p.Name)
-		}
-	}
-	fieldNames := make([]string, 0, len(c.EffectiveFields))
-	for _, f := range c.EffectiveFields {
-		fieldNames = append(fieldNames, f.Name)
-	}
-	props["fields"] = map[string]any{
-		"type":  "array",
-		"items": map[string]any{"type": "string", "enum": fieldNames},
-	}
-	schema := map[string]any{
-		"type":       "object",
-		"properties": props,
-	}
-	if len(req) > 0 {
-		schema["required"] = req
-	}
-	return map[string]any{
-		"name":        c.IR.ToolName,
-		"description": c.IR.Desc,
-		"inputSchema": schema,
-	}
-}
-
-func (h *Handler) authenticateConsumer(r *http.Request) (*store.ConsumerRecord, error) {
-	return h.execSvc.AuthenticateConsumer(r.Context(), extractBearer(r))
-}
-
-func negotiateVersion(requested string) string {
-	for _, v := range SupportedProtocolVersions {
-		if v == requested {
-			return v
-		}
-	}
-	return LatestProtocolVersion
-}
-
-func extractBearer(r *http.Request) string {
-	auth := strings.TrimSpace(r.Header.Get("Authorization"))
-	if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
-		return strings.TrimSpace(auth[7:])
-	}
-	return ""
-}
-
-func toolSuccessResult(payload any) map[string]any {
-	b, _ := json.MarshalIndent(payload, "", "  ")
-	return map[string]any{
-		"content": []map[string]any{
-			{"type": "text", "text": string(b)},
-		},
-		"structuredContent": payload,
-		"isError":           false,
-	}
-}
-
-func toolErrorResult(err error) map[string]any {
-	if be, ok := berr.AsBastionError(err); ok {
-		return map[string]any{
-			"content": []map[string]any{
-				{"type": "text", "text": fmt.Sprintf("%s: %s (Trace: %s)", be.Code, be.Message, be.TraceID)},
-			},
-			"isError": true,
-			"remediation": map[string]any{
-				"code":            be.Code,
-				"retryable":       be.Retryable,
-				"action":          be.Action,
-				"remediationHint": be.RemediationHint,
-				"details":         be.Details,
-			},
-		}
-	}
-	return map[string]any{
-		"content": []map[string]any{
-			{"type": "text", "text": err.Error()},
-		},
-		"isError": true,
-	}
-}
-
-func rpcError(id any, code int, msg string) *jsonRPCResponse {
-	return &jsonRPCResponse{
-		JSONRPC: "2.0",
-		ID:      id,
-		Error: map[string]any{
-			"code":    code,
-			"message": msg,
-		},
-	}
-}
-
-// InvokeToolForAcceptance executes a consumer MCP invocation using pre-built Acceptance overrides
-// and returns the MCP structuredContent map without going through HTTP transport loops.
 func (h *Handler) InvokeToolForAcceptance(ctx context.Context, req engine.ConsumeRequest) (bool, map[string]any, error) {
 	req.Channel = "mcp"
 	resp, err := h.execSvc.ExecuteConsume(ctx, req)
 	if err != nil {
-		res := toolErrorResult(err)
-		return true, res, nil
+		return true, mcptransport.ToolError(err, true), nil
 	}
-	res := toolSuccessResult(resp)
-	raw, _ := json.Marshal(res["structuredContent"])
+	raw, _ := json.Marshal(resp)
 	var structured map[string]any
 	_ = json.Unmarshal(raw, &structured)
 	return false, structured, nil
+}
+
+func projectDirectTool(c contract.EffectiveContract) map[string]any {
+	props := make(map[string]any, len(c.IR.Params))
+	var req []string
+	for _, p := range c.IR.Params {
+		typ := "string"
+		switch strings.ToLower(p.Type) {
+		case "integer", "int", "int64":
+			typ = "integer"
+		case "number", "float", "decimal":
+			typ = "number"
+		case "boolean", "bool":
+			typ = "boolean"
+		}
+		prop := map[string]any{"type": typ}
+		if len(p.Enum) > 0 {
+			prop["enum"] = p.Enum
+		}
+		props[p.Name] = prop
+		if p.Required {
+			req = append(req, p.Name)
+		}
+	}
+	schema := map[string]any{"type": "object", "properties": props}
+	if len(req) > 0 {
+		schema["required"] = req
+	}
+	return map[string]any{"name": c.IR.ToolName, "description": c.IR.Desc, "inputSchema": schema}
 }

@@ -1,42 +1,108 @@
 package ops
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
 	"net/http"
 	"runtime"
+	rmetrics "runtime/metrics"
+	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
 	"github.com/bastionsql/bastionsql/internal/store/sqlite"
+	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
 )
 
-// ReadinessInfo describes live embedded subsystems surfaced by /readyz and /metrics.
 type ReadinessInfo struct {
-	Mode         string
-	Role         string
-	Dialect      string
-	WasmWarmupMs int64
-	Policy       *policy.Policy
-	Store        sqlite.MigrationStatus
+	Version, Mode, Role, Dialect string
+	WasmWarmupMs                 int64
+	Policy                       *policy.Policy
+	Store                        sqlite.MigrationStatus
+	Ping                         func(context.Context) error
+	DroppedInvocations           func() uint64
 }
 
-// Metrics tracks lightweight Prometheus counters for BastionSQL runtime.
+var (
+	histBounds = []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0}
+	histLabels = []string{"0.001", "0.005", "0.01", "0.025", "0.05", "0.1", "0.25", "0.5", "1", "2.5", "5"}
+	planeNames = [5]string{"control", "data_http", "data_mcp", "ops", "webui"}
+	classNames = [4]string{"2xx", "3xx", "4xx", "5xx"}
+)
+
+type paddedCounter struct {
+	v atomic.Uint64
+	_ [56]byte
+}
+
 type Metrics struct {
-	TotalRequests atomic.Uint64
-	ErrorRequests atomic.Uint64
+	TotalRequests     atomic.Uint64
+	_pad0             [56]byte
+	ErrorRequests     atomic.Uint64
+	_pad1             [56]byte
+	planeStatus       [5][4]paddedCounter
+	bucketCounts      [12]paddedCounter
+	durationMicrosSum atomic.Uint64
+	_pad2             [56]byte
+	durationCount     atomic.Uint64
+	_pad3             [56]byte
 }
 
-// Middleware increments Prometheus HTTP request counters without buffering responses.
+func classifyPlane(path string) int {
+	switch {
+	case strings.HasPrefix(path, "/svc"):
+		return 1
+	case path == "/mcp" || strings.HasPrefix(path, "/mcp/"):
+		return 2
+	case path == "/healthz" || path == "/readyz" || path == "/metrics":
+		return 3
+	case strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/auth/") || strings.HasPrefix(path, "/mcp-author"):
+		return 0
+	default:
+		return 4
+	}
+}
+
+func classifyStatus(status int) int {
+	switch {
+	case status >= 500:
+		return 3
+	case status >= 400:
+		return 2
+	case status >= 300:
+		return 1
+	default:
+		return 0
+	}
+}
+
 func (m *Metrics) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
 		m.TotalRequests.Add(1)
 		sw := &statusCapture{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(sw, r)
+		dur := time.Since(started)
 		if sw.status >= 400 {
 			m.ErrorRequests.Add(1)
 		}
+		m.planeStatus[classifyPlane(r.URL.Path)][classifyStatus(sw.status)].v.Add(1)
+		secs := dur.Seconds()
+		placed := false
+		for i, b := range histBounds {
+			if secs <= b {
+				m.bucketCounts[i].v.Add(1)
+				placed = true
+				break
+			}
+		}
+		if !placed {
+			m.bucketCounts[len(histBounds)].v.Add(1)
+		}
+		m.durationMicrosSum.Add(uint64(dur.Microseconds()))
+		m.durationCount.Add(1)
 	})
 }
 
@@ -45,91 +111,91 @@ type statusCapture struct {
 	status int
 }
 
-func (s *statusCapture) WriteHeader(code int) {
-	s.status = code
-	s.ResponseWriter.WriteHeader(code)
-}
-
+func (s *statusCapture) WriteHeader(code int) { s.status = code; s.ResponseWriter.WriteHeader(code) }
 func (s *statusCapture) Flush() {
 	if f, ok := s.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
 }
 
-// Mount registers /healthz, /readyz, and /metrics endpoints on the provided chi router.
 func Mount(r chi.Router, info ReadinessInfo, metrics ...*Metrics) {
-	var m *Metrics
+	m := &Metrics{}
 	if len(metrics) > 0 && metrics[0] != nil {
 		m = metrics[0]
-	} else {
-		m = &Metrics{}
 	}
-
+	ver := httpx.FirstNonEmpty(info.Version, "dev")
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{
-			"status":  "ok",
-			"service": "bastionsql",
-		})
+		w.Header().Set("Cache-Control", "no-store")
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": "bastionsql", "version": ver})
 	})
-
-	r.Get("/readyz", func(w http.ResponseWriter, _ *http.Request) {
+	r.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		if info.Policy == nil || info.Store.MigrationsApplied < 1 {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-				"status":  "not_ready",
-				"service": "bastionsql",
-			})
+			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready", "service": "bastionsql"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"status":       "ready",
-			"service":      "bastionsql",
-			"mode":         info.Mode,
-			"role":         info.Role,
-			"goVersion":    runtime.Version(),
-			"wasmWarmupMs": info.WasmWarmupMs,
-			"policy": map[string]string{
-				"version": info.Policy.Version,
-				"adr":     info.Policy.ADR,
-				"hash":    info.Policy.Hash,
-				"source":  info.Policy.Source,
-			},
-			"store": info.Store,
+		if info.Ping != nil {
+			pCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			err := info.Ping(pCtx)
+			cancel()
+			if err != nil {
+				httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready", "service": "bastionsql", "error": err.Error()})
+				return
+			}
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"status": "ready", "service": "bastionsql", "version": ver, "mode": info.Mode, "role": info.Role,
+			"goVersion": runtime.Version(), "wasmWarmupMs": info.WasmWarmupMs,
+			"policy": map[string]string{"version": info.Policy.Version, "adr": info.Policy.ADR, "hash": info.Policy.Hash, "source": info.Policy.Source},
+			"store":  info.Store,
 		})
 	})
-
 	r.Get("/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusOK)
-		role := info.Role
-		if role == "" {
-			role = "all"
-		}
-		mode := info.Mode
-		if mode == "" {
-			mode = "server"
-		}
-		_, _ = fmt.Fprintf(w,
-			"# HELP bastionsql_up 1 when BastionSQL server is alive\n"+
-				"# TYPE bastionsql_up gauge\n"+
-				"bastionsql_up{role=%q,mode=%q} 1\n"+
-				"# HELP bastionsql_wasm_warmup_ms SQLite/pgquery WASM parser warmup duration in milliseconds\n"+
-				"# TYPE bastionsql_wasm_warmup_ms gauge\n"+
-				"bastionsql_wasm_warmup_ms %d\n"+
-				"# HELP bastionsql_http_requests_total Total HTTP requests handled by this process\n"+
-				"# TYPE bastionsql_http_requests_total counter\n"+
-				"bastionsql_http_requests_total %d\n"+
-				"# HELP bastionsql_http_errors_total Total HTTP >=400 responses returned by this process\n"+
-				"# TYPE bastionsql_http_errors_total counter\n"+
-				"bastionsql_http_errors_total %d\n",
-			role, mode, info.WasmWarmupMs, m.TotalRequests.Load(), m.ErrorRequests.Load(),
-		)
-	})
-}
+		role, mode := httpx.FirstNonEmpty(info.Role, "all"), httpx.FirstNonEmpty(info.Mode, "server")
+		var b strings.Builder
+		fmt.Fprintf(&b,
+			"# TYPE bastionsql_up gauge\nbastionsql_up{role=%q,mode=%q,version=%q} 1\n"+
+				"# TYPE bastionsql_wasm_warmup_ms gauge\nbastionsql_wasm_warmup_ms %d\n"+
+				"# TYPE bastionsql_http_requests_total counter\nbastionsql_http_requests_total %d\n"+
+				"# TYPE bastionsql_http_errors_total counter\nbastionsql_http_errors_total %d\n",
+			role, mode, ver, info.WasmWarmupMs, m.TotalRequests.Load(), m.ErrorRequests.Load())
 
-func writeJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
+		b.WriteString("# TYPE bastionsql_http_requests_by_plane_total counter\n")
+		for pi, pn := range planeNames {
+			for ci, cn := range classNames {
+				if v := m.planeStatus[pi][ci].v.Load(); v > 0 {
+					fmt.Fprintf(&b, "bastionsql_http_requests_by_plane_total{plane=%q,status_class=%q} %d\n", pn, cn, v)
+				}
+			}
+		}
+
+		b.WriteString("# TYPE bastionsql_http_request_duration_seconds histogram\n")
+		var cum uint64
+		for i, lbl := range histLabels {
+			cum += m.bucketCounts[i].v.Load()
+			fmt.Fprintf(&b, "bastionsql_http_request_duration_seconds_bucket{le=%q} %d\n", lbl, cum)
+		}
+		cum += m.bucketCounts[len(histBounds)].v.Load()
+		fmt.Fprintf(&b, "bastionsql_http_request_duration_seconds_bucket{le=\"+Inf\"} %d\n", cum)
+		fmt.Fprintf(&b, "bastionsql_http_request_duration_seconds_sum %.6f\n", float64(m.durationMicrosSum.Load())/1_000_000.0)
+		fmt.Fprintf(&b, "bastionsql_http_request_duration_seconds_count %d\n", m.durationCount.Load())
+
+		var dropped uint64
+		if info.DroppedInvocations != nil {
+			dropped = info.DroppedInvocations()
+		}
+		fmt.Fprintf(&b, "# TYPE bastionsql_invocations_dropped_total counter\nbastionsql_invocations_dropped_total %d\n", dropped)
+		samples := []rmetrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+		rmetrics.Read(samples)
+		var heapBytes uint64
+		if samples[0].Value.Kind() == rmetrics.KindUint64 {
+			heapBytes = samples[0].Value.Uint64()
+		}
+		fmt.Fprintf(&b, "# TYPE bastionsql_go_goroutines gauge\nbastionsql_go_goroutines %d\n", runtime.NumGoroutine())
+		fmt.Fprintf(&b, "# TYPE bastionsql_process_heap_alloc_bytes gauge\nbastionsql_process_heap_alloc_bytes %d\n", heapBytes)
+		_, _ = w.Write([]byte(b.String()))
+	})
 }

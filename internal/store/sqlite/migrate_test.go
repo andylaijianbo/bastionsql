@@ -20,11 +20,11 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first migrate failed: %v", err)
 	}
-	if st1.MigrationsApplied < 3 {
-		t.Fatalf("expected >= 3 applied migrations, got %d", st1.MigrationsApplied)
+	if st1.MigrationsApplied < 7 {
+		t.Fatalf("expected >= 7 applied migrations, got %d", st1.MigrationsApplied)
 	}
-	if st1.LatestVersion != "0003_runtime_tables" {
-		t.Fatalf("expected latest version 0003_runtime_tables, got %q", st1.LatestVersion)
+	if st1.LatestVersion != "0007_gateway_security_webhooks" {
+		t.Fatalf("expected latest version 0007_gateway_security_webhooks, got %q", st1.LatestVersion)
 	}
 
 	st2, err := sqlite.Migrate(ctx, db, migrations.FS)

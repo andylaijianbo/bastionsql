@@ -1,101 +1,62 @@
-# Contributing to DataAPI Studio
+# Contributing to BastionSQL
 
-Thank you for contributing to DataAPI Studio! This guide covers our architecture boundaries, Node 22 erasable TypeScript conventions, ADR-first governance workflow, verification suites, and pull request checklist.
+Thank you for contributing to BastionSQL! This guide covers our Go + React architecture boundaries, ADR-first governance workflow, verification commands, and pull request checklist.
 
 ## 1. Architecture Overview
 
-DataAPI Studio separates authoring governance from runtime consumption around a single central authority (**Studio Server**, `src/server/`) and a unified capability contract (**Capability IR**, `src/core/contract/`):
+BastionSQL compiles every API contract into a canonical **CapabilityIR** (`internal/contract/`) shared across HTTP consumption, OpenAPI 3.1, and MCP:
 
-- **Control Plane (`--role=control`)**: Serves management APIs (`/manage/*`), authentication flows (`/auth/*`), static workbench assets (`index.html`, `styles.css`, `app.js`), and the Authoring MCP surface (`/mcp-author`). Owns Workspace-to-Candidate proposals, distinct-reviewer approvals, immutable Release activations/rollbacks, Consumer/Credential/Access Binding administration, and audit/key operations.
-- **Data Plane (`--role=data`)**: Serves governed HTTP consumer endpoints (`/svc/*`, `/svc/_catalog`, `/svc/_openapi`) and the Consumer MCP surface (`/mcp`). Routes all executions through `ExecutionService` (`src/server/execution/`) and pluggable `CapabilityExecutor` backends (`src/data-plane/executors/`), enforcing least-privilege field permissions, masking, payload budgets, OBO delegation, and loop breaking.
-- **Shared Core & Infrastructure**:
-  - `src/kernel/`: Workspace Definition File parsing, Edit Lock lease management, SQL AST static safety analysis (`src/kernel/sql/`), risk evaluation, and error codes (`src/kernel/errors.js`).
-  - `src/core/contract/`: Compiles API releases/definitions into `CapabilityIR` and projects HTTP, OpenAPI 3.1, and MCP schemas from one source of truth.
-  - `src/infra/event-bus/`: Typed `DomainEvent` bus backed by PostgreSQL `LISTEN/NOTIFY` (`createStoreChangeEventBus`) or in-process memory (`createMemoryEventBus`).
+- **Control Plane (`--role=control` or `--role=all`)**: Serves `/api/v1/*`, `/auth/*`, `/mcp-author`, and the embedded React 19 Workbench (`web/`). Owns candidate lifecycle, ADR-0031 policy rules, Separation of Duties, edit locks, RBAC roles/accounts, datasource key-ring management, and outbound webhooks (`internal/governance/`, `internal/surface/httpcontrol/`, `internal/surface/mcpauthor/`).
+- **Data Plane (`--role=data` or `--role=all`)**: Serves `/svc/*`, `/svc/_catalog`, `/svc/_openapi`, and Consumer MCP `/mcp` (`internal/surface/httpconsumer/`, `internal/surface/mcpconsumer/`). Routes execution through `ExecutionService` (`internal/engine/`), guardrails (`internal/engine/guardrails/`), rate limiting (`internal/engine/ratelimit/`), and NetGuard SSRF-pinned executors (`internal/engine/executor/`, `internal/engine/datasource/`).
+- **Kernel & Store**: Pure-Go WASM PostgreSQL + TiDB MySQL SQL AST firewall (`internal/kernel/sqlast/`), bundle export/import (`internal/kernel/bundle/`), parameter coercion (`internal/kernel/params/`), canonical hashing (`internal/kernel/hash/`), and dual-store persistence (`internal/store/sqlite/`, `internal/store/postgres/` sharing `internal/store/sqlstore/`).
 
-For full diagrams and module boundaries, see [docs/architecture.md](docs/architecture.md) and our domain glossary in [CONTEXT.md](CONTEXT.md).
+For full architecture diagrams and module details, see [docs/architecture.md](docs/architecture.md).
 
 ## 2. Development Setup
 
 ### Prerequisites
 
-- **Node.js `>=22.0.0`** (tested on `v22.22.1`) — native TypeScript type stripping is used directly at runtime.
-- **Python 3.12** (optional, required only for the dual-implementation Python MCP SDK interop suite `tests/server/mcp-python-sdk-interop.test.js`).
-- **Docker** (optional, for container, MySQL TLS, and OpenLDAP real-bind gates in CI).
+- **Go `>= 1.24` / `1.27`** (`CGO_ENABLED=0` supported across Linux, macOS, and Windows)
+- **Node.js `>= 22.0.0`** (for the React 19 + TypeScript + Vite workbench in `web/` and Playwright E2E)
 
-Install dependencies cleanly from the lockfile:
-
-```bash
-npm ci
-```
-
-To run the Studio Server locally in ephemeral dev mode:
+Install frontend dependencies and build embedded assets:
 
 ```bash
-DATAAPI_DEV_INSECURE=1 node src/cli/bin.js server start --ephemeral --allow-insecure-http
+npm --prefix web ci
+npm --prefix web run typecheck
+npm --prefix web run build
 ```
 
-## 3. Node 22 Erasable TypeScript Rules
-
-Per [ADR-0039](docs/adr/0039-studio-server-single-authority-and-typescript-migration.md), this repository is progressively migrating core and server modules to **Node 22 native erasable TypeScript** with **zero build or bundle step**.
-
-Every `.ts` file under `src/` must satisfy [tsconfig.json](tsconfig.json) (`strict: true`, `erasableSyntaxOnly: true`, `allowImportingTsExtensions: true`, `noEmit: true`):
-
-- **Allowed**: `interface`, `type`, `import type`, type annotations, `as` assertions, generics, and `readonly` modifiers.
-- **Forbidden (non-erasable syntax)**:
-  - `enum` (use `const ... = Object.freeze({ ... }) as const` and union `type` aliases instead).
-  - `namespace` (use standard module exports).
-  - Constructor parameter properties (`constructor(private x: string)`) — declare fields explicitly.
-- **CommonJS Interoperability**:
-  - Use `require(...)` for runtime imports and `import type { ... } from "./types.ts"` for type-only imports so `node` executes `.ts` files directly without transpilation.
-  - Keep a thin CommonJS bridge file (`index.js` containing `module.exports = require("./index.ts");`) next to migrated `.ts` module entrypoints so existing `.js` callers remain unaffected.
-- Always verify static types and direct Node execution before committing:
+Run the interactive zero-config demo server:
 
 ```bash
-npm run typecheck
-node -e "require('./src/core/contract/index.js'); require('./src/server/execution/index.js')"
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bastionsql ./cmd/bastionsql
+./bastionsql demo --host 127.0.0.1 --port 4174
 ```
 
-## 4. ADR-First Governance Workflow
+Or use `make web`, `make build`, `make demo`, `make test`, and `make bench`.
 
-Significant architectural, security, and governance policy decisions are recorded as Architecture Decision Records under `docs/adr/` (`NNNN-kebab-title.md`).
+## 3. Coding & Security Conventions
 
-- **Approval Policy Binding**: Every policy file under `config/` (such as [config/approval-policy.yaml](config/approval-policy.yaml)) must declare a four-digit `adr` field pointing to an existing document in `docs/adr/`.
-- Policy files may only **add or raise** approval requirements; they cannot weaken built-in `Block` rules or approver role constraints.
-- Verify policy-to-ADR integrity locally with:
+- **Zero External CGO Dependencies**: Keep `CGO_ENABLED=0` building cleanly with binary size `<= 48 MB` and `go.mod` / `go.sum` strictly minimal.
+- **Plane & Credential Separation**: Never allow consumer credentials (`bsql_c_*`) on Control Plane endpoints, and never expose `approve`, `activate`, or `rollback` on `/mcp-author`.
+- **Fail-Closed Auth & SSRF**: New control-plane routes must declare explicit RBAC permissions; all outbound connections (datasources, HTTP upstreams, webhooks, OIDC JWKS) must dial through `NetGuard`.
+- **Bilingual Frontend Parity (`web/src/`)**: Keep EN translations free of CJK characters, avoid middle-dot (`·`) separators, ensure zero sourcemaps in `web/dist`, and keep initial entry JS chunk `< 300 kB`.
 
-```bash
-npm run check:policy-adr
-```
-
-- When adding or modifying authorization actions, update the centralized authorization table in [src/server/authorization/index.ts](src/server/authorization/index.ts) ([ADR-0037](docs/adr/0037-authorization-table-and-scopes.md)) rather than scattering inline role checks across routes.
-
-## 5. Verification & Test Commands
-
-Run the appropriate verification suites for your changes:
+## 4. Verification Commands
 
 | Check | Command | Scope |
 |---|---|---|
-| TypeScript check | `npm run typecheck` | Strict `tsc --noEmit` + `erasableSyntaxOnly` across `src/**/*` |
-| Policy / ADR check | `npm run check:policy-adr` | Validates `config/approval-policy*.yaml` ADR references |
-| Unit tests | `npm run test:unit` | `tests/kernel/**`, `tests/cli/**`, `tests/server/**`, `tests/deploy/**` |
-| End-to-end tests | `node --test tests/e2e/...` | Full control/data plane E2E workflows in `tests/e2e/` |
-| Workbench browser E2E | `npx playwright test` | Playwright browser suite configured in [playwright.config.js](playwright.config.js) |
-| Deploy / upgrade drill | `npm run drill:deploy` | Clean start, schema upgrade, backup/restore drill (`scripts/deploy-drill.js`) |
-| Embedded PostgreSQL | `npm run test:postgres` | Self-contained PostgreSQL integration (`embedded-postgres`) |
-| External PostgreSQL | `npm run test:integration` | Strict integration suite against `DATAAPI_TEST_PG_URL` |
-| MySQL integration | `node scripts/run-mysql-tests.js` | Self-contained or `--strict-env` MySQL security tests |
-| Supply-chain audit | `node scripts/supply-chain/run.js --main-only --audit-registry https://registry.npmjs.org --timeout-ms 15000` | Lockfile consistency, CycloneDX SBOM, and registry vulnerability audit |
+| Go static check | `CGO_ENABLED=0 go vet ./...` | Full Go workspace |
+| Go unit & integration suite | `CGO_ENABLED=0 go test -p 2 -count=1 ./...` | All 24 tested Go packages |
+| Race detector | `CGO_ENABLED=1 go test -race -count=1 ./...` | Concurrency & race checks |
+| Hot-path benchmarks | `make bench` | Data plane, SQL AST, guardrails, crypto |
+| Frontend check & build | `npm --prefix web run typecheck && npm --prefix web run build` | TypeScript + Vite production bundle |
+| Full browser E2E | `node tests/e2e-go/workbench.spec.mjs` | Playwright workflow against running server |
 
-> **Note for Windows contributors**: Use `;` instead of `&&` or `||` when chaining commands in PowerShell, and check `$LASTEXITCODE`. To run the full `tests/deploy/` and `tests/server/` suites on Windows without WSL/Git Bash on `PATH`, ensure `bash` is available or see [tests/deploy/workflow-syntax.test.js](tests/deploy/workflow-syntax.test.js).
+## 5. Pull Request Checklist
 
-## 6. Pull Request Checklist
-
-Before opening a pull request, verify every item below:
-
-- [ ] **Erasable TypeScript**: All new or modified `.ts` files pass `npm run typecheck` and load cleanly in Node 22 (`erasableSyntaxOnly: true`).
-- [ ] **ADR & Policy Integrity**: Architectural or policy changes include an ADR in `docs/adr/`, and `npm run check:policy-adr` passes.
-- [ ] **Tests Pass**: `npm run test:unit` passes with zero regressions; relevant `tests/e2e/`, `npx playwright test`, or `npm run drill:deploy` checks pass for runtime/UI/deployment changes.
-- [ ] **No Secret Leakage**: No literal secrets, tokens, or connection URLs appear in code, configs, logs, or tests; secret inputs use `*Env` references only.
-- [ ] **No Deprecated Runtime Growth**: No new product features added to the deprecated `src/serve/server.js` surface ([ADR-0039](docs/adr/0039-studio-server-single-authority-and-typescript-migration.md)).
-- [ ] **Documentation & Links**: Updated `README.md`, `docs/`, or `skills/` where behavior changed, with all relative Markdown links pointing to existing files.
+- [ ] `go vet ./...` and `go test -p 2 -count=1 ./...` pass with zero failures.
+- [ ] `git diff go.mod go.sum` is unchanged unless explicitly discussed.
+- [ ] `npm --prefix web run typecheck && npm --prefix web run build` succeeds with zero `.map` files.
+- [ ] OpenAPI spec ([api/openapi/control-v1.yaml](api/openapi/control-v1.yaml)) and docs (`README.md`, `CHANGELOG.md`) match any API or CLI changes.

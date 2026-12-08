@@ -79,16 +79,57 @@ curl -s "http://127.0.0.1:4174/svc/commerce/orders?env=prod&status=paid" \
   - Control Plane (`/api/v1/*`, `/mcp-author`) accepts human sessions + CSRF or `bsql_a_*` tokens, strictly rejecting `bsql_c_*`.
   - Data Plane (`/svc/*`, `/mcp`) accepts consumer `bsql_c_*` credentials only, strictly rejecting `bsql_a_*`.
 - **AI Authoring Without Self-Approval (`/mcp-author`)**: Exposes strictly 6 authoring tools (`list_datasources`, `introspect_schema`, `save_draft`, `debug_run`, `propose_candidate`, `run_acceptance`) and rejects `approve`/`activate`/`rollback` with `BASTION_FORBIDDEN`.
-- **Enterprise Guardrails**: Field masking (`Allowed`/`Masked`/`Denied` -> `BASTION_FIELD_DENIED`), OBO Row-Level Isolation (`X-Delegated-User-Token`), HMAC-signed Keyset pagination cursors, 3-state distributed write idempotency (`IN_FLIGHT`/`COMPLETED`/`UNCERTAIN`), NetGuard DNS-pinning SSRF protection, and TLS 1.2+/mTLS.
-- **Tamper-Evident Operations**: Microsecond-canonical HMAC-SHA256 audit hash chain, AES-256-GCM KeyRing envelope rotation (`bastionsql key rotate`), Prometheus `/metrics`, and W3C `traceparent` + async OTLP tracing.
+- **Enterprise Guardrails**: Field masking (`Allowed`/`Masked`/`Denied` -> `BASTION_FIELD_DENIED`), OBO Row-Level Isolation (`X-Delegated-User-Token`), HMAC-signed Keyset pagination cursors, 3-state distributed write idempotency (`IN_FLIGHT`/`COMPLETED`/`UNCERTAIN`), NetGuard DNS-pinning SSRF protection, configurable CORS (`--cors-origins`), security headers (`nosniff`, `X-Frame-Options: DENY`), standard `X-RateLimit-*` + `X-Bastion-Trace-Id` headers, and TLS 1.2+/mTLS.
+- **Native GitOps & Developer CLI**: Local `~/.bastionsql/config.json` auth (`login` Device Flow / `--token`, `whoami`), offline `bastionsql api lint` & `api diff --exit-code` drift checks, `bastionsql init` scaffolding, reusable `component` profiles, RBAC `role`/`user`/`consumer` management, and shell `completion`.
+- **Tamper-Evident Operations**: Microsecond-canonical HMAC-SHA256 audit hash chain, AES-256-GCM KeyRing envelope rotation (`bastionsql key rotate`), lossless portable snapshots (`sync export/import` including components and custom roles), Prometheus `/metrics` with request latency histograms and plane breakdown, and W3C `traceparent` + async OTLP tracing.
+
+---
+
+## Positioning & Architectural Trade-Offs
+
+| Capability | BastionSQL | Traditional API Gateways (Kong / APISIX) | Auto-CRUD Engines (PostgREST / Hasura) | Generic DB MCP Servers |
+|---|---|---|---|---|
+| **SQL-to-API + MCP Dual Plane** | Single `CapabilityIR` compiles HTTP + OpenAPI 3.1 + MCP | HTTP proxying only | GraphQL / REST only | Raw SQL execution |
+| **SQL AST Firewall (Zero CGO)** | Built-in PG WASM + MySQL parser (`~235 ns` cached) | N/A | Schema introspection only | Often unguarded LLM SQL |
+| **SoD & Human Approval Policy** | Native ADR-0031 risk engine + edit locks + access queue | External CI/CD plugins | None / external | None |
+| **Footprint** | Single static binary (`<= 48 MB`), embedded SQLite | LuaJIT/Nginx + etcd/PG + plugins | Haskell/Rust + PG required | Node/Python runtime |
+
+**Deliberate Trade-Offs (What BastionSQL Excludes on Purpose):**
+- **No arbitrary L4/L7 proxy routing or WAF plugin runtime**: BastionSQL focuses strictly on governed database capabilities, parameterized HTTP upstreams, and AI agent MCP tools; put Envoy/Nginx in front for edge WAF/SSL termination if desired.
+- **No unparameterized ad-hoc SQL from AI consumers**: Consumer agents invoke compiled contracts, never arbitrary SQL strings.
+- **No embedded multi-node Raft/Redis cluster dependency**: Horizontal scaling relies on stateless `--role=data` instances backed by PostgreSQL 16 (`LISTEN/NOTIFY`, shared rate-limit windows, and write-idempotency leases).
 
 ---
 
 ## CLI Operations Reference
 
 ```bash
+# Bootstrap & GitOps workflow
+bastionsql version [--output json]
+bastionsql init my-api-repo
+bastionsql api lint my-api-repo/apis/orders.yaml --dialect sqlite
+bastionsql api diff -f my-api-repo/apis --env prod --exit-code
+
+# Developer & Admin Control Plane CLI
+bastionsql doctor
+bastionsql login [--token bsql_a_...]
+bastionsql whoami
+bastionsql datasource ls|create|test|schema
+bastionsql api ls|get|apply|debug|propose|rollback|cache purge
+bastionsql catalog ls|openapi|request-access
+bastionsql component ls|apply|delete
+bastionsql review ls|acceptance|approve|reject|activate|approve-access|reject-access
+bastionsql user ls|create|enable|disable
+bastionsql user token ls|issue|revoke
+bastionsql role ls|create|delete
+bastionsql consumer ls|create|enable|disable
+bastionsql consumer key issue|revoke
+bastionsql consumer binding ls|create|revoke
+bastionsql snapshot export|import
+
+# Server, Operations & Disaster Recovery
 bastionsql demo [--host 127.0.0.1 --port 4174]
-bastionsql server [--role all|control|data --listen 0.0.0.0:4174 --store sqlite|postgresql --pg-url ...]
+bastionsql server [--role all|control|data --listen 0.0.0.0:4174 --cors-origins https://app.example.com]
 bastionsql healthcheck --url http://127.0.0.1:4174/readyz
 bastionsql sync export --out bundle.json
 bastionsql sync import --file bundle.json
@@ -97,20 +138,26 @@ bastionsql store migrate|backup|restore
 bastionsql audit verify
 ```
 
+See [examples/gitops-starter](./examples/gitops-starter/README.md) for a complete GitOps quickstart.
+
 ---
 
 ## Benchmarks & Deployment
 
-Observed on Windows/amd64 (`Intel Core i5-6300HQ`, `CGO_ENABLED=0 go test -bench=. -benchmem`):
+Observed on Windows/amd64 (`Intel Core i5-6300HQ`, 4 cores, `CGO_ENABLED=0 go test -run '^$' -bench=. -benchmem -benchtime=500ms`):
 
 | Benchmark | Speed | Allocations |
 |---|---|---|
-| `BenchmarkSQLASTAnalyzeCacheHitPG` | **234.5 ns/op** | 1 alloc / 112 B |
-| `BenchmarkSQLASTAnalyzeCacheHitMySQL` | **250.2 ns/op** | 1 alloc / 96 B |
-| `BenchmarkSQLASTRewritePlaceholders` | **3,675 ns/op** | 18 allocs / 1,192 B |
-| `BenchmarkKeysetCursorSignVerify` | **12,498 ns/op** | 37 allocs / 2,655 B |
-| `BenchmarkApplyFieldGuardrails50Rows` | **46,213 ns/op** | 203 allocs / 19,335 B |
+| `BenchmarkCircuitBreakerAndRateLimiterContention` | **105.5 ns/op** | 0 allocs / 0 B |
+| `BenchmarkSQLASTAnalyzeCacheHitMySQL` | **244.2 ns/op** | 0 allocs / 0 B |
+| `BenchmarkSQLASTAnalyzeCacheHitPG` | **286.1 ns/op** | 0 allocs / 0 B |
+| `BenchmarkSQLASTRewritePlaceholders` | **1,355 ns/op** | 3 allocs / 320 B |
+| `BenchmarkKeysetCursorSignVerify` | **12,730 ns/op** | 32 allocs / 2,534 B |
+| `BenchmarkDataPlaneHTTPInvokeParallel/CacheHit` | **80.3 µs/op** | parallel 4-core cached `/svc/*` |
+| `BenchmarkMCPConsumerDirectModeParallel` | **76.8 µs/op** | parallel 4-core direct `/mcp` |
 
+- **Full Benchmarks & Methodology**: [docs/benchmarks.md](./docs/benchmarks.md)
+- **Makefile Automation**: `make web`, `make build`, `make test`, `make bench`, `make demo`, `make docker`
 - **Distroless Container**: [deploy/Dockerfile](./deploy/Dockerfile) (`gcr.io/distroless/static-debian12:nonroot`, built-in `/bastionsql healthcheck`)
 - **Docker Compose**: [deploy/docker-compose.demo.yml](./deploy/docker-compose.demo.yml), [deploy/docker-compose.yml](./deploy/docker-compose.yml), [deploy/docker-compose.split.yml](./deploy/docker-compose.split.yml)
 - **Helm Chart**: [deploy/helm/bastionsql/](./deploy/helm/bastionsql/Chart.yaml)

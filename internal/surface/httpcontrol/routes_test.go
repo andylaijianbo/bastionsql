@@ -1,0 +1,399 @@
+package httpcontrol
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/bastionsql/bastionsql/internal/contract"
+	"github.com/bastionsql/bastionsql/internal/governance"
+	"github.com/bastionsql/bastionsql/internal/governance/policy"
+	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/bastionsql/bastionsql/internal/store/crypto"
+	"github.com/bastionsql/bastionsql/internal/store/migrations"
+	"github.com/bastionsql/bastionsql/internal/store/sqlite"
+	"github.com/go-chi/chi/v5"
+)
+
+func TestControlPlaneAuthCSRFDeviceAndAudit(t *testing.T) {
+	ctx := context.Background()
+	kr, err := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatalf("NewKeyRing: %v", err)
+	}
+	st, err := sqlite.NewStore(ctx, "file:ctrl_routes_test?mode=memory&cache=shared", migrations.FS, kr, []byte("ctrl-hmac-test-secret-0123456789"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	pwHash, err := HashPassword("demo-secret")
+	if err != nil {
+		t.Fatalf("HashPassword: %v", err)
+	}
+	if !VerifyPassword(pwHash, "demo-secret") || VerifyPassword(pwHash, "wrong") {
+		t.Fatalf("VerifyPassword behaved unexpectedly")
+	}
+	if err := st.UpsertAccount(ctx, store.AccountRecord{
+		ID: "admin", Name: "Admin", Kind: "human", Roles: []string{governance.RolePlatformAdmin}, Status: "active", PasswordHash: pwHash,
+	}); err != nil {
+		t.Fatalf("UpsertAccount: %v", err)
+	}
+	authorTok := "bsql_a_test_author_token_12345"
+	if err := st.CreateAuthorToken(ctx, store.AuthorTokenRecord{
+		ID: "atok_1", AccountID: "admin", Name: "cli", Prefix: authorTok[:12], TokenHash: hash.SHA256Hex([]byte(authorTok)),
+	}); err != nil {
+		t.Fatalf("CreateAuthorToken: %v", err)
+	}
+
+	gov := governance.NewService(st, &policy.Policy{Version: "1", ADR: "0030", Hash: "p1"}, governance.Options{})
+	h := NewHandler(st, gov, nil, nil, nil)
+	r := chi.NewRouter()
+	h.Mount(r)
+
+	// 1. Consumer credential rejected on Control Plane with 403
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/apis", nil)
+	req.Header.Set("Authorization", "Bearer bsql_c_consumer_not_allowed")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("consumer token status = %d, want 403", rec.Code)
+	}
+
+	// 2. Interactive login -> session cookie + CSRF token
+	loginBody, _ := json.Marshal(map[string]string{"username": "admin", "password": "demo-secret"})
+	req = httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var loginResp map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &loginResp)
+	csrfTok, _ := loginResp["csrfToken"].(string)
+	var sessCookie *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+	if sessCookie == nil || csrfTok == "" {
+		t.Fatalf("missing session cookie or csrfToken: %+v", loginResp)
+	}
+
+	// 3. Session cookie POST without X-Bastion-CSRF rejected with 403; with CSRF succeeds
+	consBody := []byte(`{"id":"cons_1","name":"Agent One"}`)
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/consumers", bytes.NewReader(consBody))
+	req.AddCookie(sessCookie)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("missing CSRF POST status = %d, want 403", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/consumers", bytes.NewReader(consBody))
+	req.AddCookie(sessCookie)
+	req.Header.Set("X-Bastion-CSRF", csrfTok)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid CSRF POST status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 4. Device flow: start -> approve -> poll token
+	req = httptest.NewRequest(http.MethodPost, "/auth/device/start", nil)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	var devStart struct {
+		DeviceCode string `json:"deviceCode"`
+		UserCode   string `json:"userCode"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &devStart)
+
+	appBody, _ := json.Marshal(map[string]any{"userCode": devStart.UserCode, "approve": true})
+	req = httptest.NewRequest(http.MethodPost, "/auth/device/approve", bytes.NewReader(appBody))
+	req.Header.Set("Authorization", "Bearer "+authorTok)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("device approve status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	pollBody, _ := json.Marshal(map[string]string{"deviceCode": devStart.DeviceCode})
+	req = httptest.NewRequest(http.MethodPost, "/auth/device/token", bytes.NewReader(pollBody))
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	var pollResp struct {
+		Status string `json:"status"`
+		Token  string `json:"token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &pollResp)
+	if rec.Code != http.StatusOK || pollResp.Status != "approved" || pollResp.Token == "" {
+		t.Fatalf("device poll = (%d, %+v)", rec.Code, pollResp)
+	}
+
+	// 5. Audit endpoint verifies HMAC hash chain
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/audit", nil)
+	req.Header.Set("Authorization", "Bearer "+pollResp.Token)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	var auditResp struct {
+		Verified bool `json:"verified"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &auditResp)
+	if rec.Code != http.StatusOK || !auditResp.Verified {
+		t.Fatalf("/api/v1/audit = (%d, %s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestControlPlaneCatalogOpenAPIAndAccessRequests(t *testing.T) {
+	ctx := context.Background()
+	kr, _ := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	st, err := sqlite.NewStore(ctx, "file:ctrl_catalog_test?mode=memory&cache=shared", migrations.FS, kr, []byte("ctrl-hmac-test-secret-0123456789"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	if err := st.UpsertAccount(ctx, store.AccountRecord{ID: "bob", Name: "Bob", Kind: "human", Roles: []string{governance.RoleViewer}, Status: "active"}); err != nil {
+		t.Fatalf("UpsertAccount bob: %v", err)
+	}
+	if err := st.UpsertAccount(ctx, store.AccountRecord{ID: "rev", Name: "Reviewer", Kind: "human", Roles: []string{governance.RoleReviewer}, Status: "active"}); err != nil {
+		t.Fatalf("UpsertAccount rev: %v", err)
+	}
+	bobTok, revTok := "bsql_a_bob_viewer_tok_12345", "bsql_a_rev_tok_12345"
+	_ = st.CreateAuthorToken(ctx, store.AuthorTokenRecord{ID: "atok_bob", AccountID: "bob", Name: "bob", Prefix: bobTok[:12], TokenHash: hash.SHA256Hex([]byte(bobTok))})
+	_ = st.CreateAuthorToken(ctx, store.AuthorTokenRecord{ID: "atok_rev", AccountID: "rev", Name: "rev", Prefix: revTok[:12], TokenHash: hash.SHA256Hex([]byte(revTok))})
+
+	def := contract.APIDefinition{
+		API: contract.APIMeta{ID: "orders_doc", Name: "Orders", Kind: contract.KindSQLRead, Method: "GET", Path: "/commerce/orders", Toolset: "commerce"},
+		SQL: "SELECT id, status FROM orders",
+	}
+	defJSON, _ := json.Marshal(def)
+	defHash, _ := hash.DefinitionHash(def)
+	_ = st.UpsertAPI(ctx, store.APIRecord{ID: "orders_doc", Name: "Orders", ActiveReleaseNo: 1})
+	_ = st.CreateRelease(ctx, store.ReleaseRecord{APIID: "orders_doc", ReleaseNo: 1, Environment: "prod", DefinitionJSON: defJSON, DefinitionHash: defHash, CreatedBy: "rev"})
+	_ = st.UpsertConsumer(ctx, store.ConsumerRecord{ID: "cons_doc", Name: "Portal", Kind: "service", Status: "active"})
+
+	gov := governance.NewService(st, &policy.Policy{Version: "1", ADR: "0031", Hash: "p1"}, governance.Options{})
+	h := NewHandler(st, gov, nil, nil, nil)
+	r := chi.NewRouter()
+	h.Mount(r)
+
+	// 1. Catalog OpenAPI 3.1 endpoint returns valid OpenAPI 3.1 JSON
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/catalog/openapi?apiId=orders_doc&env=prod", nil)
+	req.Header.Set("Authorization", "Bearer "+bobTok)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/api/v1/catalog/openapi status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if err := contract.ValidateOpenAPI31(rec.Body.Bytes()); err != nil {
+		t.Fatalf("ValidateOpenAPI31 failed: %v", err)
+	}
+
+	// 2. Viewer submits access request -> reviewer approves -> binding auto-created
+	body, _ := json.Marshal(map[string]any{"consumerId": "cons_doc", "apiId": "orders_doc", "environment": "prod", "rateLimitPerMin": 90, "reason": "Reporting dashboard"})
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/access-requests", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+bobTok)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/v1/access-requests status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var created store.AccessRequestRecord
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+
+	appBody, _ := json.Marshal(map[string]string{"comment": "approved for prod"})
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/access-requests/"+created.ID+"/approve", bytes.NewReader(appBody))
+	req.Header.Set("Authorization", "Bearer "+revTok)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/v1/access-requests/{id}/approve status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if b, err := st.GetBinding(ctx, "cons_doc", "orders_doc", "prod"); err != nil || b == nil || b.RateLimitPerMin != 90 {
+		t.Fatalf("expected auto-created binding with rate=90, got (%+v, %v)", b, err)
+	}
+}
+
+func TestControlPlaneUsersRBACComponentsAndRevocation(t *testing.T) {
+	ctx := context.Background()
+	kr, _ := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	st, err := sqlite.NewStore(ctx, "file:ctrl_iam_comp_test?mode=memory&cache=shared", migrations.FS, kr, []byte("ctrl-hmac-test-secret-0123456789"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "admin", Name: "Platform Admin", Kind: "human", Roles: []string{governance.RolePlatformAdmin}, Status: "active"})
+	adminTok := "bsql_a_admin_iam_test_12345"
+	_ = st.CreateAuthorToken(ctx, store.AuthorTokenRecord{ID: "atok_admin", AccountID: "admin", Name: "admin-cli", Prefix: adminTok[:12], TokenHash: hash.SHA256Hex([]byte(adminTok))})
+
+	pol := &policy.Policy{Version: "1", ADR: "0031", Hash: "p1", Rules: []policy.Rule{{ID: "R2", Outcome: "Approval", RequiredRole: "reviewer", RequiredCount: 1}}}
+	gov := governance.NewService(st, pol, governance.Options{})
+	h := NewHandler(st, gov, nil, nil, nil)
+	r := chi.NewRouter()
+	h.Mount(r)
+
+	doReq := func(method, path, tok string, payload any) *httptest.ResponseRecorder {
+		var body []byte
+		if payload != nil {
+			body, _ = json.Marshal(payload)
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(body))
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Custom RBAC role creation + validation
+	if rec := doReq(http.MethodPost, "/api/v1/roles", adminTok, map[string]any{"id": "viewer", "name": "Bad", "permissions": []string{"api:read"}}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("overwrite builtin role status = %d, want 400", rec.Code)
+	}
+	if rec := doReq(http.MethodPost, "/api/v1/roles", adminTok, map[string]any{"id": "auditor", "name": "Audit Lead", "description": "Read-only auditor", "permissions": []string{"api:read"}}); rec.Code != http.StatusOK {
+		t.Fatalf("create custom role status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodGet, "/api/v1/roles", adminTok, nil); rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/roles status = %d", rec.Code)
+	}
+
+	// 2. Account CRUD, self-disable guard, author token lifecycle
+	if rec := doReq(http.MethodPost, "/api/v1/accounts", adminTok, map[string]any{"id": "dev1", "name": "Dev One", "roles": []string{"author", "auditor"}, "department": "eng"}); rec.Code != http.StatusOK {
+		t.Fatalf("create account status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodPost, "/api/v1/accounts/admin/status", adminTok, map[string]string{"status": "disabled"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("self-disable status = %d, want 400", rec.Code)
+	}
+	tokRec := doReq(http.MethodPost, "/api/v1/accounts/dev1/tokens", adminTok, map[string]any{"name": "ci-cli", "expiresInDays": 30})
+	if tokRec.Code != http.StatusOK {
+		t.Fatalf("issue author token status = %d body=%s", tokRec.Code, tokRec.Body.String())
+	}
+	var tokResp struct {
+		TokenID string `json:"tokenId"`
+		Token   string `json:"token"`
+	}
+	_ = json.Unmarshal(tokRec.Body.Bytes(), &tokResp)
+
+	// Non-admin cannot revoke admin's token, CAN revoke own token
+	if rec := doReq(http.MethodDelete, "/api/v1/author-tokens/atok_admin", tokResp.Token, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin revoke other token status = %d, want 403", rec.Code)
+	}
+	if rec := doReq(http.MethodDelete, "/api/v1/author-tokens/"+tokResp.TokenID, tokResp.Token, nil); rec.Code != http.StatusOK {
+		t.Fatalf("self revoke token status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodGet, "/api/v1/roles", tokResp.Token, nil); rec.Code == http.StatusOK {
+		t.Fatalf("expected revoked author token to be rejected, got 200")
+	}
+
+	// Disable/re-enable account
+	if rec := doReq(http.MethodPost, "/api/v1/accounts/dev1/status", adminTok, map[string]string{"status": "disabled"}); rec.Code != http.StatusOK {
+		t.Fatalf("disable account status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodDelete, "/api/v1/roles/auditor", adminTok, nil); rec.Code != http.StatusOK {
+		t.Fatalf("delete custom role status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Policy inspection + API components CRUD
+	if rec := doReq(http.MethodGet, "/api/v1/policy", adminTok, nil); rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/policy status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodPost, "/api/v1/components", adminTok, map[string]any{
+		"id": "comp_mask_test", "kind": "mask_profile", "name": "Test Mask", "spec": map[string]any{"fields": []map[string]any{{"name": "email", "permission": "Masked", "mask": "email"}}},
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/v1/components status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodDelete, "/api/v1/components/comp_mask_test", adminTok, nil); rec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/v1/components/{id} status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 4. Consumer credential & binding revocation
+	_ = st.UpsertConsumer(ctx, store.ConsumerRecord{ID: "cons_rev", Name: "Revoke Bot", Kind: "agent", Status: "active"})
+	rawKey := "bsql_c_revoke_key_test_123456"
+	_ = st.CreateConsumerCredential(ctx, store.ConsumerCredentialRecord{ID: "cred_rev", ConsumerID: "cons_rev", Name: "bot", Prefix: rawKey[:12], SecretHash: hash.SHA256Hex([]byte(rawKey))})
+	_ = st.UpsertBinding(ctx, store.AccessBindingRecord{ID: "bind_rev", ConsumerID: "cons_rev", APIID: "orders", Environment: "prod", RateLimitPerMin: 60, ApprovedBy: "admin"})
+
+	if rec := doReq(http.MethodDelete, "/api/v1/credentials/cred_rev", adminTok, nil); rec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/v1/credentials/{id} status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if cons, _ := st.AuthenticateConsumerBySecretHash(ctx, hash.SHA256Hex([]byte(rawKey))); cons != nil {
+		t.Fatalf("expected revoked consumer credential to fail auth")
+	}
+	if rec := doReq(http.MethodDelete, "/api/v1/bindings/bind_rev", adminTok, nil); rec.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/v1/bindings/{id} status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if b, _ := st.GetBinding(ctx, "cons_rev", "orders", "prod"); b != nil {
+		t.Fatalf("expected revoked binding to not return active binding, got %+v", b)
+	}
+}
+
+func TestCustomRoleRuntimePermissionEnforcement(t *testing.T) {
+	ctx := context.Background()
+	kr, _ := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	st, err := sqlite.NewStore(ctx, "file:ctrl_custom_rbac_test?mode=memory&cache=shared", migrations.FS, kr, []byte("ctrl-hmac-test-secret-0123456789"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	// Custom role granting strictly component:manage and consumer:manage (NOT iam:manage or api:approve)
+	_ = st.UpsertRole(ctx, store.RoleRecord{
+		ID: "ops_operator", Name: "Ops Operator", Permissions: []string{"api:read", "component:manage", "consumer:manage"}, CreatedBy: "system",
+	})
+	_ = st.UpsertAccount(ctx, store.AccountRecord{
+		ID: "op1", Name: "Operator One", Kind: "human", Roles: []string{"ops_operator"}, Status: "active",
+	})
+	opTok := "bsql_a_custom_role_op1_token_1234"
+	_ = st.CreateAuthorToken(ctx, store.AuthorTokenRecord{
+		ID: "atok_op1", AccountID: "op1", Name: "cli", Prefix: opTok[:12], TokenHash: hash.SHA256Hex([]byte(opTok)),
+	})
+
+	gov := governance.NewService(st, &policy.Policy{Version: "1", ADR: "0031", Hash: "p1"}, governance.Options{})
+	h := NewHandler(st, gov, nil, nil, nil)
+	r := chi.NewRouter()
+	h.Mount(r)
+
+	doReq := func(method, path string, payload any) *httptest.ResponseRecorder {
+		var body []byte
+		if payload != nil {
+			body, _ = json.Marshal(payload)
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+opTok)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. whoami reports resolved permissions for custom role
+	whoRec := doReq(http.MethodGet, "/api/v1/whoami", nil)
+	if whoRec.Code != http.StatusOK || !bytes.Contains(whoRec.Body.Bytes(), []byte("consumer:manage")) {
+		t.Fatalf("whoami expected consumer:manage permission, got (%d) %s", whoRec.Code, whoRec.Body.String())
+	}
+
+	// 2. Allowed by custom role: create component + create/disable consumer
+	if rec := doReq(http.MethodPost, "/api/v1/components", map[string]any{"id": "comp_op1", "kind": "mask_profile", "name": "OpMask", "spec": map[string]any{}}); rec.Code != http.StatusOK {
+		t.Fatalf("custom role component:manage denied: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodPost, "/api/v1/consumers", map[string]any{"id": "cons_op1", "name": "OpBot"}); rec.Code != http.StatusOK {
+		t.Fatalf("custom role consumer:manage denied: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodPost, "/api/v1/consumers/cons_op1/status", map[string]string{"status": "disabled"}); rec.Code != http.StatusOK {
+		t.Fatalf("custom role consumer status update denied: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Denied by custom role: iam:manage & datasource:manage & api:edit
+	if rec := doReq(http.MethodPost, "/api/v1/accounts", map[string]any{"id": "x1", "name": "X", "roles": []string{"viewer"}}); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for account creation without iam:manage, got %d", rec.Code)
+	}
+	if rec := doReq(http.MethodPost, "/api/v1/datasources", map[string]any{"name": "ds", "dialect": "sqlite", "path": ":memory:"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for datasource without datasource:manage, got %d", rec.Code)
+	}
+}

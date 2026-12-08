@@ -1,14 +1,18 @@
 package httpcontrol
 
 import (
+	"context"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,19 +21,23 @@ import (
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine"
 	"github.com/bastionsql/bastionsql/internal/engine/datasource"
+	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
+	"github.com/bastionsql/bastionsql/internal/engine/ratelimit"
 	"github.com/bastionsql/bastionsql/internal/governance"
-	"github.com/bastionsql/bastionsql/internal/governance/policy"
 	"github.com/bastionsql/bastionsql/internal/kernel/bundle"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
+	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
 )
 
-const sessionCookieName = "bastion_session"
+const (
+	sessionCookieName = "bastion_session"
+	maxPendingDevices = 1024
+)
 
-// SystemInfoProvider supplies runtime status for GET /api/v1/system/info.
 type SystemInfoProvider interface {
 	Role() string
 	Mode() string
@@ -39,46 +47,46 @@ type SystemInfoProvider interface {
 }
 
 type deviceEntry struct {
-	DeviceCode string
-	UserCode   string
-	ExpiresAt  time.Time
-	Approved   bool
-	Denied     bool
-	Token      string
-	Account    *store.AccountRecord
+	DeviceCode, UserCode, Token string
+	ExpiresAt                   time.Time
+	Approved, Denied            bool
+	Account                     *store.AccountRecord
 }
 
-// Handler mounts all Control Plane HTTP authentication, API governance, IAM,
-// observability, snapshot, and SSE endpoints.
+const dummyPBKDF2Hash = "pbkdf2_sha256$100000$000102030405060708090a0b0c0d0e0f$000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f"
+
 type Handler struct {
-	store      store.Store
-	gov        *governance.Service
-	execSvc    *engine.ExecutionService
-	dsRegistry *datasource.Registry
-	sysInfo    SystemInfoProvider
-
-	deviceMu sync.Mutex
-	devices  map[string]*deviceEntry
+	store        store.Store
+	gov          *governance.Service
+	execSvc      *engine.ExecutionService
+	dsRegistry   *datasource.Registry
+	sysInfo      SystemInfoProvider
+	webhookDisp  *governance.WebhookDispatcher
+	loginLimiter *ratelimit.Limiter
+	trustProxy   bool
+	closeOnce    sync.Once
+	closeCh      chan struct{}
+	deviceMu     sync.Mutex
+	devices      map[string]*deviceEntry
 }
 
-func NewHandler(
-	st store.Store,
-	gov *governance.Service,
-	execSvc *engine.ExecutionService,
-	dsRegistry *datasource.Registry,
-	sysInfo SystemInfoProvider,
-) *Handler {
-	return &Handler{
-		store:      st,
-		gov:        gov,
-		execSvc:    execSvc,
-		dsRegistry: dsRegistry,
-		sysInfo:    sysInfo,
-		devices:    make(map[string]*deviceEntry),
+func (h *Handler) SetWebhookDispatcher(d *governance.WebhookDispatcher) { h.webhookDisp = d }
+func (h *Handler) SetTrustProxy(trust bool)                           { h.trustProxy = trust }
+func (h *Handler) Close() {
+	if h == nil || h.closeCh == nil {
+		return
 	}
+	h.closeOnce.Do(func() { close(h.closeCh) })
 }
 
-// HashPassword produces a salted PBKDF2-SHA256 password hash suitable for AccountRecord.PasswordHash.
+func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.ExecutionService, dsRegistry *datasource.Registry, sysInfo SystemInfoProvider, optLimiter ...*ratelimit.Limiter) *Handler {
+	lim := ratelimit.NewLimiter(nil)
+	if len(optLimiter) > 0 && optLimiter[0] != nil {
+		lim = optLimiter[0]
+	}
+	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry, sysInfo: sysInfo, loginLimiter: lim, closeCh: make(chan struct{}), devices: make(map[string]*deviceEntry)}
+}
+
 func HashPassword(password string) (string, error) {
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
@@ -91,190 +99,360 @@ func HashPassword(password string) (string, error) {
 	return fmt.Sprintf("pbkdf2_sha256$100000$%s$%s", hex.EncodeToString(salt), hex.EncodeToString(dk)), nil
 }
 
-// VerifyPassword compares a plaintext password against a stored HashPassword digest in constant time.
 func VerifyPassword(stored, password string) bool {
 	parts := strings.Split(stored, "$")
 	if len(parts) != 4 || parts[0] != "pbkdf2_sha256" {
 		return false
 	}
 	iter, err := strconv.Atoi(parts[1])
-	if err != nil || iter < 1000 {
-		return false
-	}
-	salt, err := hex.DecodeString(parts[2])
-	if err != nil {
-		return false
-	}
-	want, err := hex.DecodeString(parts[3])
-	if err != nil {
+	salt, err1 := hex.DecodeString(parts[2])
+	want, err2 := hex.DecodeString(parts[3])
+	if err != nil || iter < 1000 || err1 != nil || err2 != nil {
 		return false
 	}
 	got, err := pbkdf2.Key(sha256.New, password, salt, iter, len(want))
-	if err != nil {
-		return false
-	}
-	return subtle.ConstantTimeCompare(got, want) == 1
+	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
 }
 
-// Mount attaches /auth/* and /api/v1/* routes to r.
+type actorCtxKey struct{}
+
+func jsonEP[Req any](h *Handler, perm func(*store.AccountRecord) bool, denyMsg string, maxBytes int64, fn func(*http.Request, *store.AccountRecord, Req) (any, error)) http.HandlerFunc {
+	return h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
+		if perm != nil && !perm(actor) {
+			httpx.WriteError(w, r, berr.New(berr.CodeForbidden, denyMsg))
+			return
+		}
+		var req Req
+		if maxBytes >= 0 {
+			if err := httpx.DecodeJSON(w, r, maxBytes, &req); err != nil {
+				httpx.WriteError(w, r, err)
+				return
+			}
+		}
+		res, err := fn(r, actor, req)
+		writeRes(w, r, res, err)
+	})
+}
+
+func jsonPermEP[Req any](h *Handler, permKey, denyMsg string, maxBytes int64, fn func(*http.Request, *store.AccountRecord, Req) (any, error)) http.HandlerFunc {
+	return h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
+		allowed := governance.CanManageIAM(actor)
+		if h.gov != nil {
+			allowed = h.gov.HasPermission(r.Context(), actor, permKey)
+		}
+		if !allowed {
+			httpx.WriteError(w, r, berr.New(berr.CodeForbidden, denyMsg))
+			return
+		}
+		var req Req
+		if maxBytes >= 0 {
+			if err := httpx.DecodeJSON(w, r, maxBytes, &req); err != nil {
+				httpx.WriteError(w, r, err)
+				return
+			}
+		}
+		res, err := fn(r, actor, req)
+		writeRes(w, r, res, err)
+	})
+}
+
+func (h *Handler) accountPayload(ctx context.Context, a *store.AccountRecord) map[string]any {
+	dto := accountDTO(a)
+	if h.gov != nil {
+		dto["permissions"] = h.gov.EffectivePermissions(ctx, a)
+	}
+	return dto
+}
+
+func (h *Handler) hasAnyPerm(ctx context.Context, actor *store.AccountRecord, perms ...string) bool {
+	if h.gov == nil {
+		return governance.CanManageIAM(actor)
+	}
+	for _, p := range perms {
+		if h.gov.HasPermission(ctx, actor, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Handler) requireAnyPerm(denyMsg string, fn http.HandlerFunc, perms ...string) http.HandlerFunc {
+	return h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
+		if !h.hasAnyPerm(r.Context(), actor, perms...) {
+			httpx.WriteError(w, r, berr.New(berr.CodeForbidden, denyMsg))
+			return
+		}
+		fn(w, r)
+	})
+}
+
+func writeRes(w http.ResponseWriter, r *http.Request, payload any, err error) {
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, payload)
+}
+
 func (h *Handler) Mount(r chi.Router) {
 	r.Post("/auth/login", h.handleLogin)
 	r.Post("/auth/logout", h.handleLogout)
 	r.Get("/auth/session", h.handleSession)
 	r.Post("/auth/device/start", h.handleDeviceStart)
 	r.Post("/auth/device/token", h.handleDeviceToken)
-	r.Post("/auth/device/approve", h.requireControlAuth(h.handleDeviceApprove))
+	r.Post("/auth/device/approve", jsonEP(h, nil, "", 0, func(r *http.Request, acc *store.AccountRecord, body struct {
+		UserCode string `json:"userCode"`
+		Approve  *bool  `json:"approve"`
+	}) (any, error) {
+		return h.approveDevice(r.Context(), acc, body.UserCode, body.Approve == nil || *body.Approve)
+	}))
 
 	r.Route("/api/v1", func(api chi.Router) {
 		api.Use(h.controlAuthMiddleware)
-
 		api.Get("/system/info", h.handleSystemInfo)
-
+		api.Get("/whoami", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) {
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{"account": h.accountPayload(r.Context(), a)})
+		}))
 		api.Get("/datasources", h.handleListDatasources)
-		api.Post("/datasources", h.handleUpsertDatasource)
-		api.Post("/datasources/{id}/test", h.handleTestDatasource)
-		api.Get("/datasources/{id}/schema", h.handleIntrospectDatasource)
+		api.Post("/datasources", jsonPermEP(h, "datasource:manage", "datasource:manage permission required", 0, h.upsertDatasource))
+		api.Post("/datasources/{id}/test", h.requireAnyPerm("datasource:manage or api:edit permission required to test datasources", func(w http.ResponseWriter, r *http.Request) {
+			httpx.WriteJSON(w, http.StatusOK, h.dsRegistry.TestConnection(r.Context(), chi.URLParam(r, "id")))
+		}, "datasource:manage", "api:edit", "api:approve"))
+		api.Get("/datasources/{id}/schema", h.requireAnyPerm("datasource:manage or api:edit permission required to introspect schema", func(w http.ResponseWriter, r *http.Request) {
+			res, err := h.dsRegistry.IntrospectSchema(r.Context(), chi.URLParam(r, "id"))
+			writeRes(w, r, res, err)
+		}, "datasource:manage", "api:edit", "api:approve"))
 
 		api.Get("/apis", h.handleListAPIs)
-		api.Post("/apis", h.handleSaveAPI)
+		api.Post("/apis", jsonEP(h, nil, "", 0, func(r *http.Request, actor *store.AccountRecord, req struct {
+			ID              string                      `json:"id"`
+			Definition      contract.APIDefinition      `json:"definition"`
+			AcceptanceCases []governance.AcceptanceCase `json:"acceptanceCases"`
+		}) (any, error) {
+			saved, ir, err := h.gov.SaveAPIDraft(r.Context(), actor, governance.ViaHTTP, httpx.FirstNonEmpty(req.ID, req.Definition.API.ID), req.Definition, req.AcceptanceCases)
+			return map[string]any{"api": saved, "capability": ir}, err
+		}))
 		api.Get("/apis/{id}", h.handleGetAPI)
-		api.Post("/apis/{id}/lock", h.handleAcquireLock)
-		api.Delete("/apis/{id}/lock", h.handleReleaseLock)
-		api.Post("/apis/{id}/debug-run", h.handleDebugRun)
-		api.Get("/apis/{id}/releases", h.handleListReleases)
-		api.Post("/apis/{id}/rollback", h.handleRollback)
+		api.Post("/apis/{id}/lock", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) { return h.gov.AcquireEditLock(r.Context(), a, chi.URLParam(r, "id")) }))
+		api.Delete("/apis/{id}/lock", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) { return map[string]any{"ok": true}, h.gov.ReleaseEditLock(r.Context(), a, chi.URLParam(r, "id")) }))
+		api.Post("/apis/{id}/debug-run", jsonPermEP(h, "api:edit", "api:edit permission required to execute debug runs", 0, func(r *http.Request, actor *store.AccountRecord, req struct {
+			Environment, Env string
+			Params           map[string]any          `json:"params"`
+			Fields           []string                `json:"fields"`
+			MaxRows          int                     `json:"maxRows"`
+			TimeoutMs        int                     `json:"timeoutMs"`
+			Definition       *contract.APIDefinition `json:"definition"`
+		}) (any, error) {
+			return h.execSvc.ExecuteDebug(r.Context(), engine.DebugRequest{
+				ActorID: actor.ID, APIID: chi.URLParam(r, "id"), Environment: httpx.FirstNonEmpty(req.Environment, req.Env, "dev"),
+				Params: req.Params, RequestedFields: req.Fields, MaxRows: req.MaxRows, TimeoutMs: req.TimeoutMs, DefinitionOverride: req.Definition,
+			})
+		}))
+		api.Get("/apis/{id}/releases", func(w http.ResponseWriter, r *http.Request) { items, err := h.store.ListReleases(r.Context(), chi.URLParam(r, "id"), r.URL.Query().Get("env")); writeRes(w, r, map[string]any{"items": items}, err) })
+		api.Post("/apis/{id}/cache/purge", jsonPermEP(h, "api:edit", "api:edit permission required to purge API cache", -1, func(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
+			apiID := chi.URLParam(r, "id")
+			purged := 0
+			if h.execSvc != nil {
+				purged = h.execSvc.PurgeCache(apiID)
+			}
+			_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "api.cache_purged", ResourceType: "api", ResourceID: apiID, Summary: fmt.Sprintf("Purged %d cached responses for %s", purged, apiID)})
+			return map[string]any{"purged": purged, "apiId": apiID}, nil
+		}))
+		api.Post("/apis/{id}/rollback", jsonEP(h, nil, "", 0, func(r *http.Request, a *store.AccountRecord, b struct {
+			TargetVersion int    `json:"targetVersion"`
+			Environment   string `json:"environment"`
+		}) (any, error) {
+			rel, err := h.gov.RollbackRelease(r.Context(), a, governance.ViaHTTP, chi.URLParam(r, "id"), httpx.FirstNonEmpty(b.Environment, "dev"), b.TargetVersion)
+			if err == nil && h.execSvc != nil {
+				h.execSvc.InvalidateCatalog()
+			}
+			return rel, err
+		}))
 
-		api.Get("/candidates", h.handleListCandidates)
-		api.Post("/candidates", h.handleProposeCandidate)
-		api.Post("/candidates/{id}/acceptance", h.handleRunAcceptance)
-		api.Post("/candidates/{id}/approve", h.handleApproveCandidate)
-		api.Post("/candidates/{id}/reject", h.handleRejectCandidate)
-		api.Post("/candidates/{id}/activate", h.handleActivateCandidate)
+		api.Get("/candidates", func(w http.ResponseWriter, r *http.Request) { items, err := h.store.ListCandidates(r.Context(), r.URL.Query().Get("apiId")); writeRes(w, r, map[string]any{"items": items}, err) })
+		api.Post("/candidates", jsonEP(h, nil, "", 0, func(r *http.Request, actor *store.AccountRecord, req struct {
+			APIID           string                      `json:"apiId"`
+			Environment     string                      `json:"environment"`
+			Definition      contract.APIDefinition      `json:"definition"`
+			AcceptanceCases []governance.AcceptanceCase `json:"acceptanceCases"`
+		}) (any, error) {
+			cand, risk, err := h.gov.ProposeCandidate(r.Context(), actor, governance.ViaHTTP, httpx.FirstNonEmpty(req.APIID, req.Definition.API.ID), httpx.FirstNonEmpty(req.Environment, "dev"), req.Definition, req.AcceptanceCases)
+			return map[string]any{"candidate": cand, "risk": risk}, err
+		}))
+		api.Post("/candidates/{id}/acceptance", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {
+			c, rep, err := h.gov.RunCandidateAcceptance(r.Context(), a, chi.URLParam(r, "id"))
+			return map[string]any{"candidate": c, "acceptance": rep}, err
+		}))
+		api.Post("/candidates/{id}/approve", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) { h.decideCandidate(w, r, a, "Approved") }))
+		api.Post("/candidates/{id}/reject", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) { h.decideCandidate(w, r, a, "ChangesRequested") }))
+		api.Post("/candidates/{id}/activate", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {
+			rel, err := h.gov.ActivateCandidate(r.Context(), a, governance.ViaHTTP, chi.URLParam(r, "id"))
+			if err == nil && h.execSvc != nil {
+				h.execSvc.InvalidateCatalog()
+			}
+			return rel, err
+		}))
 
-		api.Get("/consumers", h.handleListConsumers)
-		api.Post("/consumers", h.handleUpsertConsumer)
-		api.Post("/consumers/{id}/credentials", h.handleIssueConsumerCredential)
-
-		api.Get("/bindings", h.handleListBindings)
-		api.Post("/bindings", h.handleUpsertBinding)
-
-		api.Get("/accounts", h.handleListAccounts)
-		api.Get("/invocations", h.handleListInvocations)
-		api.Get("/audit", h.handleListAudit)
+		api.Get("/consumers", h.requireAnyPerm("Insufficient permissions to view consumers", h.handleListConsumers, "consumer:manage", "api:approve", "access:request", "api:edit"))
+		api.Post("/consumers", jsonPermEP(h, "consumer:manage", "consumer:manage permission required to manage consumers", 0, h.upsertConsumer))
+		api.Post("/consumers/{id}/status", jsonPermEP(h, "consumer:manage", "consumer:manage permission required to update consumer status", 0, h.updateConsumerStatus))
+		api.Post("/consumers/{id}/credentials", jsonPermEP(h, "consumer:manage", "consumer:manage permission required to issue consumer credentials", 0, h.issueCredential))
+		api.Delete("/credentials/{id}", jsonPermEP(h, "consumer:manage", "consumer:manage permission required to revoke consumer credentials", -1, h.revokeCredential))
+		api.Get("/bindings", h.requireAnyPerm("Insufficient permissions to view access bindings", func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			items, err := h.store.ListBindings(r.Context(), store.BindingFilter{ConsumerID: q.Get("consumerId"), APIID: q.Get("apiId"), Environment: q.Get("environment")})
+			writeRes(w, r, map[string]any{"items": items}, err)
+		}, "consumer:manage", "api:approve", "access:request", "api:edit"))
+		api.Post("/bindings", jsonPermEP(h, "consumer:manage", "consumer:manage permission required to manage bindings", 0, h.upsertBinding))
+		api.Delete("/bindings/{id}", jsonPermEP(h, "consumer:manage", "consumer:manage permission required to revoke bindings", -1, h.revokeBinding))
+		api.Get("/catalog/openapi", h.handleCatalogOpenAPI)
+		api.Get("/access-requests", h.requireAnyPerm("Insufficient permissions to view access requests", func(w http.ResponseWriter, r *http.Request) {
+			items, err := h.store.ListAccessRequests(r.Context(), r.URL.Query().Get("state"))
+			writeRes(w, r, map[string]any{"items": items}, err)
+		}, "consumer:manage", "api:approve", "access:request", "api:edit"))
+		api.Post("/access-requests", jsonEP(h, governance.CanRequestAccess, "Active account required to request access", 0, func(r *http.Request, a *store.AccountRecord, b struct {
+			ConsumerID      string   `json:"consumerId"`
+			APIID           string   `json:"apiId"`
+			Environment     string   `json:"environment"`
+			RequestedFields []string `json:"requestedFields"`
+			RateLimitPerMin int      `json:"rateLimitPerMin"`
+			Reason          string   `json:"reason"`
+		}) (any, error) {
+			return h.gov.SubmitAccessRequest(r.Context(), a, b.ConsumerID, b.APIID, b.Environment, b.RequestedFields, b.RateLimitPerMin, b.Reason)
+		}))
+		api.Post("/access-requests/{id}/approve", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) { h.decideAccessRequest(w, r, a, "Approved") }))
+		api.Post("/access-requests/{id}/reject", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) { h.decideAccessRequest(w, r, a, "Rejected") }))
+		api.Get("/accounts", h.requireAnyPerm("iam:manage permission required to view accounts", h.handleListAccounts, "iam:manage"))
+		api.Post("/accounts", jsonPermEP(h, "iam:manage", "iam:manage permission required to manage accounts", 0, h.upsertAccount))
+		api.Post("/accounts/{id}/status", jsonPermEP(h, "iam:manage", "iam:manage permission required to update account status", 0, h.updateAccountStatus))
+		api.Get("/accounts/{id}/tokens", h.requireActor(h.handleListAuthorTokens))
+		api.Post("/accounts/{id}/tokens", jsonEP(h, nil, "", 0, h.issueAuthorToken))
+		api.Delete("/author-tokens/{id}", jsonEP(h, nil, "", -1, h.revokeAuthorToken))
+		api.Get("/roles", h.handleListRoles)
+		api.Post("/roles", jsonPermEP(h, "iam:manage", "iam:manage permission required to manage RBAC roles", 0, h.upsertRole))
+		api.Delete("/roles/{id}", jsonPermEP(h, "iam:manage", "iam:manage permission required to delete RBAC roles", -1, h.deleteRole))
+		api.Get("/policy", h.handleGetPolicy)
+		api.Get("/webhooks", jsonPermEP(h, "iam:manage", "iam:manage permission required to view webhooks", -1, func(r *http.Request, _ *store.AccountRecord, _ struct{}) (any, error) {
+			items, err := h.store.ListWebhooks(r.Context())
+			return map[string]any{"items": items}, err
+		}))
+		api.Post("/webhooks", jsonPermEP(h, "iam:manage", "iam:manage permission required to manage webhooks", 0, h.upsertWebhook))
+		api.Delete("/webhooks/{id}", jsonPermEP(h, "iam:manage", "iam:manage permission required to delete webhooks", -1, h.deleteWebhook))
+		api.Post("/webhooks/{id}/test", jsonPermEP(h, "iam:manage", "iam:manage permission required to test webhooks", -1, h.testWebhook))
+		api.Get("/components", func(w http.ResponseWriter, r *http.Request) {
+			items, err := h.store.ListComponents(r.Context(), strings.TrimSpace(r.URL.Query().Get("kind")))
+			writeRes(w, r, map[string]any{"items": items}, err)
+		})
+		api.Post("/components", jsonPermEP(h, "component:manage", "component:manage permission required to manage API components", 0, h.upsertComponent))
+		api.Delete("/components/{id}", jsonPermEP(h, "component:manage", "component:manage permission required to delete API components", -1, h.deleteComponent))
+		api.Get("/invocations", h.requireAnyPerm("Insufficient permissions to view invocations", h.handleListInvocations, "api:approve", "iam:manage", "api:edit"))
+		api.Get("/audit", h.requireAnyPerm("Insufficient permissions to view audit log", h.handleListAudit, "api:approve", "iam:manage", "api:edit"))
 		api.Get("/events", h.handleSSEEvents)
-
-		api.Get("/snapshot/export", h.handleSnapshotExport)
-		api.Post("/snapshot/import", h.handleSnapshotImport)
+		api.Get("/snapshot/export", h.requireAnyPerm("iam:manage permission required to export snapshots", func(w http.ResponseWriter, r *http.Request) {
+			snap, err := bundle.Export(r.Context(), h.store)
+			writeRes(w, r, snap, err)
+		}, "iam:manage"))
+		api.Post("/snapshot/import", jsonPermEP(h, "iam:manage", "iam:manage permission required to import snapshots", 16*1024*1024, func(r *http.Request, a *store.AccountRecord, snap bundle.SnapshotBundle) (any, error) {
+			sum, err := bundle.Import(r.Context(), h.store, a.ID, &snap)
+			if err == nil && h.execSvc != nil {
+				h.execSvc.InvalidateCatalog()
+			}
+			return sum, err
+		}))
 	})
 }
 
-type authContext struct {
-	account *store.AccountRecord
-	session *store.SessionRecord
-}
-
-func (h *Handler) resolveAuth(r *http.Request) (*authContext, *berr.BastionError) {
-	if authz := strings.TrimSpace(r.Header.Get("Authorization")); authz != "" {
-		parts := strings.SplitN(authz, " ", 2)
-		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
-			tok := strings.TrimSpace(parts[1])
-			if strings.HasPrefix(tok, "bsql_c_") {
-				return nil, berr.New(berr.CodeForbidden, "Consumer credentials (bsql_c_*) cannot access the Control Plane")
-			}
-			acc, err := h.store.AuthenticateAuthorByTokenHash(r.Context(), hash.SHA256Hex([]byte(tok)))
-			if err != nil {
-				return nil, berr.New(berr.CodeExecutionFailed, err.Error())
-			}
-			if acc == nil {
-				return nil, berr.New(berr.CodeUnauthenticated, "Invalid or expired author token")
-			}
-			return &authContext{account: acc}, nil
+func (h *Handler) resolveAuth(r *http.Request) (*store.AccountRecord, *store.SessionRecord, *berr.BastionError) {
+	if tok := httpx.ExtractBearerToken(r); tok != "" {
+		if strings.HasPrefix(tok, "bsql_c_") {
+			return nil, nil, berr.New(berr.CodeForbidden, "Consumer credentials (bsql_c_*) cannot access the Control Plane")
 		}
+		acc, err := h.store.AuthenticateAuthorByTokenHash(r.Context(), hash.SHA256Hex([]byte(tok)))
+		if err != nil {
+			return nil, nil, berr.New(berr.CodeExecutionFailed, err.Error())
+		}
+		if acc == nil || !strings.EqualFold(acc.Status, "active") {
+			return nil, nil, berr.New(berr.CodeUnauthenticated, "Invalid, disabled, or expired author token")
+		}
+		return acc, nil, nil
 	}
-
 	cookie, err := r.Cookie(sessionCookieName)
 	if err != nil || strings.TrimSpace(cookie.Value) == "" {
-		return nil, berr.New(berr.CodeUnauthenticated, "Control plane session or author bearer token required")
+		return nil, nil, berr.New(berr.CodeUnauthenticated, "Control plane session or author bearer token required")
 	}
 	sess, err := h.store.GetSession(r.Context(), cookie.Value)
 	if err != nil {
-		return nil, berr.New(berr.CodeExecutionFailed, err.Error())
+		return nil, nil, berr.New(berr.CodeExecutionFailed, err.Error())
 	}
 	if sess == nil {
-		return nil, berr.New(berr.CodeUnauthenticated, "Session expired or invalid")
+		return nil, nil, berr.New(berr.CodeUnauthenticated, "Session expired or invalid")
 	}
-
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
 		csrf := strings.TrimSpace(r.Header.Get("X-Bastion-CSRF"))
 		if csrf == "" || subtle.ConstantTimeCompare([]byte(csrf), []byte(sess.CSRFToken)) != 1 {
-			return nil, berr.New(berr.CodeForbidden, "Missing or invalid X-Bastion-CSRF header")
+			return nil, nil, berr.New(berr.CodeForbidden, "Missing or invalid X-Bastion-CSRF header")
 		}
 	}
-
 	acc, err := h.store.GetAccount(r.Context(), sess.AccountID)
 	if err != nil {
-		return nil, berr.New(berr.CodeExecutionFailed, err.Error())
+		return nil, nil, berr.New(berr.CodeExecutionFailed, err.Error())
 	}
-	if acc == nil || acc.Status == "disabled" {
-		return nil, berr.New(berr.CodeUnauthenticated, "Account unavailable")
+	if acc == nil || !strings.EqualFold(acc.Status, "active") {
+		return nil, nil, berr.New(berr.CodeUnauthenticated, "Account unavailable")
 	}
-	return &authContext{account: acc, session: sess}, nil
+	return acc, sess, nil
 }
 
 func (h *Handler) controlAuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ac, bErr := h.resolveAuth(r)
+		acc, _, bErr := h.resolveAuth(r)
 		if bErr != nil {
-			writeBastionError(w, bErr)
+			httpx.WriteError(w, r, bErr)
 			return
 		}
-		_ = ac
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), actorCtxKey{}, acc)))
 	})
 }
-
-func (h *Handler) requireControlAuth(fn func(w http.ResponseWriter, r *http.Request, acc *store.AccountRecord)) http.HandlerFunc {
+func (h *Handler) requireActor(fn func(http.ResponseWriter, *http.Request, *store.AccountRecord)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ac, bErr := h.resolveAuth(r)
-		if bErr != nil {
-			writeBastionError(w, bErr)
+		if acc, ok := r.Context().Value(actorCtxKey{}).(*store.AccountRecord); ok && acc != nil {
+			fn(w, r, acc)
 			return
 		}
-		fn(w, r, ac.account)
+		if acc, _, bErr := h.resolveAuth(r); bErr != nil {
+			httpx.WriteError(w, r, bErr)
+		} else {
+			fn(w, r, acc)
+		}
 	}
-}
-
-func (h *Handler) actorFromRequest(w http.ResponseWriter, r *http.Request) (*store.AccountRecord, bool) {
-	ac, bErr := h.resolveAuth(r)
-	if bErr != nil {
-		writeBastionError(w, bErr)
-		return nil, false
-	}
-	return ac.account, true
 }
 
 func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "Invalid login JSON"))
+	var body struct{ Username, Password string }
+	if err := httpx.DecodeJSON(w, r, httpx.DefaultMaxJSONBytes, &body); err != nil {
+		httpx.WriteError(w, r, err)
 		return
 	}
 	username := strings.TrimSpace(body.Username)
 	if username == "" || body.Password == "" {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "username and password are required"))
+		httpx.WriteError(w, r, berr.New(berr.CodeValidationFailed, "username and password are required"))
 		return
 	}
-
-	// Match by account ID first, then exact case-insensitive Name.
-	var matched *store.AccountRecord
-	if acc, _ := h.store.GetAccount(r.Context(), username); acc != nil {
-		matched = acc
-	} else {
-		list, err := h.store.ListAccounts(r.Context())
-		if err == nil {
+	clientIP := guardrails.ExtractClientIP(r, h.trustProxy)
+	if clientIP == "" {
+		clientIP = r.RemoteAddr
+	}
+	if err := h.loginLimiter.Allow(r.Context(), "loginip:"+clientIP, 60); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if err := h.loginLimiter.Allow(r.Context(), "login:"+clientIP+":"+strings.ToLower(username), 20); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	matched, _ := h.store.GetAccount(r.Context(), username)
+	if matched == nil {
+		if list, err := h.store.ListAccounts(r.Context()); err == nil {
 			for i := range list {
 				if strings.EqualFold(list[i].Name, username) || strings.EqualFold(list[i].ID, username) {
 					matched, _ = h.store.GetAccount(r.Context(), list[i].ID)
@@ -283,953 +461,937 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if matched == nil || !VerifyPassword(matched.PasswordHash, body.Password) {
-		writeBastionError(w, berr.New(berr.CodeUnauthenticated, "Invalid username or password"))
+	if matched == nil {
+		_ = VerifyPassword(dummyPBKDF2Hash, body.Password)
+		httpx.WriteError(w, r, berr.New(berr.CodeUnauthenticated, "Invalid username or password"))
 		return
 	}
-	if strings.EqualFold(matched.Kind, "agent") || matched.Status == "disabled" {
-		writeBastionError(w, berr.New(berr.CodeForbidden, "Account cannot sign in interactively"))
+	if !VerifyPassword(matched.PasswordHash, body.Password) || !strings.EqualFold(matched.Kind, "human") || !strings.EqualFold(matched.Status, "active") {
+		httpx.WriteError(w, r, berr.New(berr.CodeUnauthenticated, "Invalid username or password"))
 		return
 	}
-
-	sessID := "sess_" + randomHex(16)
-	csrf := randomHex(16)
-	sess := store.SessionRecord{
-		ID:        sessID,
-		AccountID: matched.ID,
-		CSRFToken: csrf,
-		ExpiresAt: time.Now().UTC().Add(12 * time.Hour),
+	if prev, err := r.Cookie(sessionCookieName); err == nil && strings.TrimSpace(prev.Value) != "" {
+		_ = h.store.DeleteSession(r.Context(), prev.Value)
 	}
-	if err := h.store.CreateSession(r.Context(), sess); err != nil {
-		writeError(w, err)
+	sessID, csrf := "sess_"+httpx.RandomHex(16), httpx.RandomHex(16)
+	if err := h.store.CreateSession(r.Context(), store.SessionRecord{ID: sessID, AccountID: matched.ID, CSRFToken: csrf, ExpiresAt: time.Now().UTC().Add(12 * time.Hour)}); err != nil {
+		httpx.WriteError(w, r, err)
 		return
 	}
-
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
-		Value:    sessID,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   12 * 3600,
-	})
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{
-		ActorID:      matched.ID,
-		Action:       "auth.login",
-		ResourceType: "session",
-		ResourceID:   sessID,
-		Summary:      "User signed in to Control Plane",
-	})
-	writeJSON(w, http.StatusOK, map[string]any{
-		"authenticated": true,
-		"csrfToken":     csrf,
-		"account":       accountDTO(matched),
-	})
+	httpx.SetSessionCookie(w, r, sessionCookieName, sessID, 12*3600, h.trustProxy)
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: matched.ID, Action: "auth.login", ResourceType: "session", ResourceID: sessID, Summary: "User signed in to Control Plane"})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"authenticated": true, "csrfToken": csrf, "account": h.accountPayload(r.Context(), matched)})
 }
 
 func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie(sessionCookieName); err == nil && cookie.Value != "" {
-		_ = h.store.DeleteSession(r.Context(), cookie.Value)
+	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
+		if sess, sErr := h.store.GetSession(r.Context(), c.Value); sErr == nil && sess != nil {
+			csrf := strings.TrimSpace(r.Header.Get("X-Bastion-CSRF"))
+			if csrf == "" || subtle.ConstantTimeCompare([]byte(csrf), []byte(sess.CSRFToken)) != 1 {
+				httpx.WriteError(w, r, berr.New(berr.CodeForbidden, "Missing or invalid X-Bastion-CSRF header"))
+				return
+			}
+		}
+		_ = h.store.DeleteSession(r.Context(), c.Value)
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		MaxAge:   -1,
-	})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	httpx.SetSessionCookie(w, r, sessionCookieName, "", -1, h.trustProxy)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (h *Handler) handleSession(w http.ResponseWriter, r *http.Request) {
-	cookie, err := r.Cookie(sessionCookieName)
-	if err != nil || strings.TrimSpace(cookie.Value) == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false})
-		return
+	if c, err := r.Cookie(sessionCookieName); err == nil && strings.TrimSpace(c.Value) != "" {
+		if sess, sErr := h.store.GetSession(r.Context(), c.Value); sErr == nil && sess != nil {
+			if acc, aErr := h.store.GetAccount(r.Context(), sess.AccountID); aErr == nil && acc != nil && strings.EqualFold(acc.Status, "active") {
+				httpx.WriteJSON(w, http.StatusOK, map[string]any{"authenticated": true, "csrfToken": sess.CSRFToken, "account": h.accountPayload(r.Context(), acc)})
+				return
+			}
+		}
 	}
-	sess, err := h.store.GetSession(r.Context(), cookie.Value)
-	if err != nil || sess == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false})
-		return
-	}
-	acc, err := h.store.GetAccount(r.Context(), sess.AccountID)
-	if err != nil || acc == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"authenticated": true,
-		"csrfToken":     sess.CSRFToken,
-		"account":       accountDTO(acc),
-	})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"authenticated": false})
 }
 
-func (h *Handler) handleDeviceStart(w http.ResponseWriter, _ *http.Request) {
-	devCode := randomHex(16)
-	userCode := strings.ToUpper(randomHex(3)[:4]) + "-" + strings.ToUpper(randomHex(3)[:4])
-	entry := &deviceEntry{
-		DeviceCode: devCode,
-		UserCode:   userCode,
-		ExpiresAt:  time.Now().UTC().Add(10 * time.Minute),
+func (h *Handler) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
+	clientIP := guardrails.ExtractClientIP(r, h.trustProxy)
+	if err := h.loginLimiter.Allow(r.Context(), "devstart:"+clientIP, 15); err != nil {
+		httpx.WriteError(w, r, err)
+		return
 	}
+	devCode, userCode, now := httpx.RandomHex(16), strings.ToUpper(httpx.RandomHex(3)[:4])+"-"+strings.ToUpper(httpx.RandomHex(3)[:4]), time.Now().UTC()
 	h.deviceMu.Lock()
-	h.devices[devCode] = entry
-	h.deviceMu.Unlock()
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"deviceCode":       devCode,
-		"userCode":         userCode,
-		"verificationUri":  "/auth/device",
-		"expiresInSeconds": 600,
-		"intervalSeconds":  2,
-	})
-}
-
-func (h *Handler) handleDeviceApprove(w http.ResponseWriter, r *http.Request, acc *store.AccountRecord) {
-	var body struct {
-		UserCode string `json:"userCode"`
-		Approve  *bool  `json:"approve"`
+	for k, e := range h.devices {
+		if !e.ExpiresAt.After(now) {
+			delete(h.devices, k)
+		}
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "Invalid JSON"))
+	if len(h.devices) >= maxPendingDevices {
+		h.deviceMu.Unlock()
+		httpx.WriteError(w, r, berr.New(berr.CodeRateLimited, "Too many pending device login flows; retry shortly"))
 		return
 	}
-	approve := true
-	if body.Approve != nil {
-		approve = *body.Approve
-	}
+	h.devices[devCode] = &deviceEntry{DeviceCode: devCode, UserCode: userCode, ExpiresAt: now.Add(10 * time.Minute)}
+	h.deviceMu.Unlock()
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deviceCode": devCode, "userCode": userCode, "verificationUri": "/auth/device", "expiresInSeconds": 600, "intervalSeconds": 2})
+}
 
+func (h *Handler) approveDevice(ctx context.Context, acc *store.AccountRecord, userCode string, approve bool) (any, error) {
+	if !strings.EqualFold(acc.Kind, "human") || !strings.EqualFold(acc.Status, "active") {
+		return nil, berr.New(berr.CodeForbidden, "Only active human accounts can approve device flows")
+	}
+	if err := h.loginLimiter.Allow(ctx, "devapprove:"+acc.ID, 15); err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
 	h.deviceMu.Lock()
 	var target *deviceEntry
 	for _, e := range h.devices {
-		if strings.EqualFold(e.UserCode, strings.TrimSpace(body.UserCode)) && e.ExpiresAt.After(time.Now().UTC()) {
+		if strings.EqualFold(e.UserCode, strings.TrimSpace(userCode)) && e.ExpiresAt.After(now) && !e.Approved && !e.Denied {
 			target = e
 			break
 		}
 	}
-	h.deviceMu.Unlock()
-
 	if target == nil {
-		writeBastionError(w, berr.New(berr.CodeNotFound, "Device userCode not found or expired"))
-		return
+		h.deviceMu.Unlock()
+		return nil, berr.New(berr.CodeNotFound, "Device userCode not found or expired")
 	}
 	if !approve {
-		h.deviceMu.Lock()
 		target.Denied = true
 		h.deviceMu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "denied": true})
-		return
+		return map[string]any{"ok": true, "denied": true}, nil
 	}
-
-	rawTok := "bsql_a_" + randomHex(20)
-	tokRec := store.AuthorTokenRecord{
-		ID:         "atok_" + randomHex(8),
-		AccountID:  acc.ID,
-		Name:       "device-flow-" + target.UserCode,
-		Prefix:     rawTok[:12],
-		TokenHash:  hash.SHA256Hex([]byte(rawTok)),
-		ExpiresAt:  ptrTime(time.Now().UTC().Add(30 * 24 * time.Hour)),
-	}
-	if err := h.store.CreateAuthorToken(r.Context(), tokRec); err != nil {
-		writeError(w, err)
-		return
-	}
-
-	h.deviceMu.Lock()
 	target.Approved = true
-	target.Token = rawTok
-	target.Account = acc
 	h.deviceMu.Unlock()
-
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{
-		ActorID:      acc.ID,
-		Action:       "auth.device_approved",
-		ResourceType: "author_token",
-		ResourceID:   tokRec.ID,
-		Summary:      "Device code flow approved",
-	})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	rawTok, exp := "bsql_a_"+httpx.RandomHex(20), now.Add(30*24*time.Hour)
+	tokRec := store.AuthorTokenRecord{ID: "atok_" + httpx.RandomHex(8), AccountID: acc.ID, Name: "device-flow-" + target.UserCode, Prefix: rawTok[:12], TokenHash: hash.SHA256Hex([]byte(rawTok)), ExpiresAt: &exp}
+	if err := h.store.CreateAuthorToken(ctx, tokRec); err != nil {
+		h.deviceMu.Lock()
+		target.Approved = false
+		h.deviceMu.Unlock()
+		return nil, err
+	}
+	h.deviceMu.Lock()
+	target.Token, target.Account = rawTok, acc
+	h.deviceMu.Unlock()
+	_, _ = h.store.AppendAudit(ctx, audit.Event{ActorID: acc.ID, Action: "auth.device_approved", ResourceType: "author_token", ResourceID: tokRec.ID, Summary: "Device code flow approved"})
+	return map[string]any{"ok": true}, nil
 }
 
 func (h *Handler) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
+	clientIP := guardrails.ExtractClientIP(r, h.trustProxy)
+	if err := h.loginLimiter.Allow(r.Context(), "devpoll:"+clientIP, 60); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
 	var body struct {
 		DeviceCode string `json:"deviceCode"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "Invalid JSON"))
+	if err := httpx.DecodeJSON(w, r, httpx.DefaultMaxJSONBytes, &body); err != nil {
+		httpx.WriteError(w, r, err)
 		return
 	}
-
+	code := strings.TrimSpace(body.DeviceCode)
 	h.deviceMu.Lock()
 	defer h.deviceMu.Unlock()
-	entry := h.devices[strings.TrimSpace(body.DeviceCode)]
-	if entry == nil || !entry.ExpiresAt.After(time.Now().UTC()) {
-		writeBastionError(w, berr.New(berr.CodeNotFound, "Unknown or expired deviceCode"))
+	e := h.devices[code]
+	if e == nil || !e.ExpiresAt.After(time.Now().UTC()) {
+		delete(h.devices, code)
+		httpx.WriteError(w, r, berr.New(berr.CodeNotFound, "Unknown or expired deviceCode"))
 		return
 	}
-	if entry.Denied {
-		writeJSON(w, http.StatusOK, map[string]any{"status": "denied"})
+	if e.Denied {
+		delete(h.devices, code)
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "denied"})
 		return
 	}
-	if !entry.Approved {
-		writeJSON(w, http.StatusOK, map[string]any{"status": "pending"})
+	if !e.Approved {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "pending"})
 		return
 	}
-	tok := entry.Token
-	acc := entry.Account
-	delete(h.devices, body.DeviceCode)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":  "approved",
-		"token":   tok,
-		"account": accountDTO(acc),
-	})
+	delete(h.devices, code)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "approved", "token": e.Token, "account": accountDTO(e.Account)})
 }
 
 func (h *Handler) handleSystemInfo(w http.ResponseWriter, _ *http.Request) {
-	pol := h.gov.Policy()
-	var polVersion, polADR, polHash string
-	if pol != nil {
-		polVersion = pol.Version
-		polADR = pol.ADR
-		polHash = pol.Hash
-	}
-	info := map[string]any{
-		"storeDialect":          h.store.Dialect(),
-		"approvalPolicyVersion": polVersion,
-		"approvalPolicyAdr":     polADR,
-		"approvalPolicyHash":    polHash,
+	info := map[string]any{"storeDialect": h.store.Dialect()}
+	if pol := h.gov.Policy(); pol != nil {
+		info["approvalPolicyVersion"], info["approvalPolicyAdr"], info["approvalPolicyHash"] = pol.Version, pol.ADR, pol.Hash
 	}
 	if h.sysInfo != nil {
-		info["role"] = h.sysInfo.Role()
-		info["mode"] = h.sysInfo.Mode()
-		info["wasmWarmupMs"] = h.sysInfo.WasmWarmupMs()
-		info["schemaVersion"] = h.sysInfo.SchemaVersion()
-		info["dataPlaneUrl"] = h.sysInfo.DataPlaneURL()
+		info["role"], info["mode"], info["wasmWarmupMs"], info["schemaVersion"], info["dataPlaneUrl"] = h.sysInfo.Role(), h.sysInfo.Mode(), h.sysInfo.WasmWarmupMs(), h.sysInfo.SchemaVersion(), h.sysInfo.DataPlaneURL()
 	}
-	writeJSON(w, http.StatusOK, info)
+	httpx.WriteJSON(w, http.StatusOK, info)
 }
 
 func (h *Handler) handleListDatasources(w http.ResponseWriter, r *http.Request) {
 	list, err := h.store.ListDatasources(r.Context())
 	if err != nil {
-		writeError(w, err)
+		httpx.WriteError(w, r, err)
 		return
 	}
-	items := make([]map[string]any, 0, len(list))
-	for _, d := range list {
-		items = append(items, map[string]any{
-			"id":          d.ID,
-			"name":        d.Name,
-			"dialect":     d.Dialect,
-			"kind":        d.Dialect,
-			"environment": d.Environment,
-			"status":      d.Status,
-			"ownerTeam":   d.OwnerTeam,
-			"hasSecret":   true,
-			"createdAt":   d.CreatedAt,
-			"updatedAt":   d.UpdatedAt,
-		})
+	items := make([]map[string]any, len(list))
+	for i, d := range list {
+		items[i] = map[string]any{"id": d.ID, "name": d.Name, "dialect": d.Dialect, "kind": d.Dialect, "environment": d.Environment, "status": d.Status, "ownerTeam": d.OwnerTeam, "hasSecret": true, "createdAt": d.CreatedAt, "updatedAt": d.UpdatedAt}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-func (h *Handler) handleUpsertDatasource(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.actorFromRequest(w, r)
-	if !ok {
-		return
-	}
-	if !governance.CanManageIAM(actor) && !governance.CanEditDraft(actor) {
-		writeBastionError(w, berr.New(berr.CodeForbidden, "Account cannot manage datasources"))
-		return
-	}
-	var req struct {
-		ID               string `json:"id"`
-		Name             string `json:"name"`
-		Dialect          string `json:"dialect"`
-		Kind             string `json:"kind"`
-		Environment      string `json:"environment"`
-		ConnectionString string `json:"connectionString"`
-		DSN              string `json:"dsn"`
-		BaseURL          string `json:"baseUrl"`
-		Path             string `json:"path"`
-		OwnerTeam        string `json:"ownerTeam"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "Invalid datasource JSON"))
-		return
-	}
-	dialect := firstNonEmpty(req.Dialect, req.Kind)
+func (h *Handler) upsertDatasource(r *http.Request, actor *store.AccountRecord, req struct{ ID, Name, Dialect, Kind, Environment, ConnectionString, DSN, BaseURL, Path, OwnerTeam string }) (any, error) {
+	dialect := httpx.FirstNonEmpty(req.Dialect, req.Kind)
 	if req.Name == "" || dialect == "" {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "name and dialect/kind are required"))
-		return
+		return nil, berr.New(berr.CodeValidationFailed, "name and dialect/kind are required")
 	}
-	id := req.ID
-	if id == "" {
-		id = "ds_" + randomHex(6)
+	id := httpx.FirstNonEmpty(req.ID, "ds_"+httpx.RandomHex(6))
+	if err := h.store.UpsertDatasource(r.Context(), store.DatasourceRecord{ID: id, Name: req.Name, Dialect: dialect, Environment: httpx.FirstNonEmpty(req.Environment, "dev"), Status: "healthy", OwnerTeam: req.OwnerTeam},
+		store.DatasourceConnection{ConnectionString: httpx.FirstNonEmpty(req.ConnectionString, req.DSN, req.BaseURL), RawPath: req.Path}); err != nil {
+		return nil, err
 	}
-	env := firstNonEmpty(req.Environment, "dev")
-	connStr := firstNonEmpty(req.ConnectionString, req.DSN, req.BaseURL)
-	conn := store.DatasourceConnection{
-		ConnectionString: connStr,
-		RawPath:          req.Path,
+	if h.dsRegistry != nil {
+		h.dsRegistry.Evict(id)
 	}
-	if err := h.store.UpsertDatasource(r.Context(), store.DatasourceRecord{
-		ID:          id,
-		Name:        req.Name,
-		Dialect:     dialect,
-		Environment: env,
-		Status:      "healthy",
-		OwnerTeam:   req.OwnerTeam,
-	}, conn); err != nil {
-		writeError(w, err)
-		return
+	if h.execSvc != nil {
+		h.execSvc.InvalidateCatalog()
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{
-		ActorID:      actor.ID,
-		Action:       "datasource.upserted",
-		ResourceType: "datasource",
-		ResourceID:   id,
-		Summary:      "Datasource configuration saved",
-	})
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "datasource.upserted", ResourceType: "datasource", ResourceID: id, Summary: "Datasource configuration updated"})
 	rec, _, _ := h.store.GetDatasource(r.Context(), id)
-	writeJSON(w, http.StatusOK, rec)
-}
-
-func (h *Handler) handleTestDatasource(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	res := h.dsRegistry.TestConnection(r.Context(), id)
-	writeJSON(w, http.StatusOK, res)
-}
-
-func (h *Handler) handleIntrospectDatasource(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	schema, err := h.dsRegistry.IntrospectSchema(r.Context(), id)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, schema)
+	return rec, nil
 }
 
 func (h *Handler) handleListAPIs(w http.ResponseWriter, r *http.Request) {
 	apis, err := h.store.ListAPIs(r.Context())
 	if err != nil {
-		writeError(w, err)
+		httpx.WriteError(w, r, err)
 		return
 	}
 	releases, err := h.store.ListActiveReleases(r.Context())
 	if err != nil {
-		writeError(w, err)
+		httpx.WriteError(w, r, err)
 		return
 	}
-	relByAPI := map[string]store.ReleaseRecord{}
+	relByAPI := make(map[string]store.ReleaseRecord, len(releases))
 	for _, rel := range releases {
 		if cur, ok := relByAPI[rel.APIID]; !ok || rel.ReleaseNo > cur.ReleaseNo {
 			relByAPI[rel.APIID] = rel
 		}
 	}
-
-	items := make([]map[string]any, 0, len(apis))
-	for _, a := range apis {
-		item := map[string]any{
-			"id":              a.ID,
-			"name":            a.Name,
-			"ownerTeam":       a.OwnerTeam,
-			"ownerId":         a.OwnerID,
-			"activeReleaseNo": a.ActiveReleaseNo,
-			"updatedAt":       a.UpdatedAt,
-		}
+	items := make([]map[string]any, len(apis))
+	for i, a := range apis {
+		item := map[string]any{"id": a.ID, "name": a.Name, "ownerTeam": a.OwnerTeam, "ownerId": a.OwnerID, "activeReleaseNo": a.ActiveReleaseNo, "updatedAt": a.UpdatedAt}
 		if rel, ok := relByAPI[a.ID]; ok {
 			var def any
 			_ = json.Unmarshal(rel.DefinitionJSON, &def)
-			item["definition"] = def
-			item["environment"] = rel.Environment
+			item["definition"], item["environment"] = def, rel.Environment
 		}
-		items = append(items, item)
+		items[i] = item
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
-}
-
-func (h *Handler) handleSaveAPI(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.actorFromRequest(w, r)
-	if !ok {
-		return
-	}
-	var req struct {
-		ID              string                      `json:"id"`
-		Definition      contract.APIDefinition      `json:"definition"`
-		AcceptanceCases []governance.AcceptanceCase `json:"acceptanceCases"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "Invalid API definition payload"))
-		return
-	}
-	apiID := firstNonEmpty(req.ID, req.Definition.API.ID)
-	saved, capIR, err := h.gov.SaveAPIDraft(r.Context(), actor, governance.ViaHTTP, apiID, req.Definition, req.AcceptanceCases)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"api": saved, "capability": capIR})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (h *Handler) handleGetAPI(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	apiRec, err := h.store.GetAPI(r.Context(), id)
 	if err != nil {
-		writeError(w, err)
+		httpx.WriteError(w, r, err)
 		return
 	}
 	if apiRec == nil {
-		writeBastionError(w, berr.New(berr.CodeNotFound, fmt.Sprintf("API %q not found", id)))
+		httpx.WriteError(w, r, berr.New(berr.CodeNotFound, fmt.Sprintf("API %q not found", id)))
 		return
 	}
 	lock, _ := h.store.GetEditLock(r.Context(), id)
-	releases, _ := h.store.ListReleases(r.Context(), id, r.URL.Query().Get("env"))
+	rels, _ := h.store.ListReleases(r.Context(), id, r.URL.Query().Get("env"))
 	cands, _ := h.store.ListCandidates(r.Context(), id)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"api":        apiRec,
-		"lock":       lock,
-		"releases":   releases,
-		"candidates": cands,
-	})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"api": apiRec, "lock": lock, "releases": rels, "candidates": cands})
 }
 
-func (h *Handler) handleAcquireLock(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.actorFromRequest(w, r)
-	if !ok {
-		return
-	}
-	id := chi.URLParam(r, "id")
-	lock, err := h.gov.AcquireEditLock(r.Context(), actor, id)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, lock)
-}
-
-func (h *Handler) handleReleaseLock(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.actorFromRequest(w, r)
-	if !ok {
-		return
-	}
-	id := chi.URLParam(r, "id")
-	if err := h.gov.ReleaseEditLock(r.Context(), actor, id); err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-func (h *Handler) handleDebugRun(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.actorFromRequest(w, r)
-	if !ok {
-		return
-	}
-	id := chi.URLParam(r, "id")
-	var req struct {
-		Environment string                  `json:"environment"`
-		Env         string                  `json:"env"`
-		Params      map[string]any          `json:"params"`
-		Fields      []string                `json:"fields"`
-		MaxRows     int                     `json:"maxRows"`
-		TimeoutMs   int                     `json:"timeoutMs"`
-		Definition  *contract.APIDefinition `json:"definition"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "Invalid debug-run JSON"))
-		return
-	}
-	env := firstNonEmpty(req.Environment, req.Env, "dev")
-	res, err := h.execSvc.ExecuteDebug(r.Context(), engine.DebugRequest{
-		ActorID:            actor.ID,
-		APIID:              id,
-		Environment:        env,
-		Params:             req.Params,
-		RequestedFields:    req.Fields,
-		MaxRows:            req.MaxRows,
-		TimeoutMs:          req.TimeoutMs,
-		DefinitionOverride: req.Definition,
-	})
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
-}
-
-func (h *Handler) handleListReleases(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	env := r.URL.Query().Get("env")
-	items, err := h.store.ListReleases(r.Context(), id, env)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
-}
-
-func (h *Handler) handleRollback(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.actorFromRequest(w, r)
-	if !ok {
-		return
-	}
-	id := chi.URLParam(r, "id")
-	var body struct {
-		TargetVersion int    `json:"targetVersion"`
-		Environment   string `json:"environment"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "Invalid rollback JSON"))
-		return
-	}
-	rel, err := h.gov.RollbackRelease(r.Context(), actor, governance.ViaHTTP, id, firstNonEmpty(body.Environment, "dev"), body.TargetVersion)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, rel)
-}
-
-func (h *Handler) handleListCandidates(w http.ResponseWriter, r *http.Request) {
-	apiID := r.URL.Query().Get("apiId")
-	items, err := h.store.ListCandidates(r.Context(), apiID)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
-}
-
-func (h *Handler) handleProposeCandidate(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.actorFromRequest(w, r)
-	if !ok {
-		return
-	}
-	var req struct {
-		APIID           string                      `json:"apiId"`
-		Environment     string                      `json:"environment"`
-		Definition      contract.APIDefinition      `json:"definition"`
-		AcceptanceCases []governance.AcceptanceCase `json:"acceptanceCases"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "Invalid candidate payload"))
-		return
-	}
-	apiID := firstNonEmpty(req.APIID, req.Definition.API.ID)
-	cand, risk, err := h.gov.ProposeCandidate(r.Context(), actor, governance.ViaHTTP, apiID, firstNonEmpty(req.Environment, "dev"), req.Definition, req.AcceptanceCases)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"candidate": cand, "risk": risk})
-}
-
-func (h *Handler) handleRunAcceptance(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.actorFromRequest(w, r)
-	if !ok {
-		return
-	}
-	id := chi.URLParam(r, "id")
-	cand, rep, err := h.gov.RunCandidateAcceptance(r.Context(), actor, id)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"candidate": cand, "acceptance": rep})
-}
-
-func (h *Handler) handleApproveCandidate(w http.ResponseWriter, r *http.Request) {
-	h.decideCandidate(w, r, "Approved")
-}
-
-func (h *Handler) handleRejectCandidate(w http.ResponseWriter, r *http.Request) {
-	h.decideCandidate(w, r, "ChangesRequested")
-}
-
-func (h *Handler) decideCandidate(w http.ResponseWriter, r *http.Request, decision string) {
-	actor, ok := h.actorFromRequest(w, r)
-	if !ok {
-		return
-	}
-	id := chi.URLParam(r, "id")
+func (h *Handler) decideCandidate(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord, decision string) {
 	var body struct {
 		Comment string `json:"comment"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
-	cand, err := h.gov.ApproveCandidate(r.Context(), actor, governance.ViaHTTP, id, decision, body.Comment)
-	if err != nil {
-		writeError(w, err)
-		return
+	if r.Body != nil {
+		_ = httpx.DecodeJSON(w, r, httpx.DefaultMaxJSONBytes, &body)
 	}
-	writeJSON(w, http.StatusOK, cand)
+	cand, err := h.gov.ApproveCandidate(r.Context(), actor, governance.ViaHTTP, chi.URLParam(r, "id"), decision, body.Comment)
+	writeRes(w, r, cand, err)
 }
 
-func (h *Handler) handleActivateCandidate(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.actorFromRequest(w, r)
-	if !ok {
-		return
+func (h *Handler) decideAccessRequest(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord, decision string) {
+	var body struct {
+		Comment string `json:"comment"`
 	}
-	id := chi.URLParam(r, "id")
-	rel, err := h.gov.ActivateCandidate(r.Context(), actor, governance.ViaHTTP, id)
+	if r.Body != nil {
+		_ = httpx.DecodeJSON(w, r, httpx.DefaultMaxJSONBytes, &body)
+	}
+	req, binding, err := h.gov.ReviewAccessRequest(r.Context(), actor, governance.ViaHTTP, chi.URLParam(r, "id"), decision, body.Comment)
+	if err == nil && binding != nil && h.execSvc != nil {
+		h.execSvc.InvalidateCatalog()
+	}
+	writeRes(w, r, map[string]any{"request": req, "binding": binding}, err)
+}
+
+func (h *Handler) handleCatalogOpenAPI(w http.ResponseWriter, r *http.Request) {
+	releases, err := h.store.ListActiveReleases(r.Context())
 	if err != nil {
-		writeError(w, err)
+		httpx.WriteError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, rel)
+	qAPI, qEnv := strings.TrimSpace(r.URL.Query().Get("apiId")), strings.TrimSpace(r.URL.Query().Get("env"))
+	contracts := make([]contract.EffectiveContract, 0, len(releases))
+	for _, rel := range releases {
+		if (qAPI != "" && rel.APIID != qAPI) || (qEnv != "" && rel.Environment != qEnv) {
+			continue
+		}
+		var def contract.APIDefinition
+		if json.Unmarshal(rel.DefinitionJSON, &def) != nil {
+			continue
+		}
+		ir, err := contract.CompileCapabilityIR(rel.APIID, def)
+		if err != nil {
+			continue
+		}
+		contracts = append(contracts, contract.ProjectEffectiveFields(ir, rel.Environment, nil, 120))
+	}
+	baseURL := ""
+	if h.sysInfo != nil {
+		baseURL = strings.TrimRight(strings.TrimSpace(h.sysInfo.DataPlaneURL()), "/")
+	}
+	if baseURL == "" {
+		scheme := "http"
+		if r.TLS != nil || (h.trustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
+			scheme = "https"
+		}
+		baseURL = scheme + "://" + r.Host
+	}
+	raw, err := contract.BuildConsumerOpenAPI(baseURL, contracts)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
 }
 
 func (h *Handler) handleListConsumers(w http.ResponseWriter, r *http.Request) {
 	list, err := h.store.ListConsumers(r.Context())
 	if err != nil {
-		writeError(w, err)
+		httpx.WriteError(w, r, err)
 		return
 	}
-	items := make([]map[string]any, 0, len(list))
-	for _, c := range list {
-		creds, _ := h.store.ListConsumerCredentials(r.Context(), c.ID)
-		items = append(items, map[string]any{
-			"id":          c.ID,
-			"name":        c.Name,
-			"kind":        c.Kind,
-			"team":        c.Team,
-			"status":      c.Status,
-			"credentials": creds,
-			"createdAt":   c.CreatedAt,
-		})
+	var credsByCons map[string][]store.ConsumerCredentialRecord
+	if batchStore, ok := h.store.(interface {
+		ListAllConsumerCredentials(context.Context) ([]store.ConsumerCredentialRecord, error)
+	}); ok {
+		if allCreds, err := batchStore.ListAllConsumerCredentials(r.Context()); err == nil {
+			credsByCons = make(map[string][]store.ConsumerCredentialRecord, len(list))
+			for _, cr := range allCreds {
+				credsByCons[cr.ConsumerID] = append(credsByCons[cr.ConsumerID], cr)
+			}
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	items := make([]map[string]any, len(list))
+	for i, c := range list {
+		var creds []store.ConsumerCredentialRecord
+		if credsByCons != nil {
+			creds = credsByCons[c.ID]
+		} else {
+			creds, _ = h.store.ListConsumerCredentials(r.Context(), c.ID)
+		}
+		items[i] = map[string]any{"id": c.ID, "name": c.Name, "kind": c.Kind, "team": c.Team, "allowedCidrs": c.AllowedCIDRs, "status": c.Status, "credentials": creds, "createdAt": c.CreatedAt}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-func (h *Handler) handleUpsertConsumer(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.actorFromRequest(w, r)
-	if !ok {
-		return
-	}
-	if !governance.CanManageIAM(actor) {
-		writeBastionError(w, berr.New(berr.CodeForbidden, "Admin role required to manage consumers"))
-		return
-	}
-	var body struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-		Kind string `json:"kind"`
-		Team string `json:"team"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "Invalid consumer JSON"))
-		return
-	}
+func (h *Handler) upsertConsumer(r *http.Request, _ *store.AccountRecord, body struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Kind         string   `json:"kind"`
+	Team         string   `json:"team"`
+	AllowedCIDRs []string `json:"allowedCidrs"`
+}) (any, error) {
 	if body.Name == "" {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "name is required"))
-		return
+		return nil, berr.New(berr.CodeValidationFailed, "name is required")
 	}
-	id := firstNonEmpty(body.ID, "cons_"+randomHex(6))
-	rec := store.ConsumerRecord{
-		ID:     id,
-		Name:   body.Name,
-		Kind:   firstNonEmpty(body.Kind, "agent"),
-		Team:   body.Team,
-		Status: "active",
+	if err := guardrails.ValidateCIDRs(body.AllowedCIDRs); err != nil {
+		return nil, err
 	}
-	if err := h.store.UpsertConsumer(r.Context(), rec); err != nil {
-		writeError(w, err)
-		return
+	var cleanCIDRs []string
+	for _, c := range body.AllowedCIDRs {
+		if t := strings.TrimSpace(c); t != "" {
+			cleanCIDRs = append(cleanCIDRs, t)
+		}
 	}
-	out, _ := h.store.GetConsumer(r.Context(), id)
-	writeJSON(w, http.StatusOK, out)
+	id := httpx.FirstNonEmpty(body.ID, "cons_"+httpx.RandomHex(6))
+	if err := h.store.UpsertConsumer(r.Context(), store.ConsumerRecord{ID: id, Name: body.Name, Kind: httpx.FirstNonEmpty(body.Kind, "agent"), Team: body.Team, AllowedCIDRs: cleanCIDRs, Status: "active"}); err != nil {
+		return nil, err
+	}
+	if h.execSvc != nil {
+		h.execSvc.InvalidateCatalog()
+	}
+	return h.store.GetConsumer(r.Context(), id)
 }
 
-func (h *Handler) handleIssueConsumerCredential(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.actorFromRequest(w, r)
-	if !ok {
-		return
-	}
-	if !governance.CanManageIAM(actor) {
-		writeBastionError(w, berr.New(berr.CodeForbidden, "Admin role required to issue consumer credentials"))
-		return
-	}
-	consumerID := chi.URLParam(r, "id")
-	var body struct {
-		Name          string `json:"name"`
-		ExpiresInDays int    `json:"expiresInDays"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
-	rawSecret := "bsql_c_" + randomHex(20)
+func (h *Handler) issueCredential(r *http.Request, actor *store.AccountRecord, body struct {
+	Name          string `json:"name"`
+	ExpiresInDays int    `json:"expiresInDays"`
+}) (any, error) {
+	consumerID, rawSecret := chi.URLParam(r, "id"), "bsql_c_"+httpx.RandomHex(20)
 	var exp *time.Time
 	if body.ExpiresInDays > 0 {
 		t := time.Now().UTC().Add(time.Duration(body.ExpiresInDays) * 24 * time.Hour)
 		exp = &t
 	}
-	cred := store.ConsumerCredentialRecord{
-		ID:         "cred_" + randomHex(8),
-		ConsumerID: consumerID,
-		Name:       firstNonEmpty(body.Name, "default-key"),
-		Prefix:     rawSecret[:12],
-		SecretHash: hash.SHA256Hex([]byte(rawSecret)),
-		ExpiresAt:  exp,
-	}
+	cred := store.ConsumerCredentialRecord{ID: "cred_" + httpx.RandomHex(8), ConsumerID: consumerID, Name: httpx.FirstNonEmpty(body.Name, "default-key"), Prefix: rawSecret[:12], SecretHash: hash.SHA256Hex([]byte(rawSecret)), ExpiresAt: exp}
 	if err := h.store.CreateConsumerCredential(r.Context(), cred); err != nil {
-		writeError(w, err)
-		return
+		return nil, err
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{
-		ActorID:      actor.ID,
-		Action:       "consumer.credential_issued",
-		ResourceType: "consumer",
-		ResourceID:   consumerID,
-		Summary:      "Consumer API key issued",
-	})
-	writeJSON(w, http.StatusOK, map[string]any{
-		"credentialId": cred.ID,
-		"token":        rawSecret,
-		"prefix":       cred.Prefix,
-		"expiresAt":    cred.ExpiresAt,
-	})
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "consumer.credential_issued", ResourceType: "consumer", ResourceID: consumerID, Summary: "Consumer API key issued"})
+	return map[string]any{"credentialId": cred.ID, "token": rawSecret, "prefix": cred.Prefix, "expiresAt": cred.ExpiresAt}, nil
 }
 
-func (h *Handler) handleListBindings(w http.ResponseWriter, r *http.Request) {
-	filter := store.BindingFilter{
-		ConsumerID:  r.URL.Query().Get("consumerId"),
-		APIID:       r.URL.Query().Get("apiId"),
-		Environment: r.URL.Query().Get("environment"),
-	}
-	items, err := h.store.ListBindings(r.Context(), filter)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
-}
-
-func (h *Handler) handleUpsertBinding(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.actorFromRequest(w, r)
-	if !ok {
-		return
-	}
-	if !governance.CanManageIAM(actor) {
-		writeBastionError(w, berr.New(berr.CodeForbidden, "Admin role required to manage bindings"))
-		return
-	}
-	var body struct {
-		ID              string   `json:"id"`
-		ConsumerID      string   `json:"consumerId"`
-		APIID           string   `json:"apiId"`
-		Environment     string   `json:"environment"`
-		AllowedFields   []string `json:"allowedFields"`
-		RateLimitPerMin int      `json:"rateLimitPerMin"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "Invalid binding JSON"))
-		return
-	}
+func (h *Handler) upsertBinding(r *http.Request, actor *store.AccountRecord, body struct {
+	ID              string   `json:"id"`
+	ConsumerID      string   `json:"consumerId"`
+	APIID           string   `json:"apiId"`
+	Environment     string   `json:"environment"`
+	AllowedFields   []string `json:"allowedFields"`
+	RateLimitPerMin int      `json:"rateLimitPerMin"`
+}) (any, error) {
 	if body.ConsumerID == "" || body.APIID == "" {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "consumerId and apiId are required"))
-		return
+		return nil, berr.New(berr.CodeValidationFailed, "consumerId and apiId are required")
 	}
-	env := firstNonEmpty(body.Environment, "dev")
-	id := firstNonEmpty(body.ID, "bind_"+randomHex(6))
-	rate := body.RateLimitPerMin
+	env, rate := httpx.FirstNonEmpty(body.Environment, "dev"), body.RateLimitPerMin
 	if rate <= 0 {
 		rate = 120
 	}
-	bRec := store.AccessBindingRecord{
-		ID:              id,
-		ConsumerID:      body.ConsumerID,
-		APIID:           body.APIID,
-		Environment:     env,
-		AllowedFields:   body.AllowedFields,
-		RateLimitPerMin: rate,
-		ApprovedBy:      actor.ID,
+	if err := h.store.UpsertBinding(r.Context(), store.AccessBindingRecord{ID: httpx.FirstNonEmpty(body.ID, "bind_"+httpx.RandomHex(6)), ConsumerID: body.ConsumerID, APIID: body.APIID, Environment: env, AllowedFields: body.AllowedFields, RateLimitPerMin: rate, ApprovedBy: actor.ID}); err != nil {
+		return nil, err
 	}
-	if err := h.store.UpsertBinding(r.Context(), bRec); err != nil {
-		writeError(w, err)
-		return
+	if h.execSvc != nil {
+		h.execSvc.InvalidateCatalog()
 	}
-	_ = h.store.EventBus().Publish(r.Context(), store.DomainEvent{
-		Type:        "binding.updated",
-		ConsumerID:  body.ConsumerID,
-		APIID:       body.APIID,
-		Environment: env,
-	})
-	saved, _ := h.store.GetBinding(r.Context(), body.ConsumerID, body.APIID, env)
-	writeJSON(w, http.StatusOK, saved)
+	return h.store.GetBinding(r.Context(), body.ConsumerID, body.APIID, env)
 }
 
 func (h *Handler) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	list, err := h.store.ListAccounts(r.Context())
 	if err != nil {
-		writeError(w, err)
+		httpx.WriteError(w, r, err)
 		return
 	}
-	items := make([]map[string]any, 0, len(list))
+	items := make([]map[string]any, len(list))
 	for i := range list {
-		items = append(items, accountDTO(&list[i]))
+		items[i] = accountDTO(&list[i])
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+var slugIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+
+func mapNotFoundErr(err error, msg string) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return berr.New(berr.CodeNotFound, msg)
+	}
+	return err
+}
+
+func (h *Handler) upsertAccount(r *http.Request, actor *store.AccountRecord, body struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Kind       string   `json:"kind"`
+	Roles      []string `json:"roles"`
+	Team       string   `json:"team"`
+	Department string   `json:"department"`
+	Region     string   `json:"region"`
+	Status     string   `json:"status"`
+	Password   string   `json:"password"`
+}) (any, error) {
+	id := strings.ToLower(strings.TrimSpace(httpx.FirstNonEmpty(body.ID, "acc_"+httpx.RandomHex(5))))
+	name := strings.TrimSpace(body.Name)
+	if !slugIDPattern.MatchString(id) || name == "" {
+		return nil, berr.New(berr.CodeValidationFailed, "valid slug id and name are required")
+	}
+	kind := strings.ToLower(httpx.FirstNonEmpty(body.Kind, "human"))
+	if kind != "human" && kind != "service" {
+		return nil, berr.New(berr.CodeValidationFailed, "kind must be human or service")
+	}
+	status := strings.ToLower(httpx.FirstNonEmpty(body.Status, "active"))
+	if status != "active" && status != "disabled" {
+		return nil, berr.New(berr.CodeValidationFailed, "status must be active or disabled")
+	}
+	if len(body.Roles) == 0 {
+		return nil, berr.New(berr.CodeValidationFailed, "at least one role is required")
+	}
+	validRoles := map[string]bool{}
+	for _, br := range governance.BuiltinRoles() {
+		validRoles[br.ID] = true
+	}
+	if custom, err := h.store.ListRoles(r.Context()); err == nil {
+		for _, cr := range custom {
+			validRoles[cr.ID] = true
+		}
+	}
+	cleanRoles := make([]string, 0, len(body.Roles))
+	assignsPlatformAdmin := false
+	for _, rl := range body.Roles {
+		rl = strings.TrimSpace(rl)
+		if !validRoles[rl] {
+			return nil, berr.New(berr.CodeValidationFailed, "Unknown role: "+rl)
+		}
+		if strings.EqualFold(rl, governance.RolePlatformAdmin) || strings.EqualFold(rl, governance.RoleAdmin) {
+			assignsPlatformAdmin = true
+		}
+		cleanRoles = append(cleanRoles, rl)
+	}
+	if assignsPlatformAdmin && !governance.HasAnyRole(actor) {
+		return nil, berr.New(berr.CodeForbidden, "Only platform-admin can assign admin or platform-admin roles")
+	}
+	pwHash := ""
+	if existing, _ := h.store.GetAccount(r.Context(), id); existing != nil {
+		pwHash = existing.PasswordHash
+	}
+	if strings.TrimSpace(body.Password) != "" {
+		hPw, err := HashPassword(body.Password)
+		if err != nil {
+			return nil, err
+		}
+		pwHash = hPw
+	}
+	acc := store.AccountRecord{
+		ID: id, Name: name, Kind: kind, Roles: cleanRoles,
+		Team: strings.TrimSpace(body.Team), Department: strings.TrimSpace(body.Department),
+		Region: strings.TrimSpace(body.Region), Status: status, PasswordHash: pwHash,
+	}
+	if err := h.store.UpsertAccount(r.Context(), acc); err != nil {
+		return nil, err
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "account.upserted", ResourceType: "account", ResourceID: id, Summary: fmt.Sprintf("Upserted account %s (%s)", id, strings.Join(cleanRoles, ","))})
+	saved, err := h.store.GetAccount(r.Context(), id)
+	if err != nil || saved == nil {
+		return nil, err
+	}
+	return accountDTO(saved), nil
+}
+
+func (h *Handler) updateAccountStatus(r *http.Request, actor *store.AccountRecord, body struct {
+	Status string `json:"status"`
+}) (any, error) {
+	targetID := strings.TrimSpace(chi.URLParam(r, "id"))
+	status := strings.ToLower(strings.TrimSpace(body.Status))
+	if status != "active" && status != "disabled" {
+		return nil, berr.New(berr.CodeValidationFailed, "status must be active or disabled")
+	}
+	if targetID == actor.ID && status == "disabled" {
+		return nil, berr.New(berr.CodeValidationFailed, "Cannot disable your own active account")
+	}
+	acc, err := h.store.GetAccount(r.Context(), targetID)
+	if err != nil {
+		return nil, err
+	}
+	if acc == nil {
+		return nil, berr.New(berr.CodeNotFound, "Account not found")
+	}
+	acc.Status = status
+	if err := h.store.UpsertAccount(r.Context(), *acc); err != nil {
+		return nil, err
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "account.status_changed", ResourceType: "account", ResourceID: targetID, Summary: fmt.Sprintf("Account %s status set to %s", targetID, status)})
+	return accountDTO(acc), nil
+}
+
+func (h *Handler) updateConsumerStatus(r *http.Request, actor *store.AccountRecord, body struct {
+	Status string `json:"status"`
+}) (any, error) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	status := strings.ToLower(strings.TrimSpace(body.Status))
+	if status != "active" && status != "disabled" {
+		return nil, berr.New(berr.CodeValidationFailed, "status must be active or disabled")
+	}
+	cons, err := h.store.GetConsumer(r.Context(), id)
+	if err != nil {
+		return nil, err
+	}
+	if cons == nil {
+		return nil, berr.New(berr.CodeNotFound, "Consumer not found")
+	}
+	cons.Status = status
+	if status == "disabled" {
+		now := time.Now().UTC()
+		cons.RevokedAt = &now
+	} else {
+		cons.RevokedAt = nil
+	}
+	if err := h.store.UpsertConsumer(r.Context(), *cons); err != nil {
+		return nil, err
+	}
+	if h.execSvc != nil {
+		h.execSvc.InvalidateCatalog()
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "consumer.status_changed", ResourceType: "consumer", ResourceID: id, Summary: fmt.Sprintf("Consumer %s status set to %s", id, status)})
+	return h.store.GetConsumer(r.Context(), id)
+}
+
+func (h *Handler) handleListAuthorTokens(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
+	targetID := chi.URLParam(r, "id")
+	if actor.ID != targetID && (h.gov == nil || !h.gov.HasPermission(r.Context(), actor, "iam:manage")) {
+		httpx.WriteError(w, r, berr.New(berr.CodeForbidden, "Cannot view another user's author tokens"))
+		return
+	}
+	items, err := h.store.ListAuthorTokens(r.Context(), targetID)
+	writeRes(w, r, map[string]any{"items": items}, err)
+}
+
+func (h *Handler) issueAuthorToken(r *http.Request, actor *store.AccountRecord, body struct {
+	Name          string `json:"name"`
+	ExpiresInDays int    `json:"expiresInDays"`
+}) (any, error) {
+	targetID := chi.URLParam(r, "id")
+	if actor.ID != targetID && (h.gov == nil || !h.gov.HasPermission(r.Context(), actor, "iam:manage")) {
+		return nil, berr.New(berr.CodeForbidden, "Cannot issue author tokens for another user")
+	}
+	target, err := h.store.GetAccount(r.Context(), targetID)
+	if err != nil {
+		return nil, err
+	}
+	if target == nil {
+		return nil, berr.New(berr.CodeNotFound, "Account not found")
+	}
+	raw := "bsql_a_" + httpx.RandomHex(20)
+	var exp *time.Time
+	if body.ExpiresInDays > 0 {
+		t := time.Now().UTC().Add(time.Duration(body.ExpiresInDays) * 24 * time.Hour)
+		exp = &t
+	}
+	tok := store.AuthorTokenRecord{
+		ID: "atok_" + httpx.RandomHex(8), AccountID: targetID,
+		Name: httpx.FirstNonEmpty(body.Name, "cli-token"), Prefix: raw[:12],
+		TokenHash: hash.SHA256Hex([]byte(raw)), ExpiresAt: exp,
+	}
+	if err := h.store.CreateAuthorToken(r.Context(), tok); err != nil {
+		return nil, err
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "account.token_issued", ResourceType: "author_token", ResourceID: tok.ID, Summary: fmt.Sprintf("Author token issued for %s", targetID)})
+	return map[string]any{"tokenId": tok.ID, "accountId": targetID, "name": tok.Name, "prefix": tok.Prefix, "token": raw, "expiresAt": tok.ExpiresAt}, nil
+}
+
+func (h *Handler) revokeAuthorToken(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
+	id := chi.URLParam(r, "id")
+	if h.gov == nil || !h.gov.HasPermission(r.Context(), actor, "iam:manage") {
+		owned, err := h.store.ListAuthorTokens(r.Context(), actor.ID)
+		if err != nil {
+			return nil, err
+		}
+		isMine := false
+		for _, t := range owned {
+			if t.ID == id {
+				isMine = true
+				break
+			}
+		}
+		if !isMine {
+			return nil, berr.New(berr.CodeForbidden, "Cannot revoke another user's author token")
+		}
+	}
+	if err := h.store.RevokeAuthorToken(r.Context(), id); err != nil {
+		return nil, mapNotFoundErr(err, "Author token not found")
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "account.token_revoked", ResourceType: "author_token", ResourceID: id, Summary: "Author token revoked"})
+	return map[string]any{"revoked": true, "id": id}, nil
+}
+
+func (h *Handler) revokeCredential(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
+	id := chi.URLParam(r, "id")
+	if err := h.store.RevokeConsumerCredential(r.Context(), id); err != nil {
+		return nil, mapNotFoundErr(err, "Consumer credential not found")
+	}
+	if h.execSvc != nil {
+		h.execSvc.InvalidateCatalog()
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "consumer.credential_revoked", ResourceType: "consumer_credential", ResourceID: id, Summary: "Consumer API credential revoked"})
+	return map[string]any{"revoked": true, "id": id}, nil
+}
+
+func (h *Handler) revokeBinding(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
+	id := chi.URLParam(r, "id")
+	if err := h.store.RevokeBinding(r.Context(), id); err != nil {
+		return nil, mapNotFoundErr(err, "Access binding not found")
+	}
+	if h.execSvc != nil {
+		h.execSvc.InvalidateCatalog()
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "binding.revoked", ResourceType: "binding", ResourceID: id, Summary: "Access binding revoked"})
+	return map[string]any{"revoked": true, "id": id}, nil
+}
+
+func (h *Handler) handleListRoles(w http.ResponseWriter, r *http.Request) {
+	custom, err := h.store.ListRoles(r.Context())
+	writeRes(w, r, map[string]any{
+		"permissions": governance.PermissionCatalog(),
+		"builtin":     governance.BuiltinRoles(),
+		"custom":      custom,
+	}, err)
+}
+
+func (h *Handler) upsertRole(r *http.Request, actor *store.AccountRecord, body struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Permissions []string `json:"permissions"`
+}) (any, error) {
+	id := strings.ToLower(strings.TrimSpace(body.ID))
+	name := strings.TrimSpace(body.Name)
+	if !slugIDPattern.MatchString(id) || name == "" || len(body.Permissions) == 0 {
+		return nil, berr.New(berr.CodeValidationFailed, "valid role id, name, and at least one permission are required")
+	}
+	for _, br := range governance.BuiltinRoles() {
+		if br.ID == id {
+			return nil, berr.New(berr.CodeValidationFailed, "Cannot overwrite built-in system role: "+id)
+		}
+	}
+	allowedPerms := map[string]bool{}
+	for _, p := range governance.PermissionCatalog() {
+		allowedPerms[p.Key] = true
+	}
+	cleanPerms := make([]string, 0, len(body.Permissions))
+	for _, p := range body.Permissions {
+		p = strings.TrimSpace(p)
+		if !allowedPerms[p] {
+			return nil, berr.New(berr.CodeValidationFailed, "Unknown permission key: "+p)
+		}
+		cleanPerms = append(cleanPerms, p)
+	}
+	rec := store.RoleRecord{ID: id, Name: name, Description: strings.TrimSpace(body.Description), Permissions: cleanPerms, CreatedBy: actor.ID}
+	if err := h.store.UpsertRole(r.Context(), rec); err != nil {
+		return nil, err
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "role.upserted", ResourceType: "role", ResourceID: id, Summary: fmt.Sprintf("Upserted custom RBAC role %s", id)})
+	return rec, nil
+}
+
+func (h *Handler) deleteRole(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
+	id := chi.URLParam(r, "id")
+	if err := h.store.DeleteRole(r.Context(), id); err != nil {
+		return nil, mapNotFoundErr(err, "Custom role not found")
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "role.deleted", ResourceType: "role", ResourceID: id, Summary: "Deleted custom RBAC role"})
+	return map[string]any{"deleted": true, "id": id}, nil
+}
+
+func (h *Handler) handleGetPolicy(w http.ResponseWriter, r *http.Request) {
+	pol := h.gov.Policy()
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"policy": pol})
+}
+
+func (h *Handler) upsertComponent(r *http.Request, actor *store.AccountRecord, body struct {
+	ID          string          `json:"id"`
+	Kind        string          `json:"kind"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Spec        json.RawMessage `json:"spec"`
+}) (any, error) {
+	kind := strings.TrimSpace(body.Kind)
+	switch kind {
+	case "param_schema", "mask_profile", "row_scope", "guardrail_profile":
+	default:
+		return nil, berr.New(berr.CodeValidationFailed, "kind must be param_schema, mask_profile, row_scope, or guardrail_profile")
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		return nil, berr.New(berr.CodeValidationFailed, "component name is required")
+	}
+	id := strings.ToLower(strings.TrimSpace(httpx.FirstNonEmpty(body.ID, "comp_"+httpx.RandomHex(6))))
+	if !slugIDPattern.MatchString(id) {
+		return nil, berr.New(berr.CodeValidationFailed, "component id must be lowercase alphanumeric slug")
+	}
+	spec := bytesTrimOrEmpty(body.Spec)
+	if len(spec) == 0 {
+		spec = json.RawMessage(`{}`)
+	}
+	if !json.Valid(spec) {
+		return nil, berr.New(berr.CodeValidationFailed, "component spec must be valid JSON")
+	}
+	rec := store.ComponentRecord{ID: id, Kind: kind, Name: name, Description: strings.TrimSpace(body.Description), SpecJSON: spec, CreatedBy: actor.ID}
+	if err := h.store.UpsertComponent(r.Context(), rec); err != nil {
+		return nil, err
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "component.upserted", ResourceType: "component", ResourceID: id, Summary: fmt.Sprintf("Upserted %s component %s", kind, id)})
+	return h.store.GetComponent(r.Context(), id)
+}
+
+func (h *Handler) deleteComponent(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
+	id := chi.URLParam(r, "id")
+	if err := h.store.DeleteComponent(r.Context(), id); err != nil {
+		return nil, mapNotFoundErr(err, "Component not found")
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "component.deleted", ResourceType: "component", ResourceID: id, Summary: "Deleted API component"})
+	return map[string]any{"deleted": true, "id": id}, nil
+}
+
+func bytesTrimOrEmpty(raw json.RawMessage) json.RawMessage {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return nil
+	}
+	return json.RawMessage(s)
+}
+
+func (h *Handler) validateWebhookURL(rawURL string) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return berr.New(berr.CodeValidationFailed, "Webhook URL must use http or https scheme with a valid host")
+	}
+	if h.dsRegistry != nil && h.dsRegistry.NetGuard() != nil {
+		return h.dsRegistry.NetGuard().ValidateHost(u.Hostname())
+	}
+	return nil
+}
+
+func (h *Handler) upsertWebhook(r *http.Request, actor *store.AccountRecord, body struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	URL     string   `json:"url"`
+	Events  []string `json:"events"`
+	Secret  string   `json:"secret"`
+	Enabled *bool    `json:"enabled"`
+}) (any, error) {
+	if strings.TrimSpace(body.Name) == "" {
+		return nil, berr.New(berr.CodeValidationFailed, "webhook name is required")
+	}
+	if err := h.validateWebhookURL(body.URL); err != nil {
+		return nil, err
+	}
+	id := strings.ToLower(strings.TrimSpace(httpx.FirstNonEmpty(body.ID, "wh_"+httpx.RandomHex(6))))
+	if !slugIDPattern.MatchString(id) {
+		return nil, berr.New(berr.CodeValidationFailed, "webhook id must be lowercase alphanumeric slug")
+	}
+	enabled := body.Enabled == nil || *body.Enabled
+	events := body.Events
+	if len(events) == 0 {
+		events = []string{"*"}
+	}
+	rec := store.WebhookRecord{
+		ID: id, Name: strings.TrimSpace(body.Name), URL: strings.TrimSpace(body.URL),
+		Events: events, Secret: body.Secret, Enabled: enabled, CreatedBy: actor.ID,
+	}
+	if err := h.store.UpsertWebhook(r.Context(), rec); err != nil {
+		return nil, err
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "webhook.upserted", ResourceType: "webhook", ResourceID: id, Summary: fmt.Sprintf("Configured webhook %s -> %s", id, rec.URL)})
+	saved, err := h.store.GetWebhook(r.Context(), id)
+	if saved != nil {
+		saved.Secret = ""
+	}
+	return saved, err
+}
+
+func (h *Handler) deleteWebhook(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
+	id := chi.URLParam(r, "id")
+	if err := h.store.DeleteWebhook(r.Context(), id); err != nil {
+		return nil, mapNotFoundErr(err, "Webhook not found")
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "webhook.deleted", ResourceType: "webhook", ResourceID: id, Summary: "Deleted outbound webhook"})
+	return map[string]any{"deleted": true, "id": id}, nil
+}
+
+func (h *Handler) testWebhook(r *http.Request, _ *store.AccountRecord, _ struct{}) (any, error) {
+	if h.webhookDisp == nil {
+		return nil, berr.New(berr.CodeExecutionFailed, "Webhook dispatcher is not active")
+	}
+	id := chi.URLParam(r, "id")
+	status, err := h.webhookDisp.SendTest(r.Context(), id)
+	if err != nil {
+		return nil, mapNotFoundErr(err, "Webhook not found")
+	}
+	return map[string]any{"delivered": true, "status": status, "id": id}, nil
 }
 
 func (h *Handler) handleListInvocations(w http.ResponseWriter, r *http.Request) {
-	apiID := r.URL.Query().Get("apiId")
+	if h.execSvc != nil {
+		h.execSvc.FlushInvocations()
+	}
 	limit := 100
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 500 {
-			limit = n
-		}
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 500 {
+		limit = n
 	}
-	items, err := h.store.ListInvocations(r.Context(), apiID, limit)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	items, err := h.store.ListInvocations(r.Context(), r.URL.Query().Get("apiId"), limit)
+	writeRes(w, r, map[string]any{"items": items}, err)
 }
 
 func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
 	items, err := h.store.ListAuditEvents(r.Context(), 200)
 	if err != nil {
-		writeError(w, err)
+		httpx.WriteError(w, r, err)
 		return
 	}
-	verifyErr := h.store.VerifyAuditChain(r.Context())
-	resp := map[string]any{
-		"verified": verifyErr == nil,
-		"count":    len(items),
-		"items":    items,
+	var verifyErr error
+	forceFull := r.URL.Query().Get("full") == "true" || len(items) < 200
+	if !forceFull {
+		if fv, ok := h.store.(interface{ VerifyAuditChainFast(context.Context) error }); ok {
+			verifyErr = fv.VerifyAuditChainFast(r.Context())
+		} else {
+			verifyErr = h.store.VerifyAuditChain(r.Context())
+		}
+	} else {
+		verifyErr = h.store.VerifyAuditChain(r.Context())
 	}
+	resp := map[string]any{"verified": verifyErr == nil, "count": len(items), "items": items}
 	if verifyErr != nil {
 		resp["verifyError"] = verifyErr.Error()
 	}
-	writeJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 func (h *Handler) handleSSEEvents(w http.ResponseWriter, r *http.Request) {
-	ch, err := h.store.EventBus().Subscribe(r.Context())
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	if h.closeCh != nil {
+		go func() {
+			select {
+			case <-h.closeCh:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
+	ch, err := h.store.EventBus().Subscribe(ctx)
 	if err != nil {
-		writeError(w, err)
+		httpx.WriteError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	flusher, canFlush := w.(http.Flusher)
-
-	_, _ = w.Write([]byte(": bastionsql-events-ready\n\n"))
-	if canFlush {
-		flusher.Flush()
+	flush := func() {
+		if canFlush {
+			flusher.Flush()
+		}
 	}
-
+	_, _ = w.Write([]byte(": bastionsql-events-ready\n\n"))
+	flush()
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
-
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
+			return
+		case <-h.closeCh:
 			return
 		case <-ticker.C:
 			_, _ = w.Write([]byte(": keepalive\n\n"))
-			if canFlush {
-				flusher.Flush()
-			}
+			flush()
 		case ev, ok := <-ch:
 			if !ok {
 				return
 			}
 			b, _ := json.Marshal(ev)
 			_, _ = fmt.Fprintf(w, "event: domain\ndata: %s\n\n", b)
-			if canFlush {
-				flusher.Flush()
-			}
+			flush()
 		}
 	}
-}
-
-func (h *Handler) handleSnapshotExport(w http.ResponseWriter, r *http.Request) {
-	snap, err := bundle.Export(r.Context(), h.store)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, snap)
-}
-
-func (h *Handler) handleSnapshotImport(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.actorFromRequest(w, r)
-	if !ok {
-		return
-	}
-	if !governance.CanActivateOrRollback(actor) {
-		writeBastionError(w, berr.New(berr.CodeForbidden, "Reviewer or admin role required to import snapshots"))
-		return
-	}
-	var snap bundle.SnapshotBundle
-	if err := json.NewDecoder(r.Body).Decode(&snap); err != nil {
-		writeBastionError(w, berr.New(berr.CodeValidationFailed, "Invalid snapshot JSON"))
-		return
-	}
-	summary, err := bundle.Import(r.Context(), h.store, actor.ID, &snap)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, summary)
 }
 
 func accountDTO(a *store.AccountRecord) map[string]any {
 	if a == nil {
 		return nil
 	}
-	return map[string]any{
-		"id":         a.ID,
-		"name":       a.Name,
-		"kind":       a.Kind,
-		"roles":      a.Roles,
-		"team":       a.Team,
-		"department": a.Department,
-		"region":     a.Region,
-		"status":     a.Status,
-	}
+	return map[string]any{"id": a.ID, "name": a.Name, "kind": a.Kind, "roles": a.Roles, "team": a.Team, "department": a.Department, "region": a.Region, "status": a.Status}
 }
-
-func writeJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
-}
-
-func writeBastionError(w http.ResponseWriter, be *berr.BastionError) {
-	status := be.HTTPStatus
-	if status == 0 {
-		status = berr.StatusFor(be.Code)
-	}
-	writeJSON(w, status, map[string]any{"error": be})
-}
-
-func writeError(w http.ResponseWriter, err error) {
-	if be, ok := berr.AsBastionError(err); ok {
-		writeBastionError(w, be)
-		return
-	}
-	writeBastionError(w, berr.New(berr.CodeExecutionFailed, err.Error()))
-}
-
-func randomHex(nBytes int) string {
-	b := make([]byte, nBytes)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
-func ptrTime(t time.Time) *time.Time { return &t }
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
-}
-
-// Keep unused policy import out unless used explicitly in helpers
-var _ = policy.MaxRules

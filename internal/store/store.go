@@ -8,7 +8,6 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 )
 
-// DomainEvent represents a typed cluster-wide invalidation or audit event.
 type DomainEvent struct {
 	Type        string         `json:"type"`
 	APIID       string         `json:"apiId,omitempty"`
@@ -18,14 +17,12 @@ type DomainEvent struct {
 	EmittedAt   time.Time      `json:"emittedAt"`
 }
 
-// EventBus distributes DomainEvents locally or across instances (PG LISTEN/NOTIFY).
 type EventBus interface {
 	Publish(ctx context.Context, ev DomainEvent) error
 	Subscribe(ctx context.Context) (<-chan DomainEvent, error)
 	Close() error
 }
 
-// DatasourceRecord stores encrypted datasource metadata in the Store.
 type DatasourceRecord struct {
 	ID                  string    `json:"id"`
 	Name                string    `json:"name"`
@@ -38,7 +35,6 @@ type DatasourceRecord struct {
 	UpdatedAt           time.Time `json:"updatedAt"`
 }
 
-// DatasourceConnection holds decrypted connection attributes (never logged or returned to untrusted callers).
 type DatasourceConnection struct {
 	ConnectionString string         `json:"connectionString,omitempty"`
 	Host             string         `json:"host,omitempty"`
@@ -47,7 +43,7 @@ type DatasourceConnection struct {
 	User             string         `json:"user,omitempty"`
 	Password         string         `json:"password,omitempty"`
 	SSL              *DatasourceSSL `json:"ssl,omitempty"`
-	RawPath          string         `json:"path,omitempty"` // Used by demo/local SQLite datasources
+	RawPath          string         `json:"path,omitempty"`
 }
 
 type DatasourceSSL struct {
@@ -60,7 +56,6 @@ type DatasourceSSL struct {
 	RejectUnauthorized *bool  `json:"rejectUnauthorized,omitempty"`
 }
 
-// APIRecord represents top-level API metadata.
 type APIRecord struct {
 	ID              string    `json:"id"`
 	Name            string    `json:"name"`
@@ -72,7 +67,6 @@ type APIRecord struct {
 	UpdatedAt       time.Time `json:"updatedAt"`
 }
 
-// ReleaseRecord represents an immutable numbered release for an API in an environment.
 type ReleaseRecord struct {
 	APIID          string          `json:"apiId"`
 	ReleaseNo      int             `json:"releaseNo"`
@@ -84,19 +78,31 @@ type ReleaseRecord struct {
 	CreatedAt      time.Time       `json:"createdAt"`
 }
 
-// ConsumerRecord represents an API consumer (AI Agent or internal application).
 type ConsumerRecord struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	Kind      string     `json:"kind"`
-	Team      string     `json:"team,omitempty"`
-	Status    string     `json:"status"`
-	RevokedAt *time.Time `json:"revokedAt,omitempty"`
-	CreatedAt time.Time  `json:"createdAt"`
-	UpdatedAt time.Time  `json:"updatedAt"`
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Kind         string     `json:"kind"`
+	Team         string     `json:"team,omitempty"`
+	AllowedCIDRs []string   `json:"allowedCidrs,omitempty"`
+	Status       string     `json:"status"`
+	RevokedAt    *time.Time `json:"revokedAt,omitempty"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	UpdatedAt    time.Time  `json:"updatedAt"`
 }
 
-// ConsumerCredentialRecord holds a hashed bsql_c_* consumer secret.
+type WebhookRecord struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	URL       string    `json:"url"`
+	Events    []string  `json:"events"`
+	Secret    string    `json:"-"`
+	HasSecret bool      `json:"hasSecret"`
+	Enabled   bool      `json:"enabled"`
+	CreatedBy string    `json:"createdBy"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
 type ConsumerCredentialRecord struct {
 	ID         string     `json:"id"`
 	ConsumerID string     `json:"consumerId"`
@@ -108,7 +114,6 @@ type ConsumerCredentialRecord struct {
 	CreatedAt  time.Time  `json:"createdAt"`
 }
 
-// AccountRecord represents a human user or service identity (including OBO end-users).
 type AccountRecord struct {
 	ID           string    `json:"id"`
 	Name         string    `json:"name"`
@@ -123,7 +128,6 @@ type AccountRecord struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
-// AuthorTokenRecord holds a hashed bsql_a_* author/delegated user token.
 type AuthorTokenRecord struct {
 	ID        string     `json:"id"`
 	AccountID string     `json:"accountId"`
@@ -135,7 +139,6 @@ type AuthorTokenRecord struct {
 	CreatedAt time.Time  `json:"createdAt"`
 }
 
-// AccessBindingRecord grants a consumer permission to execute one API in one environment.
 type AccessBindingRecord struct {
 	ID              string     `json:"id"`
 	ConsumerID      string     `json:"consumerId"`
@@ -149,13 +152,26 @@ type AccessBindingRecord struct {
 	CreatedAt       time.Time  `json:"createdAt"`
 }
 
-type BindingFilter struct {
-	ConsumerID  string
-	APIID       string
-	Environment string
+type AccessRequestRecord struct {
+	ID              string     `json:"id"`
+	ConsumerID      string     `json:"consumerId"`
+	APIID           string     `json:"apiId"`
+	Environment     string     `json:"environment"`
+	RequestedFields []string   `json:"requestedFields"`
+	RateLimitPerMin int        `json:"rateLimitPerMin"`
+	Reason          string     `json:"reason,omitempty"`
+	State           string     `json:"state"`
+	RequestedBy     string     `json:"requestedBy"`
+	ReviewedBy      string     `json:"reviewedBy,omitempty"`
+	ReviewComment   string     `json:"reviewComment,omitempty"`
+	BindingID       string     `json:"bindingId,omitempty"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
+	ReviewedAt      *time.Time `json:"reviewedAt,omitempty"`
 }
 
-// WriteTicketRecord represents an approved batch write authorization ticket (bsql_wtk_*).
+type BindingFilter struct{ ConsumerID, APIID, Environment string }
+
 type WriteTicketRecord struct {
 	ID               string     `json:"id"`
 	APIID            string     `json:"apiId"`
@@ -169,7 +185,6 @@ type WriteTicketRecord struct {
 	CreatedAt        time.Time  `json:"createdAt"`
 }
 
-// InvocationRecord logs one API consumption or debug invocation (never stores result data or credentials).
 type InvocationRecord struct {
 	ID             string    `json:"id"`
 	ConsumerID     string    `json:"consumerId,omitempty"`
@@ -189,12 +204,33 @@ type InvocationRecord struct {
 }
 
 var ErrEditLockHeld = errorsError("BASTION_LOCK_HELD")
+var ErrNotFound = errorsError("BASTION_NOT_FOUND")
+
+type ComponentRecord struct {
+	ID          string          `json:"id"`
+	Kind        string          `json:"kind"`
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	SpecJSON    json.RawMessage `json:"spec"`
+	CreatedBy   string          `json:"createdBy"`
+	CreatedAt   time.Time       `json:"createdAt"`
+	UpdatedAt   time.Time       `json:"updatedAt"`
+}
+
+type RoleRecord struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
+	Permissions []string  `json:"permissions"`
+	CreatedBy   string    `json:"createdBy"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
 
 type errorsError string
 
 func (e errorsError) Error() string { return string(e) }
 
-// CandidateRecord stores an immutable draft/proposed/approved/rejected/activated release candidate.
 type CandidateRecord struct {
 	ID             string          `json:"id"`
 	APIID          string          `json:"apiId"`
@@ -211,7 +247,6 @@ type CandidateRecord struct {
 	UpdatedAt      time.Time       `json:"updatedAt"`
 }
 
-// ApprovalRecord stores a human reviewer decision bound to candidate definition + policy hashes.
 type ApprovalRecord struct {
 	ID             string    `json:"id"`
 	CandidateID    string    `json:"candidateId"`
@@ -226,7 +261,6 @@ type ApprovalRecord struct {
 	CreatedAt      time.Time `json:"createdAt"`
 }
 
-// EditLockRecord tracks an exclusive authoring lease on an API.
 type EditLockRecord struct {
 	APIID      string    `json:"apiId"`
 	HolderID   string    `json:"holderId"`
@@ -235,7 +269,6 @@ type EditLockRecord struct {
 	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
-// SessionRecord stores a browser cookie session and CSRF token for the Control Plane UI.
 type SessionRecord struct {
 	ID        string    `json:"id"`
 	AccountID string    `json:"accountId"`
@@ -244,70 +277,74 @@ type SessionRecord struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-// Store defines the metadata persistence boundary shared by SQLite and PostgreSQL 16 backends.
 type Store interface {
 	Dialect() string
 	Ping(ctx context.Context) error
 	Close() error
-
 	UpsertDatasource(ctx context.Context, rec DatasourceRecord, conn DatasourceConnection) error
 	GetDatasource(ctx context.Context, id string) (*DatasourceRecord, *DatasourceConnection, error)
 	ListDatasources(ctx context.Context) ([]DatasourceRecord, error)
 	ReEncryptAllDatasources(ctx context.Context) (int, error)
-
 	UpsertAPI(ctx context.Context, api APIRecord) error
 	GetAPI(ctx context.Context, id string) (*APIRecord, error)
 	ListAPIs(ctx context.Context) ([]APIRecord, error)
-
 	CreateRelease(ctx context.Context, rel ReleaseRecord) error
 	GetActiveRelease(ctx context.Context, apiID, env string) (*ReleaseRecord, error)
 	ListActiveReleases(ctx context.Context) ([]ReleaseRecord, error)
 	ListReleases(ctx context.Context, apiID, env string) ([]ReleaseRecord, error)
 	GetReleaseVersion(ctx context.Context, apiID, env string, releaseNo int) (*ReleaseRecord, error)
-
 	CreateCandidate(ctx context.Context, cand CandidateRecord) error
 	GetCandidate(ctx context.Context, id string) (*CandidateRecord, error)
 	ListCandidates(ctx context.Context, apiID string) ([]CandidateRecord, error)
 	UpdateCandidateState(ctx context.Context, id, state string, riskJSON json.RawMessage) error
-
 	CreateApproval(ctx context.Context, app ApprovalRecord) error
 	ListApprovals(ctx context.Context, candidateID string) ([]ApprovalRecord, error)
-
 	AcquireEditLock(ctx context.Context, apiID, holderID, holderName string, ttl time.Duration) (*EditLockRecord, error)
 	GetEditLock(ctx context.Context, apiID string) (*EditLockRecord, error)
 	ReleaseEditLock(ctx context.Context, apiID, holderID string, force bool) error
-
 	UpsertConsumer(ctx context.Context, c ConsumerRecord) error
 	GetConsumer(ctx context.Context, id string) (*ConsumerRecord, error)
 	ListConsumers(ctx context.Context) ([]ConsumerRecord, error)
 	CreateConsumerCredential(ctx context.Context, cred ConsumerCredentialRecord) error
 	ListConsumerCredentials(ctx context.Context, consumerID string) ([]ConsumerCredentialRecord, error)
+	RevokeConsumerCredential(ctx context.Context, id string) error
 	AuthenticateConsumerBySecretHash(ctx context.Context, secretHash string) (*ConsumerRecord, error)
-
 	UpsertAccount(ctx context.Context, acc AccountRecord) error
 	GetAccount(ctx context.Context, id string) (*AccountRecord, error)
 	ListAccounts(ctx context.Context) ([]AccountRecord, error)
 	CreateAuthorToken(ctx context.Context, tok AuthorTokenRecord) error
+	ListAuthorTokens(ctx context.Context, accountID string) ([]AuthorTokenRecord, error)
+	RevokeAuthorToken(ctx context.Context, id string) error
 	AuthenticateAuthorByTokenHash(ctx context.Context, tokenHash string) (*AccountRecord, error)
-
 	CreateSession(ctx context.Context, sess SessionRecord) error
 	GetSession(ctx context.Context, id string) (*SessionRecord, error)
 	DeleteSession(ctx context.Context, id string) error
-
 	UpsertBinding(ctx context.Context, b AccessBindingRecord) error
 	GetBinding(ctx context.Context, consumerID, apiID, env string) (*AccessBindingRecord, error)
 	ListBindings(ctx context.Context, filter BindingFilter) ([]AccessBindingRecord, error)
-
+	RevokeBinding(ctx context.Context, id string) error
+	UpsertRole(ctx context.Context, r RoleRecord) error
+	ListRoles(ctx context.Context) ([]RoleRecord, error)
+	DeleteRole(ctx context.Context, id string) error
+	UpsertComponent(ctx context.Context, c ComponentRecord) error
+	GetComponent(ctx context.Context, id string) (*ComponentRecord, error)
+	ListComponents(ctx context.Context, kind string) ([]ComponentRecord, error)
+	DeleteComponent(ctx context.Context, id string) error
+	UpsertWebhook(ctx context.Context, w WebhookRecord) error
+	GetWebhook(ctx context.Context, id string) (*WebhookRecord, error)
+	ListWebhooks(ctx context.Context) ([]WebhookRecord, error)
+	DeleteWebhook(ctx context.Context, id string) error
+	CreateAccessRequest(ctx context.Context, req AccessRequestRecord) error
+	GetAccessRequest(ctx context.Context, id string) (*AccessRequestRecord, error)
+	ListAccessRequests(ctx context.Context, state string) ([]AccessRequestRecord, error)
+	ReviewAccessRequest(ctx context.Context, id, state, reviewerID, comment, bindingID string) error
 	CreateWriteTicket(ctx context.Context, ticket WriteTicketRecord) error
 	GetWriteTicket(ctx context.Context, id string) (*WriteTicketRecord, error)
 	ConsumeWriteTicket(ctx context.Context, id string) error
-
 	RecordInvocation(ctx context.Context, inv InvocationRecord) error
 	ListInvocations(ctx context.Context, apiID string, limit int) ([]InvocationRecord, error)
-
 	AppendAudit(ctx context.Context, ev audit.Event) (audit.Event, error)
 	ListAuditEvents(ctx context.Context, limit int) ([]audit.Event, error)
 	VerifyAuditChain(ctx context.Context) error
-
 	EventBus() EventBus
 }

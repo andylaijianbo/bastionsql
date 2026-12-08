@@ -29,22 +29,17 @@ func NewHandler(assets fs.FS) (http.Handler, error) {
 			http.NotFound(w, r)
 			return
 		}
-
 		cleanPath := path.Clean("/" + r.URL.Path)
-		if isReservedBackendPrefix(cleanPath) {
-			http.NotFound(w, r)
-			return
+		for _, prefix := range []string{"/api", "/svc", "/auth", "/mcp", "/mcp-author", "/healthz", "/readyz", "/metrics"} {
+			if cleanPath == prefix || strings.HasPrefix(cleanPath, prefix+"/") {
+				http.NotFound(w, r)
+				return
+			}
 		}
-
 		rel := strings.TrimPrefix(cleanPath, "/")
-		if rel == "" || rel == "index.html" {
-			serveIndex(w, r, indexHTML)
-			return
-		}
-
-		if strings.HasPrefix(cleanPath, "/assets/") {
+		if rel != "" && rel != "index.html" {
 			if info, err := fs.Stat(distFS, rel); err == nil && !info.IsDir() {
-				if ext := path.Ext(rel); ext != "" {
+				if ext := path.Ext(rel); ext != "" && strings.HasPrefix(cleanPath, "/assets/") {
 					if ct := mime.TypeByExtension(ext); ct != "" {
 						w.Header().Set("Content-Type", ct)
 					}
@@ -52,33 +47,16 @@ func NewHandler(assets fs.FS) (http.Handler, error) {
 				fileServer.ServeHTTP(w, r)
 				return
 			}
-			http.NotFound(w, r)
-			return
+			if strings.HasPrefix(cleanPath, "/assets/") {
+				http.NotFound(w, r)
+				return
+			}
 		}
-
-		if info, err := fs.Stat(distFS, rel); err == nil && !info.IsDir() {
-			fileServer.ServeHTTP(w, r)
-			return
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(indexHTML)
 		}
-
-		serveIndex(w, r, indexHTML)
 	}), nil
-}
-
-func isReservedBackendPrefix(p string) bool {
-	for _, prefix := range []string{"/api", "/svc", "/auth", "/mcp", "/mcp-author", "/healthz", "/readyz", "/metrics"} {
-		if p == prefix || strings.HasPrefix(p, prefix+"/") {
-			return true
-		}
-	}
-	return false
-}
-
-func serveIndex(w http.ResponseWriter, r *http.Request, indexHTML []byte) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		_, _ = w.Write(indexHTML)
-	}
 }

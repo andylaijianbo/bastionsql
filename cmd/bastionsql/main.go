@@ -8,11 +8,20 @@ import (
 	"github.com/bastionsql/bastionsql/web"
 )
 
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
+
 func main() {
 	cli.Execute(cli.AssetsBundle{
 		WebFS:        web.Assets,
 		MigrationsFS: migrations.FS,
 		ConfigFS:     configassets.FS,
 		AdrFS:        adrassets.FS,
+		Version:      version,
+		Commit:       commit,
+		BuildDate:    date,
 	})
 }

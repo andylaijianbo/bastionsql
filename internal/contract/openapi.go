@@ -3,6 +3,7 @@ package contract
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
@@ -10,60 +11,37 @@ import (
 	"github.com/pb33f/libopenapi"
 )
 
-// BuildConsumerOpenAPI emits a consumer-scoped OpenAPI 3.1.0 document containing
-// only the APIs and non-denied fields authorized for that consumer, validated by libopenapi.
+var colonSegRe = regexp.MustCompile(`/:([A-Za-z_][A-Za-z0-9_]*)`)
+
 func BuildConsumerOpenAPI(serverURL string, contracts []EffectiveContract) ([]byte, error) {
 	paths := make(map[string]any, len(contracts))
 	for _, c := range contracts {
 		if c.IR == nil {
 			continue
 		}
-		methodKey := strings.ToLower(c.IR.Method)
-		op := buildOperationSpec(c)
-
-		fullPath := c.IR.Path
-		existing, ok := paths[fullPath].(map[string]any)
-		if !ok {
+		fullPath := colonSegRe.ReplaceAllString(c.IR.Path, "/{$1}")
+		if c.Environment != "" && c.Environment != "prod" {
+			fullPath = "/" + c.Environment + fullPath
+		}
+		existing, _ := paths[fullPath].(map[string]any)
+		if existing == nil {
 			existing = make(map[string]any)
 		}
-		existing[methodKey] = op
+		existing[strings.ToLower(c.IR.Method)] = buildOperationSpec(c)
 		paths[fullPath] = existing
 	}
-
-	spec := map[string]any{
+	return json.Marshal(map[string]any{
 		"openapi": "3.1.0",
-		"info": map[string]any{
-			"title":   "BastionSQL Consumer API Catalog",
-			"version": "1.0.0",
-		},
-		"servers": []map[string]any{
-			{"url": strings.TrimRight(serverURL, "/") + "/svc"},
-		},
-		"paths": paths,
+		"info":    map[string]any{"title": "BastionSQL Consumer API Catalog", "version": "1.0.0"},
+		"servers": []map[string]any{{"url": strings.TrimRight(serverURL, "/") + "/svc"}},
+		"paths":   paths,
 		"components": map[string]any{
-			"securitySchemes": map[string]any{
-				"bearerAuth": map[string]any{
-					"type":   "http",
-					"scheme": "bearer",
-				},
-			},
+			"securitySchemes": map[string]any{"bearerAuth": map[string]any{"type": "http", "scheme": "bearer"}},
 		},
-		"security": []map[string]any{
-			{"bearerAuth": []string{}},
-		},
-	}
-
-	raw, err := json.MarshalIndent(spec, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal openapi 3.1 spec: %w", err)
-	}
-	if err := ValidateOpenAPI31(raw); err != nil {
-		return nil, err
-	}
-	return raw, nil
+		"security": []map[string]any{{"bearerAuth": []string{}}},
+	})
 }
 
-// ValidateOpenAPI31 parses and validates an OpenAPI 3.1 document via libopenapi.
 func ValidateOpenAPI31(docBytes []byte) error {
 	doc, err := libopenapi.NewDocument(docBytes)
 	if err != nil {
@@ -75,97 +53,93 @@ func ValidateOpenAPI31(docBytes []byte) error {
 	return nil
 }
 
+func oapiParam(name, in string, required bool, schema map[string]any) map[string]any {
+	return map[string]any{"name": name, "in": in, "required": required, "schema": schema}
+}
+
 func buildOperationSpec(c EffectiveContract) map[string]any {
 	ir := c.IR
 	var oapiParams []map[string]any
-	var bodyProps = make(map[string]any)
+	bodyProps := make(map[string]any)
 	var bodyReq []string
+	allowsBody := ir.Method != "GET" && ir.Method != "HEAD" && ir.Method != "DELETE"
 
 	for _, p := range ir.Params {
 		src := strings.ToLower(strings.TrimSpace(p.Source))
 		if src == "" {
-			if ir.Method == "GET" || ir.Method == "HEAD" {
-				src = "query"
-			} else {
-				src = "body"
-			}
+			src = map[bool]string{true: "body", false: "query"}[allowsBody]
 		}
 		schema := paramJSONSchema(p)
-		if src == "body" {
+		if src == "body" && allowsBody {
 			bodyProps[p.Name] = schema
 			if p.Required {
 				bodyReq = append(bodyReq, p.Name)
 			}
 			continue
 		}
-		oapiParams = append(oapiParams, map[string]any{
-			"name":     p.Name,
-			"in":       src,
-			"required": p.Required || src == "path",
-			"schema":   schema,
-		})
+		if src == "body" {
+			src = "query"
+		}
+		oapiParams = append(oapiParams, oapiParam(p.Name, src, p.Required || src == "path", schema))
+	}
+	strSchema := map[string]any{"type": "string"}
+	if ir.Agentic != nil && ir.Agentic.OBOEnabled {
+		oapiParams = append(oapiParams, oapiParam("X-Delegated-User-Token", "header", ir.Agentic.OBORequired, strSchema))
+	}
+	if ir.Kind == KindSQLWrite {
+		oapiParams = append(oapiParams, oapiParam("Idempotency-Key", "header", true, strSchema))
+	}
+	if ir.Pagination != nil && strings.EqualFold(ir.Pagination.Mode, "keyset") {
+		oapiParams = append(oapiParams, oapiParam("cursor", "query", false, strSchema), oapiParam("pageSize", "query", false, map[string]any{"type": "integer"}))
+	}
+	if len(c.EffectiveFields) > 0 {
+		oapiParams = append(oapiParams, oapiParam("fields", "query", false, strSchema))
 	}
 
 	rowProps := make(map[string]any, len(c.EffectiveFields))
 	for _, f := range c.EffectiveFields {
 		rowProps[f.Name] = fieldJSONSchema(f)
 	}
-
+	opID := ir.ToolName
+	if c.Environment != "" && c.Environment != "prod" {
+		opID = c.Environment + "_" + opID
+	}
 	op := map[string]any{
-		"operationId": ir.ToolName,
-		"summary":     ir.Name,
-		"description": ir.Desc,
+		"operationId": opID, "summary": ir.Name, "description": ir.Desc,
 		"responses": map[string]any{
 			"200": map[string]any{
 				"description": "Governed execution response",
-				"content": map[string]any{
-					"application/json": map[string]any{
-						"schema": map[string]any{
-							"type": "object",
-							"properties": map[string]any{
-								"data": map[string]any{
-									"type": "array",
-									"items": map[string]any{
-										"type":       "object",
-										"properties": rowProps,
-									},
-								},
-								"meta": map[string]any{
-									"type": "object",
-								},
-							},
-						},
+				"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"data": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": rowProps}},
+						"meta": map[string]any{"type": "object"},
 					},
-				},
+				}}},
 			},
 		},
 	}
-
 	if len(oapiParams) > 0 {
 		op["parameters"] = oapiParams
 	}
+	if ir.Deprecated {
+		op["deprecated"] = true
+	}
+	if ir.SunsetAt != "" {
+		op["x-sunset"] = ir.SunsetAt
+	}
 	if len(bodyProps) > 0 {
-		reqBodySchema := map[string]any{
-			"type":       "object",
-			"properties": bodyProps,
-		}
+		rb := map[string]any{"type": "object", "properties": bodyProps}
 		if len(bodyReq) > 0 {
-			reqBodySchema["required"] = bodyReq
+			rb["required"] = bodyReq
 		}
-		op["requestBody"] = map[string]any{
-			"required": len(bodyReq) > 0,
-			"content": map[string]any{
-				"application/json": map[string]any{
-					"schema": reqBodySchema,
-				},
-			},
-		}
+		op["requestBody"] = map[string]any{"required": len(bodyReq) > 0, "content": map[string]any{"application/json": map[string]any{"schema": rb}}}
 	}
 	return op
 }
 
 func paramJSONSchema(p params.ParamDef) map[string]any {
-	t := "string"
+	t, format := "string", ""
 	switch strings.ToUpper(strings.TrimSpace(p.Type)) {
 	case "INTEGER":
 		t = "integer"
@@ -175,19 +149,40 @@ func paramJSONSchema(p params.ParamDef) map[string]any {
 		t = "boolean"
 	case "JSON":
 		t = "object"
+	case "UUID":
+		format = "uuid"
+	case "DATE":
+		format = "date"
+	case "TIMESTAMP":
+		format = "date-time"
 	}
 	out := map[string]any{"type": t}
-	if len(p.Enum) > 0 {
+	if format != "" {
+		out["format"] = format
+	}
+	if len(p.Enum) > 0 && t == "string" {
 		out["enum"] = p.Enum
 	}
 	if p.Pattern != "" {
 		out["pattern"] = p.Pattern
 	}
+	if p.Min != nil {
+		out["minimum"] = *p.Min
+	}
+	if p.Max != nil {
+		out["maximum"] = *p.Max
+	}
+	if p.MaxLength != nil {
+		out["maxLength"] = *p.MaxLength
+	}
+	if p.Default != nil {
+		out["default"] = p.Default
+	}
 	return out
 }
 
 func fieldJSONSchema(f FieldDef) map[string]any {
-	if strings.EqualFold(string(f.Permission), string(FieldMasked)) || f.Mask != "" {
+	if f.Permission == FieldMasked || f.Mask != "" {
 		return map[string]any{"type": []string{"string", "null"}}
 	}
 	switch strings.ToUpper(strings.TrimSpace(f.Type)) {

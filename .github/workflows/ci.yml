@@ -36,6 +36,13 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Verify Go vet & module manifest integrity
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+          git diff --exit-code go.mod go.sum
+
       - name: Run pure-Go unit tests (CGO_ENABLED=0)
         env:
           CGO_ENABLED: "0"
@@ -71,9 +78,13 @@ jobs:
             fi
             sleep 0.5
           done
+          ./bastionsql version
+          ./bastionsql init "${tmp_dir}/gitops-proj"
+          ./bastionsql api lint "${tmp_dir}/gitops-proj/apis/orders.yaml" --dialect sqlite
           ./bastionsql healthcheck --url http://127.0.0.1:14174/readyz
           curl -fsS http://127.0.0.1:14174/readyz | grep -q '"adr":"0031"'
           curl -fsS http://127.0.0.1:14174/metrics | grep -q 'bastionsql_up'
+          curl -fsS http://127.0.0.1:14174/metrics | grep -q 'bastionsql_http_request_duration_seconds_bucket'
           html=$(curl -fsS http://127.0.0.1:14174/)
           echo "${html}" | grep -q "BastionSQL"
           for asset in $(echo "${html}" | grep -oE '/assets/[^"'\'']+\.(js|css)' | sort -u); do

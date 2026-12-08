@@ -54,19 +54,32 @@ components:
               additionalProperties: true
     AccountSummary:
       type: object
-      required: [id, username, role, tenantScope, disabled]
+      required: [id, name, kind, roles, status]
       properties:
         id:
           type: string
-        username:
+        name:
           type: string
-        role:
+        kind:
           type: string
-          enum: [viewer, author, reviewer, admin]
-        tenantScope:
+          enum: [human, service]
+        roles:
+          type: array
+          items:
+            type: string
+        team:
           type: string
-        disabled:
-          type: boolean
+        department:
+          type: string
+        region:
+          type: string
+        status:
+          type: string
+          enum: [active, disabled]
+        permissions:
+          type: array
+          items:
+            type: string
         createdAt:
           type: string
           format: date-time
@@ -1183,3 +1196,283 @@ paths:
                     type: integer
                   importedConsumers:
                     type: integer
+  /api/v1/whoami:
+    get:
+      tags: [Auth]
+      summary: Get current authenticated account identity and effective permissions
+      responses:
+        '200':
+          description: Account payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  account:
+                    $ref: '#/components/schemas/AccountSummary'
+  /api/v1/apis/{id}/cache/purge:
+    post:
+      tags: [APIs]
+      summary: Purge per-API cached Data Plane responses (requires api:edit)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Purge count
+  /api/v1/consumers/{id}/status:
+    post:
+      tags: [Consumers]
+      summary: Enable or disable a consumer (requires consumer:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated consumer
+  /api/v1/credentials/{id}:
+    delete:
+      tags: [Consumers]
+      summary: Revoke a consumer credential (requires consumer:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Revoked credential
+  /api/v1/bindings/{id}:
+    delete:
+      tags: [Consumers]
+      summary: Revoke an access binding (requires consumer:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Revoked binding
+  /api/v1/catalog/openapi:
+    get:
+      tags: [APIs]
+      summary: Export live OpenAPI 3.1 catalog specification for active releases
+      parameters:
+        - in: query
+          name: apiId
+          schema:
+            type: string
+        - in: query
+          name: env
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OpenAPI 3.1 JSON document
+  /api/v1/access-requests:
+    get:
+      tags: [Consumers]
+      summary: List consumer access requests
+      parameters:
+        - in: query
+          name: state
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Access request list
+    post:
+      tags: [Consumers]
+      summary: Submit a consumer access request for human approval
+      responses:
+        '200':
+          description: Created access request
+  /api/v1/access-requests/{id}/approve:
+    post:
+      tags: [Consumers]
+      summary: Approve a pending consumer access request and provision binding
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Approved access request and created binding
+  /api/v1/access-requests/{id}/reject:
+    post:
+      tags: [Consumers]
+      summary: Reject a pending consumer access request
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Rejected access request
+  /api/v1/accounts/{id}/status:
+    post:
+      tags: [Accounts]
+      summary: Enable or disable an account (requires iam:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated account
+  /api/v1/accounts/{id}/tokens:
+    get:
+      tags: [Accounts]
+      summary: List personal author tokens for an account
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Token list
+    post:
+      tags: [Accounts]
+      summary: Issue a personal CLI author token (bsql_a_*)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Newly issued token
+  /api/v1/author-tokens/{id}:
+    delete:
+      tags: [Accounts]
+      summary: Revoke a personal author token
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Revoked token
+  /api/v1/roles:
+    get:
+      tags: [Accounts]
+      summary: List built-in and custom RBAC roles and effective permission matrix
+      responses:
+        '200':
+          description: Role catalog
+    post:
+      tags: [Accounts]
+      summary: Create or update a custom RBAC role (requires iam:manage)
+      responses:
+        '200':
+          description: Saved custom role
+  /api/v1/roles/{id}:
+    delete:
+      tags: [Accounts]
+      summary: Delete a custom RBAC role (requires iam:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted role
+  /api/v1/policy:
+    get:
+      tags: [System]
+      summary: Inspect active ADR-0031 governance approval policy and rules
+      responses:
+        '200':
+          description: Policy metadata and rules
+  /api/v1/webhooks:
+    get:
+      tags: [System]
+      summary: List outbound governance webhooks (requires iam:manage)
+      responses:
+        '200':
+          description: Webhook list
+    post:
+      tags: [System]
+      summary: Create or update an outbound governance webhook (requires iam:manage)
+      responses:
+        '200':
+          description: Saved webhook
+  /api/v1/webhooks/{id}:
+    delete:
+      tags: [System]
+      summary: Delete an outbound webhook (requires iam:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted webhook
+  /api/v1/webhooks/{id}/test:
+    post:
+      tags: [System]
+      summary: Deliver a signed test event to a webhook endpoint (requires iam:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Test delivery result
+  /api/v1/components:
+    get:
+      tags: [APIs]
+      summary: List reusable API components (param_schema, mask_profile, row_scope, guardrail_profile)
+      parameters:
+        - in: query
+          name: kind
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Component list
+    post:
+      tags: [APIs]
+      summary: Create or update a reusable API component (requires component:manage)
+      responses:
+        '200':
+          description: Saved component
+  /api/v1/components/{id}:
+    delete:
+      tags: [APIs]
+      summary: Delete a reusable API component (requires component:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted component

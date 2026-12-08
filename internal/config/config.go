@@ -1,64 +1,62 @@
 package config
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"strings"
 )
 
-// Role constants defining Control Plane / Data Plane separation.
 const (
 	RoleAll     = "all"
 	RoleControl = "control"
 	RoleData    = "data"
 )
 
-// Config centralizes BastionSQL server and CLI runtime settings.
 type Config struct {
-	Mode               string
-	Role               string
-	ListenAddr         string
-	StoreDialect       string // "sqlite" | "postgresql"
-	StoreDSN           string // SQLite path or ":memory:"
-	PGURL              string // PostgreSQL connection URL
-	PGSchema           string
-	MasterKey          string
-	MasterKeyID        string
-	PreviousMasterKey  string
-	PreviousKeyID      string
-	AuditHMACKey       string
-	ParamHashKey       string
-	ApprovalPolicyFile string
-	AdrDir             string
-	DataPlaneURL       string
-	OTLPEndpoint       string
-	AllowPrivateIP     bool
-	AllowSelfApproval  bool
+	Mode, Role, ListenAddr, StoreDialect, StoreDSN, PGURL, PGSchema string
+	MasterKey, MasterKeyID, PreviousMasterKey, PreviousKeyID        string
+	AuditHMACKey, ParamHashKey, ApprovalPolicyFile, AdrDir          string
+	DataPlaneURL, OTLPEndpoint, CORSOrigins                         string
+	OIDCJWKSURL, OIDCIssuer, OIDCAudience                           string
+	OIDCDeptClaim, OIDCRegionClaim                                  string
+	AllowedHosts                                                    []string
+	AllowPrivateIP, AllowSelfApproval, TrustProxy                   bool
 }
 
-// LoadFromEnv loads configuration from BASTION_* environment variables with secure defaults.
+func splitCSVEnv(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 func LoadFromEnv() Config {
 	cfg := Config{
-		Mode:               firstEnv("BASTION_MODE", "server"),
-		Role:               NormalizeRole(firstEnv("BASTION_ROLE", RoleAll)),
-		ListenAddr:         firstEnv("BASTION_LISTEN_ADDR", "127.0.0.1:4174"),
-		StoreDialect:       strings.ToLower(firstEnv("BASTION_STORE_DIALECT", "sqlite")),
-		StoreDSN:           firstEnv("BASTION_STORE_DSN", "bastionsql-meta.db"),
-		PGURL:              os.Getenv("BASTION_PG_URL"),
-		PGSchema:           os.Getenv("BASTION_PG_SCHEMA"),
-		MasterKey:          firstEnv("BASTION_MASTER_KEY", os.Getenv("BASTION_SECRET_KEY")),
-		MasterKeyID:        firstEnv("BASTION_MASTER_KEY_ID", "k1"),
-		PreviousMasterKey:  os.Getenv("BASTION_PREVIOUS_MASTER_KEY"),
-		PreviousKeyID:      os.Getenv("BASTION_PREVIOUS_KEY_ID"),
-		AuditHMACKey:       firstEnv("BASTION_AUDIT_HMAC_KEY", os.Getenv("BASTION_SECRET_KEY")),
-		ParamHashKey:       firstEnv("BASTION_PARAM_HASH_KEY", ""),
-		ApprovalPolicyFile: os.Getenv("BASTION_APPROVAL_POLICY_FILE"),
-		AdrDir:             os.Getenv("BASTION_ADR_DIR"),
-		DataPlaneURL:       os.Getenv("BASTION_DATA_PLANE_URL"),
-		OTLPEndpoint:       os.Getenv("BASTION_OTLP_ENDPOINT"),
-		AllowPrivateIP:     envBool("BASTION_ALLOW_PRIVATE_IP", false),
-		AllowSelfApproval:  envBool("BASTION_ALLOW_SELF_APPROVAL", false),
+		Mode: firstEnv("BASTION_MODE", "server"), Role: NormalizeRole(firstEnv("BASTION_ROLE", RoleAll)),
+		ListenAddr: firstEnv("BASTION_LISTEN_ADDR", "127.0.0.1:4174"), StoreDialect: strings.ToLower(firstEnv("BASTION_STORE_DIALECT", "sqlite")),
+		StoreDSN: firstEnv("BASTION_STORE_DSN", "bastionsql-meta.db"), PGURL: os.Getenv("BASTION_PG_URL"), PGSchema: os.Getenv("BASTION_PG_SCHEMA"),
+		MasterKey: firstEnv("BASTION_MASTER_KEY", os.Getenv("BASTION_SECRET_KEY")), MasterKeyID: firstEnv("BASTION_MASTER_KEY_ID", "k1"),
+		PreviousMasterKey: os.Getenv("BASTION_PREVIOUS_MASTER_KEY"), PreviousKeyID: os.Getenv("BASTION_PREVIOUS_KEY_ID"),
+		AuditHMACKey: firstEnv("BASTION_AUDIT_HMAC_KEY", os.Getenv("BASTION_SECRET_KEY")), ParamHashKey: os.Getenv("BASTION_PARAM_HASH_KEY"),
+		ApprovalPolicyFile: os.Getenv("BASTION_APPROVAL_POLICY_FILE"), AdrDir: os.Getenv("BASTION_ADR_DIR"),
+		DataPlaneURL: os.Getenv("BASTION_DATA_PLANE_URL"), OTLPEndpoint: os.Getenv("BASTION_OTLP_ENDPOINT"),
+		CORSOrigins: os.Getenv("BASTION_CORS_ORIGINS"),
+		OIDCJWKSURL: os.Getenv("BASTION_OIDC_JWKS_URL"), OIDCIssuer: os.Getenv("BASTION_OIDC_ISSUER"), OIDCAudience: os.Getenv("BASTION_OIDC_AUDIENCE"),
+		OIDCDeptClaim: firstEnv("BASTION_OIDC_DEPT_CLAIM", "department"), OIDCRegionClaim: firstEnv("BASTION_OIDC_REGION_CLAIM", "region"),
+		AllowedHosts: splitCSVEnv("BASTION_ALLOWED_HOSTS"),
+		AllowPrivateIP: envBool("BASTION_ALLOW_PRIVATE_IP"), AllowSelfApproval: envBool("BASTION_ALLOW_SELF_APPROVAL"), TrustProxy: envBool("BASTION_TRUST_PROXY"),
 	}
 	if cfg.PGURL != "" && os.Getenv("BASTION_STORE_DIALECT") == "" {
 		cfg.StoreDialect = "postgresql"
@@ -66,58 +64,51 @@ func LoadFromEnv() Config {
 	return cfg
 }
 
-// EnsureEphemeralKeys populates missing encryption/HMAC keys for zero-config demo/dev runs.
+func deriveSubkeyHex(masterKey, label string) string {
+	mac := hmac.New(sha256.New, []byte(masterKey))
+	mac.Write([]byte("bastionsql:kdf:" + label))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func (c *Config) EnsureEphemeralKeys() error {
+	var err error
 	if strings.TrimSpace(c.MasterKey) == "" {
-		k, err := randomSecretHex(32)
-		if err != nil {
+		if strings.EqualFold(c.Mode, "server") && !c.AllowPrivateIP && !envBool("BASTION_ALLOW_EPHEMERAL_KEYS") {
+			return errors.New("BASTION_MASTER_KEY is required in server mode (set BASTION_MASTER_KEY or BASTION_ALLOW_EPHEMERAL_KEYS=true for dev)")
+		}
+		if c.MasterKey, err = randomSecretHex(32); err != nil {
 			return err
 		}
-		c.MasterKey = k
 	}
 	if strings.TrimSpace(c.AuditHMACKey) == "" {
-		c.AuditHMACKey = c.MasterKey
+		c.AuditHMACKey = deriveSubkeyHex(c.MasterKey, "audit-hmac-v1")
 	}
 	if strings.TrimSpace(c.ParamHashKey) == "" {
-		k, err := randomSecretHex(16)
-		if err != nil {
-			return err
-		}
-		c.ParamHashKey = k
+		c.ParamHashKey = deriveSubkeyHex(c.MasterKey, "param-hash-v1")
 	}
 	return nil
 }
 
 func NormalizeRole(r string) string {
 	switch strings.ToLower(strings.TrimSpace(r)) {
-	case RoleControl:
-		return RoleControl
-	case RoleData:
-		return RoleData
+	case RoleControl, RoleData:
+		return strings.ToLower(strings.TrimSpace(r))
 	default:
 		return RoleAll
 	}
 }
-
-func firstEnv(key, fallback string) string {
+func firstEnv(key, fb string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		return v
 	}
-	return fallback
+	return fb
 }
-
-func envBool(key string, fallback bool) bool {
-	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
-	if v == "" {
-		return fallback
-	}
+func envBool(key string) bool {
+	v := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
 	return v == "1" || v == "true" || v == "yes"
 }
-
-func randomSecretHex(nBytes int) (string, error) {
-	b := make([]byte, nBytes)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
+func randomSecretHex(n int) (string, error) {
+	b := make([]byte, n)
+	_, err := rand.Read(b)
+	return hex.EncodeToString(b), err
 }

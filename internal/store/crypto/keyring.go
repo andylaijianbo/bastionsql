@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -15,151 +16,122 @@ import (
 
 const envelopePrefix = "v1:"
 
-// KeyRing provides versioned AES-256-GCM envelope encryption with seamless key rotation.
+type keyEntry struct {
+	raw [32]byte
+	gcm cipher.AEAD
+}
+
 type KeyRing struct {
 	mu       sync.RWMutex
 	activeID string
-	keys     map[string][]byte
+	keys     map[string]keyEntry
 }
 
-// NewKeyRing creates a KeyRing with an initial active key derived via SHA-256 to 32 bytes.
 func NewKeyRing(activeID string, activeSecret []byte) (*KeyRing, error) {
 	if strings.TrimSpace(activeID) == "" {
 		activeID = "k1"
 	}
-	if len(activeSecret) == 0 {
-		return nil, errors.New("active secret key must not be empty")
+	entry, err := makeKeyEntry(activeID, activeSecret)
+	if err != nil {
+		return nil, err
 	}
-	derived := derive32(activeSecret)
-	return &KeyRing{
-		activeID: activeID,
-		keys: map[string][]byte{
-			activeID: derived,
-		},
-	}, nil
+	return &KeyRing{activeID: activeID, keys: map[string]keyEntry{activeID: entry}}, nil
 }
 
-// AddKey registers a historical or new key ID for decryption/rotation.
-func (kr *KeyRing) AddKey(keyID string, secret []byte) error {
-	if strings.TrimSpace(keyID) == "" || len(secret) == 0 {
-		return errors.New("keyID and secret are required")
+func (kr *KeyRing) AddKey(keyID string, secret []byte) error    { return kr.registerKey(keyID, secret, false) }
+func (kr *KeyRing) RotateActive(keyID string, secret []byte) error { return kr.registerKey(keyID, secret, true) }
+
+func (kr *KeyRing) registerKey(keyID string, secret []byte, promote bool) error {
+	entry, err := makeKeyEntry(keyID, secret)
+	if err != nil {
+		return err
 	}
 	kr.mu.Lock()
 	defer kr.mu.Unlock()
-	kr.keys[keyID] = derive32(secret)
-	return nil
-}
-
-// RotateActive promotes keyID (registering secret) as the active encryption key.
-func (kr *KeyRing) RotateActive(keyID string, secret []byte) error {
-	if strings.TrimSpace(keyID) == "" || len(secret) == 0 {
-		return errors.New("keyID and secret are required")
+	if ex, ok := kr.keys[keyID]; ok && subtle.ConstantTimeCompare(ex.raw[:], entry.raw[:]) != 1 {
+		return fmt.Errorf("keyID %q already exists with a different secret", keyID)
 	}
-	kr.mu.Lock()
-	defer kr.mu.Unlock()
-	kr.keys[keyID] = derive32(secret)
-	kr.activeID = keyID
+	kr.keys[keyID] = entry
+	if promote {
+		kr.activeID = keyID
+	}
 	return nil
 }
 
-// ActiveKeyID returns the currently active key identifier.
-func (kr *KeyRing) ActiveKeyID() string {
-	kr.mu.RLock()
-	defer kr.mu.RUnlock()
-	return kr.activeID
-}
+func (kr *KeyRing) ActiveKeyID() string { kr.mu.RLock(); id := kr.activeID; kr.mu.RUnlock(); return id }
 
-// Encrypt seals plaintext using the active AES-256-GCM key as v1:<keyID>:<base64(nonce|ct)>.
-func (kr *KeyRing) Encrypt(plaintext []byte) (string, error) {
+func (kr *KeyRing) sealWithActive(pt []byte) (string, error) {
 	kr.mu.RLock()
 	keyID := kr.activeID
-	key := kr.keys[keyID]
+	entry, ok := kr.keys[keyID]
 	kr.mu.RUnlock()
-
-	if len(key) != 32 {
+	if !ok || entry.gcm == nil {
 		return "", errors.New("active key is not configured")
 	}
-
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", fmt.Errorf("aes cipher: %w", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("aes gcm: %w", err)
-	}
-	nonce := make([]byte, gcm.NonceSize())
+	nonce := make([]byte, entry.gcm.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", fmt.Errorf("nonce rand: %w", err)
+		return "", fmt.Errorf("read nonce: %w", err)
 	}
-	sealed := gcm.Seal(nonce, nonce, plaintext, []byte(keyID))
-	return envelopePrefix + keyID + ":" + base64.StdEncoding.EncodeToString(sealed), nil
+	buf := make([]byte, len(nonce), len(nonce)+len(pt)+entry.gcm.Overhead())
+	copy(buf, nonce)
+	return envelopePrefix + keyID + ":" + base64.RawURLEncoding.EncodeToString(entry.gcm.Seal(buf, nonce, pt, nil)), nil
 }
 
-// Decrypt opens an envelope encrypted with any key registered in the KeyRing.
-func (kr *KeyRing) Decrypt(envelope string) ([]byte, string, error) {
-	if !strings.HasPrefix(envelope, envelopePrefix) {
-		return nil, "", errors.New("invalid envelope format")
+func (kr *KeyRing) Encrypt(plaintext []byte) (string, error) { return kr.sealWithActive(plaintext) }
+
+func (kr *KeyRing) Decrypt(token string) ([]byte, string, error) {
+	if !strings.HasPrefix(token, envelopePrefix) {
+		return nil, "", errors.New("invalid cipher envelope prefix")
 	}
-	rest := strings.TrimPrefix(envelope, envelopePrefix)
+	rest := strings.TrimPrefix(token, envelopePrefix)
 	idx := strings.IndexByte(rest, ':')
-	if idx <= 0 {
-		return nil, "", errors.New("missing keyID in envelope")
+	if idx <= 0 || idx+1 >= len(rest) {
+		return nil, "", errors.New("malformed cipher envelope")
 	}
 	keyID := rest[:idx]
-	encoded := rest[idx+1:]
-
 	kr.mu.RLock()
-	key, ok := kr.keys[keyID]
+	entry, ok := kr.keys[keyID]
 	kr.mu.RUnlock()
-	if !ok {
-		return nil, keyID, fmt.Errorf("unknown keyID %q", keyID)
+	if !ok || entry.gcm == nil {
+		return nil, "", fmt.Errorf("unknown decryption keyId %q", keyID)
 	}
-
-	raw, err := base64.StdEncoding.DecodeString(encoded)
+	raw, err := base64.RawURLEncoding.DecodeString(rest[idx+1:])
 	if err != nil {
-		return nil, keyID, fmt.Errorf("decode envelope payload: %w", err)
+		return nil, "", fmt.Errorf("decode envelope payload: %w", err)
 	}
-
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, keyID, fmt.Errorf("aes cipher: %w", err)
+	if ns := entry.gcm.NonceSize(); len(raw) < ns {
+		return nil, "", errors.New("cipher payload truncated")
+	} else if pt, err := entry.gcm.Open(nil, raw[:ns], raw[ns:], nil); err != nil {
+		return nil, "", fmt.Errorf("decrypt with keyId %q failed: %w", keyID, err)
+	} else {
+		return pt, keyID, nil
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, keyID, fmt.Errorf("aes gcm: %w", err)
-	}
-	if len(raw) < gcm.NonceSize() {
-		return nil, keyID, errors.New("envelope payload truncated")
-	}
-	nonce := raw[:gcm.NonceSize()]
-	ct := raw[gcm.NonceSize():]
-	pt, err := gcm.Open(nil, nonce, ct, []byte(keyID))
-	if err != nil {
-		return nil, keyID, fmt.Errorf("decrypt envelope: %w", err)
-	}
-	return pt, keyID, nil
 }
 
-// ReEncrypt decrypts envelope and seals it under the currently active key if needed.
-func (kr *KeyRing) ReEncrypt(envelope string) (string, bool, error) {
-	pt, keyID, err := kr.Decrypt(envelope)
+func (kr *KeyRing) ReEncrypt(token string) (string, bool, error) {
+	pt, keyID, err := kr.Decrypt(token)
 	if err != nil {
 		return "", false, err
 	}
 	if keyID == kr.ActiveKeyID() {
-		return envelope, false, nil
+		return token, false, nil
 	}
-	next, err := kr.Encrypt(pt)
-	if err != nil {
-		return "", false, err
-	}
-	return next, true, nil
+	sealed, err := kr.sealWithActive(pt)
+	return sealed, err == nil, err
 }
 
-func derive32(secret []byte) []byte {
+func makeKeyEntry(keyID string, secret []byte) (keyEntry, error) {
+	if keyID == "" || strings.ContainsRune(keyID, ':') || len(secret) == 0 {
+		return keyEntry{}, fmt.Errorf("invalid keyID %q or empty encryption secret", keyID)
+	}
 	sum := sha256.Sum256(secret)
-	out := make([]byte, 32)
-	copy(out, sum[:])
-	return out
+	block, err := aes.NewCipher(sum[:])
+	if err != nil {
+		return keyEntry{}, fmt.Errorf("init AES cipher: %w", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return keyEntry{}, fmt.Errorf("init GCM: %w", err)
+	}
+	return keyEntry{raw: sum, gcm: gcm}, nil
 }

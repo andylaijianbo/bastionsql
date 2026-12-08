@@ -8,103 +8,41 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync/atomic"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine"
+	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/observability"
 	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
 )
 
-type compiledRoute struct {
-	APIID   string
-	Env     string
-	Method  string
-	Path    string
-	IR      *contract.CapabilityIR
-	Release store.ReleaseRecord
-}
-
-type routeTable struct {
-	exact map[string]compiledRoute // key: env + ":" + method + ":" + path
-	all   []compiledRoute
-}
-
-// Handler serves Data Plane consumer endpoints (/svc/*, /svc/_catalog, /svc/_openapi)
-// with an O(1) compiled route cache invalidated by EventBus domain events.
 type Handler struct {
-	store     store.Store
-	execSvc   *engine.ExecutionService
-	serverURL string
-	routes    atomic.Pointer[routeTable]
+	store      store.Store
+	execSvc    *engine.ExecutionService
+	serverURL  string
+	trustProxy bool
 }
 
-func NewHandler(ctx context.Context, st store.Store, execSvc *engine.ExecutionService, serverURL string) (*Handler, error) {
-	h := &Handler{
-		store:     st,
-		execSvc:   execSvc,
-		serverURL: strings.TrimRight(serverURL, "/"),
-	}
-	if err := h.ReloadRoutes(ctx); err != nil {
-		return nil, err
-	}
-	if bus := st.EventBus(); bus != nil {
-		if ch, err := bus.Subscribe(ctx); err == nil {
-			go func() {
-				for ev := range ch {
-					switch ev.Type {
-					case "release.activated", "release.rolled_back", "binding.changed", "binding.updated", "credential.revoked", "tools.changed", "snapshot.imported":
-						_ = h.ReloadRoutes(context.Background())
-					}
-				}
-			}()
+func (h *Handler) SetTrustProxy(trust bool) { h.trustProxy = trust }
+
+func NewHandler(ctx context.Context, st store.Store, execSvc *engine.ExecutionService, dataPlaneURL string) (*Handler, error) {
+	h := &Handler{store: st, execSvc: execSvc, serverURL: strings.TrimRight(strings.TrimSpace(dataPlaneURL), "/")}
+	if ctx != nil && execSvc != nil && execSvc.Catalog() != nil {
+		if _, err := execSvc.Catalog().Routes(ctx, ""); err != nil {
+			return nil, err
 		}
 	}
 	return h, nil
 }
 
-// ReloadRoutes compiles all active releases into an immutable O(1) route lookup table.
 func (h *Handler) ReloadRoutes(ctx context.Context) error {
-	releases, err := h.store.ListActiveReleases(ctx)
-	if err != nil {
-		return err
-	}
-	tbl := &routeTable{
-		exact: make(map[string]compiledRoute, len(releases)),
-		all:   make([]compiledRoute, 0, len(releases)),
-	}
-	for _, rel := range releases {
-		var def contract.APIDefinition
-		if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
-			continue
-		}
-		ir, err := contract.CompileCapabilityIR(rel.APIID, def)
-		if err != nil {
-			continue
-		}
-		env := rel.Environment
-		if env == "" {
-			env = "prod"
-		}
-		cr := compiledRoute{
-			APIID:   rel.APIID,
-			Env:     env,
-			Method:  strings.ToUpper(ir.Method),
-			Path:    ir.Path,
-			IR:      ir,
-			Release: rel,
-		}
-		key := env + ":" + cr.Method + ":" + cr.Path
-		tbl.exact[key] = cr
-		tbl.all = append(tbl.all, cr)
-	}
-	h.routes.Store(tbl)
-	return nil
+	h.execSvc.InvalidateCatalog()
+	_, err := h.execSvc.Catalog().Routes(ctx, "")
+	return err
 }
 
-// Mount attaches /svc/_catalog, /svc/_openapi, and /svc/* onto r.
 func (h *Handler) Mount(r chi.Router) {
 	r.Get("/svc/_catalog", h.handleCatalog)
 	r.Get("/svc/_openapi", h.handleOpenAPI)
@@ -112,60 +50,55 @@ func (h *Handler) Mount(r chi.Router) {
 }
 
 func (h *Handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
-	consumer, err := h.authenticateRequest(r)
+	cons, err := h.execSvc.AuthenticateConsumer(r.Context(), httpx.ExtractBearerToken(r))
 	if err != nil {
-		writeError(w, r, err)
+		httpx.WriteError(w, r, err)
 		return
 	}
-	contracts, err := h.consumerContracts(r.Context(), consumer.ID, r.URL.Query().Get("env"))
-	if err != nil {
-		writeError(w, r, err)
+	if err := guardrails.CheckCIDRAllowlist(guardrails.ExtractClientIP(r, h.trustProxy), cons.AllowedCIDRs); err != nil {
+		httpx.WriteError(w, r, err)
 		return
 	}
-
+	routes, err := h.execSvc.Catalog().Routes(r.Context(), strings.TrimSpace(r.URL.Query().Get("env")))
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	contracts := h.filterBoundContracts(r.Context(), cons.ID, routes)
 	items := make([]map[string]any, 0, len(contracts))
 	for _, c := range contracts {
 		items = append(items, map[string]any{
-			"apiId":       c.IR.APIID,
-			"toolName":    c.IR.ToolName,
-			"name":        c.IR.Name,
-			"description": c.IR.Desc,
-			"kind":        c.IR.Kind,
-			"sideEffect":  c.IR.SideEffect,
-			"method":      c.IR.Method,
-			"path":        c.IR.Path,
-			"environment": c.Environment,
-			"toolset":     c.IR.Toolset,
+			"apiId": c.IR.APIID, "toolName": c.IR.ToolName, "name": c.IR.Name, "description": c.IR.Desc,
+			"kind": c.IR.Kind, "sideEffect": c.IR.SideEffect, "method": c.IR.Method, "path": c.IR.Path,
+			"environment": c.Environment, "toolset": c.IR.Toolset,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"consumerId": consumer.ID,
-		"apis":       items,
-	})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"consumerId": cons.ID, "apis": items})
 }
 
 func (h *Handler) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
-	consumer, err := h.authenticateRequest(r)
+	cons, err := h.execSvc.AuthenticateConsumer(r.Context(), httpx.ExtractBearerToken(r))
 	if err != nil {
-		writeError(w, r, err)
+		httpx.WriteError(w, r, err)
 		return
 	}
-	contracts, err := h.consumerContracts(r.Context(), consumer.ID, r.URL.Query().Get("env"))
-	if err != nil {
-		writeError(w, r, err)
+	if err := guardrails.CheckCIDRAllowlist(guardrails.ExtractClientIP(r, h.trustProxy), cons.AllowedCIDRs); err != nil {
+		httpx.WriteError(w, r, err)
 		return
 	}
 	baseURL := h.serverURL
 	if baseURL == "" {
 		scheme := "http"
-		if r.TLS != nil {
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 			scheme = "https"
 		}
 		baseURL = scheme + "://" + r.Host
 	}
-	raw, err := contract.BuildConsumerOpenAPI(baseURL, contracts)
+	raw, err := h.execSvc.Catalog().GetOrBuildOpenAPI(r.Context(), strings.TrimSpace(r.URL.Query().Get("env")), cons.ID, func(routes []*engine.CompiledRoute) ([]byte, error) {
+		return contract.BuildConsumerOpenAPI(baseURL, h.filterBoundContracts(r.Context(), cons.ID, routes))
+	})
 	if err != nil {
-		writeError(w, r, err)
+		httpx.WriteError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -174,147 +107,152 @@ func (h *Handler) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
-	token := extractBearer(r)
-	subPath := strings.TrimPrefix(r.URL.Path, "/svc")
-	if subPath == "" {
-		subPath = "/"
+	token, subPath := httpx.ExtractBearerToken(r), httpx.FirstNonEmpty(strings.TrimPrefix(r.URL.Path, "/svc"), "/")
+	cons, err := h.execSvc.AuthenticateConsumer(r.Context(), token)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
 	}
-
-	env := "prod"
-	apiPath := subPath
-	for _, candidateEnv := range []string{"dev", "test", "prod"} {
-		prefix := "/" + candidateEnv
-		if subPath == prefix || strings.HasPrefix(subPath, prefix+"/") {
-			env = candidateEnv
-			apiPath = strings.TrimPrefix(subPath, prefix)
-			if apiPath == "" {
-				apiPath = "/"
-			}
+	clientIP := guardrails.ExtractClientIP(r, h.trustProxy)
+	q := r.URL.Query()
+	env, apiPath := httpx.FirstNonEmpty(q.Get("env"), "prod"), subPath
+	for _, ce := range []string{"dev", "test", "prod"} {
+		if prefix := "/" + ce; subPath == prefix || strings.HasPrefix(subPath, prefix+"/") {
+			env, apiPath = ce, httpx.FirstNonEmpty(strings.TrimPrefix(subPath, prefix), "/")
 			break
 		}
 	}
-
-	tbl := h.routes.Load()
-	if tbl == nil {
-		writeError(w, r, berr.New(berr.CodeNotFound, "No routes loaded"))
-		return
-	}
-
 	method := strings.ToUpper(r.Method)
-	route, ok := tbl.exact[env+":"+method+":"+apiPath]
-	var pathParams map[string]any
-	if !ok {
-		route, pathParams, ok = matchParameterizedRoute(tbl.all, env, method, apiPath)
-	}
-	if !ok {
-		writeError(w, r, berr.New(berr.CodeNotFound, fmt.Sprintf("No active API route for %s %s (%s)", method, apiPath, env)))
-		return
-	}
-
-	inputParams, err := extractRequestParams(r, pathParams)
+	route, pathParams, err := h.execSvc.Catalog().MatchRoute(r.Context(), method, apiPath, env)
 	if err != nil {
-		writeError(w, r, err)
+		httpx.WriteError(w, r, err)
 		return
 	}
-
+	if route == nil {
+		httpx.WriteError(w, r, berr.New(berr.CodeNotFound, fmt.Sprintf("No active API route for %s %s (%s)", method, apiPath, env)))
+		return
+	}
+	inputParams, err := extractRequestParams(w, r, q, pathParams)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
 	var requestedFields []string
-	if rawFields := strings.TrimSpace(r.URL.Query().Get("fields")); rawFields != "" {
-		for _, part := range strings.Split(rawFields, ",") {
-			if f := strings.TrimSpace(part); f != "" {
+	if rf := strings.TrimSpace(q.Get("fields")); rf != "" {
+		for _, p := range strings.Split(rf, ",") {
+			if f := strings.TrimSpace(p); f != "" {
 				requestedFields = append(requestedFields, f)
 			}
 		}
 	}
-
-	pageSize, _ := strconv.Atoi(r.URL.Query().Get("pageSize"))
-	maxRespBytes, _ := strconv.Atoi(r.URL.Query().Get("maxResponseBytes"))
-	mode := strings.TrimSpace(r.URL.Query().Get("mode"))
+	pageSize, _ := strconv.Atoi(q.Get("pageSize"))
+	maxRespBytes, _ := strconv.Atoi(q.Get("maxResponseBytes"))
+	mode := strings.TrimSpace(q.Get("mode"))
 	if mode == "" {
-		if m, ok := inputParams["mode"].(string); ok {
-			mode = m
-		}
+		mode, _ = inputParams["mode"].(string)
 	}
-
 	resp, err := h.execSvc.ExecuteConsume(r.Context(), engine.ConsumeRequest{
-		CredentialToken:    token,
-		ReleaseOverride:    &route.Release,
-		APIID:              route.APIID,
-		Environment:        env,
-		Channel:            "http",
-		Params:             inputParams,
-		RequestedFields:    requestedFields,
-		DelegatedUserToken: r.Header.Get("X-Delegated-User-Token"),
-		IdempotencyKey:     r.Header.Get("Idempotency-Key"),
-		ApprovalTicketID:   r.Header.Get("X-Approval-Ticket"),
-		AgentSessionID:     r.Header.Get("X-Agent-Session-Id"),
-		Cursor:             r.URL.Query().Get("cursor"),
-		PageSize:           pageSize,
-		MaxResponseBytes:   maxRespBytes,
-		Mode:               mode,
+		CredentialToken: token, ConsumerOverride: cons, APIID: route.APIID, Environment: env, Channel: "http",
+		CompiledRouteOverride: route, Params: inputParams,
+		RequestedFields: requestedFields, DelegatedUserToken: r.Header.Get("X-Delegated-User-Token"),
+		IdempotencyKey: r.Header.Get("Idempotency-Key"), ApprovalTicketID: r.Header.Get("X-Approval-Ticket"),
+		AgentSessionID: r.Header.Get("X-Agent-Session-Id"), ClientIP: clientIP,
+		Cursor: q.Get("cursor"), PageSize: pageSize, MaxResponseBytes: maxRespBytes, Mode: mode,
 	})
 	if err != nil {
-		writeError(w, r, err)
+		httpx.WriteError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, resp)
-}
-
-func (h *Handler) authenticateRequest(r *http.Request) (*store.ConsumerRecord, error) {
-	return h.execSvc.AuthenticateConsumer(r.Context(), extractBearer(r))
-}
-
-func (h *Handler) consumerContracts(ctx context.Context, consumerID, envFilter string) ([]contract.EffectiveContract, error) {
-	bindings, err := h.store.ListBindings(ctx, store.BindingFilter{
-		ConsumerID:  consumerID,
-		Environment: envFilter,
-	})
-	if err != nil {
-		return nil, err
+	if resp.Meta.TraceID != "" {
+		w.Header().Set("X-Bastion-Trace-Id", resp.Meta.TraceID)
 	}
-	tbl := h.routes.Load()
-	var out []contract.EffectiveContract
-	for _, b := range bindings {
-		if b.RevokedAt != nil {
-			continue
+	if resp.RateLimit != nil && resp.RateLimit.Limit > 0 {
+		w.Header().Set("X-RateLimit-Limit", strconv.Itoa(resp.RateLimit.Limit))
+		w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(resp.RateLimit.Remaining))
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(resp.RateLimit.ResetUnix, 10))
+	}
+	if resp.Deprecated {
+		w.Header().Set("Deprecation", "true")
+		if resp.SunsetAt != "" {
+			w.Header().Set("Sunset", resp.SunsetAt)
 		}
-		var route compiledRoute
-		found := false
-		if tbl != nil {
-			for _, cr := range tbl.all {
-				if cr.APIID == b.APIID && cr.Env == b.Environment {
-					route = cr
-					found = true
-					break
-				}
+	}
+	if resp.CacheStatus != "" {
+		w.Header().Set("X-Cache", resp.CacheStatus)
+		w.Header().Set("Age", strconv.Itoa(resp.CacheAgeSec))
+		w.Header().Set("Cache-Control", fmt.Sprintf("private, max-age=%d", resp.CacheTTLSec))
+	} else {
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	if method == http.MethodGet || method == http.MethodHead {
+		if resp.ETag != "" {
+			w.Header().Set("ETag", resp.ETag)
+			if matchETag(r.Header.Get("If-None-Match"), resp.ETag) {
+				w.WriteHeader(http.StatusNotModified)
+				return
 			}
 		}
-		if !found {
-			continue
+		if payload, mErr := json.Marshal(resp); mErr == nil {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			if method != http.MethodHead {
+				_, _ = w.Write(payload)
+			}
+			return
 		}
-		out = append(out, contract.ProjectEffectiveFields(route.IR, b.Environment, b.AllowedFields, b.RateLimitPerMin))
 	}
-	return out, nil
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
-func extractRequestParams(r *http.Request, pathParams map[string]any) (map[string]any, error) {
-	out := make(map[string]any)
-	for k, v := range r.URL.Query() {
-		if k == "fields" || k == "cursor" || k == "pageSize" || k == "maxResponseBytes" || k == "mode" {
+func matchETag(ifNoneMatch, etag string) bool {
+	if strings.TrimSpace(ifNoneMatch) == "" {
+		return false
+	}
+	for _, cand := range strings.Split(ifNoneMatch, ",") {
+		c := strings.TrimSpace(cand)
+		if c == "*" || c == etag || strings.TrimPrefix(c, "W/") == strings.TrimPrefix(etag, "W/") {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Handler) filterBoundContracts(ctx context.Context, consumerID string, routes []*engine.CompiledRoute) []contract.EffectiveContract {
+	out := make([]contract.EffectiveContract, 0, len(routes))
+	for _, rt := range routes {
+		if rt.IR == nil {
 			continue
 		}
-		if len(v) > 0 {
-			out[k] = v[0]
+		if b, err := h.execSvc.Catalog().GetBindingCached(ctx, consumerID, rt.APIID, rt.Environment); err == nil && b != nil && b.RevokedAt == nil {
+			out = append(out, contract.ProjectEffectiveFields(rt.IR, rt.Environment, b.AllowedFields, b.RateLimitPerMin))
+		}
+	}
+	return out
+}
+
+func extractRequestParams(w http.ResponseWriter, r *http.Request, q map[string][]string, pathParams map[string]string) (map[string]any, error) {
+	out := make(map[string]any, len(pathParams)+4)
+	for k, vals := range q {
+		switch k {
+		case "env", "fields", "pageSize", "cursor", "maxResponseBytes", "mode":
+			continue
+		}
+		if len(vals) == 1 {
+			out[k] = vals[0]
+		} else if len(vals) > 1 {
+			out[k] = vals
 		}
 	}
 	if r.Body != nil && r.Method != http.MethodGet && r.Method != http.MethodHead {
-		bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, 1024*1024))
+		r.Body = http.MaxBytesReader(w, r.Body, httpx.DefaultMaxJSONBytes)
+		body, err := io.ReadAll(r.Body)
 		if err != nil {
-			return nil, berr.New(berr.CodeValidationFailed, "Failed to read request body")
+			return nil, err
 		}
-		if len(strings.TrimSpace(string(bodyBytes))) > 0 {
+		if len(strings.TrimSpace(string(body))) > 0 {
 			var bodyMap map[string]any
-			if err := json.Unmarshal(bodyBytes, &bodyMap); err != nil {
-				return nil, berr.New(berr.CodeValidationFailed, "Request body must be a JSON object")
+			if json.Unmarshal(body, &bodyMap) != nil {
+				return nil, berr.New(berr.CodeValidationFailed, "Request JSON body must be a JSON object")
 			}
 			for k, v := range bodyMap {
 				out[k] = v
@@ -325,78 +263,4 @@ func extractRequestParams(r *http.Request, pathParams map[string]any) (map[strin
 		out[k] = v
 	}
 	return out, nil
-}
-
-func matchParameterizedRoute(routes []compiledRoute, env, method, actualPath string) (compiledRoute, map[string]any, bool) {
-	actualSegs := splitPath(actualPath)
-	for _, rt := range routes {
-		if rt.Env != env || rt.Method != method {
-			continue
-		}
-		tmplSegs := splitPath(rt.Path)
-		if len(tmplSegs) != len(actualSegs) {
-			continue
-		}
-		params := make(map[string]any)
-		matched := true
-		for i, seg := range tmplSegs {
-			if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") && len(seg) > 2 {
-				params[seg[1:len(seg)-1]] = actualSegs[i]
-			} else if strings.HasPrefix(seg, ":") && len(seg) > 1 {
-				params[seg[1:]] = actualSegs[i]
-			} else if seg != actualSegs[i] {
-				matched = false
-				break
-			}
-		}
-		if matched {
-			return rt, params, true
-		}
-	}
-	return compiledRoute{}, nil, false
-}
-
-func splitPath(p string) []string {
-	trimmed := strings.Trim(p, "/")
-	if trimmed == "" {
-		return nil
-	}
-	return strings.Split(trimmed, "/")
-}
-
-func extractBearer(r *http.Request) string {
-	auth := strings.TrimSpace(r.Header.Get("Authorization"))
-	if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
-		return strings.TrimSpace(auth[7:])
-	}
-	return ""
-}
-
-func writeJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
-}
-
-func writeError(w http.ResponseWriter, r *http.Request, err error) {
-	traceID := observability.FromContext(r.Context()).TraceID
-	if be, ok := berr.AsBastionError(err); ok {
-		if be.TraceID == "" {
-			be.TraceID = traceID
-		}
-		writeJSON(w, be.HTTPStatus, map[string]any{
-			"code":  be.Code,
-			"error": be,
-		})
-		return
-	}
-	writeJSON(w, http.StatusInternalServerError, map[string]any{
-		"code": berr.CodeExecutionFailed,
-		"error": map[string]any{
-			"code":    berr.CodeExecutionFailed,
-			"message": err.Error(),
-			"traceId": traceID,
-		},
-	})
 }

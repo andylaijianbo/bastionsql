@@ -10,73 +10,113 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Limiter enforces per-minute binding rate limits and auth-failure throttling,
-// backed by PostgreSQL rate_limit_windows when clustered or memory in single-node mode.
-type Limiter struct {
-	pgPool *pgxpool.Pool
-	now    func() time.Time
-
-	mu      sync.Mutex
-	buckets map[string]windowBucket
-}
+const (
+	maxInMemoryBuckets = 4096
+	counterShards      = 32
+	perShardBuckets    = maxInMemoryBuckets / counterShards
+)
 
 type windowBucket struct {
 	windowStart int64
 	count       int
 }
-
-func NewLimiter(pgPool *pgxpool.Pool) *Limiter {
-	return &Limiter{
-		pgPool:  pgPool,
-		now:     func() time.Time { return time.Now().UTC() },
-		buckets: make(map[string]windowBucket),
-	}
+type counterShard struct {
+	mu      sync.Mutex
+	buckets map[string]windowBucket
+}
+type WindowCounter struct {
+	pgPool  *pgxpool.Pool
+	pgQuery string
+	now     func() time.Time
+	shards  [counterShards]counterShard
 }
 
-// Allow checks and increments a 60-second sliding/fixed window counter for scopeKey.
-func (l *Limiter) Allow(ctx context.Context, scopeKey string, limitPerMin int) error {
-	if limitPerMin <= 0 {
-		return nil
+func NewWindowCounter(pgPool *pgxpool.Pool, pgQuery string) *WindowCounter {
+	wc := &WindowCounter{pgPool: pgPool, pgQuery: pgQuery, now: func() time.Time { return time.Now().UTC() }}
+	for i := range wc.shards {
+		wc.shards[i].buckets = make(map[string]windowBucket, 32)
 	}
-	minuteBucket := l.now().Unix() / 60
+	return wc
+}
 
-	var count int
-	if l.pgPool != nil {
-		err := l.pgPool.QueryRow(ctx, `
-			INSERT INTO rate_limit_windows (scope_key, window_start, count)
-			VALUES ($1, $2, 1)
-			ON CONFLICT (scope_key, window_start) DO UPDATE SET count = rate_limit_windows.count + 1
-			RETURNING count
-		`, scopeKey, minuteBucket).Scan(&count)
-		if err != nil {
-			return berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Shared rate limit check failed: %v", err))
-		}
+func counterShardIdx(key string) int {
+	var h uint32 = 2166136261
+	for i := 0; i < min(len(key), 64); i++ {
+		h = (h ^ uint32(key[i])) * 16777619
+	}
+	return int(h & (counterShards - 1))
+}
+
+func (w *WindowCounter) Increment(ctx context.Context, key string, winSecs int64) (int, error) {
+	bucket := w.now().Unix() / max(winSecs, 1)
+	if w.pgPool != nil && w.pgQuery != "" {
+		var count int
+		return count, w.pgPool.QueryRow(ctx, w.pgQuery, key, bucket).Scan(&count)
+	}
+	sh := &w.shards[counterShardIdx(key)]
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	b, ok := sh.buckets[key]
+	if !ok || b.windowStart != bucket {
+		b = windowBucket{windowStart: bucket, count: 1}
 	} else {
-		l.mu.Lock()
-		b, ok := l.buckets[scopeKey]
-		if !ok || b.windowStart != minuteBucket {
-			b = windowBucket{windowStart: minuteBucket, count: 1}
-		} else {
-			b.count++
-		}
-		l.buckets[scopeKey] = b
-		count = b.count
-		if len(l.buckets) > 4096 {
-			for k, v := range l.buckets {
-				if v.windowStart < minuteBucket-1 {
-					delete(l.buckets, k)
-				}
+		b.count++
+	}
+	sh.buckets[key] = b
+	if len(sh.buckets) > perShardBuckets {
+		for k, v := range sh.buckets {
+			if v.windowStart < bucket {
+				delete(sh.buckets, k)
 			}
 		}
-		l.mu.Unlock()
+		for k := range sh.buckets {
+			if len(sh.buckets) <= perShardBuckets/2 {
+				break
+			}
+			if k != key {
+				delete(sh.buckets, k)
+			}
+		}
 	}
+	return b.count, nil
+}
 
-	if count > limitPerMin {
-		return berr.New(
-			berr.CodeRateLimited,
-			fmt.Sprintf("Rate limit exceeded (%d/%d requests per minute)", count, limitPerMin),
-			map[string]any{"retry": true, "limitPerMin": limitPerMin},
-		).WithRemediation("backoff", "Reduce request rate and retry in the next minute window.", true)
+type QuotaInfo struct {
+	Limit     int
+	Remaining int
+	ResetUnix int64
+}
+
+type Limiter struct{ counter *WindowCounter }
+
+func NewLimiter(pgPool *pgxpool.Pool) *Limiter {
+	return &Limiter{counter: NewWindowCounter(pgPool, `INSERT INTO rate_limit_windows (scope_key, window_start, count) VALUES ($1, $2, 1) ON CONFLICT (scope_key, window_start) DO UPDATE SET count = rate_limit_windows.count + 1 RETURNING count`)}
+}
+
+func (l *Limiter) Allow(ctx context.Context, scopeKey string, limitPerMin int) error {
+	_, err := l.AllowWithInfo(ctx, scopeKey, limitPerMin)
+	return err
+}
+
+func (l *Limiter) AllowWithInfo(ctx context.Context, scopeKey string, limitPerMin int) (QuotaInfo, error) {
+	if limitPerMin <= 0 {
+		return QuotaInfo{}, nil
 	}
-	return nil
+	nowUnix := l.counter.now().UTC().Unix()
+	resetUnix := ((nowUnix / 60) + 1) * 60
+	count, err := l.counter.Increment(ctx, scopeKey, 60)
+	if err != nil {
+		return QuotaInfo{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Shared rate limit check failed: %v", err))
+	}
+	remaining := limitPerMin - count
+	if remaining < 0 {
+		remaining = 0
+	}
+	info := QuotaInfo{Limit: limitPerMin, Remaining: remaining, ResetUnix: resetUnix}
+	if count > limitPerMin {
+		return info, berr.New(berr.CodeRateLimited, fmt.Sprintf("Rate limit exceeded (%d/%d requests per minute)", count, limitPerMin), map[string]any{
+			"retry": true, "limitPerMin": limitPerMin, "remaining": 0, "resetUnix": resetUnix,
+		}).WithRemediation("backoff", "Reduce request rate and retry in the next minute window.", true)
+	}
+	return info, nil
 }

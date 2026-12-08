@@ -1,0 +1,15 @@
+id: comp_guard_read_strict
+kind: guardrail_profile
+name: Strict Agent Read Guardrail
+description: Caps agent read endpoints to 50 rows, 3000ms query timeout, and keyset pagination.
+spec:
+  limits:
+    timeoutMs: 3000
+    maxRows: 50
+  pagination:
+    mode: keyset
+    defaultPageSize: 10
+    maxPageSize: 50
+    orderBy:
+      - column: id
+        direction: ASC

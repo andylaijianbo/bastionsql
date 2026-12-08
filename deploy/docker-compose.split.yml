@@ -5,6 +5,8 @@ services:
       POSTGRES_DB: bastionsql
       POSTGRES_USER: bastionsql
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bastionsql_change_me}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U bastionsql"]
       interval: 5s
@@ -29,6 +31,11 @@ services:
       BASTION_MASTER_KEY: ${BASTION_MASTER_KEY:?Set BASTION_MASTER_KEY}
       BASTION_AUDIT_HMAC_KEY: ${BASTION_AUDIT_HMAC_KEY:?Set BASTION_AUDIT_HMAC_KEY}
     command: ["server"]
+    healthcheck:
+      test: ["CMD", "/bastionsql", "healthcheck", "--url", "http://127.0.0.1:4174/readyz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
 
   data-plane:
     build:
@@ -52,3 +59,6 @@ services:
       interval: 15s
       timeout: 3s
       retries: 3
+
+volumes:
+  pgdata:

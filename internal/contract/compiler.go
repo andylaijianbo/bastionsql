@@ -2,13 +2,26 @@ package contract
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
 )
 
-// CompileCapabilityIR compiles an APIDefinition into a normalized CapabilityIR single source of truth.
+const (
+	MaxAllowedTimeoutMs = 120_000
+	MaxAllowedRows      = 10_000
+)
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	return &c
+}
+
 func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error) {
 	id := strings.TrimSpace(apiID)
 	if id == "" {
@@ -17,125 +30,173 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 	if id == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "apiId is required to compile CapabilityIR")
 	}
-
 	kind := def.API.Kind
 	if kind == "" {
 		kind = KindSQLRead
 	}
+	method := strings.ToUpper(strings.TrimSpace(def.API.Method))
+	if method == "" {
+		method = map[bool]string{true: "POST", false: "GET"}[kind == KindSQLWrite]
+	}
+	switch method {
+	case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD":
+	default:
+		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("unsupported HTTP method %q", def.API.Method))
+	}
 	sideEffect := "read"
 	switch kind {
 	case KindSQLRead:
-		sideEffect = "read"
 	case KindSQLWrite:
 		sideEffect = "write"
 	case KindHTTPUpstream:
-		m := strings.ToUpper(strings.TrimSpace(def.API.Method))
-		if m != "" && m != "GET" && m != "HEAD" && m != "OPTIONS" {
+		m := method
+		if def.API.Upstream != nil && strings.TrimSpace(def.API.Upstream.Method) != "" {
+			m = strings.ToUpper(strings.TrimSpace(def.API.Upstream.Method))
+		}
+		if m != "GET" && m != "HEAD" && m != "OPTIONS" {
 			sideEffect = "write"
 		}
 	default:
 		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("unsupported capability kind %q", kind))
 	}
-
-	method := strings.ToUpper(strings.TrimSpace(def.API.Method))
-	if method == "" {
-		if kind == KindSQLWrite {
-			method = "POST"
-		} else {
-			method = "GET"
-		}
-	}
-
 	path := strings.TrimSpace(def.API.Path)
-	if path == "" || !strings.HasPrefix(path, "/") {
-		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("API path %q must start with '/'", path))
+	if path == "" || !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "?# \t\r\n") {
+		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("API path %q must start with '/' and not contain query/whitespace", def.API.Path))
 	}
-
+	if errs := params.ValidateDefinitions(def.Params); len(errs) > 0 {
+		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("invalid parameter definition: %s", errs[0]))
+	}
 	limits := def.API.Limits
 	if limits.TimeoutMs <= 0 {
 		limits.TimeoutMs = 3000
+	} else if limits.TimeoutMs > MaxAllowedTimeoutMs {
+		limits.TimeoutMs = MaxAllowedTimeoutMs
 	}
 	if limits.MaxRows <= 0 {
 		limits.MaxRows = 100
+	} else if limits.MaxRows > MaxAllowedRows {
+		limits.MaxRows = MaxAllowedRows
 	}
 	if kind == KindSQLWrite && limits.BatchThreshold <= 0 {
 		limits.BatchThreshold = 100
 	}
 
-	fieldsCopy := make([]FieldDef, len(def.Fields))
+	fields := make([]FieldDef, len(def.Fields))
+	seen := make(map[string]bool, len(def.Fields))
 	for i, f := range def.Fields {
-		if f.Permission == "" {
-			switch strings.ToLower(strings.TrimSpace(f.Exposure)) {
-			case "deny":
-				f.Permission = FieldDenied
-			case "mask":
-				f.Permission = FieldMasked
-			default:
-				f.Permission = FieldAllowed
-			}
+		fname := strings.TrimSpace(f.Name)
+		if fname == "" {
+			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("fields[%d].name is required", i))
 		}
+		low := strings.ToLower(fname)
+		if seen[low] {
+			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("duplicate field name %q", fname))
+		}
+		seen[low], f.Name = true, fname
+		perm, err := normalizeFieldPermission(f)
+		if err != nil {
+			return nil, err
+		}
+		f.Permission, f.Exposure = perm, ""
 		if f.Type == "" {
 			f.Type = "TEXT"
 		}
-		fieldsCopy[i] = f
+		fields[i] = f
 	}
-
-	toolName := strings.ReplaceAll(id, "-", "_")
-
+	paramsCopy := make([]params.ParamDef, len(def.Params))
+	for i, p := range def.Params {
+		if len(p.Enum) > 0 {
+			p.Enum = append([]string(nil), p.Enum...)
+		}
+		p.Min, p.Max, p.MaxLength = clonePtr(p.Min), clonePtr(p.Max), clonePtr(p.MaxLength)
+		paramsCopy[i] = p
+	}
+	pagCopy := clonePtr(def.API.Pagination)
+	if pagCopy != nil {
+		pagCopy.OrderBy = append([]OrderBySpec(nil), def.API.Pagination.OrderBy...)
+	}
+	agCopy := clonePtr(def.API.Agentic)
+	if agCopy != nil {
+		agCopy.RowScope = clonePtr(def.API.Agentic.RowScope)
+	}
+	upCopy := clonePtr(def.API.Upstream)
+	if upCopy != nil && def.API.Upstream.Headers != nil {
+		upCopy.Headers = maps.Clone(def.API.Upstream.Headers)
+	}
+	cacheCopy := clonePtr(def.API.Cache)
+	if cacheCopy != nil && cacheCopy.Enabled {
+		if cacheCopy.TTLSeconds <= 0 {
+			cacheCopy.TTLSeconds = 30
+		} else if cacheCopy.TTLSeconds > 3600 {
+			cacheCopy.TTLSeconds = 3600
+		}
+		if cacheCopy.MaxEntries <= 0 {
+			cacheCopy.MaxEntries = 512
+		} else if cacheCopy.MaxEntries > 4096 {
+			cacheCopy.MaxEntries = 4096
+		}
+	}
 	return &CapabilityIR{
-		APIID:      id,
-		ToolName:   toolName,
-		Name:       def.API.Name,
-		Desc:       def.API.Description,
-		Kind:       kind,
-		SideEffect: sideEffect,
-		Method:     method,
-		Path:       path,
-		Toolset:    def.API.Toolset,
-		DataSource: def.API.DataSource,
-		SQL:        def.SQL,
-		Params:     append([]params.ParamDef(nil), def.Params...),
-		Fields:     fieldsCopy,
-		Limits:     limits,
-		Pagination: def.API.Pagination,
-		Agentic:    def.API.Agentic,
+		APIID: id, ToolName: strings.NewReplacer("-", "_", ".", "_", "/", "_", " ", "_").Replace(id),
+		Name: def.API.Name, Desc: def.API.Description, Kind: kind, SideEffect: sideEffect,
+		Method: method, Path: path, Toolset: def.API.Toolset, DataSource: def.API.DataSource,
+		SQL: def.SQL, Params: paramsCopy, Fields: fields, Limits: limits,
+		Pagination: pagCopy, Agentic: agCopy, Upstream: upCopy,
+		Cache: cacheCopy, Deprecated: def.API.Deprecated, SunsetAt: strings.TrimSpace(def.API.SunsetAt),
 	}, nil
 }
 
-// ProjectEffectiveFields enforces least-privilege field intersection:
-// Denied fields are strictly excluded regardless of binding grants.
+func normalizeFieldPermission(f FieldDef) (FieldPermission, error) {
+	exp := strings.ToLower(strings.TrimSpace(f.Exposure))
+	if exp == "deny" {
+		return FieldDenied, nil
+	}
+	if f.Permission != "" {
+		switch strings.ToLower(strings.TrimSpace(string(f.Permission))) {
+		case "allowed":
+			if exp == "mask" || f.Mask != "" {
+				return FieldMasked, nil
+			}
+			return FieldAllowed, nil
+		case "denied":
+			return FieldDenied, nil
+		case "masked":
+			return FieldMasked, nil
+		default:
+			return "", berr.New(berr.CodeValidationFailed, fmt.Sprintf("field %q has invalid permission %q", f.Name, f.Permission))
+		}
+	}
+	if exp == "mask" || f.Mask != "" {
+		return FieldMasked, nil
+	}
+	return FieldAllowed, nil
+}
+
 func ProjectEffectiveFields(ir *CapabilityIR, env string, bindingAllowed []string, rateLimitPerMin int) EffectiveContract {
 	if env == "" {
 		env = "prod"
+	}
+	if ir == nil {
+		return EffectiveContract{Environment: env, RateLimitPerMin: rateLimitPerMin, ExplicitFields: true}
 	}
 	var allowedSet map[string]bool
 	if len(bindingAllowed) > 0 {
 		allowedSet = make(map[string]bool, len(bindingAllowed))
 		for _, name := range bindingAllowed {
-			allowedSet[name] = true
+			allowedSet[strings.ToLower(name)] = true
 		}
 	}
-
-	var effective []FieldDef
+	effective := make([]FieldDef, 0, len(ir.Fields))
 	var denied []string
 	for _, f := range ir.Fields {
-		isDenied := strings.EqualFold(string(f.Permission), string(FieldDenied)) || strings.EqualFold(f.Exposure, "deny")
-		if isDenied {
-			denied = append(denied, f.Name)
-			continue
-		}
-		if allowedSet != nil && !allowedSet[f.Name] {
+		if f.Permission == FieldDenied || (allowedSet != nil && !allowedSet[strings.ToLower(f.Name)]) {
 			denied = append(denied, f.Name)
 			continue
 		}
 		effective = append(effective, f)
 	}
-
 	return EffectiveContract{
-		IR:              ir,
-		Environment:     env,
-		EffectiveFields: effective,
-		DeniedFields:    denied,
-		RateLimitPerMin: rateLimitPerMin,
+		IR: ir, Environment: env, EffectiveFields: effective, DeniedFields: denied,
+		ExplicitFields: len(ir.Fields) > 0 || len(bindingAllowed) > 0, RateLimitPerMin: rateLimitPerMin,
 	}
 }

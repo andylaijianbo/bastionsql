@@ -1,12 +1,19 @@
 package engine
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
@@ -20,44 +27,61 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
-// ConsumeRequest encapsulates a single consumer invocation from HTTP (/svc/*) or MCP (/mcp).
 type ConsumeRequest struct {
-	CredentialToken    string
-	ConsumerOverride   *store.ConsumerRecord // Used by in-process acceptance overlay
-	BindingOverride    *store.AccessBindingRecord
-	ReleaseOverride    *store.ReleaseRecord
-	OBOAccountOverride *store.AccountRecord
-	APIID              string
-	Environment        string
-	Channel            string // "http" | "mcp"
-	Params             map[string]any
-	RequestedFields    []string
-	DelegatedUserToken string
-	IdempotencyKey     string
-	ApprovalTicketID   string
-	AgentSessionID     string
-	Cursor             string
-	PageSize           int
-	MaxResponseBytes   int
-	Mode               string // "consume" | "dry-run"
+	CredentialToken, APIID, Environment, Channel, Mode string
+	ConsumerOverride                                   *store.ConsumerRecord
+	BindingOverride                                    *store.AccessBindingRecord
+	ReleaseOverride                                    *store.ReleaseRecord
+	CompiledRouteOverride                              *CompiledRoute
+	OBOAccountOverride                                 *store.AccountRecord
+	Params                                             map[string]any
+	RequestedFields                                    []string
+	DelegatedUserToken, IdempotencyKey                 string
+	ApprovalTicketID, AgentSessionID, Cursor           string
+	ClientIP                                           string
+	PageSize, MaxResponseBytes                         int
 }
 
-// DebugRequest encapsulates a control-plane debug run against a registered API or draft override.
 type DebugRequest struct {
-	ActorID            string
-	APIID              string
-	Environment        string
-	Params             map[string]any
-	RequestedFields    []string
-	MaxRows            int
-	TimeoutMs          int
-	DefinitionOverride *contract.APIDefinition
+	ActorID, APIID, Environment string
+	Params                      map[string]any
+	RequestedFields             []string
+	MaxRows, TimeoutMs          int
+	DefinitionOverride          *contract.APIDefinition
 }
 
-// ConsumeResponse is the canonical BastionSQL response envelope ({data, meta}).
 type ConsumeResponse struct {
-	Data []map[string]any `json:"data"`
-	Meta ResponseMeta     `json:"meta"`
+	Data        []map[string]any     `json:"data"`
+	RawData     json.RawMessage      `json:"-"`
+	ETag        string               `json:"-"`
+	Meta        ResponseMeta         `json:"meta"`
+	RateLimit   *ratelimit.QuotaInfo `json:"-"`
+	CacheStatus string               `json:"-"`
+	CacheAgeSec int                  `json:"-"`
+	CacheTTLSec int                  `json:"-"`
+	Deprecated  bool                 `json:"-"`
+	SunsetAt    string               `json:"-"`
+}
+
+func (r ConsumeResponse) MarshalJSON() ([]byte, error) {
+	if len(r.RawData) == 0 {
+		return json.Marshal(struct {
+			Data []map[string]any `json:"data"`
+			Meta ResponseMeta     `json:"meta"`
+		}{r.Data, r.Meta})
+	}
+	metaBytes, err := json.Marshal(r.Meta)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	buf.Grow(len(r.RawData) + len(metaBytes) + 20)
+	buf.WriteString(`{"data":`)
+	buf.Write(r.RawData)
+	buf.WriteString(`,"meta":`)
+	buf.Write(metaBytes)
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
 }
 
 type ResponseMeta struct {
@@ -74,22 +98,29 @@ type ResponseMeta struct {
 	Metadata       map[string]any `json:"metadata,omitempty"`
 }
 
-// ExecutionService unifies authentication, binding, rate limit, guardrails, execution, and audit.
+type batchInvocationStore interface {
+	RecordInvocationsBatch(ctx context.Context, batch []store.InvocationRecord) error
+}
+
 type ExecutionService struct {
 	store       store.Store
+	catalog     *CompiledCatalog
 	executors   *executor.Registry
 	rateLimiter *ratelimit.Limiter
 	loopBreaker *guardrails.LoopBreaker
+	respCache   *ResponseCache
+	oidc        *guardrails.OIDCVerifier
 	paramKey    []byte
+	invCh       chan store.InvocationRecord
+	flushReq    chan chan struct{}
+	stopCh      chan struct{}
+	stopOnce    sync.Once
+	closed      atomic.Bool
+	droppedInvs atomic.Uint64
+	workerWG    sync.WaitGroup
 }
 
-func NewExecutionService(
-	st store.Store,
-	executors *executor.Registry,
-	limiter *ratelimit.Limiter,
-	loopBreaker *guardrails.LoopBreaker,
-	paramHashKey []byte,
-) *ExecutionService {
+func NewExecutionService(st store.Store, executors *executor.Registry, limiter *ratelimit.Limiter, loopBreaker *guardrails.LoopBreaker, paramHashKey []byte) *ExecutionService {
 	if limiter == nil {
 		limiter = ratelimit.NewLimiter(nil)
 	}
@@ -99,12 +130,146 @@ func NewExecutionService(
 	if len(paramHashKey) == 0 {
 		paramHashKey = []byte("bastionsql-default-param-hash-key")
 	}
-	return &ExecutionService{
-		store:       st,
-		executors:   executors,
-		rateLimiter: limiter,
-		loopBreaker: loopBreaker,
-		paramKey:    append([]byte(nil), paramHashKey...),
+	svc := &ExecutionService{
+		store: st, catalog: NewCompiledCatalog(st), executors: executors, rateLimiter: limiter, loopBreaker: loopBreaker,
+		respCache: NewResponseCache(1024),
+		paramKey:  append([]byte(nil), paramHashKey...), invCh: make(chan store.InvocationRecord, 4096), flushReq: make(chan chan struct{}),
+		stopCh: make(chan struct{}),
+	}
+	svc.catalog.SetOnInvalidate(func() { svc.PurgeCache("") })
+	svc.catalog.SetOnInvalidateAPI(func(apiID string) { svc.PurgeCache(apiID) })
+	if st != nil {
+		svc.workerWG.Add(1)
+		go svc.runInvocationFlusher()
+	}
+	return svc
+}
+
+func (s *ExecutionService) SetOIDCVerifier(v *guardrails.OIDCVerifier) { s.oidc = v }
+
+func (s *ExecutionService) Catalog() *CompiledCatalog { return s.catalog }
+func (s *ExecutionService) InvalidateCatalog() {
+	s.PurgeCache("")
+	s.catalog.Invalidate()
+}
+func (s *ExecutionService) PurgeCache(apiID string) int {
+	if s.respCache == nil {
+		return 0
+	}
+	return s.respCache.Purge(apiID)
+}
+
+func (s *ExecutionService) DroppedInvocations() uint64 {
+	return s.droppedInvs.Load()
+}
+
+func (s *ExecutionService) FlushInvocations() {
+	if s.store == nil || s.closed.Load() {
+		return
+	}
+	done := make(chan struct{})
+	select {
+	case s.flushReq <- done:
+		<-done
+	case <-time.After(2 * time.Second):
+	}
+}
+
+func (s *ExecutionService) Close() error {
+	var err error
+	s.stopOnce.Do(func() {
+		s.closed.Store(true)
+		close(s.stopCh)
+		s.workerWG.Wait()
+		if s.catalog != nil {
+			err = s.catalog.Close()
+		}
+	})
+	return err
+}
+
+func (s *ExecutionService) runInvocationFlusher() {
+	defer s.workerWG.Done()
+	const (
+		maxBatch     = 128
+		lingerWindow = 15 * time.Millisecond
+	)
+	batch := make([]store.InvocationRecord, 0, maxBatch)
+	linger := time.NewTimer(lingerWindow)
+	if !linger.Stop() {
+		select {
+		case <-linger.C:
+		default:
+		}
+	}
+	defer linger.Stop()
+	armed := false
+	disarm := func() {
+		if !armed {
+			return
+		}
+		if !linger.Stop() {
+			select {
+			case <-linger.C:
+			default:
+			}
+		}
+		armed = false
+	}
+	flush := func() {
+		disarm()
+		if len(batch) == 0 {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if bs, ok := s.store.(batchInvocationStore); ok {
+			_ = bs.RecordInvocationsBatch(ctx, batch)
+		} else {
+			for i := range batch {
+				_ = s.store.RecordInvocation(ctx, batch[i])
+			}
+		}
+		cancel()
+		batch = batch[:0]
+	}
+	drain := func() {
+		for len(batch) < maxBatch {
+			select {
+			case m := <-s.invCh:
+				batch = append(batch, m)
+			default:
+				return
+			}
+		}
+	}
+	for {
+		select {
+		case rec := <-s.invCh:
+			batch = append(batch, rec)
+			drain()
+			if len(batch) >= maxBatch {
+				flush()
+			} else if !armed {
+				linger.Reset(lingerWindow)
+				armed = true
+			}
+		case <-linger.C:
+			armed = false
+			drain()
+			flush()
+		case done := <-s.flushReq:
+			for len(s.invCh) > 0 || len(batch) > 0 {
+				drain()
+				flush()
+			}
+			close(done)
+		case <-s.stopCh:
+			for len(s.invCh) > 0 || len(batch) > 0 {
+				drain()
+				flush()
+			}
+			return
+		}
 	}
 }
 
@@ -116,8 +281,7 @@ func (s *ExecutionService) AuthenticateConsumer(ctx context.Context, bearerToken
 	if !strings.HasPrefix(tok, "bsql_c_") {
 		return nil, berr.New(berr.CodeUnauthenticated, "Invalid consumer credential prefix; expected bsql_c_*")
 	}
-	h := hash.SHA256Hex([]byte(tok))
-	cons, err := s.store.AuthenticateConsumerBySecretHash(ctx, h)
+	cons, err := s.catalog.AuthenticateConsumerCached(ctx, hash.SHA256Hex([]byte(tok)))
 	if err != nil {
 		return nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Authenticate consumer: %v", err))
 	}
@@ -128,243 +292,169 @@ func (s *ExecutionService) AuthenticateConsumer(ctx context.Context, bearerToken
 }
 
 func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeRequest) (ConsumeResponse, error) {
-	started := time.Now()
-	traceID := observability.FromContext(ctx).TraceID
+	started, traceID := time.Now(), observability.FromContext(ctx).TraceID
+	env, channel := defaultStr(req.Environment, "prod"), defaultStr(req.Channel, "http")
 
-	env := strings.TrimSpace(req.Environment)
-	if env == "" {
-		env = "prod"
-	}
-	channel := req.Channel
-	if channel == "" {
-		channel = "http"
-	}
-
-	var consumer *store.ConsumerRecord
-	var err error
-	if req.ConsumerOverride != nil {
-		consumer = req.ConsumerOverride
-	} else {
-		consumer, err = s.AuthenticateConsumer(ctx, req.CredentialToken)
-		if err != nil {
-			return ConsumeResponse{}, err
+	consumer, err := s.resolveConsumerAndCheckCIDR(ctx, req)
+	if err != nil {
+		if be, ok := berr.AsBastionError(err); ok && be.Code == berr.CodeForbidden && consumer != nil {
+			s.recordInvocation(consumer.ID, "", req.APIID, 0, env, channel, "denied", berr.CodeForbidden, started, 0, nil, "", traceID)
 		}
+		return ConsumeResponse{}, err
 	}
-
-	var rel *store.ReleaseRecord
-	if req.ReleaseOverride != nil {
-		rel = req.ReleaseOverride
-	} else {
-		rel, err = s.store.GetActiveRelease(ctx, req.APIID, env)
-		if err != nil {
-			return ConsumeResponse{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Load active release: %v", err))
-		}
+	rel, compiled, err := s.resolveRelease(ctx, req, env)
+	if err != nil {
+		return ConsumeResponse{}, err
 	}
 	if rel == nil {
 		return ConsumeResponse{}, berr.New(berr.CodeNotFound, fmt.Sprintf("No active release for API %q in environment %q", req.APIID, env))
 	}
-
-	var binding *store.AccessBindingRecord
-	if req.BindingOverride != nil {
-		binding = req.BindingOverride
-	} else {
-		binding, err = s.store.GetBinding(ctx, consumer.ID, req.APIID, env)
-		if err != nil {
-			return ConsumeResponse{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Load access binding: %v", err))
-		}
+	binding, err := s.resolveBinding(ctx, req, consumer.ID, env)
+	if err != nil {
+		return ConsumeResponse{}, err
 	}
 	if binding == nil || binding.RevokedAt != nil {
-		return ConsumeResponse{}, berr.New(
-			berr.CodeForbidden,
-			fmt.Sprintf("Consumer %q is not authorized to invoke API %q in environment %q", consumer.ID, req.APIID, env),
-		).WithRemediation("request_access", "Ask an API administrator to grant an Access Binding for this API and environment.", false)
+		return ConsumeResponse{}, berr.New(berr.CodeForbidden, fmt.Sprintf("Consumer %q is not authorized to invoke API %q in environment %q", consumer.ID, req.APIID, env)).
+			WithRemediation("request_access", "Ask an API administrator to grant an Access Binding for this API and environment.", false)
 	}
 	if binding.ExpiresAt != nil && binding.ExpiresAt.Before(time.Now().UTC()) {
 		return ConsumeResponse{}, berr.New(berr.CodeForbidden, "Consumer access binding has expired")
 	}
-
-	// Rate limit & Loop breaker
-	if err := s.rateLimiter.Allow(ctx, binding.ID, binding.RateLimitPerMin); err != nil {
-		s.recordInvocation(ctx, consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "denied", berr.CodeRateLimited, started, 0, nil, "", traceID)
+	quota, err := s.rateLimiter.AllowWithInfo(ctx, binding.ID, binding.RateLimitPerMin)
+	if err != nil {
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "denied", berr.CodeRateLimited, started, 0, nil, "", traceID)
 		return ConsumeResponse{}, err
 	}
-
-	paramBytes, _ := hash.CanonicalJSON(req.Params)
-	paramHash := hash.HMACSHA256Hex(s.paramKey, paramBytes)
-
+	paramHash := s.computeLoopKey(env, req)
 	if err := s.loopBreaker.Check(ctx, consumer.ID, req.AgentSessionID, req.APIID, paramHash); err != nil {
-		s.recordInvocation(ctx, consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "denied", berr.CodeLoopDetected, started, 0, nil, paramHash, traceID)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "denied", berr.CodeLoopDetected, started, 0, nil, paramHash, traceID)
 		return ConsumeResponse{}, err
 	}
-
 	if err := guardrails.RejectSpoofedActorParams(req.Params); err != nil {
 		return ConsumeResponse{}, err
 	}
-
-	var def contract.APIDefinition
-	if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
-		return ConsumeResponse{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Corrupt release definition: %v", err))
-	}
-	ir, err := contract.CompileCapabilityIR(req.APIID, def)
+	def, ir, err := compileRelease(req.APIID, rel, compiled)
 	if err != nil {
 		return ConsumeResponse{}, err
 	}
 	eff := contract.ProjectEffectiveFields(ir, env, binding.AllowedFields, binding.RateLimitPerMin)
-
-	var obo *guardrails.OBOIdentity
-	if req.OBOAccountOverride != nil && req.ConsumerOverride != nil {
-		obo = &guardrails.OBOIdentity{
-			AccountID:  req.OBOAccountOverride.ID,
-			Department: req.OBOAccountOverride.Department,
-			Region:     req.OBOAccountOverride.Region,
-		}
-	} else {
-		obo, err = guardrails.ResolveOBO(ctx, s.store, ir.Agentic, req.DelegatedUserToken)
-	}
+	obo, err := s.resolveOBO(ctx, req, ir)
 	if err != nil {
-		code := berr.CodeOBORequired
-		if be, ok := berr.AsBastionError(err); ok {
-			code = be.Code
-		}
-		s.recordInvocation(ctx, consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "denied", code, started, 0, nil, paramHash, traceID)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "denied", errCodeOr(err, berr.CodeOBORequired), started, 0, nil, paramHash, traceID)
 		return ConsumeResponse{}, err
 	}
-
 	coercedParams, err := params.CoerceAndValidate(ir.Params, req.Params)
 	if err != nil {
 		return ConsumeResponse{}, err
 	}
-
-	// Pre-validate explicit requestedFields before hitting database
-	if _, _, _, err := guardrails.ApplyFieldGuardrails(nil, eff, req.RequestedFields); err != nil {
+	if _, err := guardrails.ValidateRequestedFields(eff, req.RequestedFields); err != nil {
 		return ConsumeResponse{}, err
 	}
 
-	execSQL := ir.SQL
-	execParams := coercedParams
-	maxRows := ir.Limits.MaxRows
-
+	execSQL, execParams, maxRows := ir.SQL, coercedParams, ir.Limits.MaxRows
+	dialectHint, dsEnvHint, hasHint := s.catalog.GetDialectHint(ctx, ir.DataSource)
 	if ir.Kind == contract.KindSQLRead {
-		dialect := "postgresql"
-		if ir.DataSource != "" {
-			if dsRec, _, dsErr := s.store.GetDatasource(ctx, ir.DataSource); dsErr == nil && dsRec != nil {
-				dialect = dsRec.Dialect
-			}
-		}
-
-		execSQL, execParams, err = guardrails.ApplyOBORowScope(execSQL, dialect, ir.Agentic, obo, execParams)
-		if err != nil {
+		dialect := defaultStr(dialectHint, "postgresql")
+		if execSQL, execParams, err = guardrails.ApplyOBORowScope(execSQL, dialect, ir.Agentic, obo, execParams); err != nil {
 			return ConsumeResponse{}, err
 		}
-
 		var cur *guardrails.KeysetCursor
 		if req.Cursor != "" {
-			cur, err = guardrails.DecodeKeysetCursor(s.paramKey, req.Cursor, req.APIID, rel.ReleaseNo, rel.DefinitionHash)
-			if err != nil {
+			if cur, err = guardrails.DecodeKeysetCursor(s.paramKey, req.Cursor, req.APIID, rel.ReleaseNo, rel.DefinitionHash); err != nil {
 				return ConsumeResponse{}, err
+			}
+			if cur.Environment != "" && cur.Environment != env {
+				return ConsumeResponse{}, berr.New(berr.CodeValidationFailed, "Pagination cursor environment mismatch")
 			}
 		}
 		if ir.Pagination != nil && strings.EqualFold(ir.Pagination.Mode, "keyset") {
 			var pageSize int
-			execSQL, pageSize, execParams, err = guardrails.ApplyKeysetPagination(execSQL, dialect, ir.Pagination, cur, req.PageSize, execParams)
-			if err != nil {
+			if execSQL, pageSize, execParams, err = guardrails.ApplyKeysetPagination(execSQL, dialect, ir.Pagination, cur, req.PageSize, execParams); err != nil {
 				return ConsumeResponse{}, err
+			}
+			if maxRows > 0 && pageSize > maxRows {
+				pageSize = maxRows
 			}
 			maxRows = pageSize
 		}
 	}
-
-	mode := req.Mode
-	if mode == "" {
-		mode = "consume"
+	execCtx := executor.ExecutionContext{
+		APIID: req.APIID, Environment: env, Kind: ir.Kind, Mode: defaultStr(req.Mode, "consume"), DataSourceID: ir.DataSource,
+		SQL: execSQL, Params: execParams, TimeoutMs: ir.Limits.TimeoutMs, MaxRows: maxRows,
+		IdempotencyKey: req.IdempotencyKey, ApprovalTicketID: req.ApprovalTicketID, Definition: &def,
 	}
-
-	outcome, err := s.executors.Execute(ctx, executor.ExecutionContext{
-		APIID:            req.APIID,
-		Environment:      env,
-		Kind:             ir.Kind,
-		Mode:             mode,
-		DataSourceID:     ir.DataSource,
-		SQL:              execSQL,
-		Params:           execParams,
-		TimeoutMs:        ir.Limits.TimeoutMs,
-		MaxRows:          maxRows,
-		IdempotencyKey:   req.IdempotencyKey,
-		ApprovalTicketID: req.ApprovalTicketID,
-		Definition:       &def,
-	})
-	if err != nil {
-		errCode := berr.CodeExecutionFailed
-		if be, ok := berr.AsBastionError(err); ok {
-			errCode = be.Code
+	if hasHint {
+		execCtx.Dialect, execCtx.DatasourceEnv = dialectHint, dsEnvHint
+	}
+	runExec := func() (ConsumeResponse, error) {
+		outcome, err := s.executors.Execute(ctx, execCtx)
+		if err != nil {
+			return ConsumeResponse{}, err
 		}
-		s.recordInvocation(ctx, consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "error", errCode, started, 0, nil, paramHash, traceID)
-		return ConsumeResponse{}, err
+		return s.finalizeResponse(outcome, eff, req.RequestedFields, req.MaxResponseBytes, ir.Pagination, rel, req.APIID, env, traceID, true)
 	}
 
-	// Build nextCursor before masking removes sort columns if needed (keyset columns should be Allowed)
-	var nextCursor string
-	if outcome.Truncated && ir.Pagination != nil && strings.EqualFold(ir.Pagination.Mode, "keyset") && len(outcome.Rows) > 0 {
-		if vals, ok := guardrails.ExtractNextCursorValues(outcome.Rows[len(outcome.Rows)-1], ir.Pagination); ok {
-			nextCursor, _ = guardrails.EncodeKeysetCursor(s.paramKey, guardrails.KeysetCursor{
-				APIID:          req.APIID,
-				ReleaseNo:      rel.ReleaseNo,
-				DefinitionHash: rel.DefinitionHash,
-				Values:         vals,
-			})
+	var resp ConsumeResponse
+	cacheEligible := s.respCache != nil && ir.Cache != nil && ir.Cache.Enabled &&
+		ir.SideEffect == "read" && req.Mode != "debug" && req.Mode != "dry-run"
+	if cacheEligible {
+		ttl := time.Duration(ir.Cache.TTLSeconds) * time.Second
+		if ttl <= 0 {
+			ttl = 30 * time.Second
+		}
+		effNames := make([]string, len(eff.EffectiveFields))
+		for i, f := range eff.EffectiveFields {
+			effNames[i] = f.Name + ":" + string(f.Permission) + ":" + f.Mask
+		}
+		var oboID, oboDept, oboReg string
+		if obo != nil {
+			oboID, oboDept, oboReg = obo.AccountID, obo.Department, obo.Region
+		}
+		cKey := buildResponseCacheKey(req.APIID, env, rel.ReleaseNo, rel.DefinitionHash, paramHash, oboID, oboDept, oboReg, eff.ExplicitFields, binding.AllowedFields, effNames, req.RequestedFields, req.PageSize, req.MaxResponseBytes)
+		var hit bool
+		var ageSec int
+		resp, hit, ageSec, err = s.respCache.DoContext(ctx, cKey, req.APIID, ttl, ir.Cache.MaxEntries, runExec)
+		if err != nil {
+			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "error", errCodeOr(err, berr.CodeExecutionFailed), started, 0, nil, paramHash, traceID)
+			return ConsumeResponse{}, err
+		}
+		resp.Meta.TraceID = traceID
+		resp.CacheTTLSec = int(ttl.Seconds())
+		resp.CacheAgeSec = ageSec
+		if hit {
+			resp.CacheStatus = "HIT"
+		} else {
+			resp.CacheStatus = "MISS"
+		}
+	} else {
+		resp, err = runExec()
+		if err != nil {
+			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "error", errCodeOr(err, berr.CodeExecutionFailed), started, 0, nil, paramHash, traceID)
+			return ConsumeResponse{}, err
 		}
 	}
-
-	maskedRows, returnedFields, omittedFields, err := guardrails.ApplyFieldGuardrails(outcome.Rows, eff, req.RequestedFields)
-	if err != nil {
-		return ConsumeResponse{}, err
-	}
-
-	budgetedRows, byteLen, byteTruncated := guardrails.EnforceByteBudget(maskedRows, req.MaxResponseBytes)
-	finalTruncated := outcome.Truncated || byteTruncated
-
-	s.recordInvocation(ctx, consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "allow", "", started, len(budgetedRows), returnedFields, paramHash, traceID)
-
-	return ConsumeResponse{
-		Data: budgetedRows,
-		Meta: ResponseMeta{
-			API:            req.APIID,
-			Release:        rel.ReleaseNo,
-			Environment:    env,
-			RowCount:       len(budgetedRows),
-			Truncated:      finalTruncated,
-			OmittedFields:  omittedFields,
-			ReturnedFields: returnedFields,
-			NextCursor:     nextCursor,
-			ByteLength:     byteLen,
-			TraceID:        traceID,
-			Metadata:       outcome.Metadata,
-		},
-	}, nil
+	resp.RateLimit = &quota
+	resp.Deprecated, resp.SunsetAt = ir.Deprecated, ir.SunsetAt
+	s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "allow", "", started, resp.Meta.RowCount, resp.Meta.ReturnedFields, paramHash, traceID)
+	return resp, nil
 }
 
-// ExecuteDebug executes a governed read-only debug run against an API's active release.
 func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (ConsumeResponse, error) {
-	traceID := observability.FromContext(ctx).TraceID
-	env := req.Environment
-	if env == "" {
-		env = "prod"
+	traceID, env := observability.FromContext(ctx).TraceID, defaultStr(req.Environment, "prod")
+	if err := guardrails.RejectSpoofedActorParams(req.Params); err != nil {
+		return ConsumeResponse{}, err
 	}
 	var def contract.APIDefinition
 	releaseNo := 0
 	if req.DefinitionOverride != nil {
 		def = *req.DefinitionOverride
+	} else if rel, err := s.store.GetActiveRelease(ctx, req.APIID, env); err != nil {
+		return ConsumeResponse{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Load release for debug: %v", err))
+	} else if rel == nil {
+		return ConsumeResponse{}, berr.New(berr.CodeNotFound, fmt.Sprintf("No active release for API %q in %q", req.APIID, env))
+	} else if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
+		return ConsumeResponse{}, err
 	} else {
-		rel, err := s.store.GetActiveRelease(ctx, req.APIID, env)
-		if err != nil {
-			return ConsumeResponse{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Load release for debug: %v", err))
-		}
-		if rel == nil {
-			return ConsumeResponse{}, berr.New(berr.CodeNotFound, fmt.Sprintf("No active release for API %q in %q", req.APIID, env))
-		}
-		if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
-			return ConsumeResponse{}, err
-		}
 		releaseNo = rel.ReleaseNo
 	}
 	ir, err := contract.CompileCapabilityIR(req.APIID, def)
@@ -378,80 +468,308 @@ func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (
 	if err != nil {
 		return ConsumeResponse{}, err
 	}
-	maxRows := ir.Limits.MaxRows
-	if req.MaxRows > 0 && req.MaxRows < maxRows {
-		maxRows = req.MaxRows
-	}
-	timeoutMs := ir.Limits.TimeoutMs
-	if req.TimeoutMs > 0 && req.TimeoutMs < timeoutMs {
-		timeoutMs = req.TimeoutMs
-	}
-	outcome, err := s.executors.Execute(ctx, executor.ExecutionContext{
-		APIID:        req.APIID,
-		Environment:  env,
-		Kind:         ir.Kind,
-		Mode:         "debug",
-		DataSourceID: ir.DataSource,
-		SQL:          ir.SQL,
-		Params:       coercedParams,
-		TimeoutMs:    timeoutMs,
-		MaxRows:      maxRows,
-		Definition:   &def,
-	})
-	if err != nil {
-		return ConsumeResponse{}, err
-	}
 	eff := contract.ProjectEffectiveFields(ir, env, nil, 0)
-	maskedRows, returnedFields, omittedFields, err := guardrails.ApplyFieldGuardrails(outcome.Rows, eff, req.RequestedFields)
+	if _, err := guardrails.ValidateRequestedFields(eff, req.RequestedFields); err != nil {
+		return ConsumeResponse{}, err
+	}
+	dialectHint, dsEnvHint, hasHint := s.catalog.GetDialectHint(ctx, ir.DataSource)
+	execCtx := executor.ExecutionContext{
+		APIID: req.APIID, Environment: env, Kind: ir.Kind, Mode: "debug", DataSourceID: ir.DataSource,
+		SQL: ir.SQL, Params: coercedParams, TimeoutMs: clampPositive(req.TimeoutMs, ir.Limits.TimeoutMs, 3000),
+		MaxRows: clampPositive(req.MaxRows, ir.Limits.MaxRows, 100), Definition: &def,
+	}
+	if hasHint {
+		execCtx.Dialect, execCtx.DatasourceEnv = dialectHint, dsEnvHint
+	}
+	outcome, err := s.executors.Execute(ctx, execCtx)
 	if err != nil {
 		return ConsumeResponse{}, err
 	}
-	budgetedRows, byteLen, byteTruncated := guardrails.EnforceByteBudget(maskedRows, 0)
+	return s.finalizeResponse(outcome, eff, req.RequestedFields, 0, nil, &store.ReleaseRecord{ReleaseNo: releaseNo}, req.APIID, env, traceID, false)
+}
+
+func (s *ExecutionService) finalizeResponse(outcome executor.ExecutionOutcome, eff contract.EffectiveContract, requestedFields []string, maxBytes int, pg *contract.PaginationConfig, rel *store.ReleaseRecord, apiID, env, traceID string, includeMeta bool) (ConsumeResponse, error) {
+	maskedRows, returnedFields, omittedFields, err := guardrails.ApplyFieldGuardrails(outcome.Rows, eff, requestedFields)
+	if err != nil {
+		return ConsumeResponse{}, err
+	}
+	rawData, keptCount, byteLen, byteTruncated, err := guardrails.EncodeBoundedJSON(maskedRows, maxBytes)
+	if err != nil {
+		return ConsumeResponse{}, err
+	}
+	budgetedRows, finalTruncated := maskedRows[:keptCount], outcome.Truncated || byteTruncated
+	var nextCursor string
+	if finalTruncated && pg != nil && strings.EqualFold(pg.Mode, "keyset") && keptCount > 0 && cursorColumnsSafe(pg, eff) {
+		if vals, ok := guardrails.ExtractNextCursorValues(budgetedRows[keptCount-1], pg); ok {
+			nextCursor, _ = guardrails.EncodeKeysetCursor(s.paramKey, guardrails.KeysetCursor{APIID: apiID, Environment: env, ReleaseNo: rel.ReleaseNo, DefinitionHash: rel.DefinitionHash, Values: vals})
+		}
+	}
+	var outMeta map[string]any
+	if includeMeta {
+		outMeta = outcome.Metadata
+	}
 	return ConsumeResponse{
-		Data: budgetedRows,
+		Data: budgetedRows, RawData: rawData, ETag: computeConsumeETag(rawData, budgetedRows, apiID, env, rel.ReleaseNo, keptCount, finalTruncated, nextCursor, returnedFields, omittedFields),
 		Meta: ResponseMeta{
-			API:            req.APIID,
-			Release:        releaseNo,
-			Environment:    env,
-			RowCount:       len(budgetedRows),
-			Truncated:      outcome.Truncated || byteTruncated,
-			OmittedFields:  omittedFields,
-			ReturnedFields: returnedFields,
-			ByteLength:     byteLen,
-			TraceID:        traceID,
+			API: apiID, Release: rel.ReleaseNo, Environment: env, RowCount: keptCount, Truncated: finalTruncated,
+			OmittedFields: omittedFields, ReturnedFields: returnedFields, NextCursor: nextCursor, ByteLength: byteLen, TraceID: traceID, Metadata: outMeta,
 		},
 	}, nil
 }
 
-func (s *ExecutionService) recordInvocation(
-	ctx context.Context,
-	consumerID, bindingID, apiID string,
-	releaseNo int,
-	env, channel, outcome, errorCode string,
-	started time.Time,
-	rowCount int,
-	returnedFields []string,
-	paramHash, traceID string,
-) {
-	if s.store == nil || bindingID == "" {
+func computeConsumeETag(rawData json.RawMessage, fallback []map[string]any, apiID, env string, releaseNo, rowCount int, truncated bool, nextCursor string, returnedFields, omittedFields []string) string {
+	h := sha256.New()
+	var sep [1]byte
+	var numBuf [24]byte
+	if len(rawData) > 0 {
+		_, _ = h.Write(rawData)
+	} else if b, err := json.Marshal(fallback); err == nil {
+		_, _ = h.Write(b)
+	}
+	_, _ = h.Write(sep[:])
+	_, _ = h.Write([]byte(apiID))
+	_, _ = h.Write(sep[:])
+	_, _ = h.Write([]byte(env))
+	_, _ = h.Write(sep[:])
+	_, _ = h.Write(strconv.AppendInt(numBuf[:0], int64(releaseNo), 10))
+	_, _ = h.Write(sep[:])
+	_, _ = h.Write(strconv.AppendInt(numBuf[:0], int64(rowCount), 10))
+	_, _ = h.Write(sep[:])
+	if truncated {
+		_, _ = h.Write([]byte{'1'})
+	} else {
+		_, _ = h.Write([]byte{'0'})
+	}
+	_, _ = h.Write(sep[:])
+	_, _ = h.Write([]byte(nextCursor))
+	for _, f := range returnedFields {
+		_, _ = h.Write(sep[:])
+		_, _ = h.Write([]byte(f))
+	}
+	_, _ = h.Write(sep[:])
+	for _, f := range omittedFields {
+		_, _ = h.Write(sep[:])
+		_, _ = h.Write([]byte(f))
+	}
+	var sum [sha256.Size]byte
+	var hexOut [16]byte
+	hex.Encode(hexOut[:], h.Sum(sum[:0])[:8])
+	return `W/"` + string(hexOut[:]) + `"`
+}
+
+func errCodeOr(err error, fb string) string {
+	if be, ok := berr.AsBastionError(err); ok {
+		return be.Code
+	}
+	return fb
+}
+func (s *ExecutionService) resolveConsumerAndCheckCIDR(ctx context.Context, req ConsumeRequest) (*store.ConsumerRecord, error) {
+	if req.ConsumerOverride != nil {
+		if err := guardrails.CheckCIDRAllowlist(req.ClientIP, req.ConsumerOverride.AllowedCIDRs); err != nil {
+			return req.ConsumerOverride, err
+		}
+		return req.ConsumerOverride, nil
+	}
+	tok := strings.TrimSpace(req.CredentialToken)
+	if tok == "" {
+		return nil, berr.New(berr.CodeUnauthenticated, "Missing consumer credential")
+	}
+	if !strings.HasPrefix(tok, "bsql_c_") {
+		return nil, berr.New(berr.CodeUnauthenticated, "Invalid consumer credential prefix; expected bsql_c_*")
+	}
+	cc, err := s.catalog.AuthenticateConsumerDetailCached(ctx, hash.SHA256Hex([]byte(tok)))
+	if err != nil {
+		return nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Authenticate consumer: %v", err))
+	}
+	if cc.Consumer == nil {
+		return nil, berr.New(berr.CodeUnauthenticated, "Invalid, expired, or revoked consumer credential")
+	}
+	if err := guardrails.CheckParsedCIDRAllowlist(req.ClientIP, cc.AllowedPrefixes); err != nil {
+		return cc.Consumer, err
+	}
+	return cc.Consumer, nil
+}
+func (s *ExecutionService) resolveRelease(ctx context.Context, req ConsumeRequest, env string) (*store.ReleaseRecord, *CompiledRoute, error) {
+	if req.ReleaseOverride != nil {
+		return req.ReleaseOverride, nil, nil
+	}
+	if req.CompiledRouteOverride != nil && req.CompiledRouteOverride.Release != nil && req.CompiledRouteOverride.APIID == req.APIID && req.CompiledRouteOverride.Environment == env {
+		return req.CompiledRouteOverride.Release, req.CompiledRouteOverride, nil
+	}
+	compiled, err := s.catalog.GetByAPIEnv(ctx, req.APIID, env)
+	if err != nil {
+		return nil, nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Load active release: %v", err))
+	}
+	if compiled != nil {
+		return compiled.Release, compiled, nil
+	}
+	return nil, nil, nil
+}
+func (s *ExecutionService) resolveBinding(ctx context.Context, req ConsumeRequest, consumerID, env string) (*store.AccessBindingRecord, error) {
+	if req.BindingOverride != nil {
+		return req.BindingOverride, nil
+	}
+	b, err := s.catalog.GetBindingCached(ctx, consumerID, req.APIID, env)
+	if err != nil {
+		return nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Load access binding: %v", err))
+	}
+	return b, nil
+}
+func (s *ExecutionService) resolveOBO(ctx context.Context, req ConsumeRequest, ir *contract.CapabilityIR) (*guardrails.OBOIdentity, error) {
+	if req.OBOAccountOverride != nil && req.ConsumerOverride != nil {
+		return &guardrails.OBOIdentity{AccountID: req.OBOAccountOverride.ID, Department: req.OBOAccountOverride.Department, Region: req.OBOAccountOverride.Region}, nil
+	}
+	if ir.Agentic == nil || !ir.Agentic.OBOEnabled {
+		return nil, nil
+	}
+	tok := strings.TrimSpace(req.DelegatedUserToken)
+	if tok != "" && strings.HasPrefix(tok, "bsql_a_") {
+		tokHash := hash.SHA256Hex([]byte(tok))
+		if ident, ok := s.catalog.GetOBOAuthorCached(tokHash); ok && ident != nil {
+			return ident, nil
+		}
+		ident, err := guardrails.ResolveOBOWithOIDC(ctx, s.store, ir.Agentic, tok, s.oidc)
+		if err != nil {
+			return nil, err
+		}
+		if ident != nil {
+			s.catalog.SetOBOAuthorCached(tokHash, ident)
+		}
+		return ident, nil
+	}
+	return guardrails.ResolveOBOWithOIDC(ctx, s.store, ir.Agentic, req.DelegatedUserToken, s.oidc)
+}
+func compileRelease(apiID string, rel *store.ReleaseRecord, compiled *CompiledRoute) (contract.APIDefinition, *contract.CapabilityIR, error) {
+	if compiled != nil && compiled.IR != nil {
+		return compiled.Definition, compiled.IR, nil
+	}
+	var def contract.APIDefinition
+	if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
+		return def, nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Corrupt release definition: %v", err))
+	}
+	ir, err := contract.CompileCapabilityIR(apiID, def)
+	return def, ir, err
+}
+
+func cursorColumnsSafe(pg *contract.PaginationConfig, eff contract.EffectiveContract) bool {
+	if len(eff.EffectiveFields) == 0 && !eff.ExplicitFields {
+		denied := make(map[string]bool, len(eff.DeniedFields))
+		for _, d := range eff.DeniedFields {
+			denied[strings.ToLower(d)] = true
+		}
+		for _, ob := range pg.OrderBy {
+			if denied[strings.ToLower(ob.Column)] {
+				return false
+			}
+		}
+		return true
+	}
+	allowed := make(map[string]contract.FieldDef, len(eff.EffectiveFields))
+	for _, f := range eff.EffectiveFields {
+		allowed[f.Name] = f
+	}
+	for _, ob := range pg.OrderBy {
+		if f, ok := allowed[ob.Column]; !ok || strings.EqualFold(string(f.Permission), string(contract.FieldMasked)) || strings.TrimSpace(f.Mask) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *ExecutionService) computeLoopKey(env string, req ConsumeRequest) string {
+	mac := hmac.New(sha256.New, s.paramKey)
+	var sep [1]byte
+	var numBuf [24]byte
+	_, _ = mac.Write([]byte(env))
+	_, _ = mac.Write(sep[:])
+	_, _ = mac.Write([]byte(req.Cursor))
+	_, _ = mac.Write(sep[:])
+	_, _ = mac.Write(strconv.AppendInt(numBuf[:0], int64(req.PageSize), 10))
+	for _, f := range req.RequestedFields {
+		_, _ = mac.Write(sep[:])
+		_, _ = mac.Write([]byte(f))
+	}
+	if len(req.Params) > 0 {
+		var stack [8]string
+		keys := stack[:0]
+		if len(req.Params) > len(stack) {
+			keys = make([]string, 0, len(req.Params))
+		}
+		for k := range req.Params {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			_, _ = mac.Write(sep[:])
+			_, _ = mac.Write([]byte(k))
+			_, _ = mac.Write([]byte{'='})
+			switch v := req.Params[k].(type) {
+			case nil:
+				_, _ = mac.Write([]byte("null"))
+			case string:
+				_, _ = mac.Write([]byte{'s'})
+				_, _ = mac.Write([]byte(v))
+			case bool:
+				if v {
+					_, _ = mac.Write([]byte{'b', '1'})
+				} else {
+					_, _ = mac.Write([]byte{'b', '0'})
+				}
+			case int:
+				_, _ = mac.Write([]byte{'i'})
+				_, _ = mac.Write(strconv.AppendInt(numBuf[:0], int64(v), 10))
+			case int64:
+				_, _ = mac.Write([]byte{'i'})
+				_, _ = mac.Write(strconv.AppendInt(numBuf[:0], v, 10))
+			case float64:
+				_, _ = mac.Write([]byte{'f'})
+				_, _ = mac.Write(strconv.AppendFloat(numBuf[:0], v, 'g', -1, 64))
+			case json.Number:
+				_, _ = mac.Write([]byte{'n'})
+				_, _ = mac.Write([]byte(v.String()))
+			default:
+				if b, err := hash.CanonicalJSON(v); err == nil {
+					_, _ = mac.Write(b)
+				}
+			}
+		}
+	}
+	var sumBuf [sha256.Size]byte
+	var hexOut [64]byte
+	hex.Encode(hexOut[:], mac.Sum(sumBuf[:0]))
+	return string(hexOut[:])
+}
+
+func (s *ExecutionService) recordInvocation(consumerID, bindingID, apiID string, releaseNo int, env, channel, outcome, errorCode string, started time.Time, rowCount int, returnedFields []string, paramHash, traceID string) {
+	if s.store == nil || apiID == "" || s.closed.Load() {
 		return
 	}
 	var b [8]byte
 	_, _ = rand.Read(b[:])
-	_ = s.store.RecordInvocation(ctx, store.InvocationRecord{
-		ID:             "inv_" + hex.EncodeToString(b[:]),
-		ConsumerID:     consumerID,
-		BindingID:      bindingID,
-		APIID:          apiID,
-		ReleaseNo:      releaseNo,
-		Environment:    env,
-		Channel:        channel,
-		Outcome:        outcome,
-		ErrorCode:      errorCode,
-		DurationMs:     int(time.Since(started).Milliseconds()),
-		RowCount:       rowCount,
-		ReturnedFields: returnedFields,
-		ParamHash:      paramHash,
-		TraceID:        traceID,
-	})
+	select {
+	case s.invCh <- store.InvocationRecord{
+		ID: "inv_" + hex.EncodeToString(b[:]), ConsumerID: consumerID, BindingID: bindingID,
+		APIID: apiID, ReleaseNo: releaseNo, Environment: env, Channel: channel, Outcome: outcome, ErrorCode: errorCode,
+		DurationMs: int(time.Since(started).Milliseconds()), RowCount: rowCount, ReturnedFields: returnedFields, ParamHash: paramHash, TraceID: traceID,
+	}:
+	default:
+		s.droppedInvs.Add(1)
+	}
+}
+
+func defaultStr(s, fb string) string {
+	if t := strings.TrimSpace(s); t != "" {
+		return t
+	}
+	return fb
+}
+func clampPositive(reqVal, defVal, floor int) int {
+	v := defVal
+	if v <= 0 {
+		v = floor
+	}
+	if reqVal > 0 && reqVal < v {
+		return reqVal
+	}
+	return v
 }

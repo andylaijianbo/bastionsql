@@ -1,14 +1,12 @@
 package errors
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 )
 
-// Canonical BastionSQL error codes (Spec Rev 1.2).
 const (
 	CodeUnauthenticated       = "BASTION_UNAUTHENTICATED"
 	CodeForbidden             = "BASTION_FORBIDDEN"
@@ -31,8 +29,27 @@ const (
 	CodeDatasourceUnavailable = "BASTION_DATASOURCE_UNAVAILABLE"
 )
 
-// BastionError is a structured platform error carrying an HTTP status, stable code,
-// and agent-actionable remediation hints.
+var codeHTTPStatus = map[string]int{
+	CodeUnauthenticated:       http.StatusUnauthorized,
+	CodeOBORequired:           http.StatusUnauthorized,
+	CodeForbidden:             http.StatusForbidden,
+	CodeFieldDenied:           http.StatusForbidden,
+	CodeNotFound:              http.StatusNotFound,
+	CodeLockHeld:              http.StatusConflict,
+	CodeApprovalStale:         http.StatusConflict,
+	CodeCompatibilityBlocked:  http.StatusConflict,
+	CodeIdempotencyInProgress: http.StatusConflict,
+	CodeIdempotencyUncertain:  http.StatusConflict,
+	CodeRateLimited:           http.StatusTooManyRequests,
+	CodeLoopDetected:          http.StatusTooManyRequests,
+	CodeTimeout:               http.StatusGatewayTimeout,
+	CodeDatasourceUnavailable: http.StatusServiceUnavailable,
+	CodeWriteApprovalRequired: http.StatusAccepted,
+	CodeValidationFailed:      http.StatusBadRequest,
+	CodeSQLRejected:           http.StatusBadRequest,
+	CodeAcceptanceFailed:      http.StatusBadRequest,
+}
+
 type BastionError struct {
 	Code            string         `json:"code"`
 	Message         string         `json:"message"`
@@ -42,6 +59,7 @@ type BastionError struct {
 	RemediationHint string         `json:"remediationHint,omitempty"`
 	TraceID         string         `json:"traceId,omitempty"`
 	Details         map[string]any `json:"details,omitempty"`
+	Cause           error          `json:"-"`
 }
 
 func (e *BastionError) Error() string {
@@ -50,76 +68,44 @@ func (e *BastionError) Error() string {
 	}
 	return fmt.Sprintf("%s: %s", e.Code, e.Message)
 }
-
-// New constructs a structured BastionError with HTTP status derived from code.
-func New(code, message string, details ...map[string]any) *BastionError {
-	var det map[string]any
-	if len(details) > 0 && details[0] != nil {
-		det = details[0]
+func (e *BastionError) Unwrap() error {
+	if e == nil {
+		return nil
 	}
-	retryable := false
-	if det != nil {
-		if r, ok := det["retry"].(bool); ok {
-			retryable = r
-		}
-	}
-	return &BastionError{
-		Code:       code,
-		Message:    message,
-		HTTPStatus: StatusFor(code),
-		Retryable:  retryable,
-		TraceID:    newTraceID(),
-		Details:    det,
-	}
+	return e.Cause
 }
 
-// WithRemediation attaches machine-actionable remediation guidance.
+func New(code, message string, details ...map[string]any) *BastionError {
+	var det map[string]any
+	retryable := false
+	if len(details) > 0 && len(details[0]) > 0 {
+		det = maps.Clone(details[0])
+		retryable, _ = det["retry"].(bool)
+	}
+	return &BastionError{Code: code, Message: message, HTTPStatus: StatusFor(code), Retryable: retryable, Details: det}
+}
+
+func (e *BastionError) WithCause(err error) *BastionError {
+	if e != nil {
+		e.Cause = err
+	}
+	return e
+}
 func (e *BastionError) WithRemediation(action, hint string, retryable bool) *BastionError {
-	e.Action = action
-	e.RemediationHint = hint
-	e.Retryable = retryable
+	if e != nil {
+		e.Action, e.RemediationHint, e.Retryable = action, hint, retryable
+	}
 	return e
 }
 
-// AsBastionError unwraps err into *BastionError if present.
 func AsBastionError(err error) (*BastionError, bool) {
 	var be *BastionError
-	if errors.As(err, &be) && be != nil {
-		return be, true
-	}
-	return nil, false
+	return be, errors.As(err, &be) && be != nil
 }
 
-// StatusFor maps a canonical BASTION_* code to its HTTP status code.
 func StatusFor(code string) int {
-	switch code {
-	case CodeUnauthenticated, CodeOBORequired:
-		return http.StatusUnauthorized
-	case CodeForbidden, CodeFieldDenied:
-		return http.StatusForbidden
-	case CodeNotFound:
-		return http.StatusNotFound
-	case CodeLockHeld, CodeApprovalStale, CodeCompatibilityBlocked, CodeIdempotencyInProgress, CodeIdempotencyUncertain:
-		return http.StatusConflict
-	case CodeRateLimited, CodeLoopDetected:
-		return http.StatusTooManyRequests
-	case CodeTimeout:
-		return http.StatusGatewayTimeout
-	case CodeDatasourceUnavailable:
-		return http.StatusServiceUnavailable
-	case CodeWriteApprovalRequired:
-		return http.StatusAccepted
-	case CodeValidationFailed, CodeSQLRejected, CodeAcceptanceFailed:
-		return http.StatusBadRequest
-	case CodeExecutionFailed:
-		return http.StatusInternalServerError
-	default:
-		return http.StatusInternalServerError
+	if st, ok := codeHTTPStatus[code]; ok {
+		return st
 	}
-}
-
-func newTraceID() string {
-	var b [4]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
+	return http.StatusInternalServerError
 }

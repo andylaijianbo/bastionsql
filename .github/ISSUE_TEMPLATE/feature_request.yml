@@ -22,5 +22,5 @@ body:
     attributes:
       label: Security & Governance Considerations
       options:
-        - label: Involves credential, authorization (`ACTIONS`), or executor sandboxing changes
+        - label: Involves credential, RBAC, or executor sandboxing changes
         - label: Adds or modifies an ADR under `docs/adr/`

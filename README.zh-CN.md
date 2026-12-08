@@ -73,21 +73,62 @@ curl -s "http://127.0.0.1:4174/svc/commerce/orders?env=prod&status=paid" \
 
 ## 核心特性
 
-- **真·单静态二进制**：零 CGO（构建产物约 `42.6 MB <= 48 MB` 上限），通过 `//go:embed` 编译打包 React 19 UI（零 sourcemap）、数据库迁移 SQL、`approval-policy.yaml` 与 ADR-0031。
+- **真单静态二进制**：零 CGO（构建产物不超过 `48 MB` 上限），通过 `//go:embed` 编译打包 React 19 UI（零 sourcemap）、数据库迁移 SQL、`approval-policy.yaml` 与 ADR-0031。
 - **SQL AST 安全防火墙**：`:param` 词法扫描 + 有界 `wasilibs/go-pgquery` WASM 解析池 + `tidb/pkg/parser` + 1024 LRU 缓存；严格拦截多语句、`FOR UPDATE` 锁表、`SELECT ... INTO`、写 CTE 与副作用函数（`pg_sleep`、`LOAD_FILE`）。
 - **控制面与数据面严格隔离**：
   - 控制面（`/api/v1/*`、`/mcp-author`）仅接受人类登录 Cookie+CSRF 或 `bsql_a_*` 令牌，拒绝 `bsql_c_*`。
   - 数据面（`/svc/*`、`/mcp`）仅接受 `bsql_c_*` 消费凭据，拒绝 `bsql_a_*`。
 - **AI 编排禁越权（`/mcp-author`）**：仅暴露 6 个安全编排与试跑/提议工具，拒绝 `approve`/`activate`/`rollback` 并返回 `BASTION_FORBIDDEN`。
-- **企业级数据安全与可观测性**：字段脱敏与禁止读取拒止（`BASTION_FIELD_DENIED`）、OBO 行级租户过滤、HMAC 签名键集游标分页、跨实例 3 态写幂等锁、NetGuard 防 SSRF、TLS 1.2+/mTLS、AES-256-GCM 密钥轮换、Prometheus `/metrics` 与防篡改审计链。
+- **企业级数据安全、标准网关响应头与可观测性**：字段脱敏与禁止读取拒止（`BASTION_FIELD_DENIED`）、OBO 行级租户过滤、HMAC 签名键集游标分页、跨实例 3 态写幂等锁、NetGuard 防 SSRF、可配置 CORS（`--cors-origins`）与安全响应头、标准 `X-RateLimit-*` 与 `X-Bastion-Trace-Id` 响应头、AES-256-GCM 密钥轮换、无损便携快照导入导出（含组件库与自定义角色）、Prometheus `/metrics` 耗时直方图与分面指标及防篡改审计链。
+- **原生 GitOps 与开发者 CLI**：本地 `~/.bastionsql/config.json` 登录凭证（支持 Device Flow 与 `--token`）、离线 `api lint` 静态契约校验、`api diff --exit-code` 漂移检测、`bastionsql init` 脚手架及完整 IAM/组件/审批 CLI。
 
 ---
 
-## 常用 CLI 运维命令
+## 与主流开源 API 平台对比及核心取舍
+
+| 能力维度 | BastionSQL | 传统 API 网关 (Kong / APISIX) | 自动 CRUD 引擎 (PostgREST / Hasura) | 通用 DB MCP Server |
+|---|---|---|---|---|
+| **SQL-to-API + MCP 双面同源** | 单一 `CapabilityIR` 同时编译 HTTP + OpenAPI 3.1 + MCP | 仅 HTTP 代理与路由 | 仅 REST / GraphQL | 仅裸 SQL 工具调用 |
+| **SQL AST 防火墙（零 CGO）** | 内置 PG WASM + MySQL 解析器（缓存命中 `~235 ns`） | 无 | 仅表结构反射 | 多数允许 LLM 自由拼接 SQL |
+| **职责分离与风控审批流** | 原生 ADR-0031 风险策略 + 互斥编辑锁 + 接入审批队列 | 依赖外部 CI/CD 插件 | 无 | 无 |
+| **交付与运维形态** | 单一静态二进制（`<= 48 MB`），内嵌零配置 SQLite | Nginx/LuaJIT + etcd/PG + 复杂插件生态 | 需外部 PG 配合 | 需 Node/Python 运行时 |
+
+**明确取舍（刻意不做的功能，以保持轻量化与安全边界）：**
+- **不做通用 L4/L7 流量代理与通用 WAF 插件市场**：聚焦受控数据库能力、受控 HTTP 上游与 AI Agent MCP 工具；如需边缘 WAF 或复杂流量染色，可在前置接入 Envoy/Nginx。
+- **不向消费端 Agent 开放任意自由 SQL 执行**：消费端永远只能调用经过参数化、AST 校验与字段脱敏编译的契约端点。
+- **不引入内嵌多节点 Raft 或外部 Redis 强依赖**：多实例水平扩展通过无状态 `--role=data` 节点共用 PostgreSQL 16（`LISTEN/NOTIFY`、共享限流窗口与写幂等租约）实现。
+
+---
+
+## CLI 全量命令参考
 
 ```bash
+# 初始化与 GitOps 流水线
+bastionsql version [--output json]
+bastionsql init my-api-repo
+bastionsql api lint my-api-repo/apis/orders.yaml --dialect sqlite
+bastionsql api diff -f my-api-repo/apis --env prod --exit-code
+
+# 开发者与管理员日常操作 CLI
+bastionsql doctor
+bastionsql login [--token bsql_a_...]
+bastionsql whoami
+bastionsql datasource ls|create|test|schema
+bastionsql api ls|get|apply|debug|propose|rollback|cache purge
+bastionsql catalog ls|openapi|request-access
+bastionsql component ls|apply|delete
+bastionsql review ls|acceptance|approve|reject|activate|approve-access|reject-access
+bastionsql user ls|create|enable|disable
+bastionsql user token ls|issue|revoke
+bastionsql role ls|create|delete
+bastionsql consumer ls|create|enable|disable
+bastionsql consumer key issue|revoke
+bastionsql consumer binding ls|create|revoke
+bastionsql snapshot export|import
+
+# 服务端与运维灾备
 bastionsql demo [--host 127.0.0.1 --port 4174]
-bastionsql server [--role all|control|data --listen 0.0.0.0:4174 --store sqlite|postgresql --pg-url ...]
+bastionsql server [--role all|control|data --listen 0.0.0.0:4174 --cors-origins https://app.example.com]
 bastionsql healthcheck --url http://127.0.0.1:4174/readyz
 bastionsql sync export --out bundle.json
 bastionsql sync import --file bundle.json
@@ -96,20 +137,26 @@ bastionsql store migrate|backup|restore
 bastionsql audit verify
 ```
 
+完整 GitOps 上手示例请参阅 [examples/gitops-starter](./examples/gitops-starter/README.md)。
+
 ---
 
 ## 基准性能与容器部署
 
-在 Windows/amd64（`Intel Core i5-6300HQ`，`CGO_ENABLED=0 go test -bench=. -benchmem`）实测结果：
+在 Windows/amd64（`Intel Core i5-6300HQ` 4 核，`CGO_ENABLED=0 go test -run '^$' -bench=. -benchmem -benchtime=500ms`）实测结果：
 
-| 基准项 | 单次耗时 | 内存分配 |
+| 基准项 | 单次耗时 | 内存分配 / 说明 |
 |---|---|---|
-| `BenchmarkSQLASTAnalyzeCacheHitPG` | **234.5 ns/op** | 1 alloc / 112 B |
-| `BenchmarkSQLASTAnalyzeCacheHitMySQL` | **250.2 ns/op** | 1 alloc / 96 B |
-| `BenchmarkSQLASTRewritePlaceholders` | **3,675 ns/op** | 18 allocs / 1,192 B |
-| `BenchmarkKeysetCursorSignVerify` | **12,498 ns/op** | 37 allocs / 2,655 B |
-| `BenchmarkApplyFieldGuardrails50Rows` | **46,213 ns/op** | 203 allocs / 19,335 B |
+| `BenchmarkCircuitBreakerAndRateLimiterContention` | **105.5 ns/op** | 0 allocs / 0 B |
+| `BenchmarkSQLASTAnalyzeCacheHitMySQL` | **244.2 ns/op** | 0 allocs / 0 B |
+| `BenchmarkSQLASTAnalyzeCacheHitPG` | **286.1 ns/op** | 0 allocs / 0 B |
+| `BenchmarkSQLASTRewritePlaceholders` | **1,355 ns/op** | 3 allocs / 320 B |
+| `BenchmarkKeysetCursorSignVerify` | **12,730 ns/op** | 32 allocs / 2,534 B |
+| `BenchmarkDataPlaneHTTPInvokeParallel/CacheHit` | **80.3 µs/op** | 4 核并行缓存命中 |
+| `BenchmarkMCPConsumerDirectModeParallel` | **76.8 µs/op** | 4 核并行直接 MCP 调用 |
 
+- **完整性能评测报告**：[docs/benchmarks.md](./docs/benchmarks.md)
+- **Makefile 自动化构建**：`make web`、`make build`、`make test`、`make bench`、`make demo`、`make docker`
 - **Distroless 容器镜像**：[deploy/Dockerfile](./deploy/Dockerfile)（基于 `gcr.io/distroless/static-debian12:nonroot`，内置 `/bastionsql healthcheck`）
 - **Docker Compose 编排**：[deploy/docker-compose.demo.yml](./deploy/docker-compose.demo.yml)、[deploy/docker-compose.yml](./deploy/docker-compose.yml)、[deploy/docker-compose.split.yml](./deploy/docker-compose.split.yml)
 - **Helm Chart**：[deploy/helm/bastionsql/](./deploy/helm/bastionsql/Chart.yaml)

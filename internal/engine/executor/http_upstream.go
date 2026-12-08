@@ -14,6 +14,7 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine/datasource"
+	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 )
 
@@ -21,48 +22,56 @@ var placeholderRe = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}|:([A-Za-z_]
 
 const maxUpstreamResponseBytes = 4 * 1024 * 1024
 
-// HTTPUpstreamExecutor calls governed upstream HTTP services with DialContext DNS IP Pinning
-// and redirect-hop SSRF validation.
 type HTTPUpstreamExecutor struct {
 	netGuard *datasource.NetGuard
+	cb       *guardrails.CircuitBreaker
+	client   *http.Client
 }
 
 func NewHTTPUpstreamExecutor(netGuard *datasource.NetGuard) *HTTPUpstreamExecutor {
 	if netGuard == nil {
 		netGuard = datasource.NewNetGuard(nil, false)
 	}
-	return &HTTPUpstreamExecutor{netGuard: netGuard}
+	exec := &HTTPUpstreamExecutor{netGuard: netGuard, cb: guardrails.NewCircuitBreaker(5, 15*time.Second)}
+	exec.client = &http.Client{
+		Transport: &http.Transport{
+			DialContext: netGuard.DialContext, MaxIdleConns: 128, MaxIdleConnsPerHost: 16,
+			IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second,
+		},
+		CheckRedirect: func(nextReq *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return berr.New(berr.CodeForbidden, "Too many upstream redirects")
+			}
+			if nextReq.URL.Scheme != "http" && nextReq.URL.Scheme != "https" {
+				return berr.New(berr.CodeForbidden, "Upstream redirect scheme must be http or https")
+			}
+			if err := exec.netGuard.ValidateHost(nextReq.URL.Hostname()); err != nil {
+				return err
+			}
+			if len(via) > 0 && !(strings.EqualFold(via[len(via)-1].URL.Scheme, nextReq.URL.Scheme) && strings.EqualFold(via[len(via)-1].URL.Host, nextReq.URL.Host)) {
+				for h := range nextReq.Header {
+					if eq := strings.ToLower(h); eq == "authorization" || eq == "cookie" || eq == "proxy-authorization" || strings.HasPrefix(eq, "x-api-") {
+						nextReq.Header.Del(h)
+					}
+				}
+			}
+			return nil
+		},
+	}
+	return exec
 }
 
-func (e *HTTPUpstreamExecutor) Kind() contract.CapabilityKind {
-	return contract.KindHTTPUpstream
-}
+func (e *HTTPUpstreamExecutor) Kind() contract.CapabilityKind { return contract.KindHTTPUpstream }
 
 func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionContext) (ExecutionOutcome, error) {
-	if execCtx.Definition == nil || execCtx.Definition.API.Upstream == nil {
-		return ExecutionOutcome{}, berr.New(berr.CodeValidationFailed, "http-upstream API requires api.upstream configuration")
+	if execCtx.Definition == nil || execCtx.Definition.API.Upstream == nil || strings.TrimSpace(execCtx.Definition.API.Upstream.URL) == "" {
+		return ExecutionOutcome{}, berr.New(berr.CodeValidationFailed, "http-upstream API requires api.upstream.url")
 	}
 	up := execCtx.Definition.API.Upstream
-	rawURL := strings.TrimSpace(up.URL)
-	if rawURL == "" {
-		return ExecutionOutcome{}, berr.New(berr.CodeValidationFailed, "api.upstream.url is required")
+	resolvedURL, err := resolveUpstreamPlaceholders(strings.TrimSpace(up.URL), execCtx.Params)
+	if err != nil {
+		return ExecutionOutcome{}, err
 	}
-
-	resolvedURL := placeholderRe.ReplaceAllStringFunc(rawURL, func(tok string) string {
-		var key string
-		if strings.HasPrefix(tok, "{") {
-			key = tok[1 : len(tok)-1]
-		} else {
-			key = tok[1:]
-		}
-		if execCtx.Params != nil {
-			if val, ok := execCtx.Params[key]; ok && val != nil {
-				return url.QueryEscape(fmt.Sprint(val))
-			}
-		}
-		return ""
-	})
-
 	parsedURL, err := url.Parse(resolvedURL)
 	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
 		return ExecutionOutcome{}, berr.New(berr.CodeValidationFailed, "Upstream URL must use http or https scheme")
@@ -70,16 +79,23 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 	if err := e.netGuard.ValidateHost(parsedURL.Hostname()); err != nil {
 		return ExecutionOutcome{}, err
 	}
-
-	timeoutMs := execCtx.TimeoutMs
-	if timeoutMs <= 0 {
+	cbKey := parsedURL.Scheme + "://" + parsedURL.Host
+	if err := e.cb.Allow(cbKey); err != nil {
+		return ExecutionOutcome{}, err
+	}
+	cbHandled := false
+	defer func() {
+		if !cbHandled {
+			e.cb.ReleaseProbe(cbKey)
+		}
+	}()
+	timeoutMs, maxRows := max(execCtx.TimeoutMs, 0), max(execCtx.MaxRows, 0)
+	if timeoutMs == 0 {
 		timeoutMs = 3000
 	}
-	maxRows := execCtx.MaxRows
-	if maxRows <= 0 {
+	if maxRows == 0 {
 		maxRows = 100
 	}
-
 	method := strings.ToUpper(strings.TrimSpace(up.Method))
 	if method == "" {
 		method = strings.ToUpper(strings.TrimSpace(execCtx.Definition.API.Method))
@@ -87,7 +103,6 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 	if method == "" {
 		method = http.MethodGet
 	}
-
 	var bodyReader io.Reader
 	if method != http.MethodGet && method != http.MethodHead && execCtx.Params != nil {
 		b, err := json.Marshal(execCtx.Params)
@@ -96,10 +111,8 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 		}
 		bodyReader = bytes.NewReader(b)
 	}
-
 	reqCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
-
 	req, err := http.NewRequestWithContext(reqCtx, method, parsedURL.String(), bodyReader)
 	if err != nil {
 		return ExecutionOutcome{}, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Build upstream request: %v", err))
@@ -110,88 +123,111 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 	if bodyReader != nil && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-
-	client := &http.Client{
-		Timeout: time.Duration(timeoutMs) * time.Millisecond,
-		Transport: &http.Transport{
-			DialContext: e.netGuard.DialContext,
-		},
-		CheckRedirect: func(nextReq *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return berr.New(berr.CodeForbidden, "Too many upstream redirects")
-			}
-			return e.netGuard.ValidateHost(nextReq.URL.Hostname())
-		},
-	}
-
-	resp, err := client.Do(req)
+	resp, err := e.client.Do(req)
 	if err != nil {
 		if be, ok := berr.AsBastionError(err); ok {
+			if be.Code == berr.CodeDatasourceUnavailable || be.Code == berr.CodeTimeout {
+				cbHandled = true
+				e.cb.RecordFailure(cbKey)
+			}
 			return ExecutionOutcome{}, be
 		}
+		cbHandled = true
+		e.cb.RecordFailure(cbKey)
 		if reqCtx.Err() != nil {
 			return ExecutionOutcome{}, berr.New(berr.CodeTimeout, fmt.Sprintf("Upstream HTTP call timed out after %d ms", timeoutMs), map[string]any{"retry": true})
 		}
 		return ExecutionOutcome{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Upstream HTTP request failed: %v", err))
 	}
 	defer func() { _ = resp.Body.Close() }()
-
-	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamResponseBytes))
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamResponseBytes+1))
 	if err != nil {
+		cbHandled = true
+		e.cb.RecordFailure(cbKey)
 		return ExecutionOutcome{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Read upstream response: %v", err))
 	}
+	if len(bodyBytes) > maxUpstreamResponseBytes {
+		return ExecutionOutcome{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Upstream response exceeded %d byte limit", maxUpstreamResponseBytes))
+	}
+	if resp.StatusCode >= 500 {
+		cbHandled = true
+		e.cb.RecordFailure(cbKey)
+		return ExecutionOutcome{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Upstream returned HTTP %d", resp.StatusCode), map[string]any{"retry": true})
+	}
+	cbHandled = true
+	e.cb.RecordSuccess(cbKey)
 	if resp.StatusCode >= 400 {
 		return ExecutionOutcome{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Upstream returned HTTP %d", resp.StatusCode))
 	}
-
 	var decoded any
-	if err := json.Unmarshal(bodyBytes, &decoded); err != nil {
-		return ExecutionOutcome{
-			Rows:      []map[string]any{{"body": string(bodyBytes)}},
-			RowCount:  1,
-			Truncated: false,
-		}, nil
+	if json.Unmarshal(bodyBytes, &decoded) != nil {
+		return ExecutionOutcome{Rows: []map[string]any{{"body": string(bodyBytes)}}, RowCount: 1}, nil
 	}
+	rows, truncated := decodeUpstreamRows(decoded, maxRows)
+	return ExecutionOutcome{Rows: rows, RowCount: len(rows), Truncated: truncated}, nil
+}
 
-	var rows []map[string]any
-	truncated := false
-	switch val := decoded.(type) {
-	case []any:
-		for _, item := range val {
+func decodeUpstreamRows(decoded any, maxRows int) ([]map[string]any, bool) {
+	sliceToRows := func(items []any, wrapPrimitives bool) ([]map[string]any, bool) {
+		rows := make([]map[string]any, 0, min(len(items), maxRows))
+		for _, item := range items {
 			if len(rows) >= maxRows {
-				truncated = true
-				break
+				return rows, true
 			}
 			if m, ok := item.(map[string]any); ok {
 				rows = append(rows, m)
-			} else {
+			} else if wrapPrimitives {
 				rows = append(rows, map[string]any{"value": item})
 			}
 		}
+		return rows, false
+	}
+	switch val := decoded.(type) {
+	case []any:
+		return sliceToRows(val, true)
 	case map[string]any:
-		if dataSlice, ok := val["data"].([]any); ok {
-			for _, item := range dataSlice {
-				if len(rows) >= maxRows {
-					truncated = true
-					break
-				}
-				if m, ok := item.(map[string]any); ok {
-					rows = append(rows, m)
-				}
-			}
-		} else {
-			rows = []map[string]any{val}
+		if ds, ok := val["data"].([]any); ok {
+			return sliceToRows(ds, false)
 		}
+		return []map[string]any{val}, false
 	default:
-		rows = []map[string]any{{"value": val}}
+		return []map[string]any{{"value": val}}, false
 	}
-	if rows == nil {
-		rows = []map[string]any{}
-	}
+}
 
-	return ExecutionOutcome{
-		Rows:      rows,
-		RowCount:  len(rows),
-		Truncated: truncated,
-	}, nil
+func resolveUpstreamPlaceholders(rawURL string, params map[string]any) (string, error) {
+	matches := placeholderRe.FindAllStringSubmatchIndex(rawURL, -1)
+	if len(matches) == 0 {
+		return rawURL, nil
+	}
+	queryStart := strings.IndexByte(rawURL, '?')
+	var b strings.Builder
+	b.Grow(len(rawURL) + 32)
+	last := 0
+	for _, m := range matches {
+		b.WriteString(rawURL[last:m[0]])
+		key := rawURL[m[4]:m[5]]
+		if m[2] >= 0 {
+			key = rawURL[m[2]:m[3]]
+		}
+		val, ok := any(nil), false
+		if params != nil {
+			val, ok = params[key]
+		}
+		if !ok || val == nil {
+			return "", berr.New(berr.CodeValidationFailed, fmt.Sprintf("Missing upstream URL parameter %q", key), map[string]any{"field": key})
+		}
+		s := fmt.Sprint(val)
+		if queryStart >= 0 && m[0] > queryStart {
+			b.WriteString(url.QueryEscape(s))
+		} else {
+			if strings.Contains(s, "..") || strings.ContainsAny(s, "/\\") {
+				return "", berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsafe path segment in upstream URL parameter %q", key), map[string]any{"field": key})
+			}
+			b.WriteString(url.PathEscape(s))
+		}
+		last = m[1]
+	}
+	b.WriteString(rawURL[last:])
+	return b.String(), nil
 }

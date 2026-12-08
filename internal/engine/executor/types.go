@@ -3,29 +3,24 @@ package executor
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
+	"github.com/bastionsql/bastionsql/internal/engine/datasource"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 )
 
-// ExecutionContext carries normalized capability execution inputs across HTTP, MCP, and Debug Run.
 type ExecutionContext struct {
-	APIID            string
-	Environment      string
-	Kind             contract.CapabilityKind
-	Mode             string // "consume" | "debug" | "dry-run"
-	DataSourceID     string
-	SQL              string
-	Params           map[string]any
-	TimeoutMs        int
-	MaxRows          int
-	IdempotencyKey   string
-	ApprovalTicketID string
-	Definition       *contract.APIDefinition
+	APIID, Environment, Mode, DataSourceID, Dialect, DatasourceEnv, SQL, IdempotencyKey, ApprovalTicketID string
+	Kind                                                                                                   contract.CapabilityKind
+	Params                                                                                                 map[string]any
+	TimeoutMs, MaxRows                                                                                     int
+	Definition                                                                                             *contract.APIDefinition
 }
 
-// ExecutionOutcome is the uniform result returned by every CapabilityExecutor backend.
 type ExecutionOutcome struct {
 	Rows      []map[string]any `json:"rows"`
 	RowCount  int              `json:"rowCount"`
@@ -34,27 +29,25 @@ type ExecutionOutcome struct {
 	Metadata  map[string]any   `json:"metadata,omitempty"`
 }
 
-// CapabilityExecutor defines the SPI implemented by sql-read, sql-write, and http-upstream.
 type CapabilityExecutor interface {
 	Kind() contract.CapabilityKind
 	Execute(ctx context.Context, execCtx ExecutionContext) (ExecutionOutcome, error)
 }
 
-// Registry dispatches execution by CapabilityKind and fails closed on unknown kinds.
 type Registry struct {
-	mu        sync.RWMutex
-	executors map[contract.CapabilityKind]CapabilityExecutor
+	mu   sync.Mutex
+	snap atomic.Pointer[map[contract.CapabilityKind]CapabilityExecutor]
 }
 
 func NewRegistry(executors ...CapabilityExecutor) *Registry {
-	reg := &Registry{
-		executors: make(map[contract.CapabilityKind]CapabilityExecutor, len(executors)),
-	}
+	m := make(map[contract.CapabilityKind]CapabilityExecutor, len(executors))
 	for _, ex := range executors {
 		if ex != nil {
-			reg.executors[ex.Kind()] = ex
+			m[ex.Kind()] = ex
 		}
 	}
+	reg := &Registry{}
+	reg.snap.Store(&m)
 	return reg
 }
 
@@ -63,19 +56,70 @@ func (r *Registry) Register(ex CapabilityExecutor) {
 		return
 	}
 	r.mu.Lock()
-	r.executors[ex.Kind()] = ex
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	cur := r.snap.Load()
+	next := make(map[contract.CapabilityKind]CapabilityExecutor, len(*cur)+1)
+	for k, v := range *cur {
+		next[k] = v
+	}
+	next[ex.Kind()] = ex
+	r.snap.Store(&next)
 }
 
 func (r *Registry) Execute(ctx context.Context, execCtx ExecutionContext) (ExecutionOutcome, error) {
-	r.mu.RLock()
-	ex, ok := r.executors[execCtx.Kind]
-	r.mu.RUnlock()
-	if !ok {
-		return ExecutionOutcome{}, berr.New(
-			berr.CodeValidationFailed,
-			fmt.Sprintf("Unsupported or unregistered capability kind %q", execCtx.Kind),
-		)
+	if m := r.snap.Load(); m != nil {
+		if ex, ok := (*m)[execCtx.Kind]; ok {
+			return ex.Execute(ctx, execCtx)
+		}
 	}
-	return ex.Execute(ctx, execCtx)
+	return ExecutionOutcome{}, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported or unregistered capability kind %q", execCtx.Kind))
+}
+
+func resolveSQLTarget(ctx context.Context, ds *datasource.Registry, an *sqlast.Analyzer, execCtx ExecutionContext, kind string) (dsID, env, dialect string, err error) {
+	if ds == nil || an == nil {
+		return "", "", "", berr.New(berr.CodeDatasourceUnavailable, kind+" executor is not initialized")
+	}
+	dsID = strings.TrimSpace(execCtx.DataSourceID)
+	if dsID == "" || strings.TrimSpace(execCtx.SQL) == "" {
+		return "", "", "", berr.New(berr.CodeValidationFailed, "Data source ID and SQL text are required for "+kind+" execution")
+	}
+	if env = execCtx.Environment; env == "" {
+		env = "prod"
+	}
+	dialect, dsEnv := execCtx.Dialect, execCtx.DatasourceEnv
+	if dialect == "" || dsEnv == "" {
+		rec, gErr := ds.GetMetadata(ctx, dsID)
+		if gErr != nil {
+			return "", "", "", berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to load datasource %q: %v", dsID, gErr), map[string]any{"retry": true})
+		}
+		if rec == nil {
+			return "", "", "", berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q not found", dsID))
+		}
+		dialect, dsEnv = rec.Dialect, rec.Environment
+	}
+	if dsEnv == "" {
+		dsEnv = "prod"
+	}
+	if dsEnv != env {
+		return "", "", "", berr.New(berr.CodeForbidden, fmt.Sprintf("Data source %q belongs to %q and cannot serve %q", dsID, dsEnv, env))
+	}
+	return dsID, env, dialect, nil
+}
+
+func bindOrderedArgs(bindings []sqlast.ParamBinding, params map[string]any) ([]any, error) {
+	if len(bindings) == 0 {
+		return nil, nil
+	}
+	args := make([]any, len(bindings))
+	for i, b := range bindings {
+		v, ok := any(nil), false
+		if params != nil {
+			v, ok = params[b.Name]
+		}
+		if !ok {
+			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Missing value for parameter %q", b.Name), map[string]any{"field": b.Name})
+		}
+		args[i] = v
+	}
+	return args, nil
 }

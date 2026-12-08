@@ -8,7 +8,11 @@ RUN npm run typecheck && npm run build
 RUN if find dist -name '*.map' | grep -q .; then echo "sourcemap leaked into dist"; exit 1; fi
 
 # Stage 2: Build static zero-CGO Go binary embedding web/dist, migrations, config & ADR
-FROM golang:1.27-bookworm AS go-builder
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS go-builder
+ARG TARGETARCH=amd64
+ARG VERSION=dev
+ARG COMMIT=none
+ARG BUILD_DATE=unknown
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -18,11 +22,15 @@ COPY docs/adr/ ./docs/adr/
 COPY internal/ ./internal/
 COPY web/embed.go ./web/embed.go
 COPY --from=ui-builder /src/web/dist ./web/dist
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/bastionsql ./cmd/bastionsql
+RUN mkdir -p /out/data && chown 65532:65532 /out/data
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath \
+  -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${BUILD_DATE}" \
+  -o /out/bastionsql ./cmd/bastionsql
 
 # Stage 3: Minimal Distroless static runtime (~45MB total image)
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=go-builder /out/bastionsql /bastionsql
+COPY --from=go-builder --chown=65532:65532 /out/data /data
 WORKDIR /data
 EXPOSE 4174
 USER nonroot:nonroot

@@ -15,4 +15,40 @@ spec:
   selector:
     app.kubernetes.io/instance: {{ .Release.Name }}
     bastionsql/role: all
+{{- else }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "bastionsql.fullname" . }}-control
+  labels:
+    {{- include "bastionsql.labels" . | nindent 4 }}
+    bastionsql/role: control
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    bastionsql/role: control
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "bastionsql.fullname" . }}-data
+  labels:
+    {{- include "bastionsql.labels" . | nindent 4 }}
+    bastionsql/role: data
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    bastionsql/role: data
 {{- end }}
