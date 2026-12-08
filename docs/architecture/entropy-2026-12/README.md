@@ -119,6 +119,9 @@
 | W | `gofmt -l` / `go build ./...` / `go vet ./...` / `go test ./...` | 无格式问题；构建与 vet 通过；154 个测试、45 个包全部通过 |
 | X | `gofmt -l` / `go build ./...` / `go vet ./...` / `go test ./...` | 无格式问题；构建与 vet 通过；154 个测试、45 个包全部通过 |
 | Y | `npx tsc --noEmit` / `npx vitest run` / `npm run build` | 类型检查通过；25 个测试通过；生产构建通过 |
+| 最终 | `gofmt -l cmd internal` / `go build ./...` / `go vet ./...` / `go test ./...` | 无格式问题；构建与 vet 通过；154 个测试、45 个包全部通过 |
+| 最终 | `CGO_ENABLED=1 go test -race ./internal/surface/httpcontrol ./internal/cli ./internal/engine ./internal/config ./internal/kernel/text ./internal/architecture` | 34 个测试、6 个包通过（gcc 15.2.0） |
+| 最终 | `npx tsc --noEmit` / `npx vitest run` / `npm run build` | 类型检查通过；25 个测试、8 个文件通过；生产构建通过 |
 
 ## 约束（后续批次必须遵守）
 
