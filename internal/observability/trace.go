@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -82,16 +83,26 @@ func (e *Exporter) emitBatch(batch []SpanEvent) {
 	}
 	payload, err := json.Marshal(map[string]any{"resourceSpans": []map[string]any{{"scopeSpans": []map[string]any{{"spans": spans}}}}})
 	if err != nil {
+		slog.Warn("otlp span export failed", "stage", "marshal", "error", err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(payload)); err == nil {
-		req.Header.Set("Content-Type", "application/json")
-		if resp, err := e.client.Do(req); err == nil {
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-			_ = resp.Body.Close()
-		}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(payload))
+	if err != nil {
+		slog.Warn("otlp span export failed", "stage", "request", "error", err)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := e.client.Do(req)
+	if err != nil {
+		slog.Warn("otlp span export failed", "stage", "send", "error", err)
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		slog.Warn("otlp span export rejected", "stage", "response", "status", resp.StatusCode)
 	}
 }
 

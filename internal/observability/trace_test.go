@@ -1,9 +1,14 @@
 package observability
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestTraceparentAndMiddleware(t *testing.T) {
@@ -41,5 +46,31 @@ func TestTraceparentAndMiddleware(t *testing.T) {
 	}
 	if _, ok := ParseTraceparent(rec.Header().Get("traceparent")); !ok {
 		t.Fatalf("response traceparent invalid: %q", rec.Header().Get("traceparent"))
+	}
+}
+
+func TestExporterLogsRejectedBatch(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path == "/fail" {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+
+	exp := &Exporter{endpoint: srv.URL + "/fail", client: srv.Client()}
+	exp.emitBatch([]SpanEvent{{TraceID: "t", SpanID: "s", Name: "GET /x", StartTime: time.Now()}})
+
+	if calls.Load() != 1 {
+		t.Fatalf("export calls = %d, want 1", calls.Load())
+	}
+	if !strings.Contains(logs.String(), "otlp span export rejected") {
+		t.Fatalf("missing rejection log: %q", logs.String())
 	}
 }
