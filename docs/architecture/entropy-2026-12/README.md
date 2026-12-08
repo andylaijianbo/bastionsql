@@ -20,7 +20,8 @@
 | H | 前端 `CatalogView`/`IAMView` 拆分为内聚面板组件 | 已完成并验证 | `23b1655` |
 | I | 统一前端错误消息归一化 `errorMessage`，并加架构约束测试 | 已完成并验证 | `c1323d6` |
 | J | 前端查询键收敛到 `api/queryKeys.ts` 单一注册表 | 已完成并验证 | `91c1a98` |
-| K | `App.tsx` 外壳拆分：错误边界、侧栏、顶栏、命令面板、设备授权 | 已完成并验证 | 待记录 |
+| K | `App.tsx` 外壳拆分：错误边界、侧栏、顶栏、命令面板、设备授权 | 已完成并验证 | `b381cf3` |
+| L | 删除 `observability` 未使用的 logger 字段与构造函数 | 已完成并验证 | 待记录 |
 
 ## 已识别问题池
 
@@ -44,12 +45,15 @@
 16. **[扫描][记录] 重试策略隐式**：React Query 默认对查询重试 3 次，仅 session 查询显式 `retry: false`；变更类请求不重试。策略散落在默认值中，建议在 `main.tsx` 显式声明并写入前端约定文档。
 17. **[扫描][记录] 日志与可观测性**：前端仅错误边界 `console.error`；`BastionApiError.traceId` 未展示或上报，客户端未向服务端传递 trace/关联 ID。需与后端观测方案一起决策，暂记录。
 18. **[K][完成] `App.tsx`（782 → 379）**：拆出 `components/app/*`：`ViewErrorBoundary`、`Sidebar`、`TopBar`、`CommandPalette`（自有查询与焦点陷阱）、`DeviceAuthCard`（自有授权状态），共享 `NavItem`/`NavGroup` 类型。会话门控、标签路由与缓存失效仍留在 Shell。命令面板焦点陷阱特征测试继续通过。
+19. **[L][完成] `observability.Exporter` 死代码**：`logger` 字段从未读取，`NewLogger()` 仅用于填充它。→ 删除字段、构造函数与 `NewExporter` 的 logger 参数，调用方同步更新；构建与全部 141 个 Go 测试通过。
+20. **[扫描][记录] OTLP 导出失败静默**：`emitBatch` 对 marshal/请求/响应错误直接返回或忽略，导出的批处理失败无日志、无指标。属可观测性策略问题（是否需要采样、降级、失败计数），需决策后实施。
 
 ## 待确认事项（不阻塞其他任务）
 
 - 危险操作按钮统一为 `btnDangerCls`：涉及 12 处视觉微调，需确认是否接受统一后的尺寸/圆角。
 - 查询失败态：需要产品确定错误提示与重试入口的交互，之后才能作为「可安全实施」项。
 - 前端 trace 透传：需与后端 OTLP/错误码方案一起确定，当前仅记录。
+- OTLP 导出失败策略：导出错误当前静默丢弃，需要确定日志/指标/降级行为后再实施。
 
 ## 本轮收敛结论
 
@@ -77,6 +81,7 @@
 | I | `npx tsc --noEmit` / `npx vitest run` | 类型检查通过；16 个测试通过（含架构约束） |
 | J | `npx tsc --noEmit` / `npx vitest run` | 类型检查通过；17 个测试通过（含查询键约束） |
 | K | `npx tsc --noEmit` / `npx vitest run` | 类型检查通过；17 个测试通过（含命令面板焦点行为） |
+| L | `gofmt -l` / `go build ./...` / `go vet` / `go test ./...` | 无格式问题；141 个测试、45 个包全部通过 |
 
 ## 约束（后续批次必须遵守）
 

@@ -224,7 +224,7 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		webhooks: whDisp, limiter: limiter, netGuard: netGuard,
 	}
 	if cfg.OTLPEndpoint != "" {
-		a.otlp = observability.NewExporter(cfg.OTLPEndpoint, nil)
+		a.otlp = observability.NewExporter(cfg.OTLPEndpoint)
 	}
 	a.startInvocationRetention(ctx, cfg.InvocationRetentionDays)
 	a.startAuditCheckpoint(ctx, cfg.AuditCheckpointFile, cfg.AuditCheckpointURL, cfg.AuditCheckpointToken)

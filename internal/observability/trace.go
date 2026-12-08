@@ -5,9 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,20 +36,12 @@ type Exporter struct {
 	ch       chan SpanEvent
 	stopCh   chan struct{}
 	closed   atomic.Bool
-	logger   *slog.Logger
 	stopOnce sync.Once
 	wg       sync.WaitGroup
 }
 
-func NewLogger() *slog.Logger {
-	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-}
-
-func NewExporter(endpoint string, logger *slog.Logger) *Exporter {
-	if logger == nil {
-		logger = NewLogger()
-	}
-	e := &Exporter{endpoint: strings.TrimSpace(endpoint), client: &http.Client{Timeout: 2 * time.Second}, ch: make(chan SpanEvent, 256), stopCh: make(chan struct{}), logger: logger}
+func NewExporter(endpoint string) *Exporter {
+	e := &Exporter{endpoint: strings.TrimSpace(endpoint), client: &http.Client{Timeout: 2 * time.Second}, ch: make(chan SpanEvent, 256), stopCh: make(chan struct{})}
 	if e.endpoint != "" {
 		e.wg.Add(1)
 		go e.loop()
