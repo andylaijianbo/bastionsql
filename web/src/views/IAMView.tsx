@@ -1,13 +1,15 @@
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Check, KeyRound, Plus, Send, ShieldCheck, Trash2, UserCheck, UserX, Webhook } from "lucide-react";
+import { KeyRound, Plus, UserCheck, UserX } from "lucide-react";
 import { api, type AccountInfo } from "../api/client";
+import IAMMatrixPanel from "../components/iam/IAMMatrixPanel";
+import IAMPolicyPanel from "../components/iam/IAMPolicyPanel";
+import IAMWebhooksPanel from "../components/iam/IAMWebhooksPanel";
 import { useCan } from "../components/permissions";
 import {
   Badge,
   CopyButton,
-  EmptyState,
   NoticeBanner,
   PageHeader,
   Panel,
@@ -436,268 +438,42 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       )}
 
       {tab === "matrix" && (
-        <div className="grid gap-6 xl:grid-cols-[1.5fr_1fr]">
-          <Panel
-            title={t("iam.matrixTitle")}
-            action={<Badge tone="success">{t("iam.matrixRuntimeNote")}</Badge>}
-            noPad
-          >
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] text-[var(--text-muted)]">
-                    <th className="px-3.5 py-2.5 font-semibold">Permission</th>
-                    {allRoles.map((rl) => (
-                      <th key={rl.id} className="px-3 py-2.5 text-center font-mono font-semibold text-[var(--text-primary)]">
-                        <div>{rl.id}</div>
-                        <div className="mt-0.5 text-[10px] font-normal text-[var(--text-muted)]">
-                          {rl.createdBy === "system" ? t("iam.builtinTag") : t("iam.customTag")}
-                        </div>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {permissions.map((perm) => (
-                    <tr key={perm.key} className="border-b border-[var(--border-subtle)]/70 last:border-b-0 hover:bg-[var(--bg-hover)]">
-                      <td className="px-3.5 py-2.5">
-                        <div className="font-mono font-semibold text-[var(--text-primary)]">{perm.key}</div>
-                        <div className="text-[11px] text-[var(--text-muted)]">{perm.label}</div>
-                      </td>
-                      {allRoles.map((rl) => {
-                        const granted = rl.permissions.includes(perm.key);
-                        return (
-                          <td key={rl.id} className="px-3 py-2.5 text-center">
-                            {granted ? (
-                              <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--success-soft)] text-[var(--success-fg)]">
-                                <Check className="h-3 w-3" />
-                              </span>
-                            ) : (
-                              <span className="text-[var(--text-muted)]">-</span>
-                            )}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Panel>
-
-          <div className="space-y-5">
-            <Panel title={t("iam.createRoleTitle")}>
-              <form onSubmit={handleCreateRole} className="space-y-3">
-                <div className="grid gap-2.5 sm:grid-cols-2">
-                  <input value={rId} onChange={(e) => setRId(e.target.value)} placeholder="data-steward" required className={`${inputCls} font-mono`} />
-                  <input value={rName} onChange={(e) => setRName(e.target.value)} placeholder={t("iam.roleName")} required className={inputCls} />
-                </div>
-                <input value={rDesc} onChange={(e) => setRDesc(e.target.value)} placeholder={t("iam.roleDesc")} className={inputCls} />
-                <div>
-                  <div className="mb-1.5 text-[11px] font-medium text-[var(--text-secondary)]">{t("iam.rolePerms")}</div>
-                  <div className="grid max-h-48 gap-1.5 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-2.5">
-                    {permissions.map((perm) => {
-                      const checked = rPerms.includes(perm.key);
-                      return (
-                        <label key={perm.key} className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setRPerms((prev) =>
-                                prev.includes(perm.key) ? prev.filter((k) => k !== perm.key) : [...prev, perm.key]
-                              )
-                            }
-                          />
-                          <span className="font-mono text-[11px]">{perm.key}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-                <button type="submit" disabled={busy} className={btnPrimaryCls}>
-                  <Plus className="h-3.5 w-3.5" />
-                  {t("iam.saveRoleBtn")}
-                </button>
-              </form>
-            </Panel>
-
-            {(rolesData?.custom || []).length > 0 && (
-              <Panel title={`${t("iam.customTag")} (${rolesData?.custom?.length || 0})`}>
-                <div className="space-y-2">
-                  {(rolesData?.custom || []).map((cr) => (
-                    <div key={cr.id} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 text-xs">
-                      <div className="min-w-0">
-                        <div className="font-mono font-semibold text-[var(--text-primary)]">{cr.id}</div>
-                        <div className="truncate text-[11px] text-[var(--text-muted)]">{cr.permissions.join(", ")}</div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleDeleteRole(cr.id)}
-                        className="inline-flex items-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2 py-1 text-[11px] text-[var(--danger-fg)]"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        {t("iam.deleteRoleBtn")}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </Panel>
-            )}
-          </div>
-        </div>
+        <IAMMatrixPanel
+          roles={allRoles}
+          permissions={permissions}
+          roleId={rId}
+          roleName={rName}
+          roleDescription={rDesc}
+          rolePermissions={rPerms}
+          busy={busy}
+          onRoleIdChange={setRId}
+          onRoleNameChange={setRName}
+          onRoleDescriptionChange={setRDesc}
+          onRolePermissionsChange={setRPerms}
+          onCreateRole={handleCreateRole}
+          onDeleteRole={handleDeleteRole}
+        />
       )}
 
       {tab === "webhooks" && (
-        <div className="grid gap-6 xl:grid-cols-[1.25fr_1fr]">
-          <Panel title={t("iam.webhooksListTitle")}>
-            {(webhooksQ.data?.items || []).length > 0 ? (
-              <div className="space-y-2.5">
-                {(webhooksQ.data?.items || []).map((wh) => (
-                  <div
-                    key={wh.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3.5 py-2.5 text-xs"
-                  >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-[var(--text-primary)]">{wh.name}</span>
-                        <Badge tone={wh.enabled ? "success" : "danger"}>
-                          {wh.enabled ? t("iam.activeBadge") : t("iam.disabledBadge")}
-                        </Badge>
-                        {wh.hasSecret && <Badge tone="accent">HMAC-SHA256</Badge>}
-                      </div>
-                      <div className="truncate font-mono text-[11px] text-[var(--text-secondary)]">{wh.url}</div>
-                      <div className="font-mono text-[10px] text-[var(--text-muted)]">
-                        {`${wh.id} | ${(wh.events || ["*"]).join(", ")}`}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button type="button" disabled={busy} onClick={() => void handleTestWebhook(wh.id)} className={btnSecondaryCls}>
-                        <Send className="h-3 w-3" />
-                        {t("iam.testWebhookBtn")}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleDeleteWebhook(wh.id)}
-                        className="inline-flex items-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--danger-fg)]"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        {t("iam.deleteWebhookBtn")}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <EmptyState icon={<Webhook className="h-5 w-5" />} title={t("iam.webhookNoHooks")} />
-            )}
-          </Panel>
-
-          <Panel title={t("iam.webhookCreateTitle")}>
-            <form onSubmit={handleSaveWebhook} className="space-y-3">
-              <input
-                value={whName}
-                onChange={(e) => setWhName(e.target.value)}
-                placeholder={t("iam.webhookName")}
-                className={inputCls}
-                required
-              />
-              <input
-                value={whUrl}
-                onChange={(e) => setWhUrl(e.target.value)}
-                placeholder={t("iam.webhookUrl")}
-                className={`${inputCls} font-mono`}
-                required
-              />
-              <input
-                value={whEvents}
-                onChange={(e) => setWhEvents(e.target.value)}
-                placeholder={t("iam.webhookEvents")}
-                className={`${inputCls} font-mono`}
-              />
-              <input
-                type="password"
-                value={whSecret}
-                onChange={(e) => setWhSecret(e.target.value)}
-                placeholder={t("iam.webhookSecret")}
-                className={`${inputCls} font-mono`}
-              />
-              <button type="submit" disabled={busy} className={btnPrimaryCls}>
-                <Plus className="h-3.5 w-3.5" />
-                {t("iam.saveWebhookBtn")}
-              </button>
-            </form>
-          </Panel>
-        </div>
+        <IAMWebhooksPanel
+          webhooks={webhooksQ.data?.items || []}
+          name={whName}
+          url={whUrl}
+          events={whEvents}
+          secret={whSecret}
+          busy={busy}
+          onNameChange={setWhName}
+          onUrlChange={setWhUrl}
+          onEventsChange={setWhEvents}
+          onSecretChange={setWhSecret}
+          onSave={handleSaveWebhook}
+          onTest={handleTestWebhook}
+          onDelete={handleDeleteWebhook}
+        />
       )}
 
-      {tab === "policy" && (
-        <div className="space-y-5">
-          {policy ? (
-            <>
-              <Panel title={t("iam.policyMetaTitle")}>
-                <div className="grid gap-4 sm:grid-cols-4">
-                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3">
-                    <div className="text-[11px] text-[var(--text-muted)]">ADR Reference</div>
-                    <div className="mt-1 font-mono text-sm font-semibold text-[var(--text-primary)]">ADR-{policy.adr}</div>
-                  </div>
-                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3">
-                    <div className="text-[11px] text-[var(--text-muted)]">Version</div>
-                    <div className="mt-1 font-mono text-sm font-semibold text-[var(--text-primary)]">v{policy.version}</div>
-                  </div>
-                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3">
-                    <div className="text-[11px] text-[var(--text-muted)]">Source</div>
-                    <div className="mt-1 font-mono text-sm font-semibold text-[var(--text-primary)]">{policy.source || "embedded"}</div>
-                  </div>
-                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3">
-                    <div className="text-[11px] text-[var(--text-muted)]">SHA-256 Hash</div>
-                    <div className="mt-1 truncate font-mono text-xs text-[var(--accent-fg)]">{policy.hash}</div>
-                  </div>
-                </div>
-              </Panel>
-
-              <Panel title={`${t("iam.policyRulesTitle")} (${policy.rules?.length || 0})`} noPad>
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                        <th className="px-4 py-2.5 font-semibold">{t("iam.ruleId")}</th>
-                        <th className="px-4 py-2.5 font-semibold">{t("iam.appliesTo")}</th>
-                        <th className="px-4 py-2.5 font-semibold">{t("iam.outcome")}</th>
-                        <th className="px-4 py-2.5 font-semibold">{t("iam.requiredRole")}</th>
-                        <th className="px-4 py-2.5 font-semibold">{t("iam.requiredCount")}</th>
-                        <th className="px-4 py-2.5 font-semibold">{t("iam.environments")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(policy.rules || []).map((rule) => (
-                        <tr key={rule.id} className="border-b border-[var(--border-subtle)]/70 last:border-b-0">
-                          <td className="px-4 py-2.5 font-mono font-semibold text-[var(--text-primary)]">{rule.id}</td>
-                          <td className="px-4 py-2.5 font-mono text-[var(--text-secondary)]">{rule.appliesTo || rule.id}</td>
-                          <td className="px-4 py-2.5">
-                            <Badge tone={rule.outcome === "Block" ? "danger" : rule.outcome === "Approval" ? "warning" : "accent"}>
-                              {rule.outcome}
-                            </Badge>
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-[var(--text-primary)]">{rule.requiredRole || "-"}</td>
-                          <td className="tabular-nums px-4 py-2.5 font-mono text-[var(--text-secondary)]">{rule.requiredCount || 1}</td>
-                          <td className="px-4 py-2.5 font-mono text-[11px] text-[var(--text-muted)]">
-                            {rule.environments?.length ? rule.environments.join(", ") : "dev, test, prod"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </Panel>
-            </>
-          ) : (
-            <EmptyState icon={<ShieldCheck className="h-5 w-5" />} title={t("common.noData")} />
-          )}
-        </div>
-      )}
+      {tab === "policy" && <IAMPolicyPanel policy={policy} />}
     </div>
   );
 }
