@@ -50,6 +50,16 @@ function baseHandler(overrides: { onCreateAccount?: (body: unknown) => Response 
       });
     }
     if (method === "GET" && url === "/api/v1/webhooks") return jsonResponse({ items: [] });
+    if (method === "GET" && url === "/api/v1/accounts/admin/tokens") return jsonResponse({ items: [] });
+    if (method === "POST" && url === "/api/v1/accounts/admin/tokens") {
+      return jsonResponse({
+        tokenId: "tok-1",
+        accountId: "admin",
+        name: "cli-workstation",
+        prefix: "bsql_a_abcd",
+        token: "bsql_a_secret",
+      });
+    }
     if (method === "POST" && url === "/api/v1/accounts") {
       return overrides.onCreateAccount
         ? overrides.onCreateAccount(JSON.parse(String(init.body)))
@@ -88,6 +98,19 @@ describe("IAMView", () => {
     await screen.findByRole("heading", { name: "Users, RBAC & Governance Policy" });
     await screen.findByRole("tab", { name: "RBAC Roles & Matrix" });
     expect(screen.queryByText("Platform Admin")).not.toBeInTheDocument();
+  });
+
+  it("issues a personal author token from the users drawer", async () => {
+    stubFetch(baseHandler());
+    const user = userEvent.setup();
+    renderIAM(["iam:manage"]);
+
+    await screen.findByText("Platform Admin");
+    await user.click(screen.getByRole("button", { name: /Tokens/ }));
+    expect(await screen.findByText(/Personal Author Tokens/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Issue CLI Token/ }));
+    expect(await screen.findByText("bsql_a_secret")).toBeInTheDocument();
   });
 
   it("creates an account with the entered roles", async () => {
