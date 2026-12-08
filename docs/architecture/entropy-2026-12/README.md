@@ -21,7 +21,8 @@
 | I | 统一前端错误消息归一化 `errorMessage`，并加架构约束测试 | 已完成并验证 | `c1323d6` |
 | J | 前端查询键收敛到 `api/queryKeys.ts` 单一注册表 | 已完成并验证 | `91c1a98` |
 | K | `App.tsx` 外壳拆分：错误边界、侧栏、顶栏、命令面板、设备授权 | 已完成并验证 | `b381cf3` |
-| L | 删除 `observability` 未使用的 logger 字段与构造函数 | 已完成并验证 | 待记录 |
+| L | 删除 `observability` 未使用的 logger 字段与构造函数 | 已完成并验证 | `2be0ace` |
+| M | 显式声明 React Query 查询重试策略（行为不变） | 已完成并验证 | 待记录 |
 
 ## 已识别问题池
 
@@ -42,7 +43,7 @@
 13. **[J][完成] 前端查询键字面量重复**：`["apis"]`、`["consumers"]`、`["accessRequests"]` 等既用于 `useQuery` 又用于 `invalidateQueries`（约 60 处），跨视图失效靠字符串约定。→ 已收敛到 `api/queryKeys.ts`（静态键 + 参数化键 + `*All` 前缀），并用架构测试禁止裸字面量。
 14. **[扫描][记录] UI 组件与设计系统**：`components/ui.tsx` 已提供 Badge/Panel/PageHeader/NoticeBanner/EmptyState 与按钮类，但危险操作按钮仍有 12 处手写样式、4 种尺寸变体。下一步应定义 `btnDangerCls` 并统一，属视觉调整，需确认后再做。
 15. **[扫描][记录] 前端查询错误展示**：所有 `useQuery` 均未处理 `isError`，列表请求失败会退化为空态，与「无数据」不可区分。需产品决定统一的错误态组件与重试交互，暂不擅自改变行为。
-16. **[扫描][记录] 重试策略隐式**：React Query 默认对查询重试 3 次，仅 session 查询显式 `retry: false`；变更类请求不重试。策略散落在默认值中，建议在 `main.tsx` 显式声明并写入前端约定文档。
+16. **[M][部分完成] 重试策略**：原先依赖 React Query 隐式默认（查询重试 3 次），仅 session 显式 `retry: false`。→ 已在 `main.tsx` 显式声明 `retry: 3`，行为不变；是否对所有查询都保留 3 次重试仍需按接口特性确认。
 17. **[扫描][记录] 日志与可观测性**：前端仅错误边界 `console.error`；`BastionApiError.traceId` 未展示或上报，客户端未向服务端传递 trace/关联 ID。需与后端观测方案一起决策，暂记录。
 18. **[K][完成] `App.tsx`（782 → 379）**：拆出 `components/app/*`：`ViewErrorBoundary`、`Sidebar`、`TopBar`、`CommandPalette`（自有查询与焦点陷阱）、`DeviceAuthCard`（自有授权状态），共享 `NavItem`/`NavGroup` 类型。会话门控、标签路由与缓存失效仍留在 Shell。命令面板焦点陷阱特征测试继续通过。
 19. **[L][完成] `observability.Exporter` 死代码**：`logger` 字段从未读取，`NewLogger()` 仅用于填充它。→ 删除字段、构造函数与 `NewExporter` 的 logger 参数，调用方同步更新；构建与全部 141 个 Go 测试通过。
@@ -54,6 +55,7 @@
 - 查询失败态：需要产品确定错误提示与重试入口的交互，之后才能作为「可安全实施」项。
 - 前端 trace 透传：需与后端 OTLP/错误码方案一起确定，当前仅记录。
 - OTLP 导出失败策略：导出错误当前静默丢弃，需要确定日志/指标/降级行为后再实施。
+- 查询重试次数：现显式设为 3 次（沿用原默认），需确认是否应按接口区分（如仅对幂等 GET 重试）。
 
 ## 本轮收敛结论
 
@@ -82,6 +84,7 @@
 | J | `npx tsc --noEmit` / `npx vitest run` | 类型检查通过；17 个测试通过（含查询键约束） |
 | K | `npx tsc --noEmit` / `npx vitest run` | 类型检查通过；17 个测试通过（含命令面板焦点行为） |
 | L | `gofmt -l` / `go build ./...` / `go vet` / `go test ./...` | 无格式问题；141 个测试、45 个包全部通过 |
+| M | `npx tsc --noEmit` / `npx vitest run` | 类型检查通过；17 个测试通过 |
 
 ## 约束（后续批次必须遵守）
 
