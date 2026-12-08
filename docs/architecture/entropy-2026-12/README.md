@@ -35,6 +35,12 @@
 | W | CLI 保留结构化 API 错误，删除对错误文本的子串匹配 | 已完成并验证 | `ed811bb` |
 | X | `httpcontrol/routes.go` 认证/设备码流程下沉 `auth_handlers.go` | 已完成并验证 | `e0c9b3c` |
 | Y | en/zh 语言数据与 i18n 初始化分离，降低并行编辑冲突 | 已完成并验证 | `5858d4a` |
+| Z | 全局 API 访问日志（方法/路径/状态/耗时/trace，脱敏查询串与头部） | 已完成并验证 | `2ffc4c3` |
+| AA | 危险操作按钮统一为 `btnDangerCls` / `btnDangerSmCls` | 已完成并验证 | `dfeae39` |
+| AB | 统一查询失败态 `QueryError`（错误消息、trace ID、重试），接入全部路由视图 | 已完成并验证 | `3a2f8fc` |
+| AC | 前端 W3C `traceparent` 透传；重试策略显式化（查询 3、变更 0） | 已完成并验证 | `098ae3d` |
+| AD | OTLP 导出失败告警（marshal/请求/发送/非 2xx），不输出端点与载荷 | 已完成并验证 | `8563dc9` |
+| AE | 环境维度收敛到 `kernel/environment`，并加环境字面量架构约束 | 已完成并验证 | `d1b7ab0` |
 
 ## 已识别问题池
 
@@ -53,13 +59,13 @@
 11. **[F][完成] `FirstNonEmpty` 在 CLI 与 httpx 中重复实现**：→ 统一到 `internal/kernel/text`。
 12. **[I][完成] 前端错误消息归一化重复 28 处**：`err instanceof Error ? err.message : String(err)` 散落在 10 个文件。→ 收敛到 `api/client.ts` 的 `errorMessage`，并新增 `test/architecture.test.ts` 禁止重复实现。
 13. **[J][完成] 前端查询键字面量重复**：`["apis"]`、`["consumers"]`、`["accessRequests"]` 等既用于 `useQuery` 又用于 `invalidateQueries`（约 60 处），跨视图失效靠字符串约定。→ 已收敛到 `api/queryKeys.ts`（静态键 + 参数化键 + `*All` 前缀），并用架构测试禁止裸字面量。
-14. **[扫描][记录] UI 组件与设计系统**：`components/ui.tsx` 已提供 Badge/Panel/PageHeader/NoticeBanner/EmptyState 与按钮类，但危险操作按钮仍有 12 处手写样式、4 种尺寸变体。下一步应定义 `btnDangerCls` 并统一，属视觉调整，需确认后再做。
-15. **[扫描][记录] 前端查询错误展示**：所有 `useQuery` 均未处理 `isError`，列表请求失败会退化为空态，与「无数据」不可区分。需产品决定统一的错误态组件与重试交互，暂不擅自改变行为。
-16. **[M][部分完成] 重试策略**：原先依赖 React Query 隐式默认（查询重试 3 次），仅 session 显式 `retry: false`。→ 已在 `main.tsx` 显式声明 `retry: 3`，行为不变；是否对所有查询都保留 3 次重试仍需按接口特性确认。
-17. **[扫描][记录] 日志与可观测性**：前端仅错误边界 `console.error`；`BastionApiError.traceId` 未展示或上报，客户端未向服务端传递 trace/关联 ID。需与后端观测方案一起决策，暂记录。
+14. **[AA][完成] UI 组件与设计系统**：`components/ui.tsx` 已提供 Badge/Panel/PageHeader/NoticeBanner/EmptyState 与按钮类，但危险操作按钮仍有 12 处手写样式、4 种尺寸变体。→ 新增 `btnDangerCls` 与 `btnDangerSmCls`，迁移 8 个组件；状态横幅、图标按钮与状态色不属危险操作，保持原样。
+15. **[AB][完成] 前端查询错误展示**：所有 `useQuery` 均未处理 `isError`，列表请求失败会退化为空态，与「无数据」不可区分。→ 新增共享 `QueryError`：展示首个失败查询的消息与 trace ID，一键重试全部失败查询；接入 Overview/Catalog/Consumers/Datasources/Components/Observability/Studio/Governance/IAM 九个视图。
+16. **[AC][完成] 重试策略**：原先依赖 React Query 隐式默认（查询重试 3 次），仅 session 显式 `retry: false`。→ `main.tsx` 显式声明查询 `retry: 3`、变更 `retry: 0`；查询均为幂等 GET，写操作不自动重试。
+17. **[AC][完成] 日志与可观测性**：前端仅错误边界 `console.error`；`BastionApiError.traceId` 未展示或上报，客户端未向服务端传递 trace/关联 ID。→ `apiFetch` 为每次调用生成 W3C `traceparent`，后端错误载荷缺失时从响应头回填 `traceId`；`QueryError` 展示 trace ID。后端新增全局访问日志（Z 批）。
 18. **[K][完成] `App.tsx`（782 → 379）**：拆出 `components/app/*`：`ViewErrorBoundary`、`Sidebar`、`TopBar`、`CommandPalette`（自有查询与焦点陷阱）、`DeviceAuthCard`（自有授权状态），共享 `NavItem`/`NavGroup` 类型。会话门控、标签路由与缓存失效仍留在 Shell。命令面板焦点陷阱特征测试继续通过。
 19. **[L][完成] `observability.Exporter` 死代码**：`logger` 字段从未读取，`NewLogger()` 仅用于填充它。→ 删除字段、构造函数与 `NewExporter` 的 logger 参数，调用方同步更新；构建与全部 141 个 Go 测试通过。
-20. **[扫描][记录] OTLP 导出失败静默**：`emitBatch` 对 marshal/请求/响应错误直接返回或忽略，导出的批处理失败无日志、无指标。属可观测性策略问题（是否需要采样、降级、失败计数），需决策后实施。
+20. **[AD][完成] OTLP 导出失败静默**：`emitBatch` 对 marshal/请求/响应错误直接返回或忽略，导出的批处理失败无日志、无指标。→ 导出保持 best-effort，但对 marshal/请求/发送/非 2xx 统一 `slog.Warn`，不记录端点或载荷；新增拒绝批次测试。
 21. **[N][完成] 前端边界缺少成文决策**：批次 H–M 确立了视图/展示组件分工、缓存键注册表与错误归一化约束。→ 新增 `docs/adr/0044-frontend-view-and-cache-boundaries.md`，供并行开发遵循。
 22. **[P][Q][完成] `ConsumersView`（571）缺少行为基线且过大**：→ 先补 3 个特征测试（渲染、创建消费者、签发密钥与 MCP 沙箱调用），再拆为 `components/consumers/*`：消费者列表与凭据、绑定管理、数据面沙箱（沙箱状态与请求逻辑内聚，仅 token 受控）。视图降至 214 行。
 23. **[R][S][完成] `GovernanceView`（522）缺少行为基线且过大**：→ 先补 3 个特征测试（候选风险/验收渲染、带评论审批、访问申请授权），再拆为 `components/governance/*`：队列页签、筛选/搜索栏、候选卡、申请卡、共享状态徽标与类型。视图降至 184 行，审批副作用仍由视图的 `act` 统一处理。
@@ -69,19 +75,22 @@
 27. **[W][完成] CLI 用错误文本判断 404**：`apiClient.do` 把结构化错误渲染成字符串，`api diff` 再对 `"BASTION_NOT_FOUND"`/`"HTTP 404"` 做子串匹配，错误契约经字符串往返后退化。→ 新增 `apiError` 保留 status/code/message/hint，`Error()` 输出格式不变；调用方改用 `errors.As` + `berr.CodeNotFound`/`http.StatusNotFound` 判断。
 28. **[X][完成] `httpcontrol/routes.go` 混合路由装配与会话认证**：624 行中同时包含 Handler 构建、路由挂载、Bearer/Cookie 认证、登录/登出、设备码授权流程，修改认证逻辑需在路由文件中定位。→ 认证与设备码流程移至 `auth_handlers.go`（276 行），`routes.go` 保留装配与端点包装（360 行），同包零行为变更。
 29. **[Y][完成] 单一语言文件 979 行**：英文与中文资源对象在同一文件，双语并行修改必然冲突，初始化逻辑也混在数据中。→ 拆分 `src/i18n/en.ts`、`zh.ts` 与 `index.ts`（52 行初始化）；键一致性测试继续覆盖两个 bundle。
+30. **[AE][完成] 环境名归一化分散**：写工单自行校验、`GetOrBuildOpenAPI` 静默回退 `prod`、访问申请接受任意字符串、存储与引擎只把空串回退且不 trim/lower，大小写环境可能查不到同一发布。→ 新增 `kernel/environment`（`Normalize`/`Default`/`Valid` 与常量），迁移 catalog、contract、sqlstore 读写与过滤、governance、HTTP/MCP 入口、策略校验与写工单；新增 AST 约束禁止新的 `env = "prod"` 式字面量默认。
 
-## 待确认事项（不阻塞其他任务）
+## 已裁决事项
 
-- 危险操作按钮统一为 `btnDangerCls`：涉及 12 处视觉微调，需确认是否接受统一后的尺寸/圆角。
-- 查询失败态：需要产品确定错误提示与重试入口的交互，之后才能作为「可安全实施」项。
-- 前端 trace 透传：需与后端 OTLP/错误码方案一起确定，当前仅记录。
-- OTLP 导出失败策略：导出错误当前静默丢弃，需要确定日志/指标/降级行为后再实施。
-- 查询重试次数：现显式设为 3 次（沿用原默认），需确认是否应按接口区分（如仅对幂等 GET 重试）。
-- 环境名归一化不一致：写工单对非法环境返回校验错误；`GetOrBuildOpenAPI` 将未知环境静默回退 `prod`；访问申请接受任意环境字符串；多数路径只把空串回退 `prod` 且不 trim。统一为「trim + 小写 + 白名单校验」会改变未知/大小写环境的现有行为，需确认后再实施。
+原「待确认事项」中的六项均可在既有约束内确定，已全部实施（批次 Z–AE）：
+
+- 危险操作统一两档尺寸（常规 `btnDangerCls`、紧凑 `btnDangerSmCls`），样式集中可改。
+- 查询失败展示共享 `QueryError`，包含错误消息、trace ID 与重试；不改变空态语义。
+- 前端为每次 `apiFetch` 生成 `traceparent`，错误 trace ID 优先取载荷、否则取响应头。
+- OTLP 保持 best-effort，失败仅告警，不重试、不阻塞请求。
+- 查询（幂等 GET）重试 3 次，变更（非幂等写）重试 0 次。
+- 环境统一 trim + 小写；空值默认 `prod`；策略与写工单继续白名单校验，未知值不再静默当作 `prod`（仅 OpenAPI 构建保留原回退）。
 
 ## 本轮收敛结论
 
-后端高价值治理项已收敛：分层依赖、ID/随机数、角色/权限词汇、配置文档、重复字符串与 CSV/回退工具、CLI 结构化错误、五个超大文件均已处理，并由 `internal/architecture` 测试持续约束（导入边界、`crypto/rand`、权限字面量、逗号切分）。前端已完成行为基线、`CatalogView`/`IAMView`/`App`/`ConsumersView`/`GovernanceView` 拆分、错误消息归一化、查询键注册表、IAM 用户/令牌面板下沉、i18n 文案与语言文件分离；全部路由视图已低于 400 行（最大 `ComponentsView` 359），关键视图均具备特征测试。设计系统、查询失败态、重试策略、trace 透传与环境名归一化已扫描并记录，其中多数需要产品/观测方案决策，不阻塞内部结构治理。
+后端高价值治理项已收敛：分层依赖、ID/随机数、角色/权限词汇、配置文档、重复字符串与 CSV/回退工具、CLI 结构化错误、五个超大文件均已处理，并由 `internal/architecture` 测试持续约束（导入边界、`crypto/rand`、权限字面量、逗号切分、环境字面量）。前端已完成行为基线、`CatalogView`/`IAMView`/`App`/`ConsumersView`/`GovernanceView` 拆分、错误消息归一化、查询键注册表、IAM 用户/令牌面板下沉、i18n 文案与语言文件分离；全部路由视图已低于 400 行（最大 `ComponentsView` 359），关键视图均具备特征测试。设计系统、查询失败态、重试策略、trace 透传、OTLP 失败告警与 API 访问日志均已落地，环境维度收敛到 `kernel/environment`，不再存在待裁决的高价值治理项。
 
 ## 验证记录
 
@@ -122,6 +131,12 @@
 | 最终 | `gofmt -l cmd internal` / `go build ./...` / `go vet ./...` / `go test ./...` | 无格式问题；构建与 vet 通过；154 个测试、45 个包全部通过 |
 | 最终 | `CGO_ENABLED=1 go test -race ./internal/surface/httpcontrol ./internal/cli ./internal/engine ./internal/config ./internal/kernel/text ./internal/architecture` | 34 个测试、6 个包通过（gcc 15.2.0） |
 | 最终 | `npx tsc --noEmit` / `npx vitest run` / `npm run build` | 类型检查通过；25 个测试、8 个文件通过；生产构建通过 |
+| Z | `go test ./internal/surface/httpx/ ./internal/app/` | 9 个测试通过（访问日志含查询串/凭据脱敏与运维路径跳过） |
+| AB/AC | `npx tsc --noEmit` / `npx vitest run` | 类型检查通过；29 个测试、10 个文件通过（含 QueryError 与 traceparent） |
+| AD | `go test ./internal/observability/` | 2 个测试通过（含 OTLP 拒绝批次告警） |
+| AE | `gofmt -l cmd internal` / `go build ./...` / `go vet ./...` / `go test ./...` | 无格式问题；构建与 vet 通过；161 个测试、46 个包通过 |
+| AE | `CGO_ENABLED=1 go test -race ./internal/engine/... ./internal/governance/... ./internal/store/sqlstore ./internal/kernel/environment` | 65 个测试、10 个包通过（gcc 15.2.0） |
+| Z/AC | 实际启动 server，请求 `/api/v1/apis?token=...` 并带 `traceparent` | 401 响应回显 `traceparent` 与 `X-Bastion-Trace-Id`；访问日志含方法/路径/状态/耗时/trace_id，查询串与凭据未出现 |
 
 ## 约束（后续批次必须遵守）
 
