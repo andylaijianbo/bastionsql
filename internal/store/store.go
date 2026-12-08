@@ -42,6 +42,45 @@ type EventBus interface {
 	Close() error
 }
 
+// MigrationStatus reports the schema state a store reached. It is dialect
+// neutral so readiness handlers and the composition root never import a
+// concrete store package to name it.
+type MigrationStatus struct {
+	Dialect           string `json:"dialect"`
+	MigrationsApplied int    `json:"migrationsApplied"`
+	LatestVersion     string `json:"latestVersion"`
+}
+
+// StorageTimeFmt is the canonical textual timestamp layout persisted by SQL
+// stores that cannot bind time.Time directly.
+const StorageTimeFmt = "2006-01-02T15:04:05.000000000Z"
+
+// ParseTime decodes a value scanned from a SQL timestamp column. The second
+// result reports a usable value; the third reports an unrecognised non-empty
+// value so callers can distinguish NULL from corruption.
+func ParseTime(src any) (time.Time, bool, bool) {
+	switch v := src.(type) {
+	case nil:
+		return time.Time{}, false, false
+	case time.Time:
+		return v.UTC(), true, false
+	case string:
+		if v == "" {
+			return time.Time{}, false, false
+		}
+		for _, l := range []string{time.RFC3339Nano, "2006-01-02 15:04:05"} {
+			if ts, err := time.Parse(l, v); err == nil {
+				return ts.UTC(), true, false
+			}
+		}
+		return time.Time{}, false, true
+	case []byte:
+		return ParseTime(string(v))
+	default:
+		return time.Time{}, false, true
+	}
+}
+
 type DatasourceRecord struct {
 	ID                  string    `json:"id"`
 	Name                string    `json:"name"`

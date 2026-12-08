@@ -10,7 +10,8 @@ import (
 	"time"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/store/sqlstore"
+	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/bastionsql/bastionsql/internal/store/sqldialect"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 )
@@ -41,7 +42,7 @@ type ClaimResult struct {
 
 type Ledger struct {
 	db      *sql.DB
-	dialect sqlstore.Dialect
+	dialect sqldialect.Dialect
 	mu      sync.Mutex
 }
 
@@ -49,9 +50,9 @@ func NewPostgresLedger(pool *pgxpool.Pool) *Ledger {
 	if pool == nil {
 		return &Ledger{}
 	}
-	return &Ledger{db: stdlib.OpenDBFromPool(pool), dialect: sqlstore.PGDialect{}}
+	return &Ledger{db: stdlib.OpenDBFromPool(pool), dialect: sqldialect.PGDialect{}}
 }
-func NewSQLiteLedger(db *sql.DB) *Ledger { return &Ledger{db: db, dialect: sqlstore.SQLiteDialect{}} }
+func NewSQLiteLedger(db *sql.DB) *Ledger { return &Ledger{db: db, dialect: sqldialect.SQLiteDialect{}} }
 
 func (l *Ledger) q(q string) string { return l.dialect.Rebind(q) }
 func (l *Ledger) jsonCast(ph string) string {
@@ -70,7 +71,7 @@ func (l *Ledger) timeArg(t time.Time) any {
 	if l.dialect.IsPG() {
 		return t.UTC()
 	}
-	return t.UTC().Format(sqlstore.StorageTimeFmt)
+	return t.UTC().Format(store.StorageTimeFmt)
 }
 func (l *Ledger) lockSQLite() func() {
 	if l.dialect != nil && !l.dialect.IsPG() {
@@ -144,7 +145,7 @@ func (l *Ledger) Claim(ctx context.Context, req ClaimRequest) (ClaimResult, erro
 		}
 		return ClaimResult{Status: ClaimAcquired}, tx.Commit()
 	case StateInFlight:
-		if leaseExp, ok, _ := sqlstore.ParseTime(leaseExpRaw); ok && leaseExp.After(now) {
+		if leaseExp, ok, _ := store.ParseTime(leaseExpRaw); ok && leaseExp.After(now) {
 			if err := tx.Commit(); err != nil {
 				return ClaimResult{}, err
 			}

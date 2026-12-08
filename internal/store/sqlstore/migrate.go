@@ -13,13 +13,8 @@ import (
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/bastionsql/bastionsql/internal/store/sqldialect"
 )
-
-type MigrationStatus struct {
-	Dialect           string `json:"dialect"`
-	MigrationsApplied int    `json:"migrationsApplied"`
-	LatestVersion     string `json:"latestVersion"`
-}
 
 type EventHub struct {
 	mu      sync.RWMutex
@@ -90,8 +85,8 @@ func (h *EventHub) Close() error {
 	return nil
 }
 
-func Migrate(ctx context.Context, db *sql.DB, migrationsFS fs.FS, dir string, d Dialect) (MigrationStatus, error) {
-	status := MigrationStatus{Dialect: d.Name()}
+func Migrate(ctx context.Context, db *sql.DB, migrationsFS fs.FS, dir string, d sqldialect.Dialect) (store.MigrationStatus, error) {
+	status := store.MigrationStatus{Dialect: d.Name()}
 	if db == nil || migrationsFS == nil {
 		return status, errors.New("db and migrations filesystem are required")
 	}
@@ -153,7 +148,7 @@ func Migrate(ctx context.Context, db *sql.DB, migrationsFS fs.FS, dir string, d 
 		if d.IsPG() {
 			_, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, ver)
 		} else {
-			_, err = tx.ExecContext(ctx, insQ, ver, time.Now().UTC().Format(StorageTimeFmt))
+			_, err = tx.ExecContext(ctx, insQ, ver, time.Now().UTC().Format(store.StorageTimeFmt))
 		}
 		if err != nil {
 			return status, err

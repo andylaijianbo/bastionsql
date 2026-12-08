@@ -13,18 +13,18 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
+	"github.com/bastionsql/bastionsql/internal/store/sqldialect"
 	"github.com/bastionsql/bastionsql/internal/store/sqlstore"
 	_ "modernc.org/sqlite"
 )
 
-type MigrationStatus = sqlstore.MigrationStatus
 type MemoryEventBus struct{ *sqlstore.EventHub }
 type Store struct {
 	*sqlstore.Store
-	migStatus MigrationStatus
+	migStatus store.MigrationStatus
 }
 
-func (s *Store) MigrationStatus() MigrationStatus { return s.migStatus }
+func (s *Store) MigrationStatus() store.MigrationStatus { return s.migStatus }
 
 func NewMemoryEventBus() *MemoryEventBus { return &MemoryEventBus{EventHub: sqlstore.NewEventHub()} }
 func (b *MemoryEventBus) Publish(_ context.Context, ev store.DomainEvent) error {
@@ -45,11 +45,11 @@ func OpenMemory(ctx context.Context, name string) (*sql.DB, error) {
 	return db, nil
 }
 
-func Migrate(ctx context.Context, db *sql.DB, migrationsFS fs.FS) (MigrationStatus, error) {
+func Migrate(ctx context.Context, db *sql.DB, migrationsFS fs.FS) (store.MigrationStatus, error) {
 	if db != nil {
 		_, _ = db.ExecContext(ctx, `PRAGMA foreign_keys = ON;`)
 	}
-	return sqlstore.Migrate(ctx, db, migrationsFS, "sqlite", sqlstore.SQLiteDialect{})
+	return sqlstore.Migrate(ctx, db, migrationsFS, "sqlite", sqldialect.SQLiteDialect{})
 }
 
 func NewStore(ctx context.Context, dsn string, migrationsFS fs.FS, keyRing *crypto.KeyRing, hmacKey []byte) (*Store, error) {
@@ -71,14 +71,14 @@ func NewStore(ctx context.Context, dsn string, migrationsFS fs.FS, keyRing *cryp
 		_ = db.Close()
 		return nil, fmt.Errorf("configure sqlite pragmas: %w", err)
 	}
-	var migStatus MigrationStatus
+	var migStatus store.MigrationStatus
 	if migrationsFS != nil {
 		if migStatus, err = Migrate(ctx, db, migrationsFS); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("migrate sqlite store: %w", err)
 		}
 	}
-	base := sqlstore.New(db, sqlstore.SQLiteDialect{}, keyRing, hmacKey, NewMemoryEventBus(), true)
+	base := sqlstore.New(db, sqldialect.SQLiteDialect{}, keyRing, hmacKey, NewMemoryEventBus(), true)
 	if isFile {
 		roDSN := dsn
 		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(dsn)), "file:") {

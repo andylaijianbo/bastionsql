@@ -92,7 +92,7 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	var st store.Store
 	var ledger *idempotency.Ledger
 	var pgPool *pgxpool.Pool
-	var migStatus sqlite.MigrationStatus
+	var migStatus store.MigrationStatus
 	if d := strings.ToLower(cfg.StoreDialect); d == "postgres" || d == "postgresql" {
 		pgStore, err := postgres.NewStore(ctx, postgres.Options{ConnURL: cfg.PGURL, Schema: cfg.PGSchema, MigrationsFS: assets.MigrationsFS, KeyRing: kr, HMACKey: []byte(cfg.AuditHMACKey)})
 		if err != nil {

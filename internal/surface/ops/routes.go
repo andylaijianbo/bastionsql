@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
-	"github.com/bastionsql/bastionsql/internal/store/sqlite"
+	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
 )
@@ -20,7 +20,7 @@ type ReadinessInfo struct {
 	Version, Mode, Role, Dialect string
 	WasmWarmupMs                 int64
 	Policy                       *policy.Policy
-	Store                        sqlite.MigrationStatus
+	Store                        store.MigrationStatus
 	Ping                         func(context.Context) error
 	DroppedInvocations           func() uint64
 }

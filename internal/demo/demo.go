@@ -10,10 +10,10 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/governance"
+	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
 	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/surface/httpcontrol"
 	_ "modernc.org/sqlite"
 )
 
@@ -52,7 +52,7 @@ func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*Seeded
 	}, store.DatasourceConnection{RawPath: bizDSN}); err != nil {
 		return fail(err)
 	}
-	pwHash, err := httpcontrol.HashPassword(DemoPassword)
+	pwHash, err := authn.HashPassword(DemoPassword)
 	if err != nil {
 		return fail(err)
 	}

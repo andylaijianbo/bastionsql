@@ -2,11 +2,7 @@ package httpcontrol
 
 import (
 	"context"
-	"crypto/pbkdf2"
-	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +20,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	"github.com/bastionsql/bastionsql/internal/engine/ratelimit"
 	"github.com/bastionsql/bastionsql/internal/governance"
+	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	"github.com/bastionsql/bastionsql/internal/kernel/bundle"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
@@ -45,8 +42,6 @@ type SystemInfoProvider interface {
 	SchemaVersion() string
 	DataPlaneURL() string
 }
-
-const dummyPBKDF2Hash = "pbkdf2_sha256$100000$000102030405060708090a0b0c0d0e0f$000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f"
 
 type Handler struct {
 	store        store.Store
@@ -76,33 +71,6 @@ func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.Executi
 		lim = optLimiter[0]
 	}
 	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry, sysInfo: sysInfo, loginLimiter: lim, closeCh: make(chan struct{})}
-}
-
-func HashPassword(password string) (string, error) {
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		return "", err
-	}
-	dk, err := pbkdf2.Key(sha256.New, password, salt, 100000, 32)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("pbkdf2_sha256$100000$%s$%s", hex.EncodeToString(salt), hex.EncodeToString(dk)), nil
-}
-
-func VerifyPassword(stored, password string) bool {
-	parts := strings.Split(stored, "$")
-	if len(parts) != 4 || parts[0] != "pbkdf2_sha256" {
-		return false
-	}
-	iter, err := strconv.Atoi(parts[1])
-	salt, err1 := hex.DecodeString(parts[2])
-	want, err2 := hex.DecodeString(parts[3])
-	if err != nil || iter < 1000 || err1 != nil || err2 != nil {
-		return false
-	}
-	got, err := pbkdf2.Key(sha256.New, password, salt, iter, len(want))
-	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
 }
 
 type actorCtxKey struct{}
@@ -499,11 +467,11 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if matched == nil {
-		_ = VerifyPassword(dummyPBKDF2Hash, body.Password)
+		_ = authn.VerifyPassword(authn.DummyHash, body.Password)
 		httpx.WriteError(w, r, berr.New(berr.CodeUnauthenticated, "Invalid username or password"))
 		return
 	}
-	if !VerifyPassword(matched.PasswordHash, body.Password) || !strings.EqualFold(matched.Kind, "human") || !strings.EqualFold(matched.Status, "active") {
+	if !authn.VerifyPassword(matched.PasswordHash, body.Password) || !strings.EqualFold(matched.Kind, "human") || !strings.EqualFold(matched.Status, "active") {
 		httpx.WriteError(w, r, berr.New(berr.CodeUnauthenticated, "Invalid username or password"))
 		return
 	}
@@ -1117,7 +1085,7 @@ func (h *Handler) upsertAccount(r *http.Request, actor *store.AccountRecord, bod
 		pwHash = existing.PasswordHash
 	}
 	if strings.TrimSpace(body.Password) != "" {
-		hPw, err := HashPassword(body.Password)
+		hPw, err := authn.HashPassword(body.Password)
 		if err != nil {
 			return nil, err
 		}

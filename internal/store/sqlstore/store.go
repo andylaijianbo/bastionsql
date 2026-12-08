@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,72 +21,13 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
+	"github.com/bastionsql/bastionsql/internal/store/sqldialect"
 )
-
-const StorageTimeFmt = "2006-01-02T15:04:05.000000000Z"
-
-type Dialect interface {
-	Name() string
-	IsPG() bool
-	Rebind(query string) string
-	BeginWriteTx(ctx context.Context, db *sql.DB) (*sql.Tx, error)
-	MigrationLock(ctx context.Context, tx *sql.Tx) error
-	AuditLock(ctx context.Context, tx *sql.Tx) error
-}
-
-type SQLiteDialect struct{}
-
-func (SQLiteDialect) Name() string           { return "sqlite" }
-func (SQLiteDialect) IsPG() bool             { return false }
-func (SQLiteDialect) Rebind(q string) string { return q }
-func (SQLiteDialect) BeginWriteTx(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
-	return db.BeginTx(ctx, nil)
-}
-func (SQLiteDialect) MigrationLock(context.Context, *sql.Tx) error { return nil }
-func (SQLiteDialect) AuditLock(context.Context, *sql.Tx) error     { return nil }
-
-type PGDialect struct{ Schema string }
-
-func (PGDialect) Name() string { return "postgresql" }
-func (PGDialect) IsPG() bool   { return true }
-func (PGDialect) Rebind(query string) string {
-	var b strings.Builder
-	b.Grow(len(query) + 8)
-	n := 0
-	for i := 0; i < len(query); i++ {
-		if query[i] == '?' {
-			n++
-			b.WriteByte('$')
-			b.WriteString(strconv.Itoa(n))
-		} else {
-			b.WriteByte(query[i])
-		}
-	}
-	return b.String()
-}
-func (PGDialect) BeginWriteTx(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
-	return db.BeginTx(ctx, nil)
-}
-func (d PGDialect) advKey(base int64) int64 {
-	h := base
-	for i := 0; i < len(d.Schema); i++ {
-		h = h*31 + int64(d.Schema[i])
-	}
-	return h
-}
-func (d PGDialect) MigrationLock(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, d.advKey(84021901))
-	return err
-}
-func (d PGDialect) AuditLock(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, d.advKey(84021902))
-	return err
-}
 
 type Store struct {
 	db            *sql.DB
 	readDB        *sql.DB
-	dialect       Dialect
+	dialect       sqldialect.Dialect
 	keyRing       *crypto.KeyRing
 	hmacKey       []byte
 	bus           store.EventBus
@@ -102,7 +42,7 @@ type Store struct {
 	verifiedClean bool
 }
 
-func New(db *sql.DB, dialect Dialect, keyRing *crypto.KeyRing, hmacKey []byte, bus store.EventBus, closeDB bool) *Store {
+func New(db *sql.DB, dialect sqldialect.Dialect, keyRing *crypto.KeyRing, hmacKey []byte, bus store.EventBus, closeDB bool) *Store {
 	if bus == nil {
 		bus = NewEventHub()
 	}
@@ -207,7 +147,7 @@ func (s *Store) timeArg(t time.Time) any {
 	if s.dialect.IsPG() {
 		return t.UTC()
 	}
-	return t.UTC().Format(StorageTimeFmt)
+	return t.UTC().Format(store.StorageTimeFmt)
 }
 func (s *Store) nullTimeArg(t *time.Time) any {
 	if t == nil {
@@ -264,35 +204,15 @@ func queryAll[T any](ctx context.Context, db *sql.DB, q string, scan func(rowSca
 	return out, rows.Err()
 }
 
-func ParseTime(src any) (time.Time, bool, bool) {
-	switch v := src.(type) {
-	case nil:
-		return time.Time{}, false, false
-	case time.Time:
-		return v.UTC(), true, false
-	case string:
-		if v == "" {
-			return time.Time{}, false, false
-		}
-		for _, l := range []string{time.RFC3339Nano, "2006-01-02 15:04:05"} {
-			if ts, err := time.Parse(l, v); err == nil {
-				return ts.UTC(), true, false
-			}
-		}
-		return time.Time{}, false, true
-	case []byte:
-		return ParseTime(string(v))
-	default:
-		return time.Time{}, false, true
-	}
-}
-
 type flexTime struct {
 	T              time.Time
 	Valid, Invalid bool
 }
 
-func (ft *flexTime) Scan(src any) error { ft.T, ft.Valid, ft.Invalid = ParseTime(src); return nil }
+func (ft *flexTime) Scan(src any) error {
+	ft.T, ft.Valid, ft.Invalid = store.ParseTime(src)
+	return nil
+}
 func (ft flexTime) Ptr() *time.Time {
 	if !ft.Valid {
 		return nil

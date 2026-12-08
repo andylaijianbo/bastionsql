@@ -12,6 +12,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
+	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
@@ -32,11 +33,11 @@ func TestControlPlaneAuthCSRFDeviceAndAudit(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	pwHash, err := HashPassword("demo-secret")
+	pwHash, err := authn.HashPassword("demo-secret")
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
 	}
-	if !VerifyPassword(pwHash, "demo-secret") || VerifyPassword(pwHash, "wrong") {
+	if !authn.VerifyPassword(pwHash, "demo-secret") || authn.VerifyPassword(pwHash, "wrong") {
 		t.Fatalf("VerifyPassword behaved unexpectedly")
 	}
 	if err := st.UpsertAccount(ctx, store.AccountRecord{

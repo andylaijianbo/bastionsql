@@ -9,7 +9,9 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
+	"github.com/bastionsql/bastionsql/internal/store/sqldialect"
 	"github.com/bastionsql/bastionsql/internal/store/sqlstore"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,13 +20,12 @@ import (
 
 var validSchemaRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 
-type MigrationStatus = sqlstore.MigrationStatus
 type Store struct {
 	*sqlstore.Store
 	pool      *pgxpool.Pool
 	sqlDB     *sql.DB
 	schema    string
-	migStatus MigrationStatus
+	migStatus store.MigrationStatus
 }
 type Options struct {
 	ConnURL, Schema string
@@ -76,24 +77,24 @@ func NewStore(ctx context.Context, opts Options) (*Store, error) {
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
 	sqlDB := stdlib.OpenDBFromPool(pool)
-	var migStatus MigrationStatus
+	var migStatus store.MigrationStatus
 	if opts.MigrationsFS != nil {
 		var mErr error
-		if migStatus, mErr = sqlstore.Migrate(ctx, sqlDB, opts.MigrationsFS, "postgres", sqlstore.PGDialect{Schema: opts.Schema}); mErr != nil {
+		if migStatus, mErr = sqlstore.Migrate(ctx, sqlDB, opts.MigrationsFS, "postgres", sqldialect.PGDialect{Schema: opts.Schema}); mErr != nil {
 			_ = sqlDB.Close()
 			pool.Close()
 			return nil, fmt.Errorf("migrate postgres: %w", mErr)
 		}
 	}
-	return &Store{Store: sqlstore.New(sqlDB, sqlstore.PGDialect{Schema: opts.Schema}, opts.KeyRing, opts.HMACKey, NewNotifyEventBus(ctx, pool, opts.Schema), false), pool: pool, sqlDB: sqlDB, schema: opts.Schema, migStatus: migStatus}, nil
+	return &Store{Store: sqlstore.New(sqlDB, sqldialect.PGDialect{Schema: opts.Schema}, opts.KeyRing, opts.HMACKey, NewNotifyEventBus(ctx, pool, opts.Schema), false), pool: pool, sqlDB: sqlDB, schema: opts.Schema, migStatus: migStatus}, nil
 }
 
-func (s *Store) MigrationStatus() MigrationStatus { return s.migStatus }
+func (s *Store) MigrationStatus() store.MigrationStatus { return s.migStatus }
 
-func Migrate(ctx context.Context, pool *pgxpool.Pool, migrationsFS fs.FS) (MigrationStatus, error) {
+func Migrate(ctx context.Context, pool *pgxpool.Pool, migrationsFS fs.FS) (store.MigrationStatus, error) {
 	db := stdlib.OpenDBFromPool(pool)
 	defer func() { _ = db.Close() }()
-	return sqlstore.Migrate(ctx, db, migrationsFS, "postgres", sqlstore.PGDialect{})
+	return sqlstore.Migrate(ctx, db, migrationsFS, "postgres", sqldialect.PGDialect{})
 }
 func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 func (s *Store) Close() error {
