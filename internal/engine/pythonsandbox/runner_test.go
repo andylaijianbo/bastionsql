@@ -3,6 +3,9 @@ package pythonsandbox
 import (
 	"context"
 	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -82,5 +85,36 @@ func TestTransformRequiresFunction(t *testing.T) {
 	r := testRunner(t)
 	if _, err := r.Transform(context.Background(), "x = 1\n", map[string]any{}, 5*time.Second, 128); err == nil {
 		t.Fatalf("expected missing transform() to be rejected")
+	}
+}
+
+// TestTransformEnforcesMemoryLimitOnLinux proves RLIMIT_AS is applied: a
+// transform that allocates far beyond the configured budget must fail instead
+// of consuming host memory.
+func TestTransformEnforcesMemoryLimitOnLinux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("RLIMIT_AS enforcement is verified on Linux only")
+	}
+	r := testRunner(t)
+	script := "def transform(payload):\n    buf = bytearray(512 * 1024 * 1024)\n    return [{'len': len(buf)}]\n"
+	if _, err := r.Transform(context.Background(), script, map[string]any{"rows": []any{}}, 10*time.Second, 128); err == nil {
+		t.Fatalf("expected allocation above RLIMIT_AS to fail")
+	}
+}
+
+// TestTransformEnforcesFileSizeLimitOnLinux proves RLIMIT_FSIZE=0 blocks the
+// transform from writing files.
+func TestTransformEnforcesFileSizeLimitOnLinux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("RLIMIT_FSIZE enforcement is verified on Linux only")
+	}
+	r := testRunner(t)
+	probe := filepath.Join(t.TempDir(), "fsize-probe.txt")
+	script := "def transform(payload):\n" +
+		"    with open(" + strconv.Quote(probe) + ", 'w') as fh:\n" +
+		"        fh.write('x' * 4096)\n" +
+		"    return []\n"
+	if _, err := r.Transform(context.Background(), script, map[string]any{"rows": []any{}}, 10*time.Second, 128); err == nil {
+		t.Fatalf("expected file write above RLIMIT_FSIZE to fail")
 	}
 }

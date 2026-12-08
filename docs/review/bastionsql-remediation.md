@@ -24,7 +24,7 @@ P1 已完成：风险原因码改为 `{code, params, text}` 并由前端 i18n �
 
 仓库治理已完成：Node 原型（`src/`、`tests/`、`scripts/`、`tools/`、根 `package.json`/`app.js` 与过程文档）整体删除，未保留 `legacy/` 目录；根入口收敛为 Go 项目，`CHANGELOG.md`、两个 README、`CONTRIBUTING.md`、`SECURITY.md`、Helm 文档与 ADR 索引统一到 Go 1.27 基线，并强制 Go/Markdown/部署清单使用 LF。
 
-P1 剩余项与 P2 也已落地：`StudioView` 拆成 17 个文件（最大 288 行）并加入 Vitest/Testing Library（9 个用例覆盖权限渲染、草稿保存、调试运行、错误提示与命令面板焦点陷阱）；Webhook 投递增加稳定 `event_id` 与跨副本租约表 `webhook_deliveries`；快照导出使用域分离 HMAC 签名，导入验签并统计 `skippedReleases`；新增 `audit checkpoint` 与 `audit verify --checkpoint` 外部锚点校验（服务端每日写本地文件，并可 POST 到 `BASTION_AUDIT_CHECKPOINT_URL` 外部接收端）；新增 Redis 限流后端（`BASTION_REDIS_URL`）；新增 `python-transform` 沙箱执行器（独立进程、超时强杀、输出上限、Unix rlimit）；新增 k6 `/svc/*` 与 `/mcp` 压测/soak 脚本。
+P1 剩余项与 P2 也已落地：`StudioView` 拆成 17 个文件（最大 288 行）并加入 Vitest/Testing Library（9 个用例覆盖权限渲染、草稿保存、调试运行、错误提示与命令面板焦点陷阱）；Webhook 投递增加稳定 `event_id` 与跨副本租约表 `webhook_deliveries`；快照导出使用域分离 HMAC 签名，导入验签并统计 `skippedReleases`；新增 `audit checkpoint` 与 `audit verify --checkpoint` 外部锚点校验（服务端每日写本地文件，并可 POST 到 `BASTION_AUDIT_CHECKPOINT_URL` 外部接收端）；新增 Redis 限流后端（`BASTION_REDIS_URL`）；新增 `python-transform` 沙箱执行器（独立进程、超时强杀、输出上限、Unix rlimit）；新增 k6 `/svc/*` 与 `/mcp` 压测/soak 脚本。各项均已在本机安装真实依赖后实测，结果见 [验证记录](bastionsql-verification.md)。
 
 ## A 优先级总表 {span=2}
 

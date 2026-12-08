@@ -11,6 +11,19 @@ running server, a consumer token, and a sufficiently large host.
   generator
 - A consumer token bound to the API under test
 
+The stock demo binds each consumer to **120 requests/minute**, so a load run
+quickly turns into `429`s and fails the `http_req_failed` threshold. Raise the
+binding for the token under test before a run (admin token shown):
+
+```bash
+bastionsql --server http://127.0.0.1:4174 --token "$ADMIN_TOKEN" \
+  consumer binding create --id bind_ai_commerce --consumer demo-ai-assistant \
+  --api commerce-orders --env prod --rate 100000
+```
+
+For a soak, also point the instance at a real PostgreSQL store so
+`bastionsql_pg_pool_wait_seconds` is meaningful.
+
 ## Quick load test
 
 ```bash
