@@ -8,6 +8,7 @@ import {
   Badge,
   CopyButton,
   Panel,
+  btnDangerSmCls,
   btnPrimaryCls,
   btnSecondaryCls,
   inputCls,
@@ -264,7 +265,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
                       type="button"
                       disabled={busy}
                       onClick={() => void handleRevokeToken(tok.id)}
-                      className="rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--danger-fg)]"
+                      className={btnDangerSmCls}
                     >
                       {t("iam.revokeBtn")}
                     </button>

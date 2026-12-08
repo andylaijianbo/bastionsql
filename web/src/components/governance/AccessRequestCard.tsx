@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, XCircle } from "lucide-react";
 import type { AccessRequestItem } from "../../api/client";
-import { Badge, inputCls } from "../ui";
+import { Badge, btnDangerCls, inputCls } from "../ui";
 import StateBadge from "./StateBadge";
 
 interface AccessRequestCardProps {
@@ -80,7 +80,7 @@ export default function AccessRequestCard({
               type="button"
               disabled={busy}
               onClick={onReject}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-1.5 text-xs font-medium text-[var(--danger-fg)] transition hover:opacity-90 disabled:opacity-50"
+              className={btnDangerCls}
             >
               <XCircle className="h-3.5 w-3.5" />
               {t("governance.rejectRequest")}

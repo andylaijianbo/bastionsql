@@ -2,7 +2,7 @@ import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Plus, Trash2 } from "lucide-react";
 import type { PermissionSpec, RoleRecord } from "../../api/client";
-import { Badge, Panel, btnPrimaryCls, inputCls } from "../ui";
+import { Badge, Panel, btnDangerSmCls, btnPrimaryCls, inputCls } from "../ui";
 
 interface IAMMatrixPanelProps {
   roles: RoleRecord[];
@@ -160,7 +160,7 @@ export default function IAMMatrixPanel({
                     type="button"
                     disabled={busy}
                     onClick={() => onDeleteRole(role.id)}
-                    className="inline-flex items-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2 py-1 text-[11px] text-[var(--danger-fg)]"
+                    className={btnDangerSmCls}
                   >
                     <Trash2 className="h-3 w-3" />
                     {t("iam.deleteRoleBtn")}

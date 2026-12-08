@@ -2,7 +2,7 @@ import type { FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Key, Plus, Users } from "lucide-react";
 import type { ConsumerItem } from "../../api/client";
-import { Badge, EmptyState, Panel, btnPrimaryCls, btnSecondaryCls, inputCls, selectCls } from "../ui";
+import { Badge, EmptyState, Panel, btnDangerSmCls, btnPrimaryCls, btnSecondaryCls, inputCls, selectCls } from "../ui";
 
 interface ConsumerListPanelProps {
   consumers: ConsumerItem[];
@@ -126,7 +126,7 @@ export default function ConsumerListPanel({
                         <button
                           type="button"
                           onClick={() => onRevokeKey(credential.id)}
-                          className="rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--danger-fg)]"
+                          className={btnDangerSmCls}
                         >
                           {t("consumersExt.revokeKey")}
                         </button>

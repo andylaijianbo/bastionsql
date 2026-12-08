@@ -11,6 +11,7 @@ import {
   NoticeBanner,
   PageHeader,
   Panel,
+  btnDangerSmCls,
   btnPrimaryCls,
   btnSecondaryCls,
   inputCls,
@@ -229,7 +230,7 @@ export default function ComponentsView() {
                               ev.stopPropagation();
                               void handleDelete(comp.id);
                             }}
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--danger-fg)] transition hover:opacity-90"
+                            className={btnDangerSmCls}
                           >
                             <Trash2 className="h-3 w-3" />
                             {t("components.deleteBtn")}

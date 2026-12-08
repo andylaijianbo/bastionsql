@@ -2,7 +2,7 @@ import type { FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Send, Trash2, Webhook } from "lucide-react";
 import type { WebhookRecord } from "../../api/client";
-import { Badge, EmptyState, Panel, btnPrimaryCls, btnSecondaryCls, inputCls } from "../ui";
+import { Badge, EmptyState, Panel, btnDangerSmCls, btnPrimaryCls, btnSecondaryCls, inputCls } from "../ui";
 
 interface IAMWebhooksPanelProps {
   webhooks: WebhookRecord[];
@@ -69,7 +69,7 @@ export default function IAMWebhooksPanel({
                     type="button"
                     disabled={busy}
                     onClick={() => onDelete(webhook.id)}
-                    className="inline-flex items-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--danger-fg)]"
+                    className={btnDangerSmCls}
                   >
                     <Trash2 className="h-3 w-3" />
                     {t("iam.deleteWebhookBtn")}
