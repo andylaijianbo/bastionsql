@@ -49,7 +49,7 @@ export default function IAMMatrixPanel({
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] text-[var(--text-muted)]">
-                <th className="px-3.5 py-2.5 font-semibold">Permission</th>
+                <th className="px-3.5 py-2.5 font-semibold">{t("iam.permission")}</th>
                 {roles.map((role) => (
                   <th key={role.id} className="px-3 py-2.5 text-center font-mono font-semibold text-[var(--text-primary)]">
                     <div>{role.id}</div>

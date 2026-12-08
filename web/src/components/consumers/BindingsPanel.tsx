@@ -55,7 +55,7 @@ export default function BindingsPanel({
         <input
           value={fields}
           onChange={(e) => onFieldsChange(e.target.value)}
-          placeholder="allowedFields (csv, blank = API default)"
+          placeholder={t("consumers.allowedFieldsPlaceholder")}
           className={`${inputCls} font-mono sm:col-span-3`}
         />
       </form>

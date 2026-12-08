@@ -47,7 +47,7 @@ export default function CandidateCard({
           </div>
           <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-[var(--text-secondary)]">
             <span>
-              ID: <code className="font-mono text-[var(--text-primary)]">{candidate.id}</code>
+              {t("common.id")}: <code className="font-mono text-[var(--text-primary)]">{candidate.id}</code>
             </span>
             <span>
               {t("governance.proposedBy")}:{" "}

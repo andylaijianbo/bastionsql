@@ -22,7 +22,7 @@ export function ContractTabs({ active, fieldCount, paramCount, releaseCount, onC
   return (
     <div
       role="tablist"
-      aria-label="Contract orchestration sections"
+      aria-label={t("studio.contractSectionsLabel")}
       className="flex w-fit flex-wrap gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
     >
       {tabs.map((item) => (

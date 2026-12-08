@@ -41,7 +41,7 @@ export default function CatalogDocumentation({
     <>
       <div
         role="tablist"
-        aria-label="Contract documentation channels"
+        aria-label={t("catalog.docChannelsLabel")}
         className="flex flex-wrap gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 w-fit"
       >
         {(
@@ -81,7 +81,7 @@ export default function CatalogDocumentation({
                 <tr className="border-b border-[var(--border-subtle)]">
                   <td className="px-4 py-2.5 font-mono font-semibold text-[var(--text-primary)]">Authorization</td>
                   <td className="px-4 py-2.5">
-                    <Badge tone="danger">Required</Badge>
+                    <Badge tone="danger">{t("common.required")}</Badge>
                   </td>
                   <td className="px-4 py-2.5 text-[var(--text-secondary)]">{t("catalog.headerAuthDesc")}</td>
                 </tr>
@@ -92,7 +92,7 @@ export default function CatalogDocumentation({
                     </td>
                     <td className="px-4 py-2.5">
                       <Badge tone={meta.agentic.oboRequired ? "danger" : "warning"}>
-                        {meta.agentic.oboRequired ? "Required" : "Optional"}
+                        {meta.agentic.oboRequired ? t("common.required") : t("common.optional")}
                       </Badge>
                     </td>
                     <td className="px-4 py-2.5 text-[var(--text-secondary)]">{t("catalog.headerOboDesc")}</td>
@@ -102,7 +102,7 @@ export default function CatalogDocumentation({
                   <tr className="border-b border-[var(--border-subtle)]">
                     <td className="px-4 py-2.5 font-mono font-semibold text-[var(--text-primary)]">Idempotency-Key</td>
                     <td className="px-4 py-2.5">
-                      <Badge tone="danger">Required</Badge>
+                      <Badge tone="danger">{t("common.required")}</Badge>
                     </td>
                     <td className="px-4 py-2.5 text-[var(--text-secondary)]">{t("catalog.headerIdemDesc")}</td>
                   </tr>
@@ -117,9 +117,9 @@ export default function CatalogDocumentation({
                 <table className="w-full border-collapse text-left font-mono text-xs">
                   <thead>
                     <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] text-[var(--text-muted)]">
-                      <th className="px-3.5 py-2 font-medium">Name</th>
-                      <th className="px-3.5 py-2 font-medium">Type / Source</th>
-                      <th className="px-3.5 py-2 font-medium">Rule</th>
+                      <th className="px-3.5 py-2 font-medium">{t("common.name")}</th>
+                      <th className="px-3.5 py-2 font-medium">{t("catalog.paramTypeSource")}</th>
+                      <th className="px-3.5 py-2 font-medium">{t("common.rule")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -132,10 +132,10 @@ export default function CatalogDocumentation({
                         <td className="px-3.5 py-2">
                           <Badge tone={p.required ? "warning" : "neutral"}>
                             {p.required
-                              ? "required"
+                              ? t("common.required")
                               : p.default !== undefined && p.default !== ""
                               ? `default=${String(p.default)}`
-                              : "optional"}
+                              : t("common.optional")}
                           </Badge>
                         </td>
                       </tr>
@@ -152,9 +152,9 @@ export default function CatalogDocumentation({
                 <table className="w-full border-collapse text-left font-mono text-xs">
                   <thead>
                     <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] text-[var(--text-muted)]">
-                      <th className="px-3.5 py-2 font-medium">Field</th>
-                      <th className="px-3.5 py-2 font-medium">Type</th>
-                      <th className="px-3.5 py-2 font-medium">Policy</th>
+                      <th className="px-3.5 py-2 font-medium">{t("common.field")}</th>
+                      <th className="px-3.5 py-2 font-medium">{t("common.type")}</th>
+                      <th className="px-3.5 py-2 font-medium">{t("common.policy")}</th>
                     </tr>
                   </thead>
                   <tbody>

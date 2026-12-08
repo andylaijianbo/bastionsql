@@ -151,10 +151,10 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                    <th className="px-4 py-2.5 font-medium">API</th>
-                    <th className="px-4 py-2.5 font-medium">Endpoint</th>
-                    <th className="px-4 py-2.5 font-medium">Kind</th>
-                    <th className="px-4 py-2.5 text-right font-medium">Release</th>
+                    <th className="px-4 py-2.5 font-medium">{t("common.api")}</th>
+                    <th className="px-4 py-2.5 font-medium">{t("common.endpoint")}</th>
+                    <th className="px-4 py-2.5 font-medium">{t("common.kind")}</th>
+                    <th className="px-4 py-2.5 text-right font-medium">{t("common.release")}</th>
                   </tr>
                 </thead>
                 <tbody>

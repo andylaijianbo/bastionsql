@@ -29,7 +29,7 @@ export default function GovernanceFilterBar({
       {queueTab === "candidates" ? (
         <div
           role="tablist"
-          aria-label="Candidate state filter"
+          aria-label={t("governance.candidateStateFilter")}
           className="flex flex-wrap gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
         >
           {FILTER_STATES.map((state) => {

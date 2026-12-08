@@ -36,7 +36,7 @@ export default function TopBar({
           type="button"
           onClick={onOpenMobileNav}
           className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1.5 text-[var(--text-secondary)] lg:hidden"
-          aria-label="Open navigation"
+          aria-label={t("common.openNavigation")}
         >
           <Menu className="h-4 w-4" />
         </button>

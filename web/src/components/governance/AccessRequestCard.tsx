@@ -46,7 +46,7 @@ export default function AccessRequestCard({
           </div>
           <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-[var(--text-secondary)]">
             <span>
-              ID: <code className="font-mono text-[var(--text-primary)]">{request.id}</code>
+              {t("common.id")}: <code className="font-mono text-[var(--text-primary)]">{request.id}</code>
             </span>
             <span>
               {t("governance.requestedBy")}:{" "}
@@ -54,12 +54,12 @@ export default function AccessRequestCard({
             </span>
             {request.reviewedBy && (
               <span>
-                Reviewer: <strong className="text-[var(--text-primary)]">{request.reviewedBy}</strong>
+                {t("governance.reviewer")}: <strong className="text-[var(--text-primary)]">{request.reviewedBy}</strong>
               </span>
             )}
             {request.bindingId && (
               <span>
-                Binding: <code className="font-mono text-[var(--success-fg)]">{request.bindingId}</code>
+                {t("governance.binding")}: <code className="font-mono text-[var(--success-fg)]">{request.bindingId}</code>
               </span>
             )}
           </div>

@@ -50,14 +50,14 @@ export default function Sidebar({
             type="button"
             onClick={onCloseMobile}
             className="rounded-md p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] lg:hidden"
-            aria-label="Close navigation"
+            aria-label={t("common.closeNavigation")}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Grouped Navigation */}
-        <nav className="space-y-5 px-3 py-4" aria-label="Main navigation">
+        <nav className="space-y-5 px-3 py-4" aria-label={t("common.mainNavigation")}>
           {navGroups.map((grp) => (
             <div key={grp.group}>
               <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">

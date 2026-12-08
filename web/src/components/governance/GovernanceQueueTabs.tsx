@@ -27,7 +27,7 @@ export default function GovernanceQueueTabs({
   return (
     <div
       role="tablist"
-      aria-label="Governance queue type"
+      aria-label={t("governance.queueTypeLabel")}
       className="flex w-fit flex-wrap gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
     >
       <button
