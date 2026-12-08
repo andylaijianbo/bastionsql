@@ -21,16 +21,27 @@ Required in `server` mode unless running local development (`--allow-private-ip`
 
 | Variable | Description |
 |---|---|
+| `BASTION_MODE` | Runtime mode label (default `server`); `server` enforces the master-key requirement |
+| `BASTION_LISTEN_ADDR` | HTTP listen address (default `127.0.0.1:4174`) |
 | `BASTION_MASTER_KEY` | Master secret (`>= 32` chars) for AES-256-GCM envelope encryption and key derivation |
+| `BASTION_MASTER_KEY_ID` | Key identifier recorded with ciphertext (default `k1`) |
+| `BASTION_PREVIOUS_MASTER_KEY` / `BASTION_PREVIOUS_KEY_ID` | Retired key retained during rotation so old ciphertext stays readable |
+| `BASTION_SECRET_KEY` | Legacy alias for `BASTION_MASTER_KEY` and `BASTION_AUDIT_HMAC_KEY`; prefer the explicit names |
 | `BASTION_AUDIT_HMAC_KEY` | Optional explicit audit HMAC key (derived from `BASTION_MASTER_KEY` if omitted) |
 | `BASTION_PARAM_HASH_KEY` | Optional explicit keyset cursor / loop-breaker HMAC key (derived from `BASTION_MASTER_KEY` if omitted) |
 | `BASTION_STORE_DIALECT` | `sqlite` (default) or `postgresql` |
 | `BASTION_STORE_DSN` | SQLite database path (default `bastionsql-meta.db`) |
 | `BASTION_PG_URL` | PostgreSQL 16 DSN (auto-selects `postgresql` dialect) |
+| `BASTION_PG_SCHEMA` | PostgreSQL schema for metadata tables (default `public`) |
 | `BASTION_ROLE` | `all`, `control`, or `data` |
 | `BASTION_DATA_PLANE_URL` | External Data Plane base URL advertised in OpenAPI specs on Control Plane nodes |
 | `BASTION_TRUST_PROXY` | `true` to extract client IPs right-to-left from `X-Forwarded-For` (skipping proxy hop) |
 | `BASTION_ALLOWED_HOSTS` | Comma-separated allowlist of permitted upstream/datasource hostnames (supports `*.domain`) |
+| `BASTION_ALLOW_PRIVATE_IP` | `true` permits private/loopback upstream addresses (development only) |
+| `BASTION_ALLOW_EPHEMERAL_KEYS` | `true` permits generating throwaway keys when no master key is configured (development only) |
+| `BASTION_ALLOW_SELF_APPROVAL` | `true` lets an author approve their own candidate (development only) |
+| `BASTION_APPROVAL_POLICY_FILE` | Path to an approval-policy YAML overriding built-in policy |
+| `BASTION_ADR_DIR` | Directory containing ADR Markdown embedded into approval-policy responses |
 | `BASTION_INVOCATION_RETENTION_DAYS` | Invocation history retention in days (default `90`; `0` disables the purge) |
 | `BASTION_AUDIT_CHECKPOINT_FILE` | When set, the chain tip is written to this path daily for off-host anchoring |
 | `BASTION_AUDIT_CHECKPOINT_URL` | Optional HTTP endpoint that receives the daily checkpoint JSON (POST, 2xx expected) |
@@ -38,6 +49,13 @@ Required in `server` mode unless running local development (`--allow-private-ip`
 | `BASTION_REDIS_URL` | Optional `redis://` / `rediss://` URL; switches rate limiting to Redis |
 | `BASTION_PYTHON_TRANSFORM_ENABLED` | `true` to register the `python-transform` executor (off by default) |
 | `BASTION_PYTHON_BIN` | Interpreter used by the sandbox (`python3` by default; must exist in the image) |
+| `BASTION_OIDC_JWKS_URL` | JWKS endpoint used to validate OIDC tokens |
+| `BASTION_OIDC_ISSUER` | Expected OIDC issuer |
+| `BASTION_OIDC_AUDIENCE` | Expected OIDC audience |
+| `BASTION_OIDC_DEPT_CLAIM` | Claim mapped to the account department (default `department`) |
+| `BASTION_OIDC_REGION_CLAIM` | Claim mapped to the account region (default `region`) |
+| `BASTION_OTLP_ENDPOINT` | OTLP/HTTP endpoint for traces and metrics |
+| `BASTION_CORS_ORIGINS` | Comma-separated allowed CORS origins for the Control Plane |
 | `BASTION_TLS_CERT_FILE` / `BASTION_TLS_KEY_FILE` | Serve HTTPS directly with a TLS 1.2 minimum |
 
 ---
