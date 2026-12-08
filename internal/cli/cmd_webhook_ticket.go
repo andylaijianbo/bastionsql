@@ -8,6 +8,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -51,7 +52,7 @@ func newWebhookCmd(opts *cliOpts) *cobra.Command {
 				"id":      wID,
 				"name":    wName,
 				"url":     wURL,
-				"events":  parseCommaList(wEvents),
+				"events":  text.SplitCSV(wEvents),
 				"secret":  wSecret,
 				"enabled": !wDisabled,
 			}

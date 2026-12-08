@@ -10,6 +10,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -110,7 +111,7 @@ func newCatalogCmd(opts *cliOpts) *cobra.Command {
 				"consumerId":      reqCons,
 				"apiId":           reqAPI,
 				"environment":     reqEnv,
-				"requestedFields": parseCommaList(reqFields),
+				"requestedFields": text.SplitCSV(reqFields),
 				"rateLimitPerMin": reqRate,
 				"reason":          reqReason,
 			}, &res); err != nil {

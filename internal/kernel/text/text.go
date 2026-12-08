@@ -14,3 +14,20 @@ func FirstNonEmpty(vals ...string) string {
 	}
 	return ""
 }
+
+// SplitCSV splits a comma-separated value, trimming each part and dropping
+// empty parts. A blank input returns nil so callers can treat "unset" and
+// "no values" the same way.
+func SplitCSV(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}

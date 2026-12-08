@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -46,7 +47,7 @@ func newUserCmd(opts *cliOpts) *cobra.Command {
 			c := newAPIClient(opts)
 			var res store.AccountRecord
 			if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/accounts", map[string]any{
-				"id": id, "name": name, "kind": kind, "roles": parseCommaList(roles),
+				"id": id, "name": name, "kind": kind, "roles": text.SplitCSV(roles),
 				"team": team, "department": dept, "region": region, "password": password,
 			}, &res); err != nil {
 				return err
@@ -184,7 +185,7 @@ func newRoleCmd(opts *cliOpts) *cobra.Command {
 			c := newAPIClient(opts)
 			var res store.RoleRecord
 			if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/roles", map[string]any{
-				"id": rID, "name": rName, "description": rDesc, "permissions": parseCommaList(rPerms),
+				"id": rID, "name": rName, "description": rDesc, "permissions": text.SplitCSV(rPerms),
 			}, &res); err != nil {
 				return err
 			}
@@ -265,7 +266,7 @@ func newConsumerCmd(opts *cliOpts) *cobra.Command {
 				"name":         cName,
 				"kind":         cKind,
 				"team":         cTeam,
-				"allowedCidrs": parseCommaList(cCIDRs),
+				"allowedCidrs": text.SplitCSV(cCIDRs),
 			}
 			if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/consumers", body, &res); err != nil {
 				return err
@@ -396,7 +397,7 @@ func newConsumerCmd(opts *cliOpts) *cobra.Command {
 				"consumerId":      bCons,
 				"apiId":           bAPI,
 				"environment":     bEnv,
-				"allowedFields":   parseCommaList(bFields),
+				"allowedFields":   text.SplitCSV(bFields),
 				"rateLimitPerMin": bRate,
 			}, &res); err != nil {
 				return err

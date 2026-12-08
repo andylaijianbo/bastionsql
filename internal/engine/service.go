@@ -23,6 +23,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/observability"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
@@ -293,7 +294,7 @@ func (s *ExecutionService) AuthenticateConsumer(ctx context.Context, bearerToken
 
 func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeRequest) (ConsumeResponse, error) {
 	started, traceID := time.Now(), observability.FromContext(ctx).TraceID
-	env, channel := defaultStr(req.Environment, "prod"), defaultStr(req.Channel, "http")
+	env, channel := text.FirstNonEmpty(req.Environment, "prod"), text.FirstNonEmpty(req.Channel, "http")
 
 	consumer, err := s.resolveConsumerAndCheckCIDR(ctx, req)
 	if err != nil {
@@ -354,7 +355,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	execSQL, execParams, maxRows := ir.SQL, coercedParams, ir.Limits.MaxRows
 	dialectHint, dsEnvHint, hasHint := s.catalog.GetDialectHint(ctx, ir.DataSource)
 	if ir.Kind == contract.KindSQLRead || ir.Kind == contract.KindPythonTransform {
-		dialect := defaultStr(dialectHint, "postgresql")
+		dialect := text.FirstNonEmpty(dialectHint, "postgresql")
 		if execSQL, execParams, err = guardrails.ApplyOBORowScope(execSQL, dialect, ir.Agentic, obo, execParams); err != nil {
 			return ConsumeResponse{}, err
 		}
@@ -379,7 +380,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		}
 	}
 	execCtx := executor.ExecutionContext{
-		APIID: req.APIID, Environment: env, Kind: ir.Kind, Mode: defaultStr(req.Mode, "consume"), DataSourceID: ir.DataSource,
+		APIID: req.APIID, Environment: env, Kind: ir.Kind, Mode: text.FirstNonEmpty(req.Mode, "consume"), DataSourceID: ir.DataSource,
 		SQL: execSQL, Params: execParams, TimeoutMs: ir.Limits.TimeoutMs, MaxRows: maxRows,
 		IdempotencyKey: req.IdempotencyKey, ApprovalTicketID: req.ApprovalTicketID, Definition: &def,
 	}
@@ -440,7 +441,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 }
 
 func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (ConsumeResponse, error) {
-	traceID, env := observability.FromContext(ctx).TraceID, defaultStr(req.Environment, "prod")
+	traceID, env := observability.FromContext(ctx).TraceID, text.FirstNonEmpty(req.Environment, "prod")
 	if err := guardrails.RejectSpoofedActorParams(req.Params); err != nil {
 		return ConsumeResponse{}, err
 	}
@@ -755,12 +756,6 @@ func (s *ExecutionService) recordInvocation(consumerID, bindingID, apiID string,
 	}
 }
 
-func defaultStr(s, fb string) string {
-	if t := strings.TrimSpace(s); t != "" {
-		return t
-	}
-	return fb
-}
 func clampPositive(reqVal, defVal, floor int) int {
 	v := defVal
 	if v <= 0 {

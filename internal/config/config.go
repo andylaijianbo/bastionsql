@@ -9,6 +9,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 )
 
 const (
@@ -35,21 +37,6 @@ type Config struct {
 	AllowPrivateIP, AllowSelfApproval, TrustProxy                   bool
 }
 
-func splitCSVEnv(key string) []string {
-	raw := strings.TrimSpace(os.Getenv(key))
-	if raw == "" {
-		return nil
-	}
-	parts := strings.Split(raw, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if t := strings.TrimSpace(p); t != "" {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
 func LoadFromEnv() Config {
 	cfg := Config{
 		Mode: firstEnv("BASTION_MODE", "server"), Role: NormalizeRole(firstEnv("BASTION_ROLE", RoleAll)),
@@ -72,7 +59,7 @@ func LoadFromEnv() Config {
 		PythonTransformEnabled:  envBool("BASTION_PYTHON_TRANSFORM_ENABLED"),
 		OIDCJWKSURL:             os.Getenv("BASTION_OIDC_JWKS_URL"), OIDCIssuer: os.Getenv("BASTION_OIDC_ISSUER"), OIDCAudience: os.Getenv("BASTION_OIDC_AUDIENCE"),
 		OIDCDeptClaim: firstEnv("BASTION_OIDC_DEPT_CLAIM", "department"), OIDCRegionClaim: firstEnv("BASTION_OIDC_REGION_CLAIM", "region"),
-		AllowedHosts:   splitCSVEnv("BASTION_ALLOWED_HOSTS"),
+		AllowedHosts:   text.SplitCSV(os.Getenv("BASTION_ALLOWED_HOSTS")),
 		AllowPrivateIP: envBool("BASTION_ALLOW_PRIVATE_IP"), AllowSelfApproval: envBool("BASTION_ALLOW_SELF_APPROVAL"), TrustProxy: envBool("BASTION_TRUST_PROXY"),
 	}
 	if cfg.PGURL != "" && os.Getenv("BASTION_STORE_DIALECT") == "" {

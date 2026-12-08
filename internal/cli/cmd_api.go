@@ -17,6 +17,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
 	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -175,7 +176,7 @@ func newAPICmd(opts *cliOpts) *cobra.Command {
 			req := map[string]any{
 				"environment": dbgEnv,
 				"params":      paramMap,
-				"fields":      parseCommaList(dbgFields),
+				"fields":      text.SplitCSV(dbgFields),
 				"maxRows":     dbgMaxRows,
 			}
 			c := newAPIClient(opts)

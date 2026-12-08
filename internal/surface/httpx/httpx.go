@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/observability"
 )
 
@@ -70,11 +71,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 func SecurityAndCORSMiddleware(corsOrigins string) func(http.Handler) http.Handler {
 	allowAll := false
 	allowed := map[string]bool{}
-	for _, raw := range strings.Split(corsOrigins, ",") {
-		o := strings.TrimSpace(raw)
-		if o == "" {
-			continue
-		}
+	for _, o := range text.SplitCSV(corsOrigins) {
 		if o == "*" {
 			allowAll = true
 		} else {

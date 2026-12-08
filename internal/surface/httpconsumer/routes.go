@@ -138,14 +138,7 @@ func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	var requestedFields []string
-	if rf := strings.TrimSpace(q.Get("fields")); rf != "" {
-		for _, p := range strings.Split(rf, ",") {
-			if f := strings.TrimSpace(p); f != "" {
-				requestedFields = append(requestedFields, f)
-			}
-		}
-	}
+	requestedFields := text.SplitCSV(q.Get("fields"))
 	pageSize, _ := strconv.Atoi(q.Get("pageSize"))
 	maxRespBytes, _ := strconv.Atoi(q.Get("maxResponseBytes"))
 	mode := strings.TrimSpace(q.Get("mode"))
