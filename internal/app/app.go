@@ -246,7 +246,7 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	govSvc.SetAcceptanceRunner(&inProcessAcceptanceRunner{execSvc: execSvc, mcpConsumer: a.MCPConsumer})
 
 	r := chi.NewRouter()
-	r.Use(httpx.SecurityAndCORSMiddleware(cfg.CORSOrigins), observability.Middleware(a.otlp), a.Metrics.Middleware, httpx.GzipMiddleware)
+	r.Use(httpx.SecurityAndCORSMiddleware(cfg.CORSOrigins), observability.Middleware(a.otlp), httpx.AccessLogMiddleware, a.Metrics.Middleware, httpx.GzipMiddleware)
 	var pingFn func(context.Context) error
 	if p, ok := st.(interface{ Ping(context.Context) error }); ok {
 		pingFn = p.Ping
