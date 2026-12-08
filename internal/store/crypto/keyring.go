@@ -38,8 +38,12 @@ func NewKeyRing(activeID string, activeSecret []byte) (*KeyRing, error) {
 	return &KeyRing{activeID: activeID, keys: map[string]keyEntry{activeID: entry}}, nil
 }
 
-func (kr *KeyRing) AddKey(keyID string, secret []byte) error    { return kr.registerKey(keyID, secret, false) }
-func (kr *KeyRing) RotateActive(keyID string, secret []byte) error { return kr.registerKey(keyID, secret, true) }
+func (kr *KeyRing) AddKey(keyID string, secret []byte) error {
+	return kr.registerKey(keyID, secret, false)
+}
+func (kr *KeyRing) RotateActive(keyID string, secret []byte) error {
+	return kr.registerKey(keyID, secret, true)
+}
 
 func (kr *KeyRing) registerKey(keyID string, secret []byte, promote bool) error {
 	entry, err := makeKeyEntry(keyID, secret)

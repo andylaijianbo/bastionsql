@@ -164,8 +164,8 @@ func (c *CompiledCatalog) storeSeq() uint64 {
 	return 0
 }
 
-func (c *CompiledCatalog) SetOnInvalidate(fn func())           { c.onInvalidate = fn }
-func (c *CompiledCatalog) SetOnInvalidateAPI(fn func(string))  { c.onInvalidateAPI = fn }
+func (c *CompiledCatalog) SetOnInvalidate(fn func())          { c.onInvalidate = fn }
+func (c *CompiledCatalog) SetOnInvalidateAPI(fn func(string)) { c.onInvalidateAPI = fn }
 
 func (c *CompiledCatalog) handleEvent(ev store.DomainEvent) {
 	t := ev.Type

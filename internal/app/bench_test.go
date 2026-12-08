@@ -150,16 +150,16 @@ func BenchmarkSQLiteAuditAndInvocationWrites(b *testing.B) {
 			b.Fatal(err)
 		}
 		if err := rt.Store.RecordInvocation(ctx, store.InvocationRecord{
-			ID:         fmt.Sprintf("bench-inv-%d", i),
-			ConsumerID: "demo-ai-assistant",
-			BindingID:  "bind_ai_commerce-orders",
-			APIID:      "commerce-orders",
-			ReleaseNo:  1,
+			ID:          fmt.Sprintf("bench-inv-%d", i),
+			ConsumerID:  "demo-ai-assistant",
+			BindingID:   "bind_ai_commerce-orders",
+			APIID:       "commerce-orders",
+			ReleaseNo:   1,
 			Environment: "prod",
-			Channel:    "http",
-			Outcome:    "allow",
-			DurationMs: 1,
-			RowCount:   3,
+			Channel:     "http",
+			Outcome:     "allow",
+			DurationMs:  1,
+			RowCount:    3,
 		}); err != nil {
 			b.Fatal(err)
 		}

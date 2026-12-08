@@ -36,11 +36,18 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Verify Go vet & module manifest integrity
+      - name: Verify formatting, Go vet & module manifest integrity
         env:
           CGO_ENABLED: "0"
         run: |
+          unformatted=$(gofmt -l cmd internal)
+          if [ -n "${unformatted}" ]; then
+            echo "Unformatted Go files:"
+            echo "${unformatted}"
+            exit 1
+          fi
           go vet ./...
+          go mod tidy
           git diff --exit-code go.mod go.sum
 
       - name: Run pure-Go unit tests (CGO_ENABLED=0)

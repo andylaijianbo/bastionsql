@@ -1,4 +1,0 @@
-version: "1"
-anchor: &self
-  nested: *self
-rules: []

@@ -30,7 +30,7 @@ const (
 )
 
 type SeededInfo struct {
-	BusinessDB             *sql.DB
+	BusinessDB              *sql.DB
 	Datasource, PendingCand string
 }
 

@@ -32,7 +32,10 @@ type Handler struct {
 func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.ExecutionService, dsRegistry *datasource.Registry) *Handler {
 	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry}
 }
-func (h *Handler) Mount(r chi.Router) { r.Post("/mcp-author", h.handlePost); r.Get("/mcp-author", h.handleGet) }
+func (h *Handler) Mount(r chi.Router) {
+	r.Post("/mcp-author", h.handlePost)
+	r.Get("/mcp-author", h.handleGet)
+}
 
 func (h *Handler) authenticateAuthor(r *http.Request) (*store.AccountRecord, int, string) {
 	tok := httpx.ExtractBearerToken(r)

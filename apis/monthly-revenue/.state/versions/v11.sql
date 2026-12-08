@@ -1,1 +1,0 @@
-SELECT month, region, revenue FROM sales.monthly_revenue WHERE month = :month

@@ -15,10 +15,10 @@ import (
 
 type ExecutionContext struct {
 	APIID, Environment, Mode, DataSourceID, Dialect, DatasourceEnv, SQL, IdempotencyKey, ApprovalTicketID string
-	Kind                                                                                                   contract.CapabilityKind
-	Params                                                                                                 map[string]any
-	TimeoutMs, MaxRows                                                                                     int
-	Definition                                                                                             *contract.APIDefinition
+	Kind                                                                                                  contract.CapabilityKind
+	Params                                                                                                map[string]any
+	TimeoutMs, MaxRows                                                                                    int
+	Definition                                                                                            *contract.APIDefinition
 }
 
 type ExecutionOutcome struct {

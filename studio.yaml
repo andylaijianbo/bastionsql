@@ -1,3 +1,0 @@
-actor: local-dev
-lockTtlMinutes: 30
-env: Dev

@@ -1,6 +1,0 @@
-version: "1"
-rules:
-  - id: R2
-    requiredRole: reviewer
-    requiredCount: 1
-    when: always

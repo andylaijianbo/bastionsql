@@ -13,6 +13,7 @@
 ## Verification
 
 <!-- Paste exact commands run and observed pass counts: -->
+- [ ] `gofmt -l internal cmd` prints nothing
 - [ ] `go vet ./...`
 - [ ] `CGO_ENABLED=0 go test -p 2 -count=1 ./...`
 - [ ] `npm --prefix web run typecheck && npm --prefix web run build`

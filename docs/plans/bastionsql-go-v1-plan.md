@@ -1,6 +1,6 @@
 # BastionSQL Go + React 全栈架构与实施计划（权威规范 Spec Rev 1.2）
 
-> **文档状态**：本文档（`docs/plans/bastionsql-go-v1-plan.md` · **Spec Rev 1.2**）为 **BastionSQL `v1.0` Go + React 全栈重构版本**的唯一现行权威架构与实施计划（原早期 Node.js 发版草案已归档至 [`docs/plans/archive/bastionsql-open-source-launch-plan.md`](archive/bastionsql-open-source-launch-plan.md)）。原 Node.js 原型分支 `master` 先固化基线标签（如 `baseline-node-freeze`）作为行为与安全不变量对照基线（Invariant Baseline），所有新开发在独立分支 `go-v1` 上推进。  
+> **文档状态**：本文档（`docs/plans/bastionsql-go-v1-plan.md` · **Spec Rev 1.2**）记录 BastionSQL `v1.0` Go + React 全栈重构的架构与实施计划，现已完成。历史 Node.js 原型代码与过程文档已从仓库移除，本文保留为 Go 实现的架构依据。  
 > **版本命名约定（消除歧义）**：**`Spec Rev 1.2`** 专指本架构与实施规范文档的修订版本号；**`BastionSQL v1.0`** 与 **`BastionSQL v1.1`** 专指产品发布里程碑版本（本计划交付 `v1.0`，高阶扩展功能划归产品 `v1.1`）。  
 > **Spec Rev 1.2 核心升级要点（在 Rev 1.1 基础上封口 P0/P1/P2 审查发现）**：
 > 1. **三态租约写幂等状态机（修复跨库并发穿透与崩溃未决窗口）**：摒弃旧 Node 串行 `get -> write -> set` 模式，在元数据存储用唯一键 `(datasource_id, api_id, idempotency_key)` 实施 `IN_FLIGHT`（含 `request_fingerprint` 与租约）-> `COMPLETED` / `UNCERTAIN` 状态机；当业务库 `COMMIT` 后、账本落库前发生崩溃，重放严格 **Fail-Closed（`409 BASTION_IDEMPOTENCY_UNCERTAIN`）拒绝重跑业务 SQL**，在无跨库 2PC 前提下保证业务表至多变更 1 次；
@@ -24,7 +24,7 @@
 | **4. CGO、体积与跨平台** | **发布构建 `CGO_ENABLED=0 -trimpath -ldflags="-s -w"`（Go 1.24+，Vite 禁用生产 `.map`）** | 跨平台单静态二进制 **`<= 48MB`**，`gcr.io/distroless/static-debian12:nonroot` 镜像解压态 **`<= 55MB`**（Registry 压缩约 `18-22MB`）；CI 独立任务启用 `CGO_ENABLED=1 go test -race ./...` |
 | **5. SQL 解析、存储与数据源驱动** | **词法 + AST**：`:param` 词法扫描器 + `wasilibs/go-pgquery`（有界 WASM 池）+ `pingcap/tidb/pkg/parser`<br/>**Store**：`pgx/v5`（PG 16）+ `modernc.org/sqlite`（WAL）<br/>**DataSource**：`pgx/v5` + `go-sql-driver/mysql` + `modernc.org/sqlite`（Demo/本地测试） | 100% 真实 PG/MySQL 语法校验与查询执行，`:param` 重写为 `$1`/`?`，`sqlite` 作为一等公民数据源驱动闭环嵌入式 Demo |
 | **6. 前端重构技术栈** | **React 19 + TypeScript + Vite + Tailwind v4 + shadcn/ui + TanStack Query + CodeMirror 6 + `i18next` + `openapi-typescript`** | 对齐控制面 OpenAPI 契约强类型生成 `schema.d.ts`，禁用生产 sourcemap 后由 `web/embed.go` 内嵌单二进制 |
-| **7. 协议与命名统一** | 全面焕新为 **`BastionSQL` / `BASTION_*` / `bsql_*`** | 尚未正式发版，彻底摆脱 `dataapi` / `SQLAPI_*` 历史包袱 |
+| **7. 协议与命名统一** | 统一为 **`BastionSQL` / `BASTION_*` / `bsql_*`** | Go v1 的对外契约、环境变量与凭据前缀 |
 | **8. 控制面接口** | 全新 OpenAPI-First RESTful `/api/v1/*` + `/auth/*` + `/mcp-author` + SSE `/api/v1/events` + WebUI `/` | 仅 `--role=control\|all` 挂载；分面部署时控制面亦需具备目标数据源网络出口与密钥环解密权限，以支撑探活、Schema 探查、Debug Run 与可重复验收 |
 | **9. 数据面接口** | `/svc/*` + `/svc/_catalog` + `/svc/_openapi` + `/mcp` | 仅 `--role=data\|all` 挂载，物理不挂载 `/api/v1/*` 与 `/mcp-author`，专注安全查询与 MCP 执行 |
 | **10. Schema 与配置** | 全新 Go-native **PostgreSQL 16 / SQLite** 元数据 Schema + 4 处标准 `embed.go` + `bastion.yaml` + `BASTION_*` | 明确元数据 Store 仅支持 PG 16 与 SQLite（无 MySQL 元数据表），结构清晰无历史兼容包袱 |
@@ -127,7 +127,7 @@ bastionsql/
 ├── web/
 │   ├── embed.go                         # package web: //go:embed all:dist
 │   ├── package.json / vite.config.ts    # 构建禁用生产 .map (sourcemap: false)
-│   ├── src/                             # React 19 + TS + Tailwind v4 + shadcn/ui + TanStack Query + CodeMirror 6 + i18next
+│   ├── web/                             # React 19 + TS + Tailwind v4 + TanStack Query + CodeMirror 6 + i18next
 │   │   └── api/schema.d.ts              # openapi-typescript 由 control-v1.yaml 生成
 │   └── dist/                            # Vite 构建产物 (被 web/embed.go 直接内嵌)
 ├── internal/
@@ -176,7 +176,7 @@ bastionsql/
 ## 四、10 周分阶段实施路线图（`M0 -> M1 (Go/No-Go) -> M2a -> M2b -> M3 -> M4 -> M5`）
 
 ### M0：环境、基线冻结、4 处嵌入骨架与空目录 `bastionsql demo` 实机验证（前置条件 + 2 天）
-- **开发机前置安装与分支冻结**：在本机安装 **Go 1.24+**（目前 `go=not_installed`），确认 Node 22 / npm 就绪；在 `master` 归档旧草案并固化基线标签后切出 `go-v1`。
+- **开发机前置安装**：安装 **Go 1.27+**，确认 Node 22 / npm 就绪（仅用于前端构建与浏览器 E2E）。
 - **脚手架与 4 处嵌入边界**：初始化 `go.mod`、`web/`、全部 4 处 `embed.go`（`web/embed.go`、`internal/store/migrations/embed.go`、`config/embed.go`、`docs/adr/embed.go`）、最小免配置 `bastionsql demo` 启动壳（临时密钥 + SQLite 内存库 + `/healthz` + `/readyz` + WebUI 静态托管 + `io/fs.FS` 策略/ADR `0031` 校验）、`bastionsql healthcheck` 子命令及双任务 CI 骨架：
   - **Build 任务**：显式 `CGO_ENABLED=0` + `-trimpath -ldflags="-s -w"`（Vite `sourcemap: false`）；
   - **Race/Test 任务**：显式 `CGO_ENABLED=1`（专用于运行 `go test -race ./...`）。
@@ -218,7 +218,7 @@ bastionsql/
 ### M5：开源分发、`distroless` 原生健康探针 CI 容器门禁与双语发布包（第 10 周）
 - GoReleaser 多平台发布、`gcr.io/distroless/static-debian12:nonroot` `deploy/Dockerfile`（`HEALTHCHECK ["CMD", "/bastionsql", "healthcheck", "--url", "http://127.0.0.1:4174/readyz"]`）、`deploy/docker-compose.demo.yml` 与 Helm Chart。
 - CI `container` 任务除测试生产镜像外，强制实测 `docker compose -f deploy/docker-compose.demo.yml up -d --build` 并核查镜像解压体积 `<= 55MB`。
-- 输出双语 `README.md` / `README.zh-CN.md`、实机截图 `docs/assets/*.png`、竞品对比表、防静态 OBO 令牌误配的 `docs/guides/integrations*.md`，归档旧原型文档至 `docs/archive/`。
+- 输出双语 `README.md` / `README.zh-CN.md`、实机截图、竞品对比表与 MCP/OBO 集成指南。
 
 ---
 

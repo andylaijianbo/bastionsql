@@ -2,9 +2,9 @@
 
 ## Context
 
-Phase 1 ([ADR-0038](0038-unified-capability-ir-and-executor-spi.md) and [ADR-0039](0039-studio-server-single-authority-and-typescript-migration.md)) established `CapabilityIR` as the single contract source, the `CapabilityExecutor` SPI, modular `src/surfaces/` HTTP routing with `--role=all|control|data`, and a typed `EventBus` over Node 22 native erasable TypeScript.
+Phase 1 ([ADR-0038](0038-unified-capability-ir-and-executor-spi.md)) established `CapabilityIR` as the single contract source and the `CapabilityExecutor` SPI. The Go implementation keeps the same contract, splits HTTP routing by `--role=all|control|data`, and uses a PostgreSQL `LISTEN/NOTIFY` event bus for cross-instance invalidation.
 
-To operate as an enterprise-grade Agentic API Platform across Phases 2–4, DataAPI Studio must solve four remaining agent-scale and safety gaps:
+To operate as an enterprise-grade Agentic API Platform, BastionSQL must solve four remaining agent-scale and safety gaps:
 
 1. **Context-window bloat and opaque errors in Consumer MCP**: Returning dozens or hundreds of full tool schemas on every `tools/list` saturates agent context windows, while raw error messages lack machine-actionable recovery hints.
 2. **Authoring vs. Consumption privilege separation**: AI coding/authoring agents need MCP tools to inspect datasource schemas, validate SQL definitions, run debug queries, and propose candidates without receiving consumer data credentials or gaining self-approval/activation authority ([ADR-0016](0016-ai-authoring-and-consumption.md), [ADR-0019](0019-approval-binds-content-and-reviewer.md)).

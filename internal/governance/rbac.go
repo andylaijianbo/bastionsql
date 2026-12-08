@@ -32,8 +32,10 @@ func HasAnyRole(acc *store.AccountRecord, allowed ...string) bool {
 func isActiveHuman(acc *store.AccountRecord) bool {
 	return acc != nil && strings.EqualFold(acc.Status, "active") && strings.EqualFold(acc.Kind, "human")
 }
-func CanEditDraft(acc *store.AccountRecord) bool { return HasAnyRole(acc, RoleAuthor, RoleDeveloper, RoleAPIAdmin) }
-func CanPropose(acc *store.AccountRecord) bool   { return CanEditDraft(acc) }
+func CanEditDraft(acc *store.AccountRecord) bool {
+	return HasAnyRole(acc, RoleAuthor, RoleDeveloper, RoleAPIAdmin)
+}
+func CanPropose(acc *store.AccountRecord) bool { return CanEditDraft(acc) }
 func CanActivateOrRollback(acc *store.AccountRecord) bool {
 	return isActiveHuman(acc) && HasAnyRole(acc, RoleReviewer, RoleAPIAdmin)
 }

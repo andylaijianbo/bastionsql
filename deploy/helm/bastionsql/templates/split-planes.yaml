@@ -56,22 +56,41 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.env.existingSecret }}
                   key: audit-hmac-key
+            {{- if .Values.tls.enabled }}
+            - name: BASTION_TLS_CERT_FILE
+              value: {{ printf "%s/%s" .Values.tls.mountPath .Values.tls.certKey | quote }}
+            - name: BASTION_TLS_KEY_FILE
+              value: {{ printf "%s/%s" .Values.tls.mountPath .Values.tls.keyKey | quote }}
+            {{- end }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.tls.enabled }}
+            - name: tls
+              mountPath: {{ .Values.tls.mountPath }}
+              readOnly: true
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /healthz
               port: http
+              scheme: {{ ternary "HTTPS" "HTTP" .Values.tls.enabled }}
           readinessProbe:
             httpGet:
               path: /readyz
               port: http
+              scheme: {{ ternary "HTTPS" "HTTP" .Values.tls.enabled }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if .Values.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.tls.existingSecret }}
+            defaultMode: 0440
+        {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -128,20 +147,39 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.env.existingSecret }}
                   key: audit-hmac-key
+            {{- if .Values.tls.enabled }}
+            - name: BASTION_TLS_CERT_FILE
+              value: {{ printf "%s/%s" .Values.tls.mountPath .Values.tls.certKey | quote }}
+            - name: BASTION_TLS_KEY_FILE
+              value: {{ printf "%s/%s" .Values.tls.mountPath .Values.tls.keyKey | quote }}
+            {{- end }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.tls.enabled }}
+            - name: tls
+              mountPath: {{ .Values.tls.mountPath }}
+              readOnly: true
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /healthz
               port: http
+              scheme: {{ ternary "HTTPS" "HTTP" .Values.tls.enabled }}
           readinessProbe:
             httpGet:
               path: /readyz
               port: http
+              scheme: {{ ternary "HTTPS" "HTTP" .Values.tls.enabled }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if .Values.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.tls.existingSecret }}
+            defaultMode: 0440
+        {{- end }}
 {{- end }}

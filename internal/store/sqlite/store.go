@@ -26,8 +26,11 @@ type Store struct {
 
 func (s *Store) MigrationStatus() MigrationStatus { return s.migStatus }
 
-func NewMemoryEventBus() *MemoryEventBus                          { return &MemoryEventBus{EventHub: sqlstore.NewEventHub()} }
-func (b *MemoryEventBus) Publish(_ context.Context, ev store.DomainEvent) error { b.Dispatch(ev); return nil }
+func NewMemoryEventBus() *MemoryEventBus { return &MemoryEventBus{EventHub: sqlstore.NewEventHub()} }
+func (b *MemoryEventBus) Publish(_ context.Context, ev store.DomainEvent) error {
+	b.Dispatch(ev)
+	return nil
+}
 
 func OpenMemory(ctx context.Context, name string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=memory&cache=shared", url.QueryEscape(name)))

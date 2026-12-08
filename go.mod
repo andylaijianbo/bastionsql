@@ -5,7 +5,6 @@ go 1.27.3
 require (
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-sql-driver/mysql v1.11.0
-	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/pb33f/libopenapi v0.45.2
 	github.com/pganalyze/pg_query_go/v6 v6.2.5

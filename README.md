@@ -1,5 +1,10 @@
 # BastionSQL
 
+[![CI](https://github.com/andylaijianbo/bastionsql/actions/workflows/ci.yml/badge.svg)](https://github.com/andylaijianbo/bastionsql/actions/workflows/ci.yml)
+[![Release](https://github.com/andylaijianbo/bastionsql/actions/workflows/release.yml/badge.svg)](https://github.com/andylaijianbo/bastionsql/actions/workflows/release.yml)
+[![Go Report Card](https://goreportcard.com/badge/github.com/bastionsql/bastionsql)](https://goreportcard.com/report/github.com/bastionsql/bastionsql)
+[![License: ISC](https://img.shields.io/badge/License-ISC-blue.svg)](./LICENSE)
+
 **English** | [简体中文](./README.zh-CN.md)
 
 **The Governed SQL-to-API & Dual-Plane MCP Gateway for AI Agents** — built as a zero-CGO Go 1.27 single static binary with an embedded React 19 Workbench UI, WASM PostgreSQL + TiDB MySQL AST firewall, cross-instance idempotency, and tamper-evident HMAC audit chain.
@@ -162,3 +167,19 @@ Observed on Windows/amd64 (`Intel Core i5-6300HQ`, 4 cores, `CGO_ENABLED=0 go te
 - **Docker Compose**: [deploy/docker-compose.demo.yml](./deploy/docker-compose.demo.yml), [deploy/docker-compose.yml](./deploy/docker-compose.yml), [deploy/docker-compose.split.yml](./deploy/docker-compose.split.yml)
 - **Helm Chart**: [deploy/helm/bastionsql/](./deploy/helm/bastionsql/Chart.yaml)
 - **MCP & OBO Guide**: [docs/guides/mcp-and-obo-integration.md](./docs/guides/mcp-and-obo-integration.md)
+
+---
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](./CONTRIBUTING.md) for the
+architecture boundaries, verification commands, and pull request checklist.
+Please report security issues privately as described in [SECURITY.md](./SECURITY.md).
+
+Node.js 22 is required only to build the React workbench in `web/` and to run the
+Playwright browser E2E in `tests/e2e-go/`. The server, CLI, and all Go tests need
+only the Go toolchain.
+
+## License
+
+BastionSQL is released under the [ISC License](./LICENSE).

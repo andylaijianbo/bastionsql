@@ -53,10 +53,25 @@ func NewPostgresLedger(pool *pgxpool.Pool) *Ledger {
 }
 func NewSQLiteLedger(db *sql.DB) *Ledger { return &Ledger{db: db, dialect: sqlstore.SQLiteDialect{}} }
 
-func (l *Ledger) q(q string) string        { return l.dialect.Rebind(q) }
-func (l *Ledger) jsonCast(ph string) string { if l.dialect.IsPG() { return ph + "::jsonb" }; return ph }
-func (l *Ledger) textCast(c string) string  { if l.dialect.IsPG() { return c + "::text" }; return c }
-func (l *Ledger) timeArg(t time.Time) any   { if l.dialect.IsPG() { return t.UTC() }; return t.UTC().Format(sqlstore.StorageTimeFmt) }
+func (l *Ledger) q(q string) string { return l.dialect.Rebind(q) }
+func (l *Ledger) jsonCast(ph string) string {
+	if l.dialect.IsPG() {
+		return ph + "::jsonb"
+	}
+	return ph
+}
+func (l *Ledger) textCast(c string) string {
+	if l.dialect.IsPG() {
+		return c + "::text"
+	}
+	return c
+}
+func (l *Ledger) timeArg(t time.Time) any {
+	if l.dialect.IsPG() {
+		return t.UTC()
+	}
+	return t.UTC().Format(sqlstore.StorageTimeFmt)
+}
 func (l *Ledger) lockSQLite() func() {
 	if l.dialect != nil && !l.dialect.IsPG() {
 		l.mu.Lock()

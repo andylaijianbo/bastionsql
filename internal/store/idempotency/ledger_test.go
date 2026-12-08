@@ -8,8 +8,8 @@ import (
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/store/migrations"
-	"github.com/bastionsql/bastionsql/internal/store/sqlstore"
 	"github.com/bastionsql/bastionsql/internal/store/sqlite"
+	"github.com/bastionsql/bastionsql/internal/store/sqlstore"
 )
 
 func TestSQLiteIdempotencyStateMachine(t *testing.T) {
