@@ -1,0 +1,49 @@
+# 架构熵治理进度（2026-12）
+
+分支：`arch/entropy-2026-12`（隔离 worktree）
+基线：`fc947d9`
+目标：降低架构熵，统一约定、解耦模块、治理复杂度，使代码库规则化、易理解、易并行开发。
+
+执行原则：扫描 → 定位偏离 → 分析调用方 → 选总复杂度最低方案 → 基线测试 → 整批迁移 → 删除旧实现 → 独立评审 → 验证 → 补回归约束 → 记录并继续。每批独立 commit，不留新旧并存。
+
+## 当前状态
+
+| 批次 | 内容 | 状态 | Commit |
+| --- | --- | --- | --- |
+| A | 方言/时间格式/迁移状态下沉；密码凭据下沉 `kernel/authn`；`demo`、`ops`、`idempotency` 去具体依赖 | 已完成并验证 | `1d870cc` |
+| B | 统一 ID/随机数生成内核包，消除多处 ad-hoc 实现 | 待开始 | — |
+| C | 可执行架构约束测试 + 配置项文档覆盖检查 | 待开始 | — |
+| D | 超大文件按领域拆分，提升局部性 | 待开始 | — |
+
+## 已识别问题池
+
+按优先级排序，每项注明证据与状态。
+
+1. **[A][完成] `demo` 反向依赖 `internal/surface/httpcontrol`**：仅为 `HashPassword`。→ 已下沉 `internal/kernel/authn`。
+2. **[A][完成] `idempotency` 依赖具体 `sqlstore`**：仅为方言与时间格式。→ 已下沉 `store/sqldialect` 与 `store`。
+3. **[A][完成] `ops` 依赖具体 `sqlite` 获取 `MigrationStatus`**：→ 类型移入 `internal/store`。
+4. **[B] ID/随机串生成至少 4 套并存**：`httpx.RandomHex`（16 处）、`governance.newRandomID`、`store.NewEventID`、httpcontrol/demo 内联 `crypto/rand`。需统一并加约束。
+5. **[C] 18 个 `BASTION_*` 环境变量未写入文档**：文档与配置漂移，需覆盖率测试拦截。
+6. **[C] 权限/事件/角色字符串字面量重复**：无中立常量包，拼写漂移风险。
+7. **[C] 缺少导入边界自动检查**：`demo → surface`、`ops → sqlite` 这类问题只能靠人工发现。
+8. **[D] 大文件局部性差**：`cli/platform_cmds.go` 2030 行、`sqlstore/store.go` 1608 行、`httpcontrol/routes.go` 1565 行、`governance/service.go` 982 行、`datasource/registry.go` 817 行、`engine/service.go` 775 行。
+9. **[D] 前端超大组件**：`CatalogView.tsx`、`IAMView.tsx` 需按视图与数据访问拆分。
+
+## 待确认事项（不阻塞其他任务）
+
+- 无。当前批次均为内部结构调整，不改变对外契约。
+
+## 验证记录
+
+| 批次 | 命令 | 结果 |
+| --- | --- | --- |
+| A | `gofmt -l cmd internal` | 无输出 |
+| A | `go build ./...` / `go vet ./...` | 通过 |
+| A | `go test ./...` | 全部包通过（app 包需先构建 `web/dist`，已从主仓复制构建产物） |
+| A | `CGO_ENABLED=1 go test -race ./internal/store/... ./internal/surface/httpcontrol ./internal/surface/ops` | 通过 |
+
+## 约束（后续批次必须遵守）
+
+- 新抽象必须同时迁移全部调用方，并删除被替代实现；禁止保留新旧并行路径。
+- 每个抽象做删除测试：删掉它是否只是把代码挪回调用点？若是则不引入。
+- 不为减少行数牺牲可读性；不合并语义不同的概念；不做无意义的目录搬迁。
