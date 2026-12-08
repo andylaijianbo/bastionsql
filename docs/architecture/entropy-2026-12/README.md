@@ -12,8 +12,8 @@
 | --- | --- | --- | --- |
 | A | 方言/时间格式/迁移状态下沉；密码凭据下沉 `kernel/authn`；`demo`、`ops`、`idempotency` 去具体依赖 | 已完成并验证 | `1d870cc` |
 | B | 统一 ID/随机数生成内核包，消除多处 ad-hoc 实现 | 已完成并验证 | `0db6c8a` |
-| C | 可执行架构约束测试 + 配置项文档覆盖检查 | 已完成并验证 | 待记录 |
-| D | 超大文件按领域拆分，提升局部性 | 待开始 | — |
+| C | 可执行架构约束测试 + 配置项文档覆盖检查 | 已完成并验证 | `e7cbbfc` |
+| D | 超大文件按领域拆分，提升局部性 | 已完成并验证 | 待记录 |
 
 ## 已识别问题池
 
@@ -26,8 +26,9 @@
 5. **[C][完成] 18 个 `BASTION_*` 环境变量未写入文档**：→ 已补齐部署文档，并新增双向覆盖测试。
 6. **[C] 权限/事件/角色字符串字面量重复**：无中立常量包，拼写漂移风险。
 7. **[C][完成] 缺少导入边界自动检查**：→ 已新增 `internal/architecture` AST 测试，并约束 `crypto/rand` 使用范围。
-8. **[D] 大文件局部性差**：`cli/platform_cmds.go` 2030 行、`sqlstore/store.go` 1608 行、`httpcontrol/routes.go` 1565 行、`governance/service.go` 982 行、`datasource/registry.go` 817 行、`engine/service.go` 775 行。
-9. **[D] 前端超大组件**：`CatalogView.tsx`、`IAMView.tsx` 需按视图与数据访问拆分。
+8. **[D][完成] 超大文件按领域拆分**：`cli/platform_cmds.go`（2030）→ 配置/认证/API/目录/IAM/工单 6 文件；`sqlstore/store.go`（1525）→ 13 个实体文件；`httpcontrol/routes.go`（1534）→ 核心/工单/目录/消费者/IAM/组件与 Webhook/观测 8 文件；`governance/service.go`（973）→ 核心/草稿/评审/访问申请/发布/验收 6 文件。全部保持同包、零行为变更。
+9. **[D][决策] `datasource/registry.go`（817）与 `engine/service.go`（773）不再拆分**：两者分别围绕连接池缓存与执行管线，内聚度高；按 Ousterhout 深模块原则，小于约 800 行的内聚文件拆分收益低于导航成本。
+10. **[D] 前端超大组件**：`CatalogView.tsx`、`IAMView.tsx` 需按视图与数据访问拆分（待评估）。
 
 ## 待确认事项（不阻塞其他任务）
 
@@ -44,6 +45,9 @@
 | B | `go build ./...` / `go vet ./...` | 通过 |
 | B | `go test ./internal/governance/... ./internal/store/... ./internal/surface/... ./internal/observability ./internal/kernel/... ./internal/engine ./internal/app ./internal/cli` | 通过 |
 | C | `go test ./internal/architecture/` | 3 项约束测试通过 |
+| D | `go build ./...` / `go vet ./...` / `go test ./...` | 全部包通过 |
+| D | `CGO_ENABLED=1 go test -race ./internal/governance ./internal/store/... ./internal/surface/httpcontrol ./internal/cli ./internal/engine` | 通过 |
+| D | 函数数量对比（拆分前后） | `platform_cmds` 31、`httpcontrol` 64、`sqlstore` 135、`governance` 34，均无丢失 |
 
 ## 约束（后续批次必须遵守）
 

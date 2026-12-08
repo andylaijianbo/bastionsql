@@ -1,0 +1,336 @@
+package httpcontrol
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/bastionsql/bastionsql/internal/governance"
+	"github.com/bastionsql/bastionsql/internal/kernel/authn"
+	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
+	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/bastionsql/bastionsql/internal/store/audit"
+	"github.com/bastionsql/bastionsql/internal/surface/httpx"
+	"github.com/go-chi/chi/v5"
+)
+
+func (h *Handler) handleListAccounts(w http.ResponseWriter, r *http.Request) {
+	list, err := h.store.ListAccounts(r.Context())
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	items := make([]map[string]any, len(list))
+	for i := range list {
+		items[i] = accountDTO(&list[i])
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+var slugIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+
+func mapNotFoundErr(err error, msg string) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return berr.New(berr.CodeNotFound, msg)
+	}
+	return err
+}
+
+func (h *Handler) upsertAccount(r *http.Request, actor *store.AccountRecord, body struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Kind       string   `json:"kind"`
+	Roles      []string `json:"roles"`
+	Team       string   `json:"team"`
+	Department string   `json:"department"`
+	Region     string   `json:"region"`
+	Status     string   `json:"status"`
+	Password   string   `json:"password"`
+}) (any, error) {
+	id := strings.ToLower(strings.TrimSpace(httpx.FirstNonEmpty(body.ID, ids.New("acc_", 5))))
+	name := strings.TrimSpace(body.Name)
+	if !slugIDPattern.MatchString(id) || name == "" {
+		return nil, berr.New(berr.CodeValidationFailed, "valid slug id and name are required")
+	}
+	kind := strings.ToLower(httpx.FirstNonEmpty(body.Kind, "human"))
+	if kind != "human" && kind != "service" {
+		return nil, berr.New(berr.CodeValidationFailed, "kind must be human or service")
+	}
+	status := strings.ToLower(httpx.FirstNonEmpty(body.Status, "active"))
+	if status != "active" && status != "disabled" {
+		return nil, berr.New(berr.CodeValidationFailed, "status must be active or disabled")
+	}
+	if len(body.Roles) == 0 {
+		return nil, berr.New(berr.CodeValidationFailed, "at least one role is required")
+	}
+	validRoles := map[string]bool{}
+	for _, br := range governance.BuiltinRoles() {
+		validRoles[br.ID] = true
+	}
+	if custom, err := h.store.ListRoles(r.Context()); err == nil {
+		for _, cr := range custom {
+			validRoles[cr.ID] = true
+		}
+	}
+	cleanRoles := make([]string, 0, len(body.Roles))
+	assignsPlatformAdmin := false
+	for _, rl := range body.Roles {
+		rl = strings.TrimSpace(rl)
+		if !validRoles[rl] {
+			return nil, berr.New(berr.CodeValidationFailed, "Unknown role: "+rl)
+		}
+		if strings.EqualFold(rl, governance.RolePlatformAdmin) || strings.EqualFold(rl, governance.RoleAdmin) {
+			assignsPlatformAdmin = true
+		}
+		cleanRoles = append(cleanRoles, rl)
+	}
+	if assignsPlatformAdmin && !governance.HasAnyRole(actor) {
+		return nil, berr.New(berr.CodeForbidden, "Only platform-admin can assign admin or platform-admin roles")
+	}
+	pwHash := ""
+	if existing, _ := h.store.GetAccount(r.Context(), id); existing != nil {
+		pwHash = existing.PasswordHash
+	}
+	if strings.TrimSpace(body.Password) != "" {
+		hPw, err := authn.HashPassword(body.Password)
+		if err != nil {
+			return nil, err
+		}
+		pwHash = hPw
+	}
+	acc := store.AccountRecord{
+		ID: id, Name: name, Kind: kind, Roles: cleanRoles,
+		Team: strings.TrimSpace(body.Team), Department: strings.TrimSpace(body.Department),
+		Region: strings.TrimSpace(body.Region), Status: status, PasswordHash: pwHash,
+	}
+	if err := h.store.UpsertAccount(r.Context(), acc); err != nil {
+		return nil, err
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "account.upserted", ResourceType: "account", ResourceID: id, Summary: fmt.Sprintf("Upserted account %s (%s)", id, strings.Join(cleanRoles, ","))})
+	saved, err := h.store.GetAccount(r.Context(), id)
+	if err != nil || saved == nil {
+		return nil, err
+	}
+	return accountDTO(saved), nil
+}
+
+func (h *Handler) updateAccountStatus(r *http.Request, actor *store.AccountRecord, body struct {
+	Status string `json:"status"`
+}) (any, error) {
+	targetID := strings.TrimSpace(chi.URLParam(r, "id"))
+	status := strings.ToLower(strings.TrimSpace(body.Status))
+	if status != "active" && status != "disabled" {
+		return nil, berr.New(berr.CodeValidationFailed, "status must be active or disabled")
+	}
+	if targetID == actor.ID && status == "disabled" {
+		return nil, berr.New(berr.CodeValidationFailed, "Cannot disable your own active account")
+	}
+	acc, err := h.store.GetAccount(r.Context(), targetID)
+	if err != nil {
+		return nil, err
+	}
+	if acc == nil {
+		return nil, berr.New(berr.CodeNotFound, "Account not found")
+	}
+	acc.Status = status
+	if err := h.store.UpsertAccount(r.Context(), *acc); err != nil {
+		return nil, err
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "account.status_changed", ResourceType: "account", ResourceID: targetID, Summary: fmt.Sprintf("Account %s status set to %s", targetID, status)})
+	return accountDTO(acc), nil
+}
+
+func (h *Handler) updateConsumerStatus(r *http.Request, actor *store.AccountRecord, body struct {
+	Status string `json:"status"`
+}) (any, error) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	status := strings.ToLower(strings.TrimSpace(body.Status))
+	if status != "active" && status != "disabled" {
+		return nil, berr.New(berr.CodeValidationFailed, "status must be active or disabled")
+	}
+	cons, err := h.store.GetConsumer(r.Context(), id)
+	if err != nil {
+		return nil, err
+	}
+	if cons == nil {
+		return nil, berr.New(berr.CodeNotFound, "Consumer not found")
+	}
+	cons.Status = status
+	if status == "disabled" {
+		now := time.Now().UTC()
+		cons.RevokedAt = &now
+	} else {
+		cons.RevokedAt = nil
+	}
+	if err := h.store.UpsertConsumer(r.Context(), *cons); err != nil {
+		return nil, err
+	}
+	if h.execSvc != nil {
+		h.execSvc.InvalidateCatalog()
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "consumer.status_changed", ResourceType: "consumer", ResourceID: id, Summary: fmt.Sprintf("Consumer %s status set to %s", id, status)})
+	return h.store.GetConsumer(r.Context(), id)
+}
+
+func (h *Handler) handleListAuthorTokens(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
+	targetID := chi.URLParam(r, "id")
+	if actor.ID != targetID && (h.gov == nil || !h.gov.HasPermission(r.Context(), actor, "iam:manage")) {
+		httpx.WriteError(w, r, berr.New(berr.CodeForbidden, "Cannot view another user's author tokens"))
+		return
+	}
+	items, err := h.store.ListAuthorTokens(r.Context(), targetID)
+	writeRes(w, r, map[string]any{"items": items}, err)
+}
+
+func (h *Handler) issueAuthorToken(r *http.Request, actor *store.AccountRecord, body struct {
+	Name          string `json:"name"`
+	ExpiresInDays int    `json:"expiresInDays"`
+}) (any, error) {
+	targetID := chi.URLParam(r, "id")
+	if actor.ID != targetID && (h.gov == nil || !h.gov.HasPermission(r.Context(), actor, "iam:manage")) {
+		return nil, berr.New(berr.CodeForbidden, "Cannot issue author tokens for another user")
+	}
+	target, err := h.store.GetAccount(r.Context(), targetID)
+	if err != nil {
+		return nil, err
+	}
+	if target == nil {
+		return nil, berr.New(berr.CodeNotFound, "Account not found")
+	}
+	raw := ids.New("bsql_a_", 20)
+	var exp *time.Time
+	if body.ExpiresInDays > 0 {
+		t := time.Now().UTC().Add(time.Duration(body.ExpiresInDays) * 24 * time.Hour)
+		exp = &t
+	}
+	tok := store.AuthorTokenRecord{
+		ID: ids.New("atok_", 8), AccountID: targetID,
+		Name: httpx.FirstNonEmpty(body.Name, "cli-token"), Prefix: raw[:12],
+		TokenHash: hash.SHA256Hex([]byte(raw)), ExpiresAt: exp,
+	}
+	if err := h.store.CreateAuthorToken(r.Context(), tok); err != nil {
+		return nil, err
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "account.token_issued", ResourceType: "author_token", ResourceID: tok.ID, Summary: fmt.Sprintf("Author token issued for %s", targetID)})
+	return map[string]any{"tokenId": tok.ID, "accountId": targetID, "name": tok.Name, "prefix": tok.Prefix, "token": raw, "expiresAt": tok.ExpiresAt}, nil
+}
+
+func (h *Handler) revokeAuthorToken(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
+	id := chi.URLParam(r, "id")
+	if h.gov == nil || !h.gov.HasPermission(r.Context(), actor, "iam:manage") {
+		owned, err := h.store.ListAuthorTokens(r.Context(), actor.ID)
+		if err != nil {
+			return nil, err
+		}
+		isMine := false
+		for _, t := range owned {
+			if t.ID == id {
+				isMine = true
+				break
+			}
+		}
+		if !isMine {
+			return nil, berr.New(berr.CodeForbidden, "Cannot revoke another user's author token")
+		}
+	}
+	if err := h.store.RevokeAuthorToken(r.Context(), id); err != nil {
+		return nil, mapNotFoundErr(err, "Author token not found")
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "account.token_revoked", ResourceType: "author_token", ResourceID: id, Summary: "Author token revoked"})
+	return map[string]any{"revoked": true, "id": id}, nil
+}
+
+func (h *Handler) revokeCredential(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
+	id := chi.URLParam(r, "id")
+	if err := h.store.RevokeConsumerCredential(r.Context(), id); err != nil {
+		return nil, mapNotFoundErr(err, "Consumer credential not found")
+	}
+	if h.execSvc != nil {
+		h.execSvc.InvalidateCatalog()
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "consumer.credential_revoked", ResourceType: "consumer_credential", ResourceID: id, Summary: "Consumer API credential revoked"})
+	return map[string]any{"revoked": true, "id": id}, nil
+}
+
+func (h *Handler) revokeBinding(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
+	id := chi.URLParam(r, "id")
+	if err := h.store.RevokeBinding(r.Context(), id); err != nil {
+		return nil, mapNotFoundErr(err, "Access binding not found")
+	}
+	if h.execSvc != nil {
+		h.execSvc.InvalidateCatalog()
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "binding.revoked", ResourceType: "binding", ResourceID: id, Summary: "Access binding revoked"})
+	return map[string]any{"revoked": true, "id": id}, nil
+}
+
+func (h *Handler) handleListRoles(w http.ResponseWriter, r *http.Request) {
+	custom, err := h.store.ListRoles(r.Context())
+	writeRes(w, r, map[string]any{
+		"permissions": governance.PermissionCatalog(),
+		"builtin":     governance.BuiltinRoles(),
+		"custom":      custom,
+	}, err)
+}
+
+func (h *Handler) upsertRole(r *http.Request, actor *store.AccountRecord, body struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Permissions []string `json:"permissions"`
+}) (any, error) {
+	id := strings.ToLower(strings.TrimSpace(body.ID))
+	name := strings.TrimSpace(body.Name)
+	if !slugIDPattern.MatchString(id) || name == "" || len(body.Permissions) == 0 {
+		return nil, berr.New(berr.CodeValidationFailed, "valid role id, name, and at least one permission are required")
+	}
+	for _, br := range governance.BuiltinRoles() {
+		if br.ID == id {
+			return nil, berr.New(berr.CodeValidationFailed, "Cannot overwrite built-in system role: "+id)
+		}
+	}
+	allowedPerms := map[string]bool{}
+	for _, p := range governance.PermissionCatalog() {
+		allowedPerms[p.Key] = true
+	}
+	cleanPerms := make([]string, 0, len(body.Permissions))
+	for _, p := range body.Permissions {
+		p = strings.TrimSpace(p)
+		if !allowedPerms[p] {
+			return nil, berr.New(berr.CodeValidationFailed, "Unknown permission key: "+p)
+		}
+		cleanPerms = append(cleanPerms, p)
+	}
+	rec := store.RoleRecord{ID: id, Name: name, Description: strings.TrimSpace(body.Description), Permissions: cleanPerms, CreatedBy: actor.ID}
+	if err := h.store.UpsertRole(r.Context(), rec); err != nil {
+		return nil, err
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "role.upserted", ResourceType: "role", ResourceID: id, Summary: fmt.Sprintf("Upserted custom RBAC role %s", id)})
+	return rec, nil
+}
+
+func (h *Handler) deleteRole(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
+	id := chi.URLParam(r, "id")
+	if err := h.store.DeleteRole(r.Context(), id); err != nil {
+		return nil, mapNotFoundErr(err, "Custom role not found")
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "role.deleted", ResourceType: "role", ResourceID: id, Summary: "Deleted custom RBAC role"})
+	return map[string]any{"deleted": true, "id": id}, nil
+}
+
+func (h *Handler) handleGetPolicy(w http.ResponseWriter, r *http.Request) {
+	pol := h.gov.Policy()
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"policy": pol})
+}
+
+func accountDTO(a *store.AccountRecord) map[string]any {
+	if a == nil {
+		return nil
+	}
+	return map[string]any{"id": a.ID, "name": a.Name, "kind": a.Kind, "roles": a.Roles, "team": a.Team, "department": a.Department, "region": a.Region, "status": a.Status}
+}

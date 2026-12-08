@@ -1,0 +1,98 @@
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/bastionsql/bastionsql/internal/store"
+)
+
+func (s *Store) UpsertAccount(ctx context.Context, acc store.AccountRecord) error {
+	rolesJSON, err := marshalSlice(acc.Roles)
+	if err != nil {
+		return err
+	}
+	now := s.timeArg(time.Now().UTC())
+	return s.execBump(ctx, "account.upserted", "", "", "", `
+		INSERT INTO accounts (id, name, kind, roles_json, team, department, region, status, password_hash, created_at, updated_at)
+		VALUES (?, ?, ?, `+s.jsonCast("?")+`, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name, kind=excluded.kind, roles_json=excluded.roles_json, team=excluded.team,
+			department=excluded.department, region=excluded.region, status=excluded.status,
+			password_hash=COALESCE(excluded.password_hash, accounts.password_hash), updated_at=excluded.updated_at
+	`, acc.ID, acc.Name, defStr(acc.Kind, "human"), rolesJSON, nullStr(acc.Team), nullStr(acc.Department), nullStr(acc.Region), defStr(acc.Status, "active"), nullStr(acc.PasswordHash), now, now)
+}
+func scanAccount(withPW bool) func(rowScanner) (store.AccountRecord, error) {
+	return func(r rowScanner) (store.AccountRecord, error) {
+		var a store.AccountRecord
+		var rolesStr string
+		var team, dept, reg, pw sql.NullString
+		var cAt, uAt flexTime
+		var err error
+		if withPW {
+			err = r.Scan(&a.ID, &a.Name, &a.Kind, &rolesStr, &team, &dept, &reg, &a.Status, &pw, &cAt, &uAt)
+		} else {
+			err = r.Scan(&a.ID, &a.Name, &a.Kind, &rolesStr, &team, &dept, &reg, &a.Status, &cAt, &uAt)
+		}
+		_ = json.Unmarshal([]byte(rolesStr), &a.Roles)
+		a.Team, a.Department, a.Region, a.PasswordHash, a.CreatedAt, a.UpdatedAt = team.String, dept.String, reg.String, pw.String, cAt.T, uAt.T
+		return a, err
+	}
+}
+func (s *Store) GetAccount(ctx context.Context, id string) (*store.AccountRecord, error) {
+	return queryOne(ctx, s.db, s.q(`SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, password_hash, created_at, updated_at FROM accounts WHERE id = ?`), scanAccount(true), id)
+}
+func (s *Store) ListAccounts(ctx context.Context) ([]store.AccountRecord, error) {
+	return queryAll(ctx, s.db, `SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, created_at, updated_at FROM accounts ORDER BY id ASC`, scanAccount(false))
+}
+func (s *Store) CreateAuthorToken(ctx context.Context, tok store.AuthorTokenRecord) error {
+	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO author_tokens (id, account_id, name, prefix, token_hash, revoked_at, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+		tok.ID, tok.AccountID, tok.Name, tok.Prefix, tok.TokenHash, s.nullTimeArg(tok.RevokedAt), s.nullTimeArg(tok.ExpiresAt), s.timeArg(time.Now().UTC()))
+	return err
+}
+func (s *Store) AuthenticateAuthorByTokenHash(ctx context.Context, tokenHash string) (*store.AccountRecord, error) {
+	var acc store.AccountRecord
+	var rolesStr string
+	var team, dept, region sql.NullString
+	var tokRev, tokExp, cAt, uAt flexTime
+	err := s.db.QueryRowContext(ctx, s.q(`
+		SELECT a.id, a.name, a.kind, `+s.textCast("a.roles_json")+`, a.team, a.department, a.region, a.status, a.created_at, a.updated_at, t.revoked_at, t.expires_at
+		FROM author_tokens t INNER JOIN accounts a ON a.id = t.account_id WHERE t.token_hash = ?
+	`), tokenHash).Scan(&acc.ID, &acc.Name, &acc.Kind, &rolesStr, &team, &dept, &region, &acc.Status, &cAt, &uAt, &tokRev, &tokExp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil || tokRev.Valid || tokRev.Invalid || acc.Status != "active" || tokExp.Invalid || (tokExp.Valid && !tokExp.T.After(time.Now().UTC())) {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(rolesStr), &acc.Roles)
+	acc.Team, acc.Department, acc.Region, acc.CreatedAt, acc.UpdatedAt = team.String, dept.String, region.String, cAt.T, uAt.T
+	return &acc, nil
+}
+
+func (s *Store) CreateSession(ctx context.Context, sess store.SessionRecord) error {
+	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO sessions (id, account_id, csrf_token, expires_at, created_at) VALUES (?, ?, ?, ?, ?)`),
+		sess.ID, sess.AccountID, sess.CSRFToken, s.timeArg(sess.ExpiresAt), s.timeArg(time.Now().UTC()))
+	return err
+}
+func (s *Store) GetSession(ctx context.Context, id string) (*store.SessionRecord, error) {
+	var expValid bool
+	sess, err := queryOne(ctx, s.db, s.q(`SELECT id, account_id, csrf_token, expires_at, created_at FROM sessions WHERE id = ?`),
+		func(r rowScanner) (store.SessionRecord, error) {
+			var sr store.SessionRecord
+			var eAt, cAt flexTime
+			err := r.Scan(&sr.ID, &sr.AccountID, &sr.CSRFToken, &eAt, &cAt)
+			expValid, sr.ExpiresAt, sr.CreatedAt = eAt.Valid, eAt.T, cAt.T
+			return sr, err
+		}, id)
+	if err != nil || sess == nil || !expValid || !sess.ExpiresAt.After(time.Now().UTC()) {
+		return nil, err
+	}
+	return sess, nil
+}
+func (s *Store) DeleteSession(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, s.q(`DELETE FROM sessions WHERE id = ?`), id)
+	return err
+}
