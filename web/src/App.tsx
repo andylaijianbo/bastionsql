@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -261,7 +261,7 @@ function AuthenticatedShell({
     },
   ];
 
-  const allNavItems = useMemo(() => navGroups.flatMap((g) => g.items), [navGroups]);
+  const allNavItems = navGroups.flatMap((g) => g.items);
   const activeNavLabel = allNavItems.find((item) => item.id === activeTab)?.label || t("nav.overview");
 
   const handleLogout = async () => {

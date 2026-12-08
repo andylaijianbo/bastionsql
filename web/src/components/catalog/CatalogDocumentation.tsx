@@ -1,12 +1,10 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { BookOpen, FileJson2, Shield, Terminal } from "lucide-react";
-import type { APIDefinitionPayload } from "../../api/client";
+import type { APIExecutionMeta, APIDefinitionPayload } from "../../api/client";
 import { Badge, CopyButton, Panel } from "../ui";
 
 export type DocTab = "http" | "mcp" | "examples" | "openapi";
-
-type CatalogApiMeta = APIDefinitionPayload["api"];
 
 interface CodeSnippets {
   curl: string;
@@ -16,7 +14,7 @@ interface CodeSnippets {
 
 interface CatalogDocumentationProps {
   docTab: DocTab;
-  meta: CatalogApiMeta;
+  meta: APIExecutionMeta;
   definition: APIDefinitionPayload;
   mcpSchema: Record<string, unknown>;
   toolName: string;

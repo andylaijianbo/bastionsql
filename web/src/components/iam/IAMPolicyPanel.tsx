@@ -3,7 +3,11 @@ import { ShieldCheck } from "lucide-react";
 import type { PolicyInfo } from "../../api/client";
 import { Badge, EmptyState, Panel } from "../ui";
 
-export default function IAMPolicyPanel({ policy }: { policy?: PolicyInfo | null }) {
+interface IAMPolicyPanelProps {
+  policy?: PolicyInfo | null;
+}
+
+export default function IAMPolicyPanel({ policy }: IAMPolicyPanelProps) {
   const { t } = useTranslation();
 
   if (!policy) {

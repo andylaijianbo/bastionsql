@@ -1,13 +1,11 @@
 import { useTranslation } from "react-i18next";
 import { Download, KeyRound, Play } from "lucide-react";
-import type { APIDefinitionPayload, APIListItem } from "../../api/client";
+import type { APIExecutionMeta, APIListItem } from "../../api/client";
 import { Badge, CopyButton, MethodBadge, btnPrimaryCls, btnSecondaryCls, selectCls } from "../ui";
-
-type CatalogApiMeta = APIDefinitionPayload["api"];
 
 interface CatalogHeroCardProps {
   selectedApi: APIListItem;
-  meta: CatalogApiMeta;
+  meta: APIExecutionMeta;
   telemetry: { total: number; allowRate: number };
   environment: "prod" | "dev" | "test";
   fullSvcUrl: string;

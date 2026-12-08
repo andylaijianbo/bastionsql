@@ -193,6 +193,8 @@ export interface APIDefinitionPayload {
   fields?: FieldDef[];
 }
 
+export type APIExecutionMeta = APIDefinitionPayload["api"];
+
 export interface APIListItem {
   id: string;
   name: string;
