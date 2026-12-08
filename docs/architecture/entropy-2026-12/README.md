@@ -30,6 +30,7 @@
 | R | `GovernanceView` 特征测试（候选审批、访问申请授权） | 已完成并验证 | `c89ce14` |
 | S | `GovernanceView` 522 → 184，拆出队列页签、筛选栏、候选卡、申请卡 | 已完成并验证 | `ccbc32f` |
 | T | CSV 列表解析与回退规则收敛到 `kernel/text`，并加架构约束 | 已完成并验证 | `d94aa18` |
+| U | `IAMView` 用户/令牌流程下沉 `IAMUsersPanel`，并加 i18n 键一致性约束 | 已完成并验证 | `71b29d2` |
 
 ## 已识别问题池
 
@@ -59,6 +60,7 @@
 22. **[P][Q][完成] `ConsumersView`（571）缺少行为基线且过大**：→ 先补 3 个特征测试（渲染、创建消费者、签发密钥与 MCP 沙箱调用），再拆为 `components/consumers/*`：消费者列表与凭据、绑定管理、数据面沙箱（沙箱状态与请求逻辑内聚，仅 token 受控）。视图降至 214 行。
 23. **[R][S][完成] `GovernanceView`（522）缺少行为基线且过大**：→ 先补 3 个特征测试（候选风险/验收渲染、带评论审批、访问申请授权），再拆为 `components/governance/*`：队列页签、筛选/搜索栏、候选卡、申请卡、共享状态徽标与类型。视图降至 184 行，审批副作用仍由视图的 `act` 统一处理。
 24. **[T][完成] CSV 列表解析与字符串回退规则重复**：`cli.parseCommaList`（7 个调用方）、`config.splitCSVEnv`、数据面 `fields` 参数、CORS 白名单各自实现「按逗号切分、逐项 trim、丢弃空项」；`engine.defaultStr` 与 `kernel/text.FirstNonEmpty` 语义相同（F 批遗漏）。→ 新增 `text.SplitCSV` 与单元测试，全部调用方迁移并删除本地实现；`defaultStr` 替换为 `FirstNonEmpty`。新增架构测试禁止内联 `strings.Split(x, ",")`，仅允许 `kernel/text` 与两个协议特例（X-Forwarded-For 顺序链、If-None-Match 弱比较）。
+25. **[U][完成] `IAMView` 仍承担用户表单与令牌抽屉**：拆分矩阵/Webhook/策略后，视图仍持有 8 个用户表单状态、4 个令牌状态及对应查询/变更（480 行）。→ 新增 `components/iam/IAMUsersPanel`，内聚用户列表、创建/更新、启停、个人令牌签发/吊销；视图保留页签、共享查询与通知。视图降至 216 行。同时新增 en/zh 翻译键一致性测试，防止两种语言键集合漂移。
 
 ## 待确认事项（不阻塞其他任务）
 
@@ -67,6 +69,7 @@
 - 前端 trace 透传：需与后端 OTLP/错误码方案一起确定，当前仅记录。
 - OTLP 导出失败策略：导出错误当前静默丢弃，需要确定日志/指标/降级行为后再实施。
 - 查询重试次数：现显式设为 3 次（沿用原默认），需确认是否应按接口区分（如仅对幂等 GET 重试）。
+- 环境名归一化不一致：写工单对非法环境返回校验错误；`GetOrBuildOpenAPI` 将未知环境静默回退 `prod`；访问申请接受任意环境字符串；多数路径只把空串回退 `prod` 且不 trim。统一为「trim + 小写 + 白名单校验」会改变未知/大小写环境的现有行为，需确认后再实施。
 
 ## 本轮收敛结论
 
@@ -103,6 +106,7 @@
 | R | `npx vitest run src/test/GovernanceView.test.tsx` | 3 个测试通过 |
 | S | `npx tsc --noEmit` / `npx vitest run` / `npm run build` | 类型检查通过；23 个测试通过；生产构建通过 |
 | T | `gofmt -l` / `go build ./...` / `go vet ./...` / `go test ./...` | 无格式问题；构建与 vet 通过；154 个测试、45 个包全部通过 |
+| U | `npx tsc --noEmit` / `npx vitest run` / `npm run build` | 类型检查通过；25 个测试通过；生产构建通过 |
 
 ## 约束（后续批次必须遵守）
 
