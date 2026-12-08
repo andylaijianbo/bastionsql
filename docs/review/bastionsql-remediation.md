@@ -22,6 +22,8 @@ Lead: 结论先行——先修 5 个 P0，再谈功能。票据一致性、入�
 
 P1 已完成：风险原因码改为 `{code, params, text}` 并由前端 i18n 渲染；调用记录保留期可配置（默认 90 天）并每日分批清理；设备码迁入元数据表，带过期、单次消费与令牌加密存储。
 
+仓库治理已完成：Node 原型（`src/`、`tests/`、`scripts/`、`tools/`、根 `package.json`/`app.js` 与过程文档）整体删除，未保留 `legacy/` 目录；根入口收敛为 Go 项目，`CHANGELOG.md`、两个 README、`CONTRIBUTING.md`、`SECURITY.md`、Helm 文档与 ADR 索引统一到 Go 1.27 基线，并强制 Go/Markdown/部署清单使用 LF。
+
 未纳入本次：StudioView 拆分、前端 Vitest、Webhook 跨副本投递去重（事件总线已使用 PG LISTEN/NOTIFY），以及全部 P2。
 
 ## A 优先级总表 {span=2}
@@ -207,11 +209,11 @@ BASTION_BASE_URL=http://127.0.0.1:4188 npx playwright test
 
 | 项 | 动作 |
 |---|---|
-| 双实现 | 打 `baseline-node-freeze` tag，把 `src/`、`tests/`、`app.js`、`index.html`、`styles.css` 移到 `legacy/node/` |
-| 根入口 | 根 `package.json` 只保留 workspace 与脚本，删除 `main: app.js`，改为 Go 项目说明 |
-| 许可 | `LICENSE` 是 ISC，计划文档写 Apache-2.0。二选一，并在两个 README 写许可段 |
-| 文档 | 以 Go 为准重写 `docs/architecture.md`；修正 `SECURITY.md` 的 6 个工具名；删除不存在的 `security-admin` |
-| 旧 UI | 根目录浅色 DataAPI Studio 不再发布，随 Node 原型一起归档 |
+| 双实现 | ✅ Node 原型整体删除（仓库外归档），不保留 `legacy/` 目录 |
+| 根入口 | ✅ 根目录不再有 `package.json`/`app.js`；Go 构建与 `web/`、`tests/e2e-go/` 各自独立 |
+| 许可 | ✅ 统一为 ISC，两个 README 均写明许可段 |
+| 文档 | ✅ 已按 Go 重写架构文档、`SECURITY.md` 与 ADR 索引 |
+| 旧 UI | ✅ 旧 UI 随 Node 原型删除，工作台只保留 `web/` |
 
 ## J 修复顺序
 

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/andylaijianbo/bastionsql/actions/workflows/ci.yml/badge.svg)](https://github.com/andylaijianbo/bastionsql/actions/workflows/ci.yml)
 [![Release](https://github.com/andylaijianbo/bastionsql/actions/workflows/release.yml/badge.svg)](https://github.com/andylaijianbo/bastionsql/actions/workflows/release.yml)
-[![Go Report Card](https://goreportcard.com/badge/github.com/bastionsql/bastionsql)](https://goreportcard.com/report/github.com/bastionsql/bastionsql)
+[![Go Report Card](https://goreportcard.com/badge/github.com/andylaijianbo/bastionsql)](https://goreportcard.com/report/github.com/andylaijianbo/bastionsql)
 [![License: ISC](https://img.shields.io/badge/License-ISC-blue.svg)](./LICENSE)
 
 [English](./README.md) | **简体中文**
