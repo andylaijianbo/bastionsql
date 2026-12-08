@@ -55,6 +55,8 @@ export const en = {
         openNavigation: "Open navigation",
         closeNavigation: "Close navigation",
         mainNavigation: "Main navigation",
+        loadFailed: "Failed to load data",
+        retry: "Retry",
       },
       login: {
         title: "Sign in to BastionSQL Control Plane",

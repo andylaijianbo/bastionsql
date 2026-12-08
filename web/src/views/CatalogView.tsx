@@ -11,6 +11,7 @@ import CatalogDocumentation, { type DocTab } from "../components/catalog/Catalog
 import CatalogHeroCard from "../components/catalog/CatalogHeroCard";
 import CatalogRequestForm from "../components/catalog/CatalogRequestForm";
 import { EmptyState, NoticeBanner, PageHeader } from "../components/ui";
+import QueryError from "../components/QueryError";
 
 interface CatalogViewProps {
   onNavigate: (tab: TabId, apiId?: string) => void;
@@ -248,6 +249,8 @@ export default function CatalogView({ onNavigate }: CatalogViewProps) {
   return (
     <div className="space-y-6">
       <PageHeader title={t("catalog.title")} subtitle={t("catalog.subtitle")} />
+
+      <QueryError queries={[apisQ, consQ, bindQ, reqsQ, invQ, sysQ, openApiQ]} />
 
       <div className="grid gap-6 lg:grid-cols-[310px_1fr]">
         <CatalogDirectoryRail

@@ -15,6 +15,7 @@ import {
   inputCls,
   selectCls,
 } from "../components/ui";
+import QueryError from "../components/QueryError";
 
 export default function DatasourcesView() {
   const { t } = useTranslation();
@@ -82,6 +83,8 @@ export default function DatasourcesView() {
   return (
     <div className="space-y-6">
       <PageHeader title={t("datasources.title")} subtitle={t("datasources.subtitle")} />
+
+      <QueryError queries={[dsQ]} />
 
       {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
 

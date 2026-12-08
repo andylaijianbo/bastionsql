@@ -6,6 +6,7 @@ import { api, type APIDefinitionPayload } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import type { ThemeMode } from "../theme";
 import { EmptyState, NoticeBanner } from "../components/ui";
+import QueryError from "../components/QueryError";
 import { useDebugRun } from "../hooks/useDebugRun";
 import { useDraftEditor } from "../hooks/useDraftEditor";
 import { ApiCatalogRail } from "./studio/ApiCatalogRail";
@@ -176,6 +177,8 @@ export default function StudioView({ initialApiId, theme = "dark" }: StudioViewP
       />
 
       <div className="min-w-0 space-y-5">
+        <QueryError queries={[apisQ, dsQ, compsQ]} />
+
         {showNewModal && (
           <NewApiPanel
             value={newApi}

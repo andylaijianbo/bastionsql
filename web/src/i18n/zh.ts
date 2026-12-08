@@ -55,6 +55,8 @@ export const zh = {
         openNavigation: "打开导航",
         closeNavigation: "关闭导航",
         mainNavigation: "主导航",
+        loadFailed: "数据加载失败",
+        retry: "重试",
       },
       login: {
         title: "登录 BastionSQL 控制面",

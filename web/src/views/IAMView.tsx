@@ -9,6 +9,7 @@ import IAMUsersPanel from "../components/iam/IAMUsersPanel";
 import IAMWebhooksPanel from "../components/iam/IAMWebhooksPanel";
 import { useCan } from "../components/permissions";
 import { NoticeBanner, PageHeader } from "../components/ui";
+import QueryError from "../components/QueryError";
 
 export default function IAMView({ currentAccountId }: { currentAccountId: string }) {
   const { t } = useTranslation();
@@ -136,6 +137,8 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
 
   return (
     <div className="space-y-6">
+      <QueryError queries={[accountsQ, rolesQ, policyQ, webhooksQ]} />
+
       <PageHeader
         title={t("iam.title")}
         subtitle={t("iam.subtitle")}

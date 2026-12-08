@@ -7,6 +7,7 @@ import BindingsPanel from "../components/consumers/BindingsPanel";
 import ConsumerListPanel from "../components/consumers/ConsumerListPanel";
 import DataPlaneSandbox from "../components/consumers/DataPlaneSandbox";
 import { CopyButton, NoticeBanner, PageHeader, btnSecondaryCls } from "../components/ui";
+import QueryError from "../components/QueryError";
 
 interface ConsumersViewProps {
   initialApiId?: string;
@@ -145,6 +146,8 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
   return (
     <div className="space-y-6">
       <PageHeader title={t("consumers.title")} subtitle={t("consumers.subtitle")} />
+
+      <QueryError queries={[consQ, bindQ, apisQ, sysQ]} />
 
       {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
 

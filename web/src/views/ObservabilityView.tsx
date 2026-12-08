@@ -16,6 +16,7 @@ import {
   inputCls,
   selectCls,
 } from "../components/ui";
+import QueryError from "../components/QueryError";
 
 export default function ObservabilityView() {
   const { t } = useTranslation();
@@ -94,6 +95,8 @@ export default function ObservabilityView() {
 
   return (
     <div className="space-y-6">
+      <QueryError queries={[invQ, audQ]} />
+
       <PageHeader
         title={t("observability.title")}
         subtitle={t("observability.subtitle")}

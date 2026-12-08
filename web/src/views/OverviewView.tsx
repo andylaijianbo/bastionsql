@@ -5,6 +5,7 @@ import { api } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import type { TabId } from "../App";
 import { Badge, CopyButton, EmptyState, MethodBadge, Panel } from "../components/ui";
+import QueryError from "../components/QueryError";
 
 interface OverviewViewProps {
   onNavigate: (tab: TabId, apiId?: string) => void;
@@ -35,6 +36,8 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
 
   return (
     <div className="space-y-6">
+      <QueryError queries={[sysQ, apisQ, candsQ, consQ, invQ, audQ]} />
+
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">{t("overview.title")}</h1>
         <p className="mt-1 text-sm text-[var(--text-secondary)]">{t("overview.subtitle")}</p>

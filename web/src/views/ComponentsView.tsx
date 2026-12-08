@@ -17,6 +17,7 @@ import {
   inputCls,
   selectCls,
 } from "../components/ui";
+import QueryError from "../components/QueryError";
 
 const STARTER_SPECS: Record<ComponentKind, Record<string, unknown>> = {
   param_schema: {
@@ -196,6 +197,8 @@ export default function ComponentsView() {
           </div>
         }
       />
+
+      <QueryError queries={[compsQ]} />
 
       {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
 

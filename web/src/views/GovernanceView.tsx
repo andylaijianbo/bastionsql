@@ -10,6 +10,7 @@ import GovernanceFilterBar from "../components/governance/GovernanceFilterBar";
 import GovernanceQueueTabs from "../components/governance/GovernanceQueueTabs";
 import type { FilterState, QueueTab } from "../components/governance/types";
 import { EmptyState, NoticeBanner, PageHeader } from "../components/ui";
+import QueryError from "../components/QueryError";
 
 export default function GovernanceView() {
   const { t } = useTranslation();
@@ -88,6 +89,8 @@ export default function GovernanceView() {
   return (
     <div className="space-y-6">
       <PageHeader title={t("governance.title")} subtitle={t("governance.subtitle")} />
+
+      <QueryError queries={[candsQ, reqsQ]} />
 
       <GovernanceQueueTabs
         queueTab={queueTab}
