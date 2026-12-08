@@ -26,6 +26,7 @@ jobs:
         run: |
           npm --prefix web ci
           npm --prefix web run typecheck
+          npm --prefix web test
           npm --prefix web run build
           if find web/dist -name '*.map' | grep -q .; then
             echo "ERROR: sourcemap files leaked into web/dist"
@@ -36,11 +37,18 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Verify Go vet & module manifest integrity
+      - name: Verify formatting, Go vet & module manifest integrity
         env:
           CGO_ENABLED: "0"
         run: |
+          unformatted=$(gofmt -l cmd internal)
+          if [ -n "${unformatted}" ]; then
+            echo "Unformatted Go files:"
+            echo "${unformatted}"
+            exit 1
+          fi
           go vet ./...
+          go mod tidy
           git diff --exit-code go.mod go.sum
 
       - name: Run pure-Go unit tests (CGO_ENABLED=0)
@@ -96,6 +104,37 @@ jobs:
   test-race:
     name: Race Detector Tests (CGO_ENABLED=1)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: bastionsql
+          POSTGRES_PASSWORD: bastionsql
+          POSTGRES_DB: bastionsql
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U bastionsql"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: bastionsql
+          MYSQL_DATABASE: bastionsql
+          MYSQL_USER: bastionsql
+          MYSQL_PASSWORD: bastionsql
+        ports:
+          - "3306:3306"
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -ubastionsql -pbastionsql"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      BASTION_TEST_PG_URL: postgres://bastionsql:bastionsql@127.0.0.1:5432/bastionsql?sslmode=disable
+      BASTION_TEST_MYSQL_URL: mysql://bastionsql:bastionsql@127.0.0.1:3306/bastionsql?parseTime=true
     steps:
       - uses: actions/checkout@v4
 
@@ -114,10 +153,92 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Run Go test suite with -race (CGO_ENABLED=1)
+      - name: Run Go test suite with -race against PG 16 and MySQL 8.4
         env:
           CGO_ENABLED: "1"
-        run: go test -race -v ./...
+        run: |
+          go test -race -v -coverprofile=coverage.out -coverpkg=./internal/... ./...
+
+      - name: Enforce internal/ coverage floor
+        run: |
+          total=$(go tool cover -func=coverage.out | tail -n 1 | awk '{print $3}' | tr -d '%')
+          echo "internal/ coverage: ${total}%"
+          awk -v t="${total}" 'BEGIN { if (t + 0 < 60) { print "ERROR: coverage " t "% is below 60% floor"; exit 1 } }'
+
+  browser-e2e:
+    name: Playwright E2E (Go single binary workbench)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            tests/e2e-go/package-lock.json
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build embedded web assets and single binary
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+          go build -trimpath -o bastionsql ./cmd/bastionsql
+
+      - name: Install Playwright and Chromium
+        working-directory: tests/e2e-go
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Start demo and run browser E2E
+        env:
+          BASTION_BASE_URL: http://127.0.0.1:4188
+        run: |
+          set -euo pipefail
+          ./bastionsql demo --host 127.0.0.1 --port 4188 > demo.log 2>&1 &
+          demo_pid=$!
+          trap 'kill "${demo_pid}" >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 60); do
+            if ./bastionsql healthcheck --url http://127.0.0.1:4188/readyz --timeout 1s >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          node tests/e2e-go/workbench.spec.mjs
+
+  supply-chain-scan:
+    name: Vulnerability & SBOM Scan (non-blocking)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      - name: Run govulncheck
+        run: govulncheck ./...
+
+      - name: Generate SBOM (Syft)
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          artifact-name: bastionsql-sbom.spdx.json
 
   container-distroless-smoke:
     name: Distroless Container Build & Healthcheck Smoke

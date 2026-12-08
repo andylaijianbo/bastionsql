@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,9 +19,12 @@ import (
 	"github.com/bastionsql/bastionsql/internal/engine/executor"
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	"github.com/bastionsql/bastionsql/internal/engine/ratelimit"
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/observability"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
@@ -293,7 +295,7 @@ func (s *ExecutionService) AuthenticateConsumer(ctx context.Context, bearerToken
 
 func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeRequest) (ConsumeResponse, error) {
 	started, traceID := time.Now(), observability.FromContext(ctx).TraceID
-	env, channel := defaultStr(req.Environment, "prod"), defaultStr(req.Channel, "http")
+	env, channel := environment.Default(req.Environment), text.FirstNonEmpty(req.Channel, "http")
 
 	consumer, err := s.resolveConsumerAndCheckCIDR(ctx, req)
 	if err != nil {
@@ -353,8 +355,8 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 
 	execSQL, execParams, maxRows := ir.SQL, coercedParams, ir.Limits.MaxRows
 	dialectHint, dsEnvHint, hasHint := s.catalog.GetDialectHint(ctx, ir.DataSource)
-	if ir.Kind == contract.KindSQLRead {
-		dialect := defaultStr(dialectHint, "postgresql")
+	if ir.Kind == contract.KindSQLRead || ir.Kind == contract.KindPythonTransform {
+		dialect := text.FirstNonEmpty(dialectHint, "postgresql")
 		if execSQL, execParams, err = guardrails.ApplyOBORowScope(execSQL, dialect, ir.Agentic, obo, execParams); err != nil {
 			return ConsumeResponse{}, err
 		}
@@ -379,7 +381,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		}
 	}
 	execCtx := executor.ExecutionContext{
-		APIID: req.APIID, Environment: env, Kind: ir.Kind, Mode: defaultStr(req.Mode, "consume"), DataSourceID: ir.DataSource,
+		APIID: req.APIID, Environment: env, Kind: ir.Kind, Mode: text.FirstNonEmpty(req.Mode, "consume"), DataSourceID: ir.DataSource,
 		SQL: execSQL, Params: execParams, TimeoutMs: ir.Limits.TimeoutMs, MaxRows: maxRows,
 		IdempotencyKey: req.IdempotencyKey, ApprovalTicketID: req.ApprovalTicketID, Definition: &def,
 	}
@@ -440,7 +442,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 }
 
 func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (ConsumeResponse, error) {
-	traceID, env := observability.FromContext(ctx).TraceID, defaultStr(req.Environment, "prod")
+	traceID, env := observability.FromContext(ctx).TraceID, environment.Default(req.Environment)
 	if err := guardrails.RejectSpoofedActorParams(req.Params); err != nil {
 		return ConsumeResponse{}, err
 	}
@@ -744,11 +746,9 @@ func (s *ExecutionService) recordInvocation(consumerID, bindingID, apiID string,
 	if s.store == nil || apiID == "" || s.closed.Load() {
 		return
 	}
-	var b [8]byte
-	_, _ = rand.Read(b[:])
 	select {
 	case s.invCh <- store.InvocationRecord{
-		ID: "inv_" + hex.EncodeToString(b[:]), ConsumerID: consumerID, BindingID: bindingID,
+		ID: ids.New("inv_", 8), ConsumerID: consumerID, BindingID: bindingID,
 		APIID: apiID, ReleaseNo: releaseNo, Environment: env, Channel: channel, Outcome: outcome, ErrorCode: errorCode,
 		DurationMs: int(time.Since(started).Milliseconds()), RowCount: rowCount, ReturnedFields: returnedFields, ParamHash: paramHash, TraceID: traceID,
 	}:
@@ -757,12 +757,6 @@ func (s *ExecutionService) recordInvocation(consumerID, bindingID, apiID string,
 	}
 }
 
-func defaultStr(s, fb string) string {
-	if t := strings.TrimSpace(s); t != "" {
-		return t
-	}
-	return fb
-}
 func clampPositive(reqVal, defVal, floor int) int {
 	v := defVal
 	if v <= 0 {

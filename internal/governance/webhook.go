@@ -15,11 +15,16 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
+const webhookLeaseTTL = 2 * time.Minute
+
 // WebhookDispatcher delivers control-plane domain events asynchronously to subscribed HMAC-signed webhook endpoints.
 type WebhookDispatcher struct {
+	// owner identifies this process in cross-replica delivery leases.
+	owner       string
 	store       store.Store
 	client      *http.Client
 	validateURL func(string) error
@@ -44,6 +49,7 @@ func NewWebhookDispatcher(st store.Store, client *http.Client, validateURL func(
 		store:       st,
 		client:      client,
 		validateURL: validateURL,
+		owner:       ids.New("inst_", 16),
 		ch:          make(chan store.DomainEvent, 256),
 		stopCh:      make(chan struct{}),
 	}
@@ -178,6 +184,7 @@ func (d *WebhookDispatcher) dispatchEvent(ctx context.Context, ev store.DomainEv
 	if d.store == nil {
 		return
 	}
+	ev.EnsureID()
 	force := strings.HasPrefix(ev.Type, "webhook.")
 	if force {
 		d.InvalidateCache()
@@ -197,8 +204,36 @@ func (d *WebhookDispatcher) dispatchEvent(ctx context.Context, ev store.DomainEv
 				return
 			}
 		}
-		_, _ = d.deliverWithRetry(ctx, hk, ev.Type, payload, 3)
+		if !d.claimDelivery(ctx, hk, ev) {
+			continue
+		}
+		status, _ := d.deliverWithRetry(ctx, hk, ev.Type, payload, 3)
+		outcome := "failed"
+		if status >= 200 && status < 300 {
+			outcome = "delivered"
+		}
+		d.completeDelivery(hk.ID, ev.ID, outcome)
 	}
+}
+
+// claimDelivery reserves the (webhook, event) pair for this replica. Another
+// replica that already delivered or holds an unexpired lease returns false.
+func (d *WebhookDispatcher) claimDelivery(ctx context.Context, hk store.WebhookRecord, ev store.DomainEvent) bool {
+	now := time.Now().UTC()
+	ok, err := d.store.ClaimWebhookDelivery(ctx, store.WebhookDeliveryRecord{
+		DeliveryKey: hk.ID + ":" + ev.ID,
+		WebhookID:   hk.ID,
+		EventID:     ev.ID,
+		EventType:   ev.Type,
+		Owner:       d.owner,
+	}, now, now.Add(webhookLeaseTTL))
+	return err == nil && ok
+}
+
+func (d *WebhookDispatcher) completeDelivery(webhookID, eventID, status string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = d.store.CompleteWebhookDelivery(ctx, webhookID+":"+eventID, d.owner, status, time.Now().UTC())
 }
 
 func (d *WebhookDispatcher) SendTest(ctx context.Context, webhookID string) (int, error) {
@@ -230,7 +265,7 @@ func (d *WebhookDispatcher) deliverWithRetry(ctx context.Context, hk store.Webho
 			return 0, err
 		}
 	}
-	deliveryID := newRandomID("del_")
+	deliveryID := ids.New("del_", 16)
 	var lastStatus int
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {

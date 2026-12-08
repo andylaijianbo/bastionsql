@@ -11,7 +11,8 @@ import (
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
-	"github.com/bastionsql/bastionsql/internal/store/sqlite"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
+	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
 )
@@ -20,7 +21,7 @@ type ReadinessInfo struct {
 	Version, Mode, Role, Dialect string
 	WasmWarmupMs                 int64
 	Policy                       *policy.Policy
-	Store                        sqlite.MigrationStatus
+	Store                        store.MigrationStatus
 	Ping                         func(context.Context) error
 	DroppedInvocations           func() uint64
 }
@@ -123,7 +124,7 @@ func Mount(r chi.Router, info ReadinessInfo, metrics ...*Metrics) {
 	if len(metrics) > 0 && metrics[0] != nil {
 		m = metrics[0]
 	}
-	ver := httpx.FirstNonEmpty(info.Version, "dev")
+	ver := text.FirstNonEmpty(info.Version, "dev")
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": "bastionsql", "version": ver})
@@ -154,7 +155,7 @@ func Mount(r chi.Router, info ReadinessInfo, metrics ...*Metrics) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusOK)
-		role, mode := httpx.FirstNonEmpty(info.Role, "all"), httpx.FirstNonEmpty(info.Mode, "server")
+		role, mode := text.FirstNonEmpty(info.Role, "all"), text.FirstNonEmpty(info.Mode, "server")
 		var b strings.Builder
 		fmt.Fprintf(&b,
 			"# TYPE bastionsql_up gauge\nbastionsql_up{role=%q,mode=%q,version=%q} 1\n"+

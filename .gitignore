@@ -1,29 +1,36 @@
+# Frontend dependencies and build output
 node_modules/
-test-results/
-playwright-report/
-# The isolated tool environments under tools/ are installed per machine, never
-# part of the source tree (the pinned manifests and lock files are committed).
-# tools/helm/bin holds the downloaded helm release binary, fetched by
-# tools/helm/install.js after a checksum check and never committed.
-tools/helm/bin/
-.venv/
-__pycache__/
-.DS_Store
-Thumbs.db
-*.log
-.worktrees/
-.cache/
-apis/*/.state/lock.json
-*.sqlite
-*.sqlite-*
-output/
-# Go & React (go-v1)
-/bastionsql
-/bastionsql.exe
-dist/
 web/node_modules/
 web/tsconfig.tsbuildinfo
 web/dist/*
 !web/dist/.gitkeep
-tests/interop/node/node_modules/
+dist/
+
+# Go build output
+/bastionsql
+/bastionsql.exe
+output/
+
+# Test and browser artifacts
+test-results/
+playwright-report/
+*.log
+
+# Local databases and caches
+*.db
+*.sqlite
+*.sqlite-*
+.cache/
+.worktrees/
+
+# Python interop test environment
+.venv/
+__pycache__/
 tests/interop/python/.venv/
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+
+# Go build backups on Windows
+*.exe~

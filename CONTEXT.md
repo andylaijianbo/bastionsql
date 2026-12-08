@@ -1,6 +1,9 @@
-# DataAPI Studio
+# BastionSQL
 
-DataAPI Studio is an internal data API platform for SQL and Python data developers. It exists to turn governed SQL-backed data access into reusable HTTP APIs without depending on Java application development.
+BastionSQL is a governed SQL-to-API and dual-plane MCP gateway. It turns
+reviewed SQL capabilities into versioned HTTP APIs and MCP tools for AI agents,
+with field masking, write approval, idempotency, and a tamper-evident audit
+chain enforced by a single Go binary.
 
 ## Language
 

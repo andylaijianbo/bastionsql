@@ -2,18 +2,18 @@ package demo
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/governance"
+	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/surface/httpcontrol"
 	_ "modernc.org/sqlite"
 )
 
@@ -30,14 +30,12 @@ const (
 )
 
 type SeededInfo struct {
-	BusinessDB             *sql.DB
+	BusinessDB              *sql.DB
 	Datasource, PendingCand string
 }
 
 func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*SeededInfo, error) {
-	var rb [6]byte
-	_, _ = rand.Read(rb[:])
-	bizDSN := fmt.Sprintf("file:bastion_demo_biz_%s?mode=memory&cache=shared", hex.EncodeToString(rb[:]))
+	bizDSN := fmt.Sprintf("file:bastion_demo_biz_%s?mode=memory&cache=shared", ids.Hex(6))
 	bizDB, err := sql.Open("sqlite", bizDSN)
 	if err != nil {
 		return nil, fmt.Errorf("open demo business sqlite: %w", err)
@@ -52,7 +50,7 @@ func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*Seeded
 	}, store.DatasourceConnection{RawPath: bizDSN}); err != nil {
 		return fail(err)
 	}
-	pwHash, err := httpcontrol.HashPassword(DemoPassword)
+	pwHash, err := authn.HashPassword(DemoPassword)
 	if err != nil {
 		return fail(err)
 	}
@@ -60,11 +58,11 @@ func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*Seeded
 		rec   store.AccountRecord
 		token string
 	}{
-		{store.AccountRecord{ID: "admin", Name: "Platform Admin", Kind: "human", Roles: []string{"admin", "reviewer", "author"}, Team: "platform", Status: "active", PasswordHash: pwHash}, DemoAdminToken},
-		{store.AccountRecord{ID: "reviewer", Name: "Security Reviewer", Kind: "human", Roles: []string{"reviewer"}, Team: "security", Status: "active", PasswordHash: pwHash}, DemoReviewerToken},
-		{store.AccountRecord{ID: "author", Name: "API Author", Kind: "human", Roles: []string{"author"}, Team: "commerce", Status: "active", PasswordHash: pwHash}, DemoAuthorToken},
-		{store.AccountRecord{ID: "alice", Name: "Alice Chen", Kind: "human", Roles: []string{"author"}, Team: "sales", Department: "sales", Region: "cn-east", Status: "active", PasswordHash: pwHash}, DemoAliceOBOToken},
-		{store.AccountRecord{ID: "bob", Name: "Bob Miller", Kind: "human", Roles: []string{"viewer"}, Team: "finance", Department: "finance", Region: "us-west", Status: "active", PasswordHash: pwHash}, DemoBobOBOToken},
+		{store.AccountRecord{ID: "admin", Name: "Platform Admin", Kind: "human", Roles: []string{rbac.RoleAdmin, rbac.RoleReviewer, rbac.RoleAuthor}, Team: "platform", Status: "active", PasswordHash: pwHash}, DemoAdminToken},
+		{store.AccountRecord{ID: "reviewer", Name: "Security Reviewer", Kind: "human", Roles: []string{rbac.RoleReviewer}, Team: "security", Status: "active", PasswordHash: pwHash}, DemoReviewerToken},
+		{store.AccountRecord{ID: "author", Name: "API Author", Kind: "human", Roles: []string{rbac.RoleAuthor}, Team: "commerce", Status: "active", PasswordHash: pwHash}, DemoAuthorToken},
+		{store.AccountRecord{ID: "alice", Name: "Alice Chen", Kind: "human", Roles: []string{rbac.RoleAuthor}, Team: "sales", Department: "sales", Region: "cn-east", Status: "active", PasswordHash: pwHash}, DemoAliceOBOToken},
+		{store.AccountRecord{ID: "bob", Name: "Bob Miller", Kind: "human", Roles: []string{rbac.RoleViewer}, Team: "finance", Department: "finance", Region: "us-west", Status: "active", PasswordHash: pwHash}, DemoBobOBOToken},
 	}
 	for _, a := range accounts {
 		if err := st.UpsertAccount(ctx, a.rec); err != nil {

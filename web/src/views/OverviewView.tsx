@@ -2,8 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Activity, ArrowRight, Cpu, Database, FileCheck2, ShieldCheck, Users } from "lucide-react";
 import { api } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import type { TabId } from "../App";
 import { Badge, CopyButton, EmptyState, MethodBadge, Panel } from "../components/ui";
+import QueryError from "../components/QueryError";
 
 interface OverviewViewProps {
   onNavigate: (tab: TabId, apiId?: string) => void;
@@ -11,12 +13,12 @@ interface OverviewViewProps {
 
 export default function OverviewView({ onNavigate }: OverviewViewProps) {
   const { t } = useTranslation();
-  const sysQ = useQuery({ queryKey: ["systemInfo"], queryFn: api.getSystemInfo });
-  const apisQ = useQuery({ queryKey: ["apis"], queryFn: api.listAPIs });
-  const candsQ = useQuery({ queryKey: ["candidates"], queryFn: () => api.listCandidates() });
-  const consQ = useQuery({ queryKey: ["consumers"], queryFn: api.listConsumers });
-  const invQ = useQuery({ queryKey: ["invocations"], queryFn: api.listInvocations });
-  const audQ = useQuery({ queryKey: ["audit"], queryFn: api.listAudit });
+  const sysQ = useQuery({ queryKey: queryKeys.systemInfo, queryFn: api.getSystemInfo });
+  const apisQ = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs });
+  const candsQ = useQuery({ queryKey: queryKeys.candidates, queryFn: () => api.listCandidates() });
+  const consQ = useQuery({ queryKey: queryKeys.consumers, queryFn: api.listConsumers });
+  const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations });
+  const audQ = useQuery({ queryKey: queryKeys.audit, queryFn: api.listAudit });
 
   const sys = sysQ.data;
   const apis = apisQ.data?.items || [];
@@ -34,6 +36,8 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
 
   return (
     <div className="space-y-6">
+      <QueryError queries={[sysQ, apisQ, candsQ, consQ, invQ, audQ]} />
+
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">{t("overview.title")}</h1>
         <p className="mt-1 text-sm text-[var(--text-secondary)]">{t("overview.subtitle")}</p>
@@ -150,10 +154,10 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                    <th className="px-4 py-2.5 font-medium">API</th>
-                    <th className="px-4 py-2.5 font-medium">Endpoint</th>
-                    <th className="px-4 py-2.5 font-medium">Kind</th>
-                    <th className="px-4 py-2.5 text-right font-medium">Release</th>
+                    <th className="px-4 py-2.5 font-medium">{t("common.api")}</th>
+                    <th className="px-4 py-2.5 font-medium">{t("common.endpoint")}</th>
+                    <th className="px-4 py-2.5 font-medium">{t("common.kind")}</th>
+                    <th className="px-4 py-2.5 text-right font-medium">{t("common.release")}</th>
                   </tr>
                 </thead>
                 <tbody>

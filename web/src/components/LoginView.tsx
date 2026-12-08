@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, Eye, EyeOff, Lock, Moon, Shield, ShieldCheck, Sun } from "lucide-react";
-import { api, type SessionPayload } from "../api/client";
+import { api, errorMessage, type SessionPayload } from "../api/client";
 import { persistLocale, type SupportedLocale } from "../i18n";
 import type { ThemeMode } from "../theme";
 import { Badge, NoticeBanner, btnPrimaryCls, inputCls } from "./ui";
@@ -36,7 +36,7 @@ export default function LoginView({ theme, onToggleTheme, onSuccess }: LoginView
       const res = await api.login(username.trim(), password);
       onSuccess(res);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(errorMessage(err));
     } finally {
       setSubmitting(false);
     }
@@ -188,7 +188,7 @@ export default function LoginView({ theme, onToggleTheme, onSuccess }: LoginView
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    aria-label="Toggle password visibility"
+                    aria-label={t("login.togglePasswordVisibility")}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}

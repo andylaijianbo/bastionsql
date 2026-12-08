@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "./queryKeys";
+import { newTraceparent, traceIdFromResponse } from "./trace";
 
 export interface BastionApiErrorPayload {
   code: string;
@@ -27,6 +29,11 @@ export class BastionApiError extends Error {
   }
 }
 
+/** Canonical human-readable message for an unknown thrown value. */
+export function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 let inMemoryCsrfToken = "";
 
 export function setCsrfToken(token?: string): void {
@@ -48,6 +55,9 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
   }
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && inMemoryCsrfToken) {
     headers.set("X-Bastion-CSRF", inMemoryCsrfToken);
+  }
+  if (!headers.has("traceparent")) {
+    headers.set("traceparent", newTraceparent());
   }
 
   const res = await fetch(url, {
@@ -73,11 +83,14 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
         window.dispatchEvent(new CustomEvent("bastion:unauthorized"));
       }
     }
-    const errObj =
+    const errObj: BastionApiErrorPayload =
       parsed && typeof parsed === "object" && "error" in parsed
         ? ((parsed as { error: BastionApiErrorPayload }).error || { code: "HTTP_ERROR", message: `HTTP ${res.status}` })
         : { code: "HTTP_ERROR", message: typeof parsed === "string" ? parsed : `HTTP ${res.status}` };
-    throw new BastionApiError(res.status, errObj);
+    throw new BastionApiError(res.status, {
+      ...errObj,
+      traceId: errObj.traceId || traceIdFromResponse(res),
+    });
   }
   return parsed as T;
 }
@@ -187,6 +200,8 @@ export interface APIDefinitionPayload {
   fields?: FieldDef[];
 }
 
+export type APIExecutionMeta = APIDefinitionPayload["api"];
+
 export interface APIListItem {
   id: string;
   name: string;
@@ -240,7 +255,7 @@ export interface CandidateItem {
     riskLevel?: string;
     requiredRole?: string;
     ruleHits?: string[];
-    reasons?: string[];
+    reasons?: Array<{ code: string; params?: Record<string, string>; text?: string }>;
     diff?: {
       hasBaseRelease?: boolean;
       sqlChanged?: boolean;
@@ -615,31 +630,31 @@ export function useDomainEvents(enabled: boolean): void {
         // fallback to targeted refresh
       }
       if (!evType || evType.startsWith("datasource")) {
-        void qc.invalidateQueries({ queryKey: ["datasources"] });
+        void qc.invalidateQueries({ queryKey: queryKeys.datasources });
       }
       if (!evType || evType.startsWith("api") || evType.startsWith("release") || evType.startsWith("candidate")) {
-        void qc.invalidateQueries({ queryKey: ["apis"] });
-        void qc.invalidateQueries({ queryKey: ["apiDetail"] });
-        void qc.invalidateQueries({ queryKey: ["candidates"] });
+        void qc.invalidateQueries({ queryKey: queryKeys.apis });
+        void qc.invalidateQueries({ queryKey: queryKeys.apiDetailAll });
+        void qc.invalidateQueries({ queryKey: queryKeys.candidates });
       }
       if (!evType || evType.startsWith("consumer") || evType.startsWith("binding") || evType.startsWith("access_request")) {
-        void qc.invalidateQueries({ queryKey: ["consumers"] });
-        void qc.invalidateQueries({ queryKey: ["bindings"] });
-        void qc.invalidateQueries({ queryKey: ["accessRequests"] });
+        void qc.invalidateQueries({ queryKey: queryKeys.consumers });
+        void qc.invalidateQueries({ queryKey: queryKeys.bindings });
+        void qc.invalidateQueries({ queryKey: queryKeys.accessRequests });
       }
       if (!evType || evType.startsWith("component")) {
-        void qc.invalidateQueries({ queryKey: ["components"] });
+        void qc.invalidateQueries({ queryKey: queryKeys.components });
       }
       if (!evType || evType.startsWith("account") || evType.startsWith("role")) {
-        void qc.invalidateQueries({ queryKey: ["accounts"] });
-        void qc.invalidateQueries({ queryKey: ["roles"] });
-        void qc.invalidateQueries({ queryKey: ["authorTokens"] });
+        void qc.invalidateQueries({ queryKey: queryKeys.accounts });
+        void qc.invalidateQueries({ queryKey: queryKeys.roles });
+        void qc.invalidateQueries({ queryKey: queryKeys.authorTokensAll });
       }
       if (!evType || evType.startsWith("webhook")) {
-        void qc.invalidateQueries({ queryKey: ["webhooks"] });
+        void qc.invalidateQueries({ queryKey: queryKeys.webhooks });
       }
-      void qc.invalidateQueries({ queryKey: ["audit"] });
-      void qc.invalidateQueries({ queryKey: ["invocations"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.audit });
+      void qc.invalidateQueries({ queryKey: queryKeys.invocations });
     };
     es.addEventListener("domain", onDomain);
     return () => {

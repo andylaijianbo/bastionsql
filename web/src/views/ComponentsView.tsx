@@ -2,7 +2,8 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Blocks, Plus, Trash2 } from "lucide-react";
-import { api, type ComponentKind, type ComponentRecord } from "../api/client";
+import { api, errorMessage, type ComponentKind, type ComponentRecord } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import {
   Badge,
   CopyButton,
@@ -10,11 +11,13 @@ import {
   NoticeBanner,
   PageHeader,
   Panel,
+  btnDangerSmCls,
   btnPrimaryCls,
   btnSecondaryCls,
   inputCls,
   selectCls,
 } from "../components/ui";
+import QueryError from "../components/QueryError";
 
 const STARTER_SPECS: Record<ComponentKind, Record<string, unknown>> = {
   param_schema: {
@@ -58,7 +61,7 @@ const STARTER_SPECS: Record<ComponentKind, Record<string, unknown>> = {
 export default function ComponentsView() {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const compsQ = useQuery({ queryKey: ["components"], queryFn: () => api.listComponents() });
+  const compsQ = useQuery({ queryKey: queryKeys.components, queryFn: () => api.listComponents() });
   const items = compsQ.data?.items || [];
 
   const [kindFilter, setKindFilter] = useState<string>("all");
@@ -137,9 +140,9 @@ export default function ComponentsView() {
       });
       setSelectedId(saved.id);
       setNotice({ kind: "ok", text: `${t("components.savedNotice")} (${saved.id})` });
-      await qc.invalidateQueries({ queryKey: ["components"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.components });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setBusy(false);
     }
@@ -152,9 +155,9 @@ export default function ComponentsView() {
       await api.deleteComponent(id);
       setNotice({ kind: "ok", text: `${t("components.deletedNotice")} (${id})` });
       if (selectedId === id) setSelectedId("");
-      await qc.invalidateQueries({ queryKey: ["components"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.components });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setBusy(false);
     }
@@ -195,6 +198,8 @@ export default function ComponentsView() {
         }
       />
 
+      <QueryError queries={[compsQ]} />
+
       {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
 
       <div className="grid gap-6 xl:grid-cols-[1.1fr_1fr]">
@@ -228,7 +233,7 @@ export default function ComponentsView() {
                               ev.stopPropagation();
                               void handleDelete(comp.id);
                             }}
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--danger-fg)] transition hover:opacity-90"
+                            className={btnDangerSmCls}
                           >
                             <Trash2 className="h-3 w-3" />
                             {t("components.deleteBtn")}

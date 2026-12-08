@@ -14,6 +14,15 @@ service:
   type: ClusterIP
   port: 4174
 
+# Inbound TLS. Create the Secret before installing; the server requires both
+# files and refuses to start when only one is configured.
+tls:
+  enabled: false
+  existingSecret: bastionsql-tls
+  certKey: tls.crt
+  keyKey: tls.key
+  mountPath: /etc/bastionsql/tls
+
 env:
   storeDialect: postgresql
   existingSecret: bastionsql-secrets
@@ -21,6 +30,19 @@ env:
   trustProxy: "false"
   allowedHosts: ""
   dataPlaneUrl: ""
+  invocationRetentionDays: "90"
+  # Written daily when set; use a path on a writable volume, e.g. /data/audit-checkpoint.json.
+  auditCheckpointFile: ""
+  # Optional external sink that receives the daily checkpoint JSON.
+  auditCheckpointUrl: ""
+  # Prefer auditCheckpointTokenSecretKey so the bearer token stays in the Secret.
+  auditCheckpointToken: ""
+  auditCheckpointTokenSecretKey: ""
+  # Prefer redisSecretKey so the URL (with password) stays in the Secret.
+  redisUrl: ""
+  redisSecretKey: ""
+  pythonTransformEnabled: "false"
+  pythonBin: ""
 
 podSecurityContext:
   runAsNonRoot: true

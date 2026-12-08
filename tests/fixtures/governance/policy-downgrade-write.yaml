@@ -1,4 +1,0 @@
-version: "1"
-rules:
-  - id: R1
-    outcome: Passed

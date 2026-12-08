@@ -1,0 +1,261 @@
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { BookOpen, FileJson2, Shield, Terminal } from "lucide-react";
+import type { APIExecutionMeta, APIDefinitionPayload } from "../../api/client";
+import { Badge, CopyButton, Panel } from "../ui";
+
+export type DocTab = "http" | "mcp" | "examples" | "openapi";
+
+interface CodeSnippets {
+  curl: string;
+  ts: string;
+  mcpRpc: string;
+}
+
+interface CatalogDocumentationProps {
+  docTab: DocTab;
+  meta: APIExecutionMeta;
+  definition: APIDefinitionPayload;
+  mcpSchema: Record<string, unknown>;
+  toolName: string;
+  dataPlaneBase: string;
+  codeSnippets: CodeSnippets;
+  openApiData?: Record<string, unknown> | null;
+  onDocTabChange: (tab: DocTab) => void;
+}
+
+export default function CatalogDocumentation({
+  docTab,
+  meta,
+  definition,
+  mcpSchema,
+  toolName,
+  dataPlaneBase,
+  codeSnippets,
+  openApiData,
+  onDocTabChange,
+}: CatalogDocumentationProps) {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      <div
+        role="tablist"
+        aria-label={t("catalog.docChannelsLabel")}
+        className="flex flex-wrap gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 w-fit"
+      >
+        {(
+          [
+            { id: "http", label: t("catalog.tabHttp"), icon: <BookOpen className="h-3.5 w-3.5" /> },
+            { id: "mcp", label: t("catalog.tabMcp"), icon: <Shield className="h-3.5 w-3.5" /> },
+            { id: "examples", label: t("catalog.tabExamples"), icon: <Terminal className="h-3.5 w-3.5" /> },
+            { id: "openapi", label: t("catalog.tabOpenApi"), icon: <FileJson2 className="h-3.5 w-3.5" /> },
+          ] as { id: DocTab; label: string; icon: ReactNode }[]
+        ).map((item) => {
+          const active = docTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onDocTabChange(item.id)}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                active
+                  ? "bg-[var(--accent-soft)] text-[var(--accent-fg)] ring-1 ring-inset ring-[var(--accent-border)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {docTab === "http" && (
+        <div className="space-y-5">
+          <Panel title={t("catalog.requiredHeaders")} noPad>
+            <table className="w-full border-collapse text-left text-xs">
+              <tbody>
+                <tr className="border-b border-[var(--border-subtle)]">
+                  <td className="px-4 py-2.5 font-mono font-semibold text-[var(--text-primary)]">Authorization</td>
+                  <td className="px-4 py-2.5">
+                    <Badge tone="danger">{t("common.required")}</Badge>
+                  </td>
+                  <td className="px-4 py-2.5 text-[var(--text-secondary)]">{t("catalog.headerAuthDesc")}</td>
+                </tr>
+                {meta.agentic?.oboEnabled && (
+                  <tr className="border-b border-[var(--border-subtle)]">
+                    <td className="px-4 py-2.5 font-mono font-semibold text-[var(--text-primary)]">
+                      X-Delegated-User-Token
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <Badge tone={meta.agentic.oboRequired ? "danger" : "warning"}>
+                        {meta.agentic.oboRequired ? t("common.required") : t("common.optional")}
+                      </Badge>
+                    </td>
+                    <td className="px-4 py-2.5 text-[var(--text-secondary)]">{t("catalog.headerOboDesc")}</td>
+                  </tr>
+                )}
+                {meta.kind === "sql-write" && (
+                  <tr className="border-b border-[var(--border-subtle)]">
+                    <td className="px-4 py-2.5 font-mono font-semibold text-[var(--text-primary)]">Idempotency-Key</td>
+                    <td className="px-4 py-2.5">
+                      <Badge tone="danger">{t("common.required")}</Badge>
+                    </td>
+                    <td className="px-4 py-2.5 text-[var(--text-secondary)]">{t("catalog.headerIdemDesc")}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </Panel>
+
+          <div className="grid gap-5 xl:grid-cols-2">
+            <Panel title={t("catalog.paramsContract")} noPad>
+              {(definition.params || []).length > 0 ? (
+                <table className="w-full border-collapse text-left font-mono text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] text-[var(--text-muted)]">
+                      <th className="px-3.5 py-2 font-medium">{t("common.name")}</th>
+                      <th className="px-3.5 py-2 font-medium">{t("catalog.paramTypeSource")}</th>
+                      <th className="px-3.5 py-2 font-medium">{t("common.rule")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(definition.params || []).map((p) => (
+                      <tr key={p.name} className="border-b border-[var(--border-subtle)]/60 last:border-b-0">
+                        <td className="px-3.5 py-2 font-semibold text-[var(--text-primary)]">{p.name}</td>
+                        <td className="px-3.5 py-2 text-[var(--text-secondary)]">
+                          {p.type} / {p.source || "QUERY"}
+                        </td>
+                        <td className="px-3.5 py-2">
+                          <Badge tone={p.required ? "warning" : "neutral"}>
+                            {p.required
+                              ? t("common.required")
+                              : p.default !== undefined && p.default !== ""
+                              ? `default=${String(p.default)}`
+                              : t("common.optional")}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div className="p-4 text-xs text-[var(--text-muted)]">{t("catalog.noParamsDesc")}</div>
+              )}
+            </Panel>
+
+            <Panel title={t("catalog.fieldsContract")} noPad>
+              {(definition.fields || []).length > 0 ? (
+                <table className="w-full border-collapse text-left font-mono text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] text-[var(--text-muted)]">
+                      <th className="px-3.5 py-2 font-medium">{t("common.field")}</th>
+                      <th className="px-3.5 py-2 font-medium">{t("common.type")}</th>
+                      <th className="px-3.5 py-2 font-medium">{t("common.policy")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(definition.fields || []).map((f) => (
+                      <tr key={f.name} className="border-b border-[var(--border-subtle)]/60 last:border-b-0">
+                        <td className="px-3.5 py-2 font-semibold text-[var(--text-primary)]">{f.name}</td>
+                        <td className="px-3.5 py-2 text-[var(--text-secondary)]">{f.type}</td>
+                        <td className="px-3.5 py-2">
+                          <Badge
+                            tone={
+                              f.permission === "Allowed" ? "success" : f.permission === "Masked" ? "warning" : "danger"
+                            }
+                          >
+                            {f.permission === "Masked" ? `Masked (${f.mask || "redact"})` : f.permission}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div className="p-4 text-xs text-[var(--text-muted)]">{t("catalog.noFieldsDesc")}</div>
+              )}
+            </Panel>
+          </div>
+        </div>
+      )}
+
+      {docTab === "mcp" && (
+        <div className="grid gap-5 xl:grid-cols-2">
+          <Panel
+            title={t("catalog.mcpSchemaTitle")}
+            action={
+              <CopyButton
+                value={JSON.stringify(mcpSchema, null, 2)}
+                label={t("common.copy")}
+                copiedLabel={t("common.copied")}
+              />
+            }
+          >
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-[var(--text-muted)]">{t("catalog.mcpToolName")}:</span>
+              <Badge tone="accent">{toolName}</Badge>
+              <span className="text-[var(--text-muted)]">{t("catalog.mcpEndpoint")}:</span>
+              <code className="font-mono text-[var(--text-primary)]">{`${dataPlaneBase}/mcp`}</code>
+            </div>
+            <pre className="max-h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-[11px] text-[var(--accent-fg)]">
+              {JSON.stringify(mcpSchema, null, 2)}
+            </pre>
+          </Panel>
+
+          <Panel
+            title={t("catalog.mcpConfigTitle")}
+            action={<CopyButton value={codeSnippets.mcpRpc} label={t("common.copy")} copiedLabel={t("common.copied")} />}
+          >
+            <pre className="max-h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-[11px] text-[var(--success-fg)]">
+              {codeSnippets.mcpRpc}
+            </pre>
+          </Panel>
+        </div>
+      )}
+
+      {docTab === "examples" && (
+        <div className="grid gap-5 xl:grid-cols-2">
+          <Panel
+            title="cURL"
+            action={<CopyButton value={codeSnippets.curl} label={t("common.copy")} copiedLabel={t("common.copied")} />}
+          >
+            <pre className="whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-[11px] leading-relaxed text-[var(--accent-fg)]">
+              {codeSnippets.curl}
+            </pre>
+          </Panel>
+          <Panel
+            title="TypeScript Fetch"
+            action={<CopyButton value={codeSnippets.ts} label={t("common.copy")} copiedLabel={t("common.copied")} />}
+          >
+            <pre className="whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-[11px] leading-relaxed text-[var(--success-fg)]">
+              {codeSnippets.ts}
+            </pre>
+          </Panel>
+        </div>
+      )}
+
+      {docTab === "openapi" && (
+        <Panel
+          title={t("catalog.tabOpenApi")}
+          action={
+            openApiData && (
+              <CopyButton
+                value={JSON.stringify(openApiData, null, 2)}
+                label={t("common.copy")}
+                copiedLabel={t("common.copied")}
+              />
+            )
+          }
+        >
+          <pre className="max-h-[420px] overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-[11px] text-[var(--accent-fg)]">
+            {openApiData ? JSON.stringify(openApiData, null, 2) : t("common.loading")}
+          </pre>
+        </Panel>
+      )}
+    </>
+  );
+}

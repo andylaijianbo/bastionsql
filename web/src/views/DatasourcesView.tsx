@@ -2,7 +2,8 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, Database, KeyRound, Plus, Search, Table2, XCircle } from "lucide-react";
-import { api, type SchemaIntrospection } from "../api/client";
+import { api, errorMessage, type SchemaIntrospection } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import {
   Badge,
   EmptyState,
@@ -14,12 +15,13 @@ import {
   inputCls,
   selectCls,
 } from "../components/ui";
+import QueryError from "../components/QueryError";
 
 export default function DatasourcesView() {
   const { t } = useTranslation();
   const qc = useQueryClient();
 
-  const dsQ = useQuery({ queryKey: ["datasources"], queryFn: api.listDatasources });
+  const dsQ = useQuery({ queryKey: queryKeys.datasources, queryFn: api.listDatasources });
   const datasources = dsQ.data?.items || [];
 
   const [name, setName] = useState("");
@@ -39,9 +41,9 @@ export default function DatasourcesView() {
       setName("");
       setDsn("");
       setNotice({ kind: "ok", text: t("datasources.addedNotice") });
-      await qc.invalidateQueries({ queryKey: ["datasources"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.datasources });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     }
   };
 
@@ -51,7 +53,7 @@ export default function DatasourcesView() {
       const res = await api.testDatasource(id);
       setTestResults((prev) => ({ ...prev, [id]: res }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       setTestResults((prev) => ({ ...prev, [id]: { ok: false, latencyMs: 0, error: msg } }));
       setNotice({ kind: "err", text: msg });
     }
@@ -63,7 +65,7 @@ export default function DatasourcesView() {
       const schema = await api.introspectDatasource(id);
       setSchemaData(schema);
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     }
   };
 
@@ -81,6 +83,8 @@ export default function DatasourcesView() {
   return (
     <div className="space-y-6">
       <PageHeader title={t("datasources.title")} subtitle={t("datasources.subtitle")} />
+
+      <QueryError queries={[dsQ]} />
 
       {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
 

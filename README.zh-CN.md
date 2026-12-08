@@ -1,5 +1,10 @@
 # BastionSQL
 
+[![CI](https://github.com/andylaijianbo/bastionsql/actions/workflows/ci.yml/badge.svg)](https://github.com/andylaijianbo/bastionsql/actions/workflows/ci.yml)
+[![Release](https://github.com/andylaijianbo/bastionsql/actions/workflows/release.yml/badge.svg)](https://github.com/andylaijianbo/bastionsql/actions/workflows/release.yml)
+[![Go Report Card](https://goreportcard.com/badge/github.com/andylaijianbo/bastionsql)](https://goreportcard.com/report/github.com/andylaijianbo/bastionsql)
+[![License: ISC](https://img.shields.io/badge/License-ISC-blue.svg)](./LICENSE)
+
 [English](./README.md) | **简体中文**
 
 **面向 AI Agent 的受控 SQL-to-API 与双面 MCP 网关** —— 采用零 CGO 的 Go 1.27 单一静态二进制构建，内嵌 React 19 Workbench 工作台、WASM PostgreSQL + TiDB MySQL 语法树防火墙、跨实例 3 态幂等写锁与防篡改 HMAC 审计链。
@@ -161,3 +166,18 @@ bastionsql audit verify
 - **Docker Compose 编排**：[deploy/docker-compose.demo.yml](./deploy/docker-compose.demo.yml)、[deploy/docker-compose.yml](./deploy/docker-compose.yml)、[deploy/docker-compose.split.yml](./deploy/docker-compose.split.yml)
 - **Helm Chart**：[deploy/helm/bastionsql/](./deploy/helm/bastionsql/Chart.yaml)
 - **MCP 与 OBO 集成指南**：[docs/guides/mcp-and-obo-integration.md](./docs/guides/mcp-and-obo-integration.md)
+
+---
+
+## 参与贡献
+
+欢迎提交 Issue 与 Pull Request。架构边界、验证命令与 PR 清单见
+[CONTRIBUTING.md](./CONTRIBUTING.md)；安全问题请按 [SECURITY.md](./SECURITY.md)
+私下报告。
+
+Node.js 22 仅用于构建 `web/` 下的 React 工作台和运行 `tests/e2e-go/` 的
+Playwright 浏览器 E2E。服务端、CLI 与全部 Go 测试只需要 Go 工具链。
+
+## 许可证
+
+BastionSQL 使用 [ISC License](./LICENSE) 发布。

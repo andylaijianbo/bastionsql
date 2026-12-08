@@ -23,6 +23,12 @@ BastionSQL is engineered as a governed zero-trust boundary between AI agents, hu
 4. **Tamper-Evident Audit Chain & Encryption at Rest**
    - Governance mutations are recorded atomically in an HMAC-SHA256 hash-chained audit ledger (`bastionsql audit verify`, `/api/v1/audit`). Subkeys for audit HMAC and parameter hashing are derived cleanly via HKDF-style domain-separated HMAC (`deriveSubkeyHex`).
    - Datasource credentials and webhook secrets are encrypted at rest with versioned AES-256-GCM keys (`bastionsql key rotate`).
+   - Portable snapshots are signed with a domain-separated HMAC; imports reject unsigned or tampered bundles. External checkpoints (`bastionsql audit checkpoint`, `audit verify --checkpoint`) detect truncation or rewriting of the local audit table.
+   - Webhook deliveries carry stable event IDs and per-hook leases, so replicas sharing a store deliver each event once.
+
+5. **Optional Python Transform Sandbox**
+   - `python-transform` capabilities run a read-only SQL query, then execute a user-defined `transform(payload)` in a separate process with a hard timeout, an 8 MB output cap, and Unix CPU/memory/file-size rlimits.
+   - The feature is disabled unless `BASTION_PYTHON_TRANSFORM_ENABLED=true` and `BASTION_PYTHON_BIN` resolves. It is defence in depth, not a security boundary: run it in a container without network access and with a read-only root filesystem.
 
 ## Supported Versions
 

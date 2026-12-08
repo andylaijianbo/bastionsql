@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
 )
@@ -46,6 +47,13 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 	sideEffect := "read"
 	switch kind {
 	case KindSQLRead:
+	case KindPythonTransform:
+		if def.API.Python == nil || strings.TrimSpace(def.API.Python.Script) == "" {
+			return nil, berr.New(berr.CodeValidationFailed, "python-transform APIs require python.script")
+		}
+		if strings.TrimSpace(def.SQL) == "" {
+			return nil, berr.New(berr.CodeValidationFailed, "python-transform APIs require a read-only SQL source")
+		}
 	case KindSQLWrite:
 		sideEffect = "write"
 	case KindHTTPUpstream:
@@ -119,6 +127,22 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 	if agCopy != nil {
 		agCopy.RowScope = clonePtr(def.API.Agentic.RowScope)
 	}
+	pyCopy := clonePtr(def.API.Python)
+	if pyCopy != nil {
+		if pyCopy.Script == "" || len(pyCopy.Script) > 64*1024 {
+			return nil, berr.New(berr.CodeValidationFailed, "python.script must be between 1 and 65536 bytes")
+		}
+		if pyCopy.MaxMemoryMB <= 0 {
+			pyCopy.MaxMemoryMB = 128
+		} else if pyCopy.MaxMemoryMB > 1024 {
+			pyCopy.MaxMemoryMB = 1024
+		}
+		if pyCopy.TimeoutMs <= 0 {
+			pyCopy.TimeoutMs = limits.TimeoutMs
+		} else if pyCopy.TimeoutMs > MaxAllowedTimeoutMs {
+			pyCopy.TimeoutMs = MaxAllowedTimeoutMs
+		}
+	}
 	upCopy := clonePtr(def.API.Upstream)
 	if upCopy != nil && def.API.Upstream.Headers != nil {
 		upCopy.Headers = maps.Clone(def.API.Upstream.Headers)
@@ -141,7 +165,7 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 		Name: def.API.Name, Desc: def.API.Description, Kind: kind, SideEffect: sideEffect,
 		Method: method, Path: path, Toolset: def.API.Toolset, DataSource: def.API.DataSource,
 		SQL: def.SQL, Params: paramsCopy, Fields: fields, Limits: limits,
-		Pagination: pagCopy, Agentic: agCopy, Upstream: upCopy,
+		Pagination: pagCopy, Agentic: agCopy, Upstream: upCopy, Python: pyCopy,
 		Cache: cacheCopy, Deprecated: def.API.Deprecated, SunsetAt: strings.TrimSpace(def.API.SunsetAt),
 	}, nil
 }
@@ -173,9 +197,7 @@ func normalizeFieldPermission(f FieldDef) (FieldPermission, error) {
 }
 
 func ProjectEffectiveFields(ir *CapabilityIR, env string, bindingAllowed []string, rateLimitPerMin int) EffectiveContract {
-	if env == "" {
-		env = "prod"
-	}
+	env = environment.Default(env)
 	if ir == nil {
 		return EffectiveContract{Environment: env, RateLimitPerMin: rateLimitPerMin, ExplicitFields: true}
 	}

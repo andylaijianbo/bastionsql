@@ -19,8 +19,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
+	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/go-sql-driver/mysql"
@@ -519,7 +519,9 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, dialect, dsID stri
 func (r *Registry) ensureMySQLDialer() string {
 	r.dialOnce.Do(func() {
 		key := fmt.Sprintf("bastion_tcp_%d", dialerSeq.Add(1))
-		mysql.RegisterDialContext(key, func(ctx context.Context, addr string) (net.Conn, error) { return r.netGuard.DialContext(ctx, "tcp", addr) })
+		mysql.RegisterDialContext(key, func(ctx context.Context, addr string) (net.Conn, error) {
+			return r.netGuard.DialContext(ctx, "tcp", addr)
+		})
 		r.dialNetKey = key
 	})
 	return r.dialNetKey
@@ -720,7 +722,7 @@ func wrapQueryErr(ctx context.Context, err error, timeoutMs int, msg string) err
 	if ctx.Err() != nil {
 		return berr.New(berr.CodeTimeout, fmt.Sprintf("Query execution exceeded timeout limit of %d ms", timeoutMs), map[string]any{"retry": true})
 	}
-	return berr.New(berr.CodeExecutionFailed, fmt.Sprintf("%s: %v", msg, err))
+	return berr.New(berr.CodeExecutionFailed, fmt.Sprintf("%s: %v", msg, err)).WithCause(err)
 }
 
 func connFingerprint(conn store.DatasourceConnection) string {

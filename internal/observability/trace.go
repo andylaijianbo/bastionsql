@@ -3,17 +3,16 @@ package observability
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 )
 
 type ctxKey string
@@ -38,20 +37,12 @@ type Exporter struct {
 	ch       chan SpanEvent
 	stopCh   chan struct{}
 	closed   atomic.Bool
-	logger   *slog.Logger
 	stopOnce sync.Once
 	wg       sync.WaitGroup
 }
 
-func NewLogger() *slog.Logger {
-	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-}
-
-func NewExporter(endpoint string, logger *slog.Logger) *Exporter {
-	if logger == nil {
-		logger = NewLogger()
-	}
-	e := &Exporter{endpoint: strings.TrimSpace(endpoint), client: &http.Client{Timeout: 2 * time.Second}, ch: make(chan SpanEvent, 256), stopCh: make(chan struct{}), logger: logger}
+func NewExporter(endpoint string) *Exporter {
+	e := &Exporter{endpoint: strings.TrimSpace(endpoint), client: &http.Client{Timeout: 2 * time.Second}, ch: make(chan SpanEvent, 256), stopCh: make(chan struct{})}
 	if e.endpoint != "" {
 		e.wg.Add(1)
 		go e.loop()
@@ -92,16 +83,26 @@ func (e *Exporter) emitBatch(batch []SpanEvent) {
 	}
 	payload, err := json.Marshal(map[string]any{"resourceSpans": []map[string]any{{"scopeSpans": []map[string]any{{"spans": spans}}}}})
 	if err != nil {
+		slog.Warn("otlp span export failed", "stage", "marshal", "error", err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(payload)); err == nil {
-		req.Header.Set("Content-Type", "application/json")
-		if resp, err := e.client.Do(req); err == nil {
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-			_ = resp.Body.Close()
-		}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(payload))
+	if err != nil {
+		slog.Warn("otlp span export failed", "stage", "request", "error", err)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := e.client.Do(req)
+	if err != nil {
+		slog.Warn("otlp span export failed", "stage", "send", "error", err)
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		slog.Warn("otlp span export rejected", "stage", "response", "status", resp.StatusCode)
 	}
 }
 
@@ -178,7 +179,7 @@ func FromContext(ctx context.Context) TraceContext {
 			return tc
 		}
 	}
-	return TraceContext{TraceID: newHex(16), SpanID: newHex(8), Flags: "01"}
+	return TraceContext{TraceID: ids.Hex(16), SpanID: ids.Hex(8), Flags: "01"}
 }
 
 func ParseTraceparent(header string) (TraceContext, bool) {
@@ -187,7 +188,7 @@ func ParseTraceparent(header string) (TraceContext, bool) {
 		strings.Count(p[1], "0") == 32 || strings.Count(p[2], "0") == 16 {
 		return TraceContext{}, false
 	}
-	return TraceContext{TraceID: strings.ToLower(p[1]), SpanID: newHex(8), Flags: strings.ToLower(p[3])}, true
+	return TraceContext{TraceID: strings.ToLower(p[1]), SpanID: ids.Hex(8), Flags: strings.ToLower(p[3])}, true
 }
 
 func isHexAll(s string, n int) bool {
@@ -209,7 +210,7 @@ func Middleware(exp *Exporter) func(http.Handler) http.Handler {
 			start := time.Now().UTC()
 			tc, ok := ParseTraceparent(r.Header.Get("traceparent"))
 			if !ok {
-				tc = TraceContext{TraceID: newHex(16), SpanID: newHex(8), Flags: "01"}
+				tc = TraceContext{TraceID: ids.Hex(16), SpanID: ids.Hex(8), Flags: "01"}
 			}
 			w.Header().Set("traceparent", "00-"+tc.TraceID+"-"+tc.SpanID+"-"+tc.Flags)
 			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
@@ -231,10 +232,4 @@ func (s *statusRecorder) Flush() {
 	if f, ok := s.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
-}
-
-func newHex(numBytes int) string {
-	b := make([]byte, numBytes)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }

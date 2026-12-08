@@ -18,6 +18,47 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store/sqlite"
 )
 
+func TestWebhookDeliveryIsDeduplicatedAcrossReplicas(t *testing.T) {
+	ctx := context.Background()
+	kr, _ := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	st, err := sqlite.NewStore(ctx, "file:gov_webhook_dedup?mode=memory&cache=shared", migrations.FS, kr, []byte("gov-webhook-dedup-hmac-01234567"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	var mu sync.Mutex
+	deliveries := 0
+	recv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		deliveries++
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer recv.Close()
+	if err := st.UpsertWebhook(ctx, store.WebhookRecord{
+		ID: "wh_dedup", Name: "Dedup", URL: recv.URL, Events: []string{"candidate.*"},
+		Enabled: true, CreatedBy: "admin",
+	}); err != nil {
+		t.Fatalf("UpsertWebhook: %v", err)
+	}
+
+	a := NewWebhookDispatcher(st, recv.Client(), nil)
+	defer func() { _ = a.Close() }()
+	b := NewWebhookDispatcher(st, recv.Client(), nil)
+	defer func() { _ = b.Close() }()
+
+	if err := st.EventBus().Publish(ctx, store.DomainEvent{Type: "candidate.proposed", APIID: "orders", EmittedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	time.Sleep(700 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if deliveries != 1 {
+		t.Fatalf("expected exactly one delivery across replicas, got %d", deliveries)
+	}
+}
+
 func TestWebhookDispatcherDeliveryAndSignature(t *testing.T) {
 	ctx := context.Background()
 	kr, _ := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))

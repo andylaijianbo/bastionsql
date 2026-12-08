@@ -1,0 +1,66 @@
+package sqlstore
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/bastionsql/bastionsql/internal/store"
+)
+
+func (s *Store) ListAuthorTokens(ctx context.Context, accountID string) ([]store.AuthorTokenRecord, error) {
+	q := `SELECT id, account_id, name, prefix, revoked_at, expires_at, created_at FROM author_tokens`
+	var args []any
+	if accountID != "" {
+		q += ` WHERE account_id = ?`
+		args = append(args, accountID)
+	}
+	return queryAll(ctx, s.db, s.q(q+` ORDER BY created_at DESC`), func(r rowScanner) (store.AuthorTokenRecord, error) {
+		var tok store.AuthorTokenRecord
+		var rev, exp, cAt flexTime
+		err := r.Scan(&tok.ID, &tok.AccountID, &tok.Name, &tok.Prefix, &rev, &exp, &cAt)
+		tok.RevokedAt, tok.ExpiresAt, tok.CreatedAt = rev.Ptr(), exp.Ptr(), cAt.T
+		return tok, err
+	}, args...)
+}
+
+func (s *Store) RevokeAuthorToken(ctx context.Context, id string) error {
+	return s.revokeByID(ctx, "author_tokens", "account.token_revoked", id)
+}
+
+func (s *Store) RevokeConsumerCredential(ctx context.Context, id string) error {
+	return s.revokeByID(ctx, "consumer_credentials", "consumer.credential_revoked", id)
+}
+
+func (s *Store) RevokeBinding(ctx context.Context, id string) error {
+	return s.revokeByID(ctx, "access_bindings", "binding.revoked", id)
+}
+
+func (s *Store) UpsertRole(ctx context.Context, r store.RoleRecord) error {
+	permsJSON, err := marshalSlice(r.Permissions)
+	if err != nil {
+		return err
+	}
+	now := s.timeArg(time.Now().UTC())
+	return s.execBump(ctx, "role.upserted", "", "", r.ID, `
+		INSERT INTO custom_roles (id, name, description, permissions_json, created_by, created_at, updated_at)
+		VALUES (?, ?, ?, `+s.jsonCast("?")+`, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, permissions_json=excluded.permissions_json, updated_at=excluded.updated_at
+	`, r.ID, r.Name, r.Description, permsJSON, defStr(r.CreatedBy, "system"), now, now)
+}
+
+func (s *Store) ListRoles(ctx context.Context) ([]store.RoleRecord, error) {
+	return queryAll(ctx, s.db, `SELECT id, name, description, `+s.textCast("permissions_json")+`, created_by, created_at, updated_at FROM custom_roles ORDER BY id ASC`, func(r rowScanner) (store.RoleRecord, error) {
+		var rec store.RoleRecord
+		var permsStr string
+		var cAt, uAt flexTime
+		err := r.Scan(&rec.ID, &rec.Name, &rec.Description, &permsStr, &rec.CreatedBy, &cAt, &uAt)
+		_ = json.Unmarshal([]byte(permsStr), &rec.Permissions)
+		rec.CreatedAt, rec.UpdatedAt = cAt.T, uAt.T
+		return rec, err
+	})
+}
+
+func (s *Store) DeleteRole(ctx context.Context, id string) error {
+	return s.deleteByID(ctx, "custom_roles", "role.deleted", id)
+}

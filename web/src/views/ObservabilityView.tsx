@@ -2,7 +2,8 @@ import { useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Activity, Download, Search, ShieldAlert, ShieldCheck, Upload } from "lucide-react";
-import { api } from "../api/client";
+import { api, errorMessage } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import { useCan } from "../components/permissions";
 import {
   Badge,
@@ -15,13 +16,14 @@ import {
   inputCls,
   selectCls,
 } from "../components/ui";
+import QueryError from "../components/QueryError";
 
 export default function ObservabilityView() {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const canManageIAM = useCan("iam:manage");
-  const invQ = useQuery({ queryKey: ["invocations"], queryFn: api.listInvocations });
-  const audQ = useQuery({ queryKey: ["audit"], queryFn: api.listAudit });
+  const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations });
+  const audQ = useQuery({ queryKey: queryKeys.audit, queryFn: api.listAudit });
 
   const [outcomeFilter, setOutcomeFilter] = useState("ALL");
   const [channelFilter, setChannelFilter] = useState("ALL");
@@ -44,7 +46,7 @@ export default function ObservabilityView() {
       URL.revokeObjectURL(url);
       setNotice({ kind: "ok", text: t("observability.exportSuccess") });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setSnapBusy(false);
     }
@@ -63,7 +65,7 @@ export default function ObservabilityView() {
       await qc.invalidateQueries();
       setNotice({ kind: "ok", text: t("observability.importSuccess") });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setSnapBusy(false);
     }
@@ -93,6 +95,8 @@ export default function ObservabilityView() {
 
   return (
     <div className="space-y-6">
+      <QueryError queries={[invQ, audQ]} />
+
       <PageHeader
         title={t("observability.title")}
         subtitle={t("observability.subtitle")}

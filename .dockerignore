@@ -2,9 +2,8 @@
 node_modules/
 web/node_modules/
 web/dist/
-tests/interop/node/node_modules/
-tests/interop/python/.venv/
-tools/helm/bin/
+tests/
+tools/
 dist/
 output/
 test-results/

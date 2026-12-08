@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 
-const require = createRequire(path.resolve("package.json"));
+const require = createRequire(new URL("./package.json", import.meta.url));
 const { chromium } = require("playwright");
 
 const baseURL = process.env.BASTION_BASE_URL || "http://127.0.0.1:4188";

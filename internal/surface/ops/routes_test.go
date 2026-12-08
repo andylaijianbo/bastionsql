@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
-	"github.com/bastionsql/bastionsql/internal/store/sqlite"
+	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/bastionsql/bastionsql/internal/surface/ops"
 	"github.com/go-chi/chi/v5"
@@ -23,7 +23,7 @@ func TestOpsMetricsHistogramsReadyzVersionAndCORS(t *testing.T) {
 		Role:    "all",
 		Dialect: "sqlite",
 		Policy:  &policy.Policy{Version: "1", ADR: "0031", Hash: "h1", Source: "embedded"},
-		Store:   sqlite.MigrationStatus{Dialect: "sqlite", MigrationsApplied: 6, LatestVersion: "0006_platform_iam_components"},
+		Store:   store.MigrationStatus{Dialect: "sqlite", MigrationsApplied: 6, LatestVersion: "0006_platform_iam_components"},
 	}, m)
 	r.Get("/svc/demo", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

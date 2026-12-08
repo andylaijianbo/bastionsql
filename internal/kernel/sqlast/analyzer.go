@@ -295,7 +295,10 @@ func (a *Analyzer) ValidateSingleWrite(rawSQL, dialect string) (Analysis, error)
 
 func (a *Analyzer) analyzeWithPgQuery(pgSyntaxSQL, driverSQL string, bindings []ParamBinding) Analysis {
 	a.wasmSem <- struct{}{}
-	tree, err := func() (*pg_query_go.ParseResult, error) { defer func() { <-a.wasmSem }(); return pg_query.Parse(pgSyntaxSQL) }()
+	tree, err := func() (*pg_query_go.ParseResult, error) {
+		defer func() { <-a.wasmSem }()
+		return pg_query.Parse(pgSyntaxSQL)
+	}()
 	if err != nil {
 		return Analysis{Error: fmt.Sprintf("PostgreSQL AST parse error: %v", err)}
 	}
@@ -471,7 +474,7 @@ func classifyMySQLStmt(stmt ast.StmtNode) (string, bool) {
 }
 
 type mysqlVisitor struct {
-	tables, cteNames, sideEffects                           map[string]bool
+	tables, cteNames, sideEffects                             map[string]bool
 	hasLocking, hasSelectInto, hasModifyingCTE, hasSessionMut bool
 }
 

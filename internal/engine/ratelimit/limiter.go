@@ -87,10 +87,32 @@ type QuotaInfo struct {
 	ResetUnix int64
 }
 
-type Limiter struct{ counter *WindowCounter }
+// Counter is the shared request counter behind the rate limiter. Implementations
+// exist for PostgreSQL (multi-replica), Redis, and single-process memory.
+type Counter interface {
+	Increment(ctx context.Context, key string, winSecs int64) (int, error)
+	Now() time.Time
+}
+
+func (w *WindowCounter) Now() time.Time { return w.now() }
+
+type Limiter struct{ counter Counter }
 
 func NewLimiter(pgPool *pgxpool.Pool) *Limiter {
-	return &Limiter{counter: NewWindowCounter(pgPool, `INSERT INTO rate_limit_windows (scope_key, window_start, count) VALUES ($1, $2, 1) ON CONFLICT (scope_key, window_start) DO UPDATE SET count = rate_limit_windows.count + 1 RETURNING count`)}
+	return NewLimiterWithCounter(NewWindowCounter(pgPool, `INSERT INTO rate_limit_windows (scope_key, window_start, count) VALUES ($1, $2, 1) ON CONFLICT (scope_key, window_start) DO UPDATE SET count = rate_limit_windows.count + 1 RETURNING count`))
+}
+
+func NewLimiterWithCounter(c Counter) *Limiter { return &Limiter{counter: c} }
+
+// Close releases backend resources such as Redis connections.
+func (l *Limiter) Close() error {
+	if l == nil {
+		return nil
+	}
+	if closer, ok := l.counter.(interface{ Close() error }); ok {
+		return closer.Close()
+	}
+	return nil
 }
 
 func (l *Limiter) Allow(ctx context.Context, scopeKey string, limitPerMin int) error {
@@ -102,7 +124,7 @@ func (l *Limiter) AllowWithInfo(ctx context.Context, scopeKey string, limitPerMi
 	if limitPerMin <= 0 {
 		return QuotaInfo{}, nil
 	}
-	nowUnix := l.counter.now().UTC().Unix()
+	nowUnix := l.counter.Now().UTC().Unix()
 	resetUnix := ((nowUnix / 60) + 1) * 60
 	count, err := l.counter.Increment(ctx, scopeKey, 60)
 	if err != nil {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -23,6 +24,8 @@ func newServerCmd(assets AssetsBundle) *cobra.Command {
 	}}
 	cmd.Flags().StringVar(&cfg.Role, "role", cfg.Role, "Plane role: all | control | data")
 	cmd.Flags().StringVar(&cfg.ListenAddr, "listen", cfg.ListenAddr, "HTTP listen address")
+	cmd.Flags().StringVar(&cfg.TLSCertFile, "tls-cert", cfg.TLSCertFile, "PEM certificate file for inbound TLS (requires --tls-key)")
+	cmd.Flags().StringVar(&cfg.TLSKeyFile, "tls-key", cfg.TLSKeyFile, "PEM private key file for inbound TLS (requires --tls-cert)")
 	cmd.Flags().StringVar(&cfg.StoreDialect, "store", cfg.StoreDialect, "Metadata store dialect: sqlite | postgresql")
 	cmd.Flags().StringVar(&cfg.StoreDSN, "store-dsn", cfg.StoreDSN, "SQLite store path/DSN")
 	cmd.Flags().StringVar(&cfg.PGURL, "pg-url", cfg.PGURL, "PostgreSQL 16 connection URL")
@@ -44,6 +47,9 @@ func runServer(parentCtx context.Context, cfg config.Config, assets AssetsBundle
 	if cfg.PGURL != "" {
 		cfg.StoreDialect = "postgresql"
 	}
+	if (cfg.TLSCertFile == "") != (cfg.TLSKeyFile == "") {
+		return errors.New("both --tls-cert and --tls-key must be set together")
+	}
 	rt, err := app.Build(parentCtx, cfg, app.Assets{WebFS: assets.WebFS, MigrationsFS: assets.MigrationsFS, ConfigFS: assets.ConfigFS, AdrFS: assets.AdrFS, Version: assets.Version, Commit: assets.Commit, BuildDate: assets.BuildDate})
 	if err != nil {
 		return err
@@ -53,24 +59,35 @@ func runServer(parentCtx context.Context, cfg config.Config, assets AssetsBundle
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", cfg.ListenAddr, err)
 	}
-	fmt.Printf("BastionSQL server listening on http://%s (role=%s, store=%s)\n", ln.Addr().String(), cfg.Role, rt.Store.Dialect())
-	return serveHTTP(parentCtx, ln, rt.Router, func() {
+	scheme := "http"
+	if cfg.TLSCertFile != "" && cfg.TLSKeyFile != "" {
+		scheme = "https"
+	}
+	fmt.Printf("BastionSQL server listening on %s://%s (role=%s, store=%s)\n", scheme, ln.Addr().String(), cfg.Role, rt.Store.Dialect())
+	return serveHTTP(parentCtx, ln, rt.Router, cfg.TLSCertFile, cfg.TLSKeyFile, func() {
 		if rt.HTTPControl != nil {
 			rt.HTTPControl.Close()
 		}
 	})
 }
 
-func serveHTTP(parentCtx context.Context, ln net.Listener, handler http.Handler, onShutdown ...func()) error {
+func serveHTTP(parentCtx context.Context, ln net.Listener, handler http.Handler, tlsCertFile, tlsKeyFile string, onShutdown ...func()) error {
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       90 * time.Second,
 		MaxHeaderBytes:    1 << 20,
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 	errCh := make(chan error, 1)
 	go func() {
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		var err error
+		if tlsCertFile != "" && tlsKeyFile != "" {
+			err = srv.ServeTLS(ln, tlsCertFile, tlsKeyFile)
+		} else {
+			err = srv.Serve(ln)
+		}
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 		close(errCh)

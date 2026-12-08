@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 )
 
 type DomainEvent struct {
+	// ID is assigned once at publish time and is identical on every replica,
+	// so webhook delivery can be de-duplicated across instances.
+	ID          string         `json:"id,omitempty"`
 	Type        string         `json:"type"`
 	APIID       string         `json:"apiId,omitempty"`
 	ConsumerID  string         `json:"consumerId,omitempty"`
@@ -17,10 +21,56 @@ type DomainEvent struct {
 	EmittedAt   time.Time      `json:"emittedAt"`
 }
 
+// EnsureID assigns a random event ID when the publisher has not set one.
+func (ev *DomainEvent) EnsureID() {
+	if ev.ID == "" {
+		ev.ID = ids.New("evt_", 16)
+	}
+}
+
 type EventBus interface {
 	Publish(ctx context.Context, ev DomainEvent) error
 	Subscribe(ctx context.Context) (<-chan DomainEvent, error)
 	Close() error
+}
+
+// MigrationStatus reports the schema state a store reached. It is dialect
+// neutral so readiness handlers and the composition root never import a
+// concrete store package to name it.
+type MigrationStatus struct {
+	Dialect           string `json:"dialect"`
+	MigrationsApplied int    `json:"migrationsApplied"`
+	LatestVersion     string `json:"latestVersion"`
+}
+
+// StorageTimeFmt is the canonical textual timestamp layout persisted by SQL
+// stores that cannot bind time.Time directly.
+const StorageTimeFmt = "2006-01-02T15:04:05.000000000Z"
+
+// ParseTime decodes a value scanned from a SQL timestamp column. The second
+// result reports a usable value; the third reports an unrecognised non-empty
+// value so callers can distinguish NULL from corruption.
+func ParseTime(src any) (time.Time, bool, bool) {
+	switch v := src.(type) {
+	case nil:
+		return time.Time{}, false, false
+	case time.Time:
+		return v.UTC(), true, false
+	case string:
+		if v == "" {
+			return time.Time{}, false, false
+		}
+		for _, l := range []string{time.RFC3339Nano, "2006-01-02 15:04:05"} {
+			if ts, err := time.Parse(l, v); err == nil {
+				return ts.UTC(), true, false
+			}
+		}
+		return time.Time{}, false, true
+	case []byte:
+		return ParseTime(string(v))
+	default:
+		return time.Time{}, false, true
+	}
 }
 
 type DatasourceRecord struct {
@@ -103,6 +153,15 @@ type WebhookRecord struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+// WebhookDeliveryRecord is the cross-replica lease for one webhook/event pair.
+type WebhookDeliveryRecord struct {
+	DeliveryKey string
+	WebhookID   string
+	EventID     string
+	EventType   string
+	Owner       string
+}
+
 type ConsumerCredentialRecord struct {
 	ID         string     `json:"id"`
 	ConsumerID string     `json:"consumerId"`
@@ -183,6 +242,24 @@ type WriteTicketRecord struct {
 	ExpiresAt        *time.Time `json:"expiresAt,omitempty"`
 	ConsumedAt       *time.Time `json:"consumedAt,omitempty"`
 	CreatedAt        time.Time  `json:"createdAt"`
+}
+
+type WriteTicketFilter struct {
+	APIID       string
+	Environment string
+	State       string
+}
+
+// DeviceCodeRecord is one device authorization flow. Status is pending,
+// approved, or denied. Token holds the raw author token and is encrypted at
+// rest by the store.
+type DeviceCodeRecord struct {
+	DeviceCode string
+	UserCode   string
+	Status     string
+	ExpiresAt  time.Time
+	AccountID  string
+	Token      string
 }
 
 type InvocationRecord struct {
@@ -334,17 +411,43 @@ type Store interface {
 	GetWebhook(ctx context.Context, id string) (*WebhookRecord, error)
 	ListWebhooks(ctx context.Context) ([]WebhookRecord, error)
 	DeleteWebhook(ctx context.Context, id string) error
+
+	// Webhook deliveries are claimed with a lease so that replicas receiving
+	// the same domain event deliver it exactly once per hook.
+	ClaimWebhookDelivery(ctx context.Context, rec WebhookDeliveryRecord, now, leaseUntil time.Time) (bool, error)
+	CompleteWebhookDelivery(ctx context.Context, deliveryKey, owner, status string, now time.Time) error
+	PruneWebhookDeliveries(ctx context.Context, before time.Time) (int, error)
 	CreateAccessRequest(ctx context.Context, req AccessRequestRecord) error
 	GetAccessRequest(ctx context.Context, id string) (*AccessRequestRecord, error)
 	ListAccessRequests(ctx context.Context, state string) ([]AccessRequestRecord, error)
 	ReviewAccessRequest(ctx context.Context, id, state, reviewerID, comment, bindingID string) error
 	CreateWriteTicket(ctx context.Context, ticket WriteTicketRecord) error
 	GetWriteTicket(ctx context.Context, id string) (*WriteTicketRecord, error)
+	ListWriteTickets(ctx context.Context, filter WriteTicketFilter) ([]WriteTicketRecord, error)
+	ApproveWriteTicket(ctx context.Context, id, approverID string, expiresAt time.Time) error
+	RevokeWriteTicket(ctx context.Context, id string) error
 	ConsumeWriteTicket(ctx context.Context, id string) error
 	RecordInvocation(ctx context.Context, inv InvocationRecord) error
 	ListInvocations(ctx context.Context, apiID string, limit int) ([]InvocationRecord, error)
+	// PurgeInvocations deletes at most batch invocation rows older than before
+	// and returns the number removed. Audit events are retained separately.
+	PurgeInvocations(ctx context.Context, before time.Time, batch int) (int, error)
+
+	// Device authorization codes are stored in the metadata store so the flow
+	// survives restarts and works across replicas. Tokens are sealed at rest.
+	CreateDeviceCode(ctx context.Context, rec DeviceCodeRecord) error
+	CountPendingDeviceCodes(ctx context.Context, now time.Time) (int, error)
+	PruneDeviceCodes(ctx context.Context, now time.Time) error
+	FindPendingDeviceCode(ctx context.Context, userCode string, now time.Time) (*DeviceCodeRecord, error)
+	ResolveDeviceCode(ctx context.Context, userCode, status, accountID, token string, now time.Time) (bool, error)
+	ConsumeDeviceCode(ctx context.Context, deviceCode string, now time.Time) (*DeviceCodeRecord, error)
+	// SignBundle and VerifyBundle authenticate portable snapshots with a
+	// domain-separated HMAC derived from the store audit HMAC key.
+	SignBundle(ctx context.Context, payload []byte) (string, error)
+	VerifyBundle(ctx context.Context, payload []byte, signature string) error
 	AppendAudit(ctx context.Context, ev audit.Event) (audit.Event, error)
 	ListAuditEvents(ctx context.Context, limit int) ([]audit.Event, error)
+	GetAuditEvent(ctx context.Context, seq int64) (*audit.Event, error)
 	VerifyAuditChain(ctx context.Context) error
 	EventBus() EventBus
 }

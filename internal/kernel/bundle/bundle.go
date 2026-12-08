@@ -1,9 +1,8 @@
 package bundle
 
 import (
+	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/netip"
@@ -14,6 +13,8 @@ import (
 	"github.com/bastionsql/bastionsql/internal/contract"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 )
@@ -21,13 +22,13 @@ import (
 var (
 	roleSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,62}$`)
 	builtinRoleIDs  = map[string]bool{
-		"viewer": true, "author": true, "developer-owner": true,
-		"reviewer": true, "api-admin": true, "platform-admin": true, "admin": true,
+		rbac.RoleViewer: true, rbac.RoleAuthor: true, rbac.RoleDeveloper: true,
+		rbac.RoleReviewer: true, rbac.RoleAPIAdmin: true, rbac.RolePlatformAdmin: true, rbac.RoleAdmin: true,
 	}
 	validPermKeys = map[string]bool{
-		"api:read": true, "api:edit": true, "api:propose": true, "api:approve": true,
-		"api:activate": true, "access:request": true, "datasource:manage": true,
-		"consumer:manage": true, "component:manage": true, "iam:manage": true,
+		rbac.PermAPIRead: true, rbac.PermAPIEdit: true, rbac.PermAPIPropose: true, rbac.PermAPIApprove: true,
+		rbac.PermAPIActivate: true, rbac.PermAccessRequest: true, rbac.PermDatasourceManage: true,
+		rbac.PermConsumerManage: true, rbac.PermComponentManage: true, rbac.PermIAMManage: true,
 	}
 )
 
@@ -77,6 +78,14 @@ type RedactedDatasource struct {
 	OwnerTeam   string `json:"ownerTeam,omitempty"`
 }
 
+// BundleSignature authenticates the bundle content. Value is an HMAC over the
+// canonical JSON of the bundle with the signature field cleared.
+type BundleSignature struct {
+	Algorithm string `json:"algorithm"`
+	KeyID     string `json:"keyId,omitempty"`
+	Value     string `json:"value"`
+}
+
 type SnapshotBundle struct {
 	Version     string                      `json:"version"`
 	ExportedAt  time.Time                   `json:"exportedAt"`
@@ -87,6 +96,7 @@ type SnapshotBundle struct {
 	Bindings    []store.AccessBindingRecord `json:"bindings"`
 	Components  []store.ComponentRecord     `json:"components,omitempty"`
 	Roles       []store.RoleRecord          `json:"roles,omitempty"`
+	Signature   *BundleSignature            `json:"signature,omitempty"`
 }
 
 type ImportSummary struct {
@@ -97,6 +107,26 @@ type ImportSummary struct {
 	ImportedBindings   int  `json:"importedBindings"`
 	ImportedComponents int  `json:"importedComponents"`
 	ImportedRoles      int  `json:"importedRoles"`
+	SkippedReleases    int  `json:"skippedReleases"`
+}
+
+// SigningPayload returns the canonical bytes covered by the bundle signature.
+// The bundle is decoded with json.Number and re-canonicalized so exported
+// indentation and json.RawMessage whitespace cannot change the signature.
+func (b *SnapshotBundle) SigningPayload() ([]byte, error) {
+	clone := *b
+	clone.Signature = nil
+	raw, err := json.Marshal(clone)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var obj any
+	if err := dec.Decode(&obj); err != nil {
+		return nil, err
+	}
+	return hash.CanonicalJSON(obj)
 }
 
 func Export(ctx context.Context, st store.Store) (*SnapshotBundle, error) {
@@ -136,7 +166,17 @@ func Export(ctx context.Context, st store.Store) (*SnapshotBundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &SnapshotBundle{Version: "bastionsql/v1", ExportedAt: time.Now().UTC(), Datasources: redacted, APIs: apis, Releases: safeReleases, Consumers: consumers, Bindings: bindings, Components: components, Roles: roles}, nil
+	snap := &SnapshotBundle{Version: "bastionsql/v1", ExportedAt: time.Now().UTC(), Datasources: redacted, APIs: apis, Releases: safeReleases, Consumers: consumers, Bindings: bindings, Components: components, Roles: roles}
+	payload, err := snap.SigningPayload()
+	if err != nil {
+		return nil, err
+	}
+	sig, err := st.SignBundle(ctx, payload)
+	if err != nil {
+		return nil, err
+	}
+	snap.Signature = &BundleSignature{Algorithm: "hmac-sha256", KeyID: "snapshot-v1", Value: sig}
+	return snap, nil
 }
 
 func Import(ctx context.Context, st store.Store, actorID string, b *SnapshotBundle) (*ImportSummary, error) {
@@ -145,6 +185,19 @@ func Import(ctx context.Context, st store.Store, actorID string, b *SnapshotBund
 	}
 	if b.Version != "" && b.Version != "bastionsql/v1" {
 		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported snapshot bundle version %q", b.Version))
+	}
+	if b.Signature == nil || b.Signature.Value == "" {
+		return nil, berr.New(berr.CodeValidationFailed, "Snapshot bundle is unsigned; export it from a trusted BastionSQL instance")
+	}
+	if b.Signature.Algorithm != "" && b.Signature.Algorithm != "hmac-sha256" {
+		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported snapshot signature algorithm %q", b.Signature.Algorithm))
+	}
+	payload, err := b.SigningPayload()
+	if err != nil {
+		return nil, err
+	}
+	if err := st.VerifyBundle(ctx, payload, b.Signature.Value); err != nil {
+		return nil, err
 	}
 	validated := make([]store.ReleaseRecord, len(b.Releases))
 	for i, rel := range b.Releases {
@@ -213,6 +266,8 @@ func Import(ctx context.Context, st store.Store, actorID string, b *SnapshotBund
 				return nil, err
 			}
 			sum.ImportedReleases++
+		} else {
+			sum.SkippedReleases++
 		}
 	}
 	for _, c := range b.Consumers {
@@ -254,10 +309,8 @@ func Import(ctx context.Context, st store.Store, actorID string, b *SnapshotBund
 		sum.ImportedRoles++
 	}
 	metaBytes, _ := json.Marshal(sum)
-	var eid [16]byte
-	_, _ = rand.Read(eid[:])
 	if _, err := st.AppendAudit(ctx, audit.Event{
-		EventID: "evt_" + hex.EncodeToString(eid[:]), ActorID: actorID, Action: "snapshot.imported",
+		EventID: ids.New("evt_", 16), ActorID: actorID, Action: "snapshot.imported",
 		ResourceType: "snapshot", ResourceID: b.Version, Summary: "Portable snapshot imported", MetadataJSON: string(metaBytes),
 	}); err != nil {
 		return nil, err

@@ -2,8 +2,6 @@ package httpx
 
 import (
 	"compress/gzip"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +12,7 @@ import (
 	"sync"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/observability"
 )
 
@@ -72,11 +71,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 func SecurityAndCORSMiddleware(corsOrigins string) func(http.Handler) http.Handler {
 	allowAll := false
 	allowed := map[string]bool{}
-	for _, raw := range strings.Split(corsOrigins, ",") {
-		o := strings.TrimSpace(raw)
-		if o == "" {
-			continue
-		}
+	for _, o := range text.SplitCSV(corsOrigins) {
 		if o == "*" {
 			allowAll = true
 		} else {
@@ -259,21 +254,4 @@ func SetSessionCookie(w http.ResponseWriter, r *http.Request, name, value string
 	tp := len(trustProxy) > 0 && trustProxy[0]
 	isHTTPS := r != nil && (r.TLS != nil || (tp && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")))
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: isHTTPS, MaxAge: maxAge})
-}
-
-func RandomHex(numBytes int) string {
-	b := make([]byte, numBytes)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	return hex.EncodeToString(b)
-}
-
-func FirstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
 }

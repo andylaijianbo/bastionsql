@@ -14,6 +14,8 @@ import (
 	"github.com/bastionsql/bastionsql/internal/governance"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/bastionsql/bastionsql/internal/surface/mcptransport"
@@ -32,7 +34,10 @@ type Handler struct {
 func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.ExecutionService, dsRegistry *datasource.Registry) *Handler {
 	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry}
 }
-func (h *Handler) Mount(r chi.Router) { r.Post("/mcp-author", h.handlePost); r.Get("/mcp-author", h.handleGet) }
+func (h *Handler) Mount(r chi.Router) {
+	r.Post("/mcp-author", h.handlePost)
+	r.Get("/mcp-author", h.handleGet)
+}
 
 func (h *Handler) authenticateAuthor(r *http.Request) (*store.AccountRecord, int, string) {
 	tok := httpx.ExtractBearerToken(r)
@@ -110,7 +115,7 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 	str := func(k string) string { s, _ := args[k].(string); return s }
 	switch toolName {
 	case "bastion_author_list_datasources":
-		if h.gov == nil || !h.gov.HasPermission(ctx, actor, "api:read") {
+		if h.gov == nil || !h.gov.HasPermission(ctx, actor, rbac.PermAPIRead) {
 			return toolErr(berr.New(berr.CodeForbidden, "Account does not have api:read permission"))
 		}
 		list, err := h.store.ListDatasources(ctx)
@@ -123,7 +128,7 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 		}
 		return mcptransport.ToolOK(map[string]any{"datasources": items})
 	case "bastion_author_introspect_schema":
-		if h.gov == nil || !h.gov.HasPermission(ctx, actor, "api:edit") {
+		if h.gov == nil || !h.gov.HasPermission(ctx, actor, rbac.PermAPIEdit) {
 			return toolErr(berr.New(berr.CodeForbidden, "Account does not have api:edit permission"))
 		}
 		if dsID := str("datasourceId"); dsID == "" {
@@ -138,13 +143,13 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 		if err != nil {
 			return toolErr(err)
 		}
-		saved, capIR, err := h.gov.SaveAPIDraft(ctx, actor, governance.ViaMCPAuthor, httpx.FirstNonEmpty(str("apiId"), def.API.ID), def, nil)
+		saved, capIR, err := h.gov.SaveAPIDraft(ctx, actor, governance.ViaMCPAuthor, text.FirstNonEmpty(str("apiId"), def.API.ID), def, nil)
 		if err != nil {
 			return toolErr(err)
 		}
 		return mcptransport.ToolOK(map[string]any{"api": saved, "capability": capIR})
 	case "bastion_author_debug_run":
-		if h.gov == nil || !h.gov.HasPermission(ctx, actor, "api:edit") {
+		if h.gov == nil || !h.gov.HasPermission(ctx, actor, rbac.PermAPIEdit) {
 			return toolErr(berr.New(berr.CodeForbidden, "Account does not have api:edit permission"))
 		}
 		var defPtr *contract.APIDefinition
@@ -156,7 +161,7 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 			defPtr = &def
 		}
 		p, _ := args["params"].(map[string]any)
-		res, err := h.execSvc.ExecuteDebug(ctx, engine.DebugRequest{ActorID: actor.ID, APIID: str("apiId"), Environment: httpx.FirstNonEmpty(str("env"), "dev"), Params: p, DefinitionOverride: defPtr})
+		res, err := h.execSvc.ExecuteDebug(ctx, engine.DebugRequest{ActorID: actor.ID, APIID: str("apiId"), Environment: text.FirstNonEmpty(str("env"), "dev"), Params: p, DefinitionOverride: defPtr})
 		if err != nil {
 			return toolErr(err)
 		}
@@ -166,7 +171,7 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 		if err != nil {
 			return toolErr(err)
 		}
-		cand, risk, err := h.gov.ProposeCandidate(ctx, actor, governance.ViaMCPAuthor, httpx.FirstNonEmpty(str("apiId"), def.API.ID), httpx.FirstNonEmpty(str("env"), "dev"), def, nil)
+		cand, risk, err := h.gov.ProposeCandidate(ctx, actor, governance.ViaMCPAuthor, text.FirstNonEmpty(str("apiId"), def.API.ID), text.FirstNonEmpty(str("env"), "dev"), def, nil)
 		if err != nil {
 			return toolErr(err)
 		}

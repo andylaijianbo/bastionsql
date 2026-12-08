@@ -2,18 +2,23 @@ package executor
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
 	"time"
+
+	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine/datasource"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
@@ -188,23 +193,64 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 	return outcome, nil
 }
 
+// isUncertainWriteError reports whether a failed write may still have taken
+// effect. It classifies the underlying driver error instead of matching text:
+// only connection loss, timeouts, or an unclassified execution failure are
+// treated as uncertain. Explicit rejections (constraint violations, syntax
+// errors, policy denials) are definite failures and are not retried.
 func isUncertainWriteError(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, driver.ErrBadConn) {
 		return true
 	}
-	if be, ok := berr.AsBastionError(err); ok {
-		return be.Code == berr.CodeTimeout || be.Code == berr.CodeIdempotencyUncertain
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
 	}
-	return strings.Contains(strings.ToLower(err.Error()), "commit")
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		// Class 08: connection exception; 57P0x: server shutdown/crash/cannot connect.
+		return strings.HasPrefix(pgErr.Code, "08") || strings.HasPrefix(pgErr.Code, "57P0")
+	}
+	var myErr *mysql.MySQLError
+	if errors.As(err, &myErr) {
+		switch myErr.Number {
+		case 1047, 1053, 1152, 1153, 1927, 2006, 2013: // server shutdown / lost / killed connection
+			return true
+		}
+		return false
+	}
+	if be, ok := berr.AsBastionError(err); ok {
+		if be.Code == berr.CodeTimeout || be.Code == berr.CodeIdempotencyUncertain {
+			return true
+		}
+		if be.Cause != nil && be.Cause != err {
+			return isUncertainWriteError(be.Cause)
+		}
+		switch be.Code {
+		case berr.CodeValidationFailed, berr.CodeSQLRejected, berr.CodeForbidden, berr.CodeNotFound,
+			berr.CodeFieldDenied, berr.CodeApprovalStale, berr.CodeCompatibilityBlocked,
+			berr.CodeWriteApprovalRequired, berr.CodeRateLimited, berr.CodeDatasourceUnavailable:
+			return false
+		}
+		// Execution failed without a classifiable cause: the statement may have
+		// reached the server, so fail closed.
+		return true
+	}
+	// Unknown error from the write path: assume the outcome is unknown.
+	return true
 }
 
 func (e *SQLWriteExecutor) recordAuditSafe(ctx context.Context, action, resourceID, summary string) {
 	if e.store == nil {
 		return
 	}
-	var rb [16]byte
-	_, _ = rand.Read(rb[:])
-	_, _ = e.store.AppendAudit(ctx, audit.Event{EventID: "evt_" + hex.EncodeToString(rb[:]), ActorID: e.leaseOwner, Action: action, ResourceType: "api", ResourceID: resourceID, Summary: summary})
+	_, _ = e.store.AppendAudit(ctx, audit.Event{EventID: ids.New("evt_", 16), ActorID: e.leaseOwner, Action: action, ResourceType: "api", ResourceID: resourceID, Summary: summary})
 }
 
 func DefaultStoreTicketVerifier(st store.Store) WriteTicketVerifier {
@@ -216,8 +262,8 @@ func DefaultStoreTicketVerifier(st store.Store) WriteTicketVerifier {
 		if err != nil {
 			return berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Verify write approval ticket: %v", err))
 		}
-		if t == nil || t.APIID != apiID || t.Environment != env {
-			return berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write approval ticket %q is not valid for API %q (%s)", ticketID, apiID, env))
+		if t == nil || t.APIID != apiID || t.Environment != env || t.ApprovedBy == "" || t.ConsumedAt != nil {
+			return berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write approval ticket %q is invalid, unapproved, or consumed", ticketID))
 		}
 		if t.ExpiresAt != nil && t.ExpiresAt.Before(time.Now().UTC()) {
 			return berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write approval ticket %q has expired", ticketID))
@@ -225,7 +271,7 @@ func DefaultStoreTicketVerifier(st store.Store) WriteTicketVerifier {
 		if estimatedRows > t.MaxEstimatedRows {
 			return berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Estimated rows (%d) exceeds ticket %q maxEstimatedRows (%d)", estimatedRows, ticketID, t.MaxEstimatedRows))
 		}
-		return nil
+		return st.ConsumeWriteTicket(ctx, ticketID)
 	}
 }
 

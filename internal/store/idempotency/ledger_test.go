@@ -8,8 +8,9 @@ import (
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/store/migrations"
-	"github.com/bastionsql/bastionsql/internal/store/sqlstore"
+	"github.com/bastionsql/bastionsql/internal/store/sqldialect"
 	"github.com/bastionsql/bastionsql/internal/store/sqlite"
+	"github.com/bastionsql/bastionsql/internal/store/sqlstore"
 )
 
 func TestSQLiteIdempotencyStateMachine(t *testing.T) {
@@ -19,7 +20,7 @@ func TestSQLiteIdempotencyStateMachine(t *testing.T) {
 		t.Fatalf("OpenMemory: %v", err)
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := sqlstore.Migrate(ctx, db, migrations.FS, "sqlite", sqlstore.SQLiteDialect{}); err != nil {
+	if _, err := sqlstore.Migrate(ctx, db, migrations.FS, "sqlite", sqldialect.SQLiteDialect{}); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
 	ledger := NewSQLiteLedger(db)

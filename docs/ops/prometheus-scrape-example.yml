@@ -1,26 +1,25 @@
-# Example scrape configuration for the DataAPI Studio /metrics endpoint.
+# Prometheus scrape configuration for the BastionSQL /metrics endpoint.
 #
-# The endpoint is never public: it requires either the dedicated metrics service
-# token (`DATAAPI_METRICS_TOKEN`) or an author token whose account holds the
-# platform-admin role. A dedicated token is recommended for a scraper.
+# Every instance reports its own counters and pool state. Keep the scrape
+# target label as the instance label; do not sum per-instance gauges without it.
 #
-#   DATAAPI_METRICS_TOKEN=<32+ random bytes> dataapi server start --config studio-server.yaml
-#
-# Store the token in the scraper's secret backend, not in this file.
+# /metrics has no application-level token. Restrict it at the network layer
+# (ingress allowlist, mTLS, or service mesh policy) and scrape over HTTPS when
+# the server runs with --tls-cert / --tls-key.
 scrape_configs:
-  - job_name: dataapi-studio
+  - job_name: bastionsql
     scheme: http
     metrics_path: /metrics
     scrape_interval: 15s
     scrape_timeout: 5s
     static_configs:
       - targets:
-          - 127.0.0.1:4173
-    authorization:
-      type: Bearer
-      credentials_file: /etc/prometheus/dataapi-metrics-token
+          - 127.0.0.1:4174
 
-# A second instance in a cluster is scraped as its own target; each process
-# reports its OWN pools and request counters, so per-instance gauges must not be
-# summed across instances without keeping the instance label (add a relabeling
-# rule that sets instance="<host:port>" — it is already the scrape target).
+  # TLS-enabled deployment:
+  # - job_name: bastionsql
+  #   scheme: https
+  #   tls_config:
+  #     ca_file: /etc/prometheus/bastionsql-ca.pem
+  #   static_configs:
+  #     - targets: ["bastionsql.internal:4174"]
