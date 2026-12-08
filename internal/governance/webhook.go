@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
@@ -48,7 +49,7 @@ func NewWebhookDispatcher(st store.Store, client *http.Client, validateURL func(
 		store:       st,
 		client:      client,
 		validateURL: validateURL,
-		owner:       newRandomID("inst_"),
+		owner:       ids.New("inst_", 16),
 		ch:          make(chan store.DomainEvent, 256),
 		stopCh:      make(chan struct{}),
 	}
@@ -264,7 +265,7 @@ func (d *WebhookDispatcher) deliverWithRetry(ctx context.Context, hk store.Webho
 			return 0, err
 		}
 	}
-	deliveryID := newRandomID("del_")
+	deliveryID := ids.New("del_", 16)
 	var lastStatus int
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {

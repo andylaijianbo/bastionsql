@@ -2,11 +2,10 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 )
 
@@ -25,15 +24,8 @@ type DomainEvent struct {
 // EnsureID assigns a random event ID when the publisher has not set one.
 func (ev *DomainEvent) EnsureID() {
 	if ev.ID == "" {
-		ev.ID = NewEventID()
+		ev.ID = ids.New("evt_", 16)
 	}
-}
-
-// NewEventID returns a new opaque domain event identifier.
-func NewEventID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	return "evt_" + hex.EncodeToString(b[:])
 }
 
 type EventBus interface {

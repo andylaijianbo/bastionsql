@@ -3,8 +3,6 @@ package observability
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -14,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 )
 
 type ctxKey string
@@ -178,7 +178,7 @@ func FromContext(ctx context.Context) TraceContext {
 			return tc
 		}
 	}
-	return TraceContext{TraceID: newHex(16), SpanID: newHex(8), Flags: "01"}
+	return TraceContext{TraceID: ids.Hex(16), SpanID: ids.Hex(8), Flags: "01"}
 }
 
 func ParseTraceparent(header string) (TraceContext, bool) {
@@ -187,7 +187,7 @@ func ParseTraceparent(header string) (TraceContext, bool) {
 		strings.Count(p[1], "0") == 32 || strings.Count(p[2], "0") == 16 {
 		return TraceContext{}, false
 	}
-	return TraceContext{TraceID: strings.ToLower(p[1]), SpanID: newHex(8), Flags: strings.ToLower(p[3])}, true
+	return TraceContext{TraceID: strings.ToLower(p[1]), SpanID: ids.Hex(8), Flags: strings.ToLower(p[3])}, true
 }
 
 func isHexAll(s string, n int) bool {
@@ -209,7 +209,7 @@ func Middleware(exp *Exporter) func(http.Handler) http.Handler {
 			start := time.Now().UTC()
 			tc, ok := ParseTraceparent(r.Header.Get("traceparent"))
 			if !ok {
-				tc = TraceContext{TraceID: newHex(16), SpanID: newHex(8), Flags: "01"}
+				tc = TraceContext{TraceID: ids.Hex(16), SpanID: ids.Hex(8), Flags: "01"}
 			}
 			w.Header().Set("traceparent", "00-"+tc.TraceID+"-"+tc.SpanID+"-"+tc.Flags)
 			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
@@ -231,10 +231,4 @@ func (s *statusRecorder) Flush() {
 	if f, ok := s.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
-}
-
-func newHex(numBytes int) string {
-	b := make([]byte, numBytes)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }

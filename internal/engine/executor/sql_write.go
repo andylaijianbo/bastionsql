@@ -2,9 +2,7 @@ package executor
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql/driver"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +18,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/engine/datasource"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
@@ -251,9 +250,7 @@ func (e *SQLWriteExecutor) recordAuditSafe(ctx context.Context, action, resource
 	if e.store == nil {
 		return
 	}
-	var rb [16]byte
-	_, _ = rand.Read(rb[:])
-	_, _ = e.store.AppendAudit(ctx, audit.Event{EventID: "evt_" + hex.EncodeToString(rb[:]), ActorID: e.leaseOwner, Action: action, ResourceType: "api", ResourceID: resourceID, Summary: summary})
+	_, _ = e.store.AppendAudit(ctx, audit.Event{EventID: ids.New("evt_", 16), ActorID: e.leaseOwner, Action: action, ResourceType: "api", ResourceID: resourceID, Summary: summary})
 }
 
 func DefaultStoreTicketVerifier(st store.Store) WriteTicketVerifier {

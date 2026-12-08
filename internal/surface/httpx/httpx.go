@@ -2,8 +2,6 @@ package httpx
 
 import (
 	"compress/gzip"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -259,14 +257,6 @@ func SetSessionCookie(w http.ResponseWriter, r *http.Request, name, value string
 	tp := len(trustProxy) > 0 && trustProxy[0]
 	isHTTPS := r != nil && (r.TLS != nil || (tp && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")))
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: isHTTPS, MaxAge: maxAge})
-}
-
-func RandomHex(numBytes int) string {
-	b := make([]byte, numBytes)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	return hex.EncodeToString(b)
 }
 
 func FirstNonEmpty(vals ...string) string {

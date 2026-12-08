@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -22,6 +21,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/engine/ratelimit"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
 	"github.com/bastionsql/bastionsql/internal/observability"
 	"github.com/bastionsql/bastionsql/internal/store"
@@ -744,11 +744,9 @@ func (s *ExecutionService) recordInvocation(consumerID, bindingID, apiID string,
 	if s.store == nil || apiID == "" || s.closed.Load() {
 		return
 	}
-	var b [8]byte
-	_, _ = rand.Read(b[:])
 	select {
 	case s.invCh <- store.InvocationRecord{
-		ID: "inv_" + hex.EncodeToString(b[:]), ConsumerID: consumerID, BindingID: bindingID,
+		ID: ids.New("inv_", 8), ConsumerID: consumerID, BindingID: bindingID,
 		APIID: apiID, ReleaseNo: releaseNo, Environment: env, Channel: channel, Outcome: outcome, ErrorCode: errorCode,
 		DurationMs: int(time.Since(started).Milliseconds()), RowCount: rowCount, ReturnedFields: returnedFields, ParamHash: paramHash, TraceID: traceID,
 	}:

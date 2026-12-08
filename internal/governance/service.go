@@ -2,8 +2,6 @@ package governance
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +14,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 )
@@ -383,7 +382,7 @@ func (s *Service) ProposeCandidate(ctx context.Context, actor *store.AccountReco
 	}
 	riskBytes, _ := json.Marshal(risk)
 	cand := store.CandidateRecord{
-		ID: newRandomID("cand_"), APIID: apiID, Environment: env, BaseReleaseNo: baseNo, State: "PROPOSED",
+		ID: ids.New("cand_", 16), APIID: apiID, Environment: env, BaseReleaseNo: baseNo, State: "PROPOSED",
 		ProposedBy: actor.ID, ProposedVia: via, DefinitionJSON: defBytes, DefinitionHash: defHash, PolicyHash: s.policyHash(), RiskJSON: riskBytes,
 	}
 	if err := s.store.CreateCandidate(ctx, cand); err != nil {
@@ -475,7 +474,7 @@ func (s *Service) ApproveCandidate(ctx context.Context, actor *store.AccountReco
 		nextState = "PROPOSED"
 	}
 	if err := s.store.CreateApproval(ctx, store.ApprovalRecord{
-		ID: newRandomID("appr_"), CandidateID: cand.ID, APIID: cand.APIID, Environment: cand.Environment,
+		ID: ids.New("appr_", 16), CandidateID: cand.ID, APIID: cand.APIID, Environment: cand.Environment,
 		DefinitionHash: cand.DefinitionHash, PolicyHash: polHash, BaseReleaseNo: cand.BaseReleaseNo, ReviewerID: actor.ID, Decision: normDecision, Comment: comment,
 	}); err != nil {
 		return nil, err
@@ -648,7 +647,7 @@ func (s *Service) SubmitAccessRequest(ctx context.Context, actor *store.AccountR
 		rateLimitPerMin = 10000
 	}
 	req := store.AccessRequestRecord{
-		ID: newRandomID("areq_"), ConsumerID: consumerID, APIID: apiID, Environment: env,
+		ID: ids.New("areq_", 16), ConsumerID: consumerID, APIID: apiID, Environment: env,
 		RequestedFields: cleanFields, RateLimitPerMin: rateLimitPerMin, Reason: strings.TrimSpace(reason),
 		State: "PENDING", RequestedBy: actor.ID,
 	}
@@ -692,7 +691,7 @@ func (s *Service) ReviewAccessRequest(ctx context.Context, actor *store.AccountR
 	var bindingID string
 	if nextState == "APPROVED" {
 		b := store.AccessBindingRecord{
-			ID: newRandomID("bind_"), ConsumerID: req.ConsumerID, APIID: req.APIID, Environment: req.Environment,
+			ID: ids.New("bind_", 16), ConsumerID: req.ConsumerID, APIID: req.APIID, Environment: req.Environment,
 			AllowedFields: req.RequestedFields, RateLimitPerMin: req.RateLimitPerMin, ApprovedBy: actor.ID,
 		}
 		if err := s.store.UpsertBinding(ctx, b); err != nil {
@@ -932,20 +931,12 @@ func dedupeStrings(in []string) []string {
 }
 func (s *Service) appendAudit(ctx context.Context, actorID, action, resType, resID, summary string, meta map[string]any) {
 	metaBytes, _ := json.Marshal(meta)
-	_, _ = s.store.AppendAudit(ctx, audit.Event{EventID: newRandomID("evt_"), ActorID: actorID, Action: action, ResourceType: resType, ResourceID: resID, Summary: summary, MetadataJSON: string(metaBytes)})
+	_, _ = s.store.AppendAudit(ctx, audit.Event{EventID: ids.New("evt_", 16), ActorID: actorID, Action: action, ResourceType: resType, ResourceID: resID, Summary: summary, MetadataJSON: string(metaBytes)})
 }
 func (s *Service) auditPublish(ctx context.Context, actorID, action, resType, resID, summary string, auditMeta map[string]any, evType, apiID, env string, evPayload map[string]any) {
 	s.appendAudit(ctx, actorID, action, resType, resID, summary, auditMeta)
 	_ = s.store.EventBus().Publish(ctx, store.DomainEvent{Type: evType, APIID: apiID, Environment: env, Payload: evPayload})
 }
-func newRandomID(prefix string) string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err)
-	}
-	return prefix + hex.EncodeToString(b[:])
-}
-
 func equalRowScope(a, b *contract.AgenticConfig) bool {
 	var ra, rb *contract.RowScopeSpec
 	if a != nil {

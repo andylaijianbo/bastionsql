@@ -24,6 +24,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/kernel/bundle"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
@@ -478,7 +479,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if prev, err := r.Cookie(sessionCookieName); err == nil && strings.TrimSpace(prev.Value) != "" {
 		_ = h.store.DeleteSession(r.Context(), prev.Value)
 	}
-	sessID, csrf := "sess_"+httpx.RandomHex(16), httpx.RandomHex(16)
+	sessID, csrf := ids.New("sess_", 16), ids.Hex(16)
 	if err := h.store.CreateSession(r.Context(), store.SessionRecord{ID: sessID, AccountID: matched.ID, CSRFToken: csrf, ExpiresAt: time.Now().UTC().Add(12 * time.Hour)}); err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -521,7 +522,7 @@ func (h *Handler) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	devCode, userCode, now := httpx.RandomHex(16), strings.ToUpper(httpx.RandomHex(3)[:4])+"-"+strings.ToUpper(httpx.RandomHex(3)[:4]), time.Now().UTC()
+	devCode, userCode, now := ids.Hex(16), strings.ToUpper(ids.Hex(3)[:4])+"-"+strings.ToUpper(ids.Hex(3)[:4]), time.Now().UTC()
 	if err := h.store.PruneDeviceCodes(r.Context(), now); err != nil {
 		httpx.WriteError(w, r, berr.New(berr.CodeExecutionFailed, "Prune expired device codes").WithCause(err))
 		return
@@ -569,8 +570,8 @@ func (h *Handler) approveDevice(ctx context.Context, acc *store.AccountRecord, u
 		}
 		return map[string]any{"ok": true, "denied": true}, nil
 	}
-	rawTok, exp := "bsql_a_"+httpx.RandomHex(20), now.Add(30*24*time.Hour)
-	tokRec := store.AuthorTokenRecord{ID: "atok_" + httpx.RandomHex(8), AccountID: acc.ID, Name: "device-flow-" + target.UserCode, Prefix: rawTok[:12], TokenHash: hash.SHA256Hex([]byte(rawTok)), ExpiresAt: &exp}
+	rawTok, exp := ids.New("bsql_a_", 20), now.Add(30*24*time.Hour)
+	tokRec := store.AuthorTokenRecord{ID: ids.New("atok_", 8), AccountID: acc.ID, Name: "device-flow-" + target.UserCode, Prefix: rawTok[:12], TokenHash: hash.SHA256Hex([]byte(rawTok)), ExpiresAt: &exp}
 	if err := h.store.CreateAuthorToken(ctx, tokRec); err != nil {
 		return nil, err
 	}
@@ -673,7 +674,7 @@ func (h *Handler) requestWriteTicket(r *http.Request, actor *store.AccountRecord
 	}
 	expiresAt := time.Now().UTC().Add(writeTicketTTL(req.ExpiresInSeconds))
 	rec := store.WriteTicketRecord{
-		ID: "bsql_wtk_" + httpx.RandomHex(12), APIID: apiID, Environment: env,
+		ID: ids.New("bsql_wtk_", 12), APIID: apiID, Environment: env,
 		MaxEstimatedRows: req.MaxEstimatedRows, RequestedBy: actor.ID, Reason: reason, ExpiresAt: &expiresAt,
 	}
 	if err := h.store.CreateWriteTicket(r.Context(), rec); err != nil {
@@ -753,7 +754,7 @@ func (h *Handler) upsertDatasource(r *http.Request, actor *store.AccountRecord, 
 	if req.Name == "" || dialect == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "name and dialect/kind are required")
 	}
-	id := httpx.FirstNonEmpty(req.ID, "ds_"+httpx.RandomHex(6))
+	id := httpx.FirstNonEmpty(req.ID, ids.New("ds_", 6))
 	if err := h.store.UpsertDatasource(r.Context(), store.DatasourceRecord{ID: id, Name: req.Name, Dialect: dialect, Environment: httpx.FirstNonEmpty(req.Environment, "dev"), Status: "healthy", OwnerTeam: req.OwnerTeam},
 		store.DatasourceConnection{ConnectionString: httpx.FirstNonEmpty(req.ConnectionString, req.DSN, req.BaseURL), RawPath: req.Path}); err != nil {
 		return nil, err
@@ -955,7 +956,7 @@ func (h *Handler) upsertConsumer(r *http.Request, _ *store.AccountRecord, body s
 			cleanCIDRs = append(cleanCIDRs, t)
 		}
 	}
-	id := httpx.FirstNonEmpty(body.ID, "cons_"+httpx.RandomHex(6))
+	id := httpx.FirstNonEmpty(body.ID, ids.New("cons_", 6))
 	if err := h.store.UpsertConsumer(r.Context(), store.ConsumerRecord{ID: id, Name: body.Name, Kind: httpx.FirstNonEmpty(body.Kind, "agent"), Team: body.Team, AllowedCIDRs: cleanCIDRs, Status: "active"}); err != nil {
 		return nil, err
 	}
@@ -969,13 +970,13 @@ func (h *Handler) issueCredential(r *http.Request, actor *store.AccountRecord, b
 	Name          string `json:"name"`
 	ExpiresInDays int    `json:"expiresInDays"`
 }) (any, error) {
-	consumerID, rawSecret := chi.URLParam(r, "id"), "bsql_c_"+httpx.RandomHex(20)
+	consumerID, rawSecret := chi.URLParam(r, "id"), ids.New("bsql_c_", 20)
 	var exp *time.Time
 	if body.ExpiresInDays > 0 {
 		t := time.Now().UTC().Add(time.Duration(body.ExpiresInDays) * 24 * time.Hour)
 		exp = &t
 	}
-	cred := store.ConsumerCredentialRecord{ID: "cred_" + httpx.RandomHex(8), ConsumerID: consumerID, Name: httpx.FirstNonEmpty(body.Name, "default-key"), Prefix: rawSecret[:12], SecretHash: hash.SHA256Hex([]byte(rawSecret)), ExpiresAt: exp}
+	cred := store.ConsumerCredentialRecord{ID: ids.New("cred_", 8), ConsumerID: consumerID, Name: httpx.FirstNonEmpty(body.Name, "default-key"), Prefix: rawSecret[:12], SecretHash: hash.SHA256Hex([]byte(rawSecret)), ExpiresAt: exp}
 	if err := h.store.CreateConsumerCredential(r.Context(), cred); err != nil {
 		return nil, err
 	}
@@ -998,7 +999,7 @@ func (h *Handler) upsertBinding(r *http.Request, actor *store.AccountRecord, bod
 	if rate <= 0 {
 		rate = 120
 	}
-	if err := h.store.UpsertBinding(r.Context(), store.AccessBindingRecord{ID: httpx.FirstNonEmpty(body.ID, "bind_"+httpx.RandomHex(6)), ConsumerID: body.ConsumerID, APIID: body.APIID, Environment: env, AllowedFields: body.AllowedFields, RateLimitPerMin: rate, ApprovedBy: actor.ID}); err != nil {
+	if err := h.store.UpsertBinding(r.Context(), store.AccessBindingRecord{ID: httpx.FirstNonEmpty(body.ID, ids.New("bind_", 6)), ConsumerID: body.ConsumerID, APIID: body.APIID, Environment: env, AllowedFields: body.AllowedFields, RateLimitPerMin: rate, ApprovedBy: actor.ID}); err != nil {
 		return nil, err
 	}
 	if h.execSvc != nil {
@@ -1040,7 +1041,7 @@ func (h *Handler) upsertAccount(r *http.Request, actor *store.AccountRecord, bod
 	Status     string   `json:"status"`
 	Password   string   `json:"password"`
 }) (any, error) {
-	id := strings.ToLower(strings.TrimSpace(httpx.FirstNonEmpty(body.ID, "acc_"+httpx.RandomHex(5))))
+	id := strings.ToLower(strings.TrimSpace(httpx.FirstNonEmpty(body.ID, ids.New("acc_", 5))))
 	name := strings.TrimSpace(body.Name)
 	if !slugIDPattern.MatchString(id) || name == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "valid slug id and name are required")
@@ -1190,14 +1191,14 @@ func (h *Handler) issueAuthorToken(r *http.Request, actor *store.AccountRecord, 
 	if target == nil {
 		return nil, berr.New(berr.CodeNotFound, "Account not found")
 	}
-	raw := "bsql_a_" + httpx.RandomHex(20)
+	raw := ids.New("bsql_a_", 20)
 	var exp *time.Time
 	if body.ExpiresInDays > 0 {
 		t := time.Now().UTC().Add(time.Duration(body.ExpiresInDays) * 24 * time.Hour)
 		exp = &t
 	}
 	tok := store.AuthorTokenRecord{
-		ID: "atok_" + httpx.RandomHex(8), AccountID: targetID,
+		ID: ids.New("atok_", 8), AccountID: targetID,
 		Name: httpx.FirstNonEmpty(body.Name, "cli-token"), Prefix: raw[:12],
 		TokenHash: hash.SHA256Hex([]byte(raw)), ExpiresAt: exp,
 	}
@@ -1333,7 +1334,7 @@ func (h *Handler) upsertComponent(r *http.Request, actor *store.AccountRecord, b
 	if name == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "component name is required")
 	}
-	id := strings.ToLower(strings.TrimSpace(httpx.FirstNonEmpty(body.ID, "comp_"+httpx.RandomHex(6))))
+	id := strings.ToLower(strings.TrimSpace(httpx.FirstNonEmpty(body.ID, ids.New("comp_", 6))))
 	if !slugIDPattern.MatchString(id) {
 		return nil, berr.New(berr.CodeValidationFailed, "component id must be lowercase alphanumeric slug")
 	}
@@ -1394,7 +1395,7 @@ func (h *Handler) upsertWebhook(r *http.Request, actor *store.AccountRecord, bod
 	if err := h.validateWebhookURL(body.URL); err != nil {
 		return nil, err
 	}
-	id := strings.ToLower(strings.TrimSpace(httpx.FirstNonEmpty(body.ID, "wh_"+httpx.RandomHex(6))))
+	id := strings.ToLower(strings.TrimSpace(httpx.FirstNonEmpty(body.ID, ids.New("wh_", 6))))
 	if !slugIDPattern.MatchString(id) {
 		return nil, berr.New(berr.CodeValidationFailed, "webhook id must be lowercase alphanumeric slug")
 	}

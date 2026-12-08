@@ -23,6 +23,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 	"github.com/bastionsql/bastionsql/internal/observability"
 	"github.com/bastionsql/bastionsql/internal/store"
@@ -466,7 +467,7 @@ func (r *inProcessAcceptanceRunner) buildReq(env string, capIR *contract.Capabil
 		ConsumerOverride: cons, BindingOverride: &store.AccessBindingRecord{ID: "acceptance-binding", ConsumerID: cons.ID, APIID: capIR.APIID, Environment: env, RateLimitPerMin: 1000, ApprovedBy: "acceptance"},
 		ReleaseOverride:    &store.ReleaseRecord{APIID: capIR.APIID, ReleaseNo: 0, Environment: env, DefinitionJSON: defBytes},
 		OBOAccountOverride: obo, APIID: capIR.APIID, Environment: env, Channel: ch, Params: params, RequestedFields: fields,
-		IdempotencyKey: fmt.Sprintf("accept_%s_%s_%s", capIR.APIID, ch, httpx.RandomHex(6)), Mode: mode,
+		IdempotencyKey: fmt.Sprintf("accept_%s_%s_%s", capIR.APIID, ch, ids.Hex(6)), Mode: mode,
 	}, nil
 }
 

@@ -2,9 +2,7 @@ package demo
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 
@@ -12,6 +10,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
 	"github.com/bastionsql/bastionsql/internal/store"
 	_ "modernc.org/sqlite"
@@ -35,9 +34,7 @@ type SeededInfo struct {
 }
 
 func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*SeededInfo, error) {
-	var rb [6]byte
-	_, _ = rand.Read(rb[:])
-	bizDSN := fmt.Sprintf("file:bastion_demo_biz_%s?mode=memory&cache=shared", hex.EncodeToString(rb[:]))
+	bizDSN := fmt.Sprintf("file:bastion_demo_biz_%s?mode=memory&cache=shared", ids.Hex(6))
 	bizDB, err := sql.Open("sqlite", bizDSN)
 	if err != nil {
 		return nil, fmt.Errorf("open demo business sqlite: %w", err)

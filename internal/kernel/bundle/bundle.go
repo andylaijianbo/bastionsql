@@ -3,8 +3,6 @@ package bundle
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/netip"
@@ -15,6 +13,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/contract"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 )
@@ -309,10 +308,8 @@ func Import(ctx context.Context, st store.Store, actorID string, b *SnapshotBund
 		sum.ImportedRoles++
 	}
 	metaBytes, _ := json.Marshal(sum)
-	var eid [16]byte
-	_, _ = rand.Read(eid[:])
 	if _, err := st.AppendAudit(ctx, audit.Event{
-		EventID: "evt_" + hex.EncodeToString(eid[:]), ActorID: actorID, Action: "snapshot.imported",
+		EventID: ids.New("evt_", 16), ActorID: actorID, Action: "snapshot.imported",
 		ResourceType: "snapshot", ResourceID: b.Version, Summary: "Portable snapshot imported", MetadataJSON: string(metaBytes),
 	}); err != nil {
 		return nil, err

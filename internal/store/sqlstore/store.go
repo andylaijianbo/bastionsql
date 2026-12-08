@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +16,7 @@ import (
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
@@ -1166,9 +1165,7 @@ func (s *Store) VerifyBundle(_ context.Context, payload []byte, signature string
 
 func (s *Store) AppendAudit(ctx context.Context, ev audit.Event) (audit.Event, error) {
 	if ev.EventID == "" {
-		var rb [16]byte
-		_, _ = rand.Read(rb[:])
-		ev.EventID = "evt_" + hex.EncodeToString(rb[:])
+		ev.EventID = ids.New("evt_", 16)
 	}
 	if ev.MetadataJSON == "" {
 		ev.MetadataJSON = "{}"
