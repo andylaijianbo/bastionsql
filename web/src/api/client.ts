@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "./queryKeys";
+import { newTraceparent, traceIdFromResponse } from "./trace";
 
 export interface BastionApiErrorPayload {
   code: string;
@@ -55,6 +56,9 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && inMemoryCsrfToken) {
     headers.set("X-Bastion-CSRF", inMemoryCsrfToken);
   }
+  if (!headers.has("traceparent")) {
+    headers.set("traceparent", newTraceparent());
+  }
 
   const res = await fetch(url, {
     ...init,
@@ -79,11 +83,14 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
         window.dispatchEvent(new CustomEvent("bastion:unauthorized"));
       }
     }
-    const errObj =
+    const errObj: BastionApiErrorPayload =
       parsed && typeof parsed === "object" && "error" in parsed
         ? ((parsed as { error: BastionApiErrorPayload }).error || { code: "HTTP_ERROR", message: `HTTP ${res.status}` })
         : { code: "HTTP_ERROR", message: typeof parsed === "string" ? parsed : `HTTP ${res.status}` };
-    throw new BastionApiError(res.status, errObj);
+    throw new BastionApiError(res.status, {
+      ...errObj,
+      traceId: errObj.traceId || traceIdFromResponse(res),
+    });
   }
   return parsed as T;
 }

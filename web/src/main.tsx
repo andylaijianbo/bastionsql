@@ -10,7 +10,12 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 10_000,
       refetchOnWindowFocus: false,
+      // Reads are idempotent, so transient failures are retried.
       retry: 3,
+    },
+    mutations: {
+      // Writes are not idempotent: never retry automatically.
+      retry: 0,
     },
   },
 });
