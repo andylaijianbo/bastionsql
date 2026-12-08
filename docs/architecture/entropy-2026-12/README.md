@@ -87,6 +87,8 @@
 | K | `npx tsc --noEmit` / `npx vitest run` | 类型检查通过；17 个测试通过（含命令面板焦点行为） |
 | L | `gofmt -l` / `go build ./...` / `go vet` / `go test ./...` | 无格式问题；141 个测试、45 个包全部通过 |
 | M | `npx tsc --noEmit` / `npx vitest run` | 类型检查通过；17 个测试通过 |
+| 最终 | `go build ./...` / `go vet ./...` / `go test ./...` / `npm run build` | 141 个测试、45 个包通过；生产前端构建通过 |
+| 最终 | `CGO_ENABLED=1 go test -race ./internal/observability ./internal/app` | 8 个测试通过（gcc 15.2.0） |
 
 ## 约束（后续批次必须遵守）
 
