@@ -36,7 +36,8 @@
 | PG 存储 | `BASTION_TEST_PG_URL=... go test ./internal/store/postgres` | 迁移、加密、审计链、LISTEN/NOTIFY 通过 |
 | PG 写幂等 | `go test ./internal/engine/executor`（PG 用例） | 并发竞争、重启重放、崩溃后 UNCERTAIN 三例通过 |
 | PG sql-read | 同上 | 通过 |
-| 跨副本 Webhook 去重（PG） | `TestWebhookDeliveryDeduplicatedAcrossReplicasOnPostgres` | 两个 dispatcher 共享 PG 事件总线，3 个事件各投递 1 次，通过 |
+| 跨副本 Webhook 去重（PG） | `TestWebhookDeliveryDeduplicatedAcrossReplicasOnPostgres` | 两个 dispatcher 各持独立 PG 连接与 LISTEN 订阅，3 个事件各投递 1 次，通过（同一进程内模拟双副本） |
+| PG 后端实例启动 | `sync import --pg-url` 导入快照到 `repboot` schema，`server` 以 PG 启动 | `/readyz` 报告 `dialect=postgresql`、`migrationsApplied=9`；插入测试凭据后 `/svc/*` 鉴权通过，`/mcp tools/list` 返回工具列表 |
 | 快照签名 | 两台共享 master/audit 密钥的 demo（4178/4179），CLI `snapshot export/import` | 导入成功，`skippedReleases:8`；篡改包与去签名包均被拒绝 |
 | 前端 | `npm --prefix web test`、`npm --prefix web run build` | 3 个文件 9 个用例通过；构建成功 |
 | 负载 `/svc/*` + `/mcp` | `k6 run tests/load/k6-consume.js`，30s、10 VUs | 5899 请求，0 失败，p95 1.6ms，MCP 0 失败 |
@@ -50,5 +51,8 @@
 - 快照导入要求源、目标实例使用相同的 `BASTION_MASTER_KEY` 与
   `BASTION_AUDIT_HMAC_KEY`；demo 默认每次启动生成临时密钥，跨实例验证需显式
   传入。
+- 快照按设计不携带账号和消费者密钥明文/哈希，导入后的新实例需要另行配置
+  身份（本次验证用一次性测试凭据插入 PG）；这符合最小泄露原则，但灾备恢复
+  流程必须单独管理账号与密钥。
 - `python-transform` 的输出字段必须出现在 API 的 `fields` 中，否则会被字段
   投影裁掉（响应只剩 `{}`，但 `meta.metadata.inputRows` 可确认沙箱已执行）。
