@@ -29,6 +29,7 @@
 | Q | `ConsumersView` 571 → 214，拆出消费者、绑定、数据面沙箱组件 | 已完成并验证 | `b0a1b66` |
 | R | `GovernanceView` 特征测试（候选审批、访问申请授权） | 已完成并验证 | `c89ce14` |
 | S | `GovernanceView` 522 → 184，拆出队列页签、筛选栏、候选卡、申请卡 | 已完成并验证 | `ccbc32f` |
+| T | CSV 列表解析与回退规则收敛到 `kernel/text`，并加架构约束 | 已完成并验证 | `d94aa18` |
 
 ## 已识别问题池
 
@@ -57,6 +58,7 @@
 21. **[N][完成] 前端边界缺少成文决策**：批次 H–M 确立了视图/展示组件分工、缓存键注册表与错误归一化约束。→ 新增 `docs/adr/0044-frontend-view-and-cache-boundaries.md`，供并行开发遵循。
 22. **[P][Q][完成] `ConsumersView`（571）缺少行为基线且过大**：→ 先补 3 个特征测试（渲染、创建消费者、签发密钥与 MCP 沙箱调用），再拆为 `components/consumers/*`：消费者列表与凭据、绑定管理、数据面沙箱（沙箱状态与请求逻辑内聚，仅 token 受控）。视图降至 214 行。
 23. **[R][S][完成] `GovernanceView`（522）缺少行为基线且过大**：→ 先补 3 个特征测试（候选风险/验收渲染、带评论审批、访问申请授权），再拆为 `components/governance/*`：队列页签、筛选/搜索栏、候选卡、申请卡、共享状态徽标与类型。视图降至 184 行，审批副作用仍由视图的 `act` 统一处理。
+24. **[T][完成] CSV 列表解析与字符串回退规则重复**：`cli.parseCommaList`（7 个调用方）、`config.splitCSVEnv`、数据面 `fields` 参数、CORS 白名单各自实现「按逗号切分、逐项 trim、丢弃空项」；`engine.defaultStr` 与 `kernel/text.FirstNonEmpty` 语义相同（F 批遗漏）。→ 新增 `text.SplitCSV` 与单元测试，全部调用方迁移并删除本地实现；`defaultStr` 替换为 `FirstNonEmpty`。新增架构测试禁止内联 `strings.Split(x, ",")`，仅允许 `kernel/text` 与两个协议特例（X-Forwarded-For 顺序链、If-None-Match 弱比较）。
 
 ## 待确认事项（不阻塞其他任务）
 
@@ -100,6 +102,7 @@
 | Q | `npx tsc --noEmit` / `npx vitest run` / `npm run build` | 类型检查通过；20 个测试通过；生产构建通过 |
 | R | `npx vitest run src/test/GovernanceView.test.tsx` | 3 个测试通过 |
 | S | `npx tsc --noEmit` / `npx vitest run` / `npm run build` | 类型检查通过；23 个测试通过；生产构建通过 |
+| T | `gofmt -l` / `go build ./...` / `go vet ./...` / `go test ./...` | 无格式问题；构建与 vet 通过；154 个测试、45 个包全部通过 |
 
 ## 约束（后续批次必须遵守）
 
