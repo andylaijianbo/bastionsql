@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
 )
@@ -196,9 +197,7 @@ func normalizeFieldPermission(f FieldDef) (FieldPermission, error) {
 }
 
 func ProjectEffectiveFields(ir *CapabilityIR, env string, bindingAllowed []string, rateLimitPerMin int) EffectiveContract {
-	if env == "" {
-		env = "prod"
-	}
+	env = environment.Default(env)
 	if ir == nil {
 		return EffectiveContract{Environment: env, RateLimitPerMin: rateLimitPerMin, ExplicitFields: true}
 	}

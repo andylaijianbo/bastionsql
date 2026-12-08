@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
@@ -37,7 +38,7 @@ func (s *Store) RecordInvocationsBatch(ctx context.Context, batch []store.Invoca
 			if err != nil {
 				return err
 			}
-			args = append(args, inv.ID, nullStr(inv.ConsumerID), nullStr(inv.BindingID), inv.APIID, inv.ReleaseNo, defStr(inv.Environment, "prod"), inv.Channel, inv.Outcome, nullStr(inv.ErrorCode), inv.DurationMs, inv.RowCount, fj, inv.ParamHash, inv.TraceID, now)
+			args = append(args, inv.ID, nullStr(inv.ConsumerID), nullStr(inv.BindingID), inv.APIID, inv.ReleaseNo, environment.Default(inv.Environment), inv.Channel, inv.Outcome, nullStr(inv.ErrorCode), inv.DurationMs, inv.RowCount, fj, inv.ParamHash, inv.TraceID, now)
 		}
 		_, err := dbOrTx.ExecContext(ctx, s.q(sb.String()), args...)
 		return err

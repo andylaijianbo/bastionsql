@@ -8,10 +8,12 @@ import (
 	"strings"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
@@ -103,9 +105,7 @@ func (s *Service) ProposeCandidate(ctx context.Context, actor *store.AccountReco
 	if !s.HasPermission(ctx, actor, rbac.PermAPIPropose) {
 		return nil, nil, berr.New(berr.CodeForbidden, "Account does not have api:propose permission")
 	}
-	if env == "" {
-		env = "dev"
-	}
+	env = environment.Normalize(text.FirstNonEmpty(env, environment.Dev))
 	def.API.ID = apiID
 	capIR, err := contract.CompileCapabilityIR(apiID, def)
 	if err != nil {

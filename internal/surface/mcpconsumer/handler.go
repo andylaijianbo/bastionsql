@@ -11,6 +11,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine"
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
@@ -122,7 +123,7 @@ func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	ctx := contextWithClientIP(r.Context(), clientIP)
-	resp := h.HandleRPC(ctx, cons, tok, text.FirstNonEmpty(q.Get("env"), "prod"), text.FirstNonEmpty(q.Get("mode"), "progressive"),
+	resp := h.HandleRPC(ctx, cons, tok, environment.Default(q.Get("env")), text.FirstNonEmpty(q.Get("mode"), "progressive"),
 		r.Header.Get("X-Delegated-User-Token"), text.FirstNonEmpty(r.Header.Get("Mcp-Session-Id"), r.Header.Get("X-Agent-Session-Id")), req)
 	mcptransport.WriteResponse(w, r, resp)
 }
@@ -305,7 +306,7 @@ func (h *Handler) readResource(ctx context.Context, consumerID, env, uri string)
 }
 
 func (h *Handler) loadContracts(ctx context.Context, consumerID, env string) ([]contract.EffectiveContract, error) {
-	env = text.FirstNonEmpty(env, "prod")
+	env = environment.Default(env)
 	routes, err := h.execSvc.Catalog().Routes(ctx, env)
 	if err != nil {
 		return nil, err

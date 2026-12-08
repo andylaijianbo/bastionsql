@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
@@ -21,7 +22,7 @@ func (s *Store) UpsertDatasource(ctx context.Context, rec store.DatasourceRecord
 		return fmt.Errorf("encrypt datasource connection: %w", err)
 	}
 	now := s.timeArg(time.Now().UTC())
-	env, status := defStr(rec.Environment, "prod"), defStr(rec.Status, "unknown")
+	env, status := environment.Default(rec.Environment), defStr(rec.Status, "unknown")
 	return s.execBump(ctx, "datasource.upserted", "", "", env, `
 		INSERT INTO datasources (id, name, dialect, environment, encrypted_connection, status, owner_team, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)

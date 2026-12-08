@@ -5,13 +5,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
 func (s *Store) CreateWriteTicket(ctx context.Context, t store.WriteTicketRecord) error {
 	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO write_tickets (id, api_id, environment, max_estimated_rows, requested_by, approved_by, reason, expires_at, consumed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`),
-		t.ID, t.APIID, defStr(t.Environment, "prod"), t.MaxEstimatedRows, t.RequestedBy, t.ApprovedBy, t.Reason, s.nullTimeArg(t.ExpiresAt), s.timeArg(time.Now().UTC()))
+		t.ID, t.APIID, environment.Default(t.Environment), t.MaxEstimatedRows, t.RequestedBy, t.ApprovedBy, t.Reason, s.nullTimeArg(t.ExpiresAt), s.timeArg(time.Now().UTC()))
 	return err
 }
 func scanWriteTicket(r rowScanner) (store.WriteTicketRecord, error) {
@@ -34,7 +35,7 @@ func (s *Store) ListWriteTickets(ctx context.Context, filter store.WriteTicketFi
 		conds = append(conds, "api_id = ?")
 		args = append(args, v)
 	}
-	if v := strings.TrimSpace(filter.Environment); v != "" {
+	if v := environment.Normalize(filter.Environment); v != "" {
 		conds = append(conds, "environment = ?")
 		args = append(args, v)
 	}

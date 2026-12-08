@@ -9,6 +9,7 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine/datasource"
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 )
@@ -83,9 +84,7 @@ func resolveSQLTarget(ctx context.Context, ds *datasource.Registry, an *sqlast.A
 	if dsID == "" || strings.TrimSpace(execCtx.SQL) == "" {
 		return "", "", "", berr.New(berr.CodeValidationFailed, "Data source ID and SQL text are required for "+kind+" execution")
 	}
-	if env = execCtx.Environment; env == "" {
-		env = "prod"
-	}
+	env = environment.Default(execCtx.Environment)
 	dialect, dsEnv := execCtx.Dialect, execCtx.DatasourceEnv
 	if dialect == "" || dsEnv == "" {
 		rec, gErr := ds.GetMetadata(ctx, dsID)
@@ -97,9 +96,7 @@ func resolveSQLTarget(ctx context.Context, ds *datasource.Registry, an *sqlast.A
 		}
 		dialect, dsEnv = rec.Dialect, rec.Environment
 	}
-	if dsEnv == "" {
-		dsEnv = "prod"
-	}
+	dsEnv = environment.Default(dsEnv)
 	if dsEnv != env {
 		return "", "", "", berr.New(berr.CodeForbidden, fmt.Sprintf("Data source %q belongs to %q and cannot serve %q", dsID, dsEnv, env))
 	}

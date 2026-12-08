@@ -13,6 +13,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/engine/ratelimit"
 	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/kernel/bundle"
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
@@ -205,7 +206,7 @@ func (h *Handler) Mount(r chi.Router) {
 			Definition       *contract.APIDefinition `json:"definition"`
 		}) (any, error) {
 			return h.execSvc.ExecuteDebug(r.Context(), engine.DebugRequest{
-				ActorID: actor.ID, APIID: chi.URLParam(r, "id"), Environment: text.FirstNonEmpty(req.Environment, req.Env, "dev"),
+				ActorID: actor.ID, APIID: chi.URLParam(r, "id"), Environment: environment.Normalize(text.FirstNonEmpty(req.Environment, req.Env, environment.Dev)),
 				Params: req.Params, RequestedFields: req.Fields, MaxRows: req.MaxRows, TimeoutMs: req.TimeoutMs, DefinitionOverride: req.Definition,
 			})
 		}))
@@ -233,7 +234,7 @@ func (h *Handler) Mount(r chi.Router) {
 			TargetVersion int    `json:"targetVersion"`
 			Environment   string `json:"environment"`
 		}) (any, error) {
-			rel, err := h.gov.RollbackRelease(r.Context(), a, governance.ViaHTTP, chi.URLParam(r, "id"), text.FirstNonEmpty(b.Environment, "dev"), b.TargetVersion)
+			rel, err := h.gov.RollbackRelease(r.Context(), a, governance.ViaHTTP, chi.URLParam(r, "id"), environment.Normalize(text.FirstNonEmpty(b.Environment, environment.Dev)), b.TargetVersion)
 			if err == nil && h.execSvc != nil {
 				h.execSvc.InvalidateCatalog()
 			}
@@ -257,7 +258,7 @@ func (h *Handler) Mount(r chi.Router) {
 			Definition      contract.APIDefinition      `json:"definition"`
 			AcceptanceCases []governance.AcceptanceCase `json:"acceptanceCases"`
 		}) (any, error) {
-			cand, risk, err := h.gov.ProposeCandidate(r.Context(), actor, governance.ViaHTTP, text.FirstNonEmpty(req.APIID, req.Definition.API.ID), text.FirstNonEmpty(req.Environment, "dev"), req.Definition, req.AcceptanceCases)
+			cand, risk, err := h.gov.ProposeCandidate(r.Context(), actor, governance.ViaHTTP, text.FirstNonEmpty(req.APIID, req.Definition.API.ID), environment.Normalize(text.FirstNonEmpty(req.Environment, environment.Dev)), req.Definition, req.AcceptanceCases)
 			return map[string]any{"candidate": cand, "risk": risk}, err
 		}))
 		api.Post("/candidates/{id}/acceptance", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {
@@ -303,7 +304,7 @@ func (h *Handler) Mount(r chi.Router) {
 			RateLimitPerMin int      `json:"rateLimitPerMin"`
 			Reason          string   `json:"reason"`
 		}) (any, error) {
-			return h.gov.SubmitAccessRequest(r.Context(), a, b.ConsumerID, b.APIID, b.Environment, b.RequestedFields, b.RateLimitPerMin, b.Reason)
+			return h.gov.SubmitAccessRequest(r.Context(), a, b.ConsumerID, b.APIID, environment.Default(b.Environment), b.RequestedFields, b.RateLimitPerMin, b.Reason)
 		}))
 		api.Post("/access-requests/{id}/approve", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) {
 			h.decideAccessRequest(w, r, a, "Approved")

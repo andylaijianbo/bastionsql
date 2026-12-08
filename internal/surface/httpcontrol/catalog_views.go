@@ -9,6 +9,7 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/governance"
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
@@ -49,7 +50,7 @@ func (h *Handler) upsertDatasource(r *http.Request, actor *store.AccountRecord, 
 		return nil, berr.New(berr.CodeValidationFailed, "name and dialect/kind are required")
 	}
 	id := text.FirstNonEmpty(req.ID, ids.New("ds_", 6))
-	if err := h.store.UpsertDatasource(r.Context(), store.DatasourceRecord{ID: id, Name: req.Name, Dialect: dialect, Environment: text.FirstNonEmpty(req.Environment, "dev"), Status: "healthy", OwnerTeam: req.OwnerTeam},
+	if err := h.store.UpsertDatasource(r.Context(), store.DatasourceRecord{ID: id, Name: req.Name, Dialect: dialect, Environment: environment.Normalize(text.FirstNonEmpty(req.Environment, environment.Dev)), Status: "healthy", OwnerTeam: req.OwnerTeam},
 		store.DatasourceConnection{ConnectionString: text.FirstNonEmpty(req.ConnectionString, req.DSN, req.BaseURL), RawPath: req.Path}); err != nil {
 		return nil, err
 	}

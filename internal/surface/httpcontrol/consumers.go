@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
@@ -105,7 +106,7 @@ func (h *Handler) upsertBinding(r *http.Request, actor *store.AccountRecord, bod
 	if body.ConsumerID == "" || body.APIID == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "consumerId and apiId are required")
 	}
-	env, rate := text.FirstNonEmpty(body.Environment, "dev"), body.RateLimitPerMin
+	env, rate := environment.Normalize(text.FirstNonEmpty(body.Environment, environment.Dev)), body.RateLimitPerMin
 	if rate <= 0 {
 		rate = 120
 	}

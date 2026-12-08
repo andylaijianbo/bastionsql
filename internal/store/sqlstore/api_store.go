@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
@@ -37,7 +38,7 @@ func (s *Store) ListAPIs(ctx context.Context) ([]store.APIRecord, error) {
 }
 
 func (s *Store) CreateRelease(ctx context.Context, rel store.ReleaseRecord) error {
-	env := defStr(rel.Environment, "prod")
+	env := environment.Default(rel.Environment)
 	defJSON := "{}"
 	if len(rel.DefinitionJSON) > 0 {
 		defJSON = string(rel.DefinitionJSON)
@@ -60,20 +61,20 @@ func scanRelease(r rowScanner) (store.ReleaseRecord, error) {
 	return rel, err
 }
 func (s *Store) GetActiveRelease(ctx context.Context, apiID, env string) (*store.ReleaseRecord, error) {
-	return queryOne(ctx, s.ro(), s.q(`SELECT `+s.releaseCols()+` FROM releases WHERE api_id = ? AND environment = ? ORDER BY release_no DESC LIMIT 1`), scanRelease, apiID, defStr(env, "prod"))
+	return queryOne(ctx, s.ro(), s.q(`SELECT `+s.releaseCols()+` FROM releases WHERE api_id = ? AND environment = ? ORDER BY release_no DESC LIMIT 1`), scanRelease, apiID, environment.Default(env))
 }
 func (s *Store) ListActiveReleases(ctx context.Context) ([]store.ReleaseRecord, error) {
 	return queryAll(ctx, s.ro(), `SELECT `+s.releaseCols()+` FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY api_id, environment ORDER BY release_no DESC) AS rn FROM releases) r WHERE rn = 1 ORDER BY api_id ASC, environment ASC`, scanRelease)
 }
 func (s *Store) ListReleases(ctx context.Context, apiID, env string) ([]store.ReleaseRecord, error) {
 	q, args := `SELECT `+s.releaseCols()+` FROM releases WHERE api_id = ?`, []any{apiID}
-	if strings.TrimSpace(env) != "" {
+	if env = environment.Normalize(env); env != "" {
 		q, args = q+` AND environment = ?`, append(args, env)
 	}
 	return queryAll(ctx, s.ro(), s.q(q+` ORDER BY release_no DESC, environment ASC`), scanRelease, args...)
 }
 func (s *Store) GetReleaseVersion(ctx context.Context, apiID, env string, releaseNo int) (*store.ReleaseRecord, error) {
-	return queryOne(ctx, s.ro(), s.q(`SELECT `+s.releaseCols()+` FROM releases WHERE api_id = ? AND environment = ? AND release_no = ?`), scanRelease, apiID, defStr(env, "prod"), releaseNo)
+	return queryOne(ctx, s.ro(), s.q(`SELECT `+s.releaseCols()+` FROM releases WHERE api_id = ? AND environment = ? AND release_no = ?`), scanRelease, apiID, environment.Default(env), releaseNo)
 }
 
 func (s *Store) CreateCandidate(ctx context.Context, c store.CandidateRecord) error {
@@ -88,7 +89,7 @@ func (s *Store) CreateCandidate(ctx context.Context, c store.CandidateRecord) er
 	_, err := s.db.ExecContext(ctx, s.q(`
 		INSERT INTO candidates (id, api_id, environment, base_release_no, state, proposed_by, proposed_via, definition_json, definition_hash, policy_hash, risk_json, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, `+s.jsonCast("?")+`, ?, ?, `+s.jsonCast("?")+`, ?, ?)
-	`), c.ID, c.APIID, c.Environment, c.BaseReleaseNo, c.State, c.ProposedBy, defStr(c.ProposedVia, "http"), defJSON, c.DefinitionHash, c.PolicyHash, riskJSON, now, now)
+	`), c.ID, c.APIID, environment.Default(c.Environment), c.BaseReleaseNo, c.State, c.ProposedBy, defStr(c.ProposedVia, "http"), defJSON, c.DefinitionHash, c.PolicyHash, riskJSON, now, now)
 	return err
 }
 func scanCandidate(r rowScanner) (store.CandidateRecord, error) {

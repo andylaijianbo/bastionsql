@@ -19,6 +19,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/engine/executor"
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	"github.com/bastionsql/bastionsql/internal/engine/ratelimit"
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
@@ -294,7 +295,7 @@ func (s *ExecutionService) AuthenticateConsumer(ctx context.Context, bearerToken
 
 func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeRequest) (ConsumeResponse, error) {
 	started, traceID := time.Now(), observability.FromContext(ctx).TraceID
-	env, channel := text.FirstNonEmpty(req.Environment, "prod"), text.FirstNonEmpty(req.Channel, "http")
+	env, channel := environment.Default(req.Environment), text.FirstNonEmpty(req.Channel, "http")
 
 	consumer, err := s.resolveConsumerAndCheckCIDR(ctx, req)
 	if err != nil {
@@ -441,7 +442,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 }
 
 func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (ConsumeResponse, error) {
-	traceID, env := observability.FromContext(ctx).TraceID, text.FirstNonEmpty(req.Environment, "prod")
+	traceID, env := observability.FromContext(ctx).TraceID, environment.Default(req.Environment)
 	if err := guardrails.RejectSpoofedActorParams(req.Params); err != nil {
 		return ConsumeResponse{}, err
 	}

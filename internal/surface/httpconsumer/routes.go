@@ -12,6 +12,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine"
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
@@ -116,8 +117,8 @@ func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 	}
 	clientIP := guardrails.ExtractClientIP(r, h.trustProxy)
 	q := r.URL.Query()
-	env, apiPath := text.FirstNonEmpty(q.Get("env"), "prod"), subPath
-	for _, ce := range []string{"dev", "test", "prod"} {
+	env, apiPath := environment.Default(q.Get("env")), subPath
+	for _, ce := range []string{environment.Dev, environment.Test, environment.Prod} {
 		if prefix := "/" + ce; subPath == prefix || strings.HasPrefix(subPath, prefix+"/") {
 			env, apiPath = ce, text.FirstNonEmpty(strings.TrimPrefix(subPath, prefix), "/")
 			break

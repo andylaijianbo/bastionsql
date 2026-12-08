@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/store"
@@ -37,13 +38,8 @@ func (h *Handler) requestWriteTicket(r *http.Request, actor *store.AccountRecord
 	if apiID == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "apiId is required")
 	}
-	env := strings.ToLower(strings.TrimSpace(req.Environment))
-	if env == "" {
-		env = "prod"
-	}
-	switch env {
-	case "dev", "test", "prod":
-	default:
+	env := environment.Default(req.Environment)
+	if !environment.Valid(env) {
 		return nil, berr.New(berr.CodeValidationFailed, "environment must be dev, test, or prod")
 	}
 	if req.MaxEstimatedRows <= 0 {

@@ -7,11 +7,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
 func (s *Store) UpsertBinding(ctx context.Context, b store.AccessBindingRecord) error {
-	env, rate := defStr(b.Environment, "prod"), b.RateLimitPerMin
+	env, rate := environment.Default(b.Environment), b.RateLimitPerMin
 	if rate <= 0 {
 		rate = 120
 	}
@@ -39,11 +40,12 @@ func scanBinding(r rowScanner) (store.AccessBindingRecord, error) {
 	return b, err
 }
 func (s *Store) GetBinding(ctx context.Context, consumerID, apiID, env string) (*store.AccessBindingRecord, error) {
-	return queryOne(ctx, s.ro(), s.q(`SELECT `+s.bindCols()+` FROM access_bindings WHERE consumer_id = ? AND api_id = ? AND environment = ? AND revoked_at IS NULL`), scanBinding, consumerID, apiID, defStr(env, "prod"))
+	return queryOne(ctx, s.ro(), s.q(`SELECT `+s.bindCols()+` FROM access_bindings WHERE consumer_id = ? AND api_id = ? AND environment = ? AND revoked_at IS NULL`), scanBinding, consumerID, apiID, environment.Default(env))
 }
 func (s *Store) ListBindings(ctx context.Context, filter store.BindingFilter) ([]store.AccessBindingRecord, error) {
 	var clauses []string
 	var args []any
+	filter.Environment = environment.Normalize(filter.Environment)
 	for _, kv := range []struct{ col, val string }{{"consumer_id = ?", filter.ConsumerID}, {"api_id = ?", filter.APIID}, {"environment = ?", filter.Environment}} {
 		if kv.val != "" {
 			clauses, args = append(clauses, kv.col), append(args, kv.val)
@@ -70,7 +72,7 @@ func scanAccessReq(r rowScanner) (store.AccessRequestRecord, error) {
 	return ar, err
 }
 func (s *Store) CreateAccessRequest(ctx context.Context, ar store.AccessRequestRecord) error {
-	env, rate, state := defStr(ar.Environment, "prod"), ar.RateLimitPerMin, defStr(ar.State, "PENDING")
+	env, rate, state := environment.Default(ar.Environment), ar.RateLimitPerMin, defStr(ar.State, "PENDING")
 	if rate <= 0 {
 		rate = 120
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
@@ -21,9 +22,7 @@ func (s *Service) SubmitAccessRequest(ctx context.Context, actor *store.AccountR
 	if consumerID == "" || apiID == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "consumerId and apiId are required")
 	}
-	if env = strings.TrimSpace(env); env == "" {
-		env = "prod"
-	}
+	env = environment.Default(env)
 	cons, err := s.store.GetConsumer(ctx, consumerID)
 	if err != nil {
 		return nil, err

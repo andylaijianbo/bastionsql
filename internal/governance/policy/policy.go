@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"gopkg.in/yaml.v3"
 )
@@ -30,7 +31,6 @@ const (
 var (
 	adrPattern    = regexp.MustCompile(`^\d{4}$`)
 	ruleIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$`)
-	validEnvs     = map[string]bool{"dev": true, "test": true, "prod": true}
 	outcomeRank   = map[string]int{"Block": 3, "Approval": 2, "Warning": 1, "Passed": 0}
 	roleRank      = map[string]int{rbac.RoleDeveloper: 1, rbac.RoleReviewer: 2, rbac.RoleAPIAdmin: 3, rbac.RolePlatformAdmin: 4}
 	builtinRules  = map[string]Rule{
@@ -332,9 +332,10 @@ func normalizeEnvironments(raw any, ruleID string) ([]string, error) {
 		return nil, fmt.Errorf("policy rule %q environment must be a string or string list", ruleID)
 	}
 	seen, out := make(map[string]bool, len(items)), make([]string, 0, len(items))
-	for _, env := range items {
-		if !validEnvs[env] {
-			return nil, fmt.Errorf("policy rule %q has invalid environment %q", ruleID, env)
+	for _, raw := range items {
+		env := environment.Normalize(raw)
+		if !environment.Valid(env) {
+			return nil, fmt.Errorf("policy rule %q has invalid environment %q", ruleID, raw)
 		}
 		if !seen[env] {
 			seen[env] = true

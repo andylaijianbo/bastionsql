@@ -12,6 +12,7 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
@@ -214,13 +215,6 @@ func (c *CompiledCatalog) Invalidate() {
 	}
 }
 
-func defEnv(env string) string {
-	if env == "" {
-		return "prod"
-	}
-	return env
-}
-
 func (c *CompiledCatalog) snapshot(ctx context.Context) (*catalogSnapshot, error) {
 	if c.store == nil {
 		return &catalogSnapshot{}, nil
@@ -246,7 +240,7 @@ func (c *CompiledCatalog) snapshot(ctx context.Context) (*catalogSnapshot, error
 	}
 	dsHints := make(map[string]dsHint, len(dsList))
 	for _, ds := range dsList {
-		dsHints[ds.ID] = dsHint{dialect: ds.Dialect, environment: defEnv(ds.Environment)}
+		dsHints[ds.ID] = dsHint{dialect: ds.Dialect, environment: environment.Default(ds.Environment)}
 	}
 	s := &catalogSnapshot{
 		seq: seq, forceGen: gen, builtAtNano: now,
@@ -267,7 +261,7 @@ func (c *CompiledCatalog) snapshot(ctx context.Context) (*catalogSnapshot, error
 		if err != nil {
 			continue
 		}
-		env, method := defEnv(rel.Environment), strings.ToUpper(strings.TrimSpace(ir.Method))
+		env, method := environment.Default(rel.Environment), strings.ToUpper(strings.TrimSpace(ir.Method))
 		if method == "" {
 			method = "GET"
 		}
@@ -320,7 +314,7 @@ func (c *CompiledCatalog) MatchRoute(ctx context.Context, method, rawPath, env s
 	if err != nil {
 		return nil, nil, err
 	}
-	env, m, norm := defEnv(env), strings.ToUpper(strings.TrimSpace(method)), strings.Trim(rawPath, "/")
+	env, m, norm := environment.Default(env), strings.ToUpper(strings.TrimSpace(method)), strings.Trim(rawPath, "/")
 	if rt, ok := s.exact[routeKey{env: env, method: m, path: norm}]; ok {
 		return rt, nil, nil
 	}
@@ -361,7 +355,7 @@ func (c *CompiledCatalog) GetByAPIEnv(ctx context.Context, apiID, env string) (*
 	if err != nil {
 		return nil, err
 	}
-	return s.byAPIEnv[apiEnvKey{env: defEnv(env), apiID: apiID}], nil
+	return s.byAPIEnv[apiEnvKey{env: environment.Default(env), apiID: apiID}], nil
 }
 
 func (c *CompiledCatalog) GetByToolNameEnv(ctx context.Context, toolName, env string) (*CompiledRoute, error) {
@@ -369,7 +363,7 @@ func (c *CompiledCatalog) GetByToolNameEnv(ctx context.Context, toolName, env st
 	if err != nil {
 		return nil, err
 	}
-	return s.byToolNameEnv[toolEnvKey{env: defEnv(env), toolName: toolName}], nil
+	return s.byToolNameEnv[toolEnvKey{env: environment.Default(env), toolName: toolName}], nil
 }
 
 func (c *CompiledCatalog) Routes(ctx context.Context, env string) ([]*CompiledRoute, error) {
@@ -377,7 +371,7 @@ func (c *CompiledCatalog) Routes(ctx context.Context, env string) ([]*CompiledRo
 	if err != nil {
 		return nil, err
 	}
-	if env == "" {
+	if env = environment.Normalize(env); env == "" {
 		return s.routes, nil
 	}
 	out := make([]*CompiledRoute, 0, len(s.routes))
@@ -437,7 +431,7 @@ func (c *CompiledCatalog) AuthenticateConsumerDetailCached(ctx context.Context, 
 }
 
 func (c *CompiledCatalog) GetBindingCached(ctx context.Context, consumerID, apiID, env string) (*store.AccessBindingRecord, error) {
-	env = defEnv(env)
+	env = environment.Default(env)
 	key, now, seq, gen := bindingKey{consumerID: consumerID, apiID: apiID, env: env}, time.Now().UnixNano(), c.storeSeq(), c.forceGen.Load()
 	if b, ok := c.bindingCache.get(key, now, seq, gen); ok {
 		if b != nil && (b.RevokedAt != nil || (b.ExpiresAt != nil && b.ExpiresAt.Before(time.Now().UTC()))) {
@@ -457,10 +451,8 @@ func (c *CompiledCatalog) GetBindingCached(ctx context.Context, consumerID, apiI
 }
 
 func (c *CompiledCatalog) GetOrBuildOpenAPI(ctx context.Context, env, consumerID string, builder func([]*CompiledRoute) ([]byte, error)) ([]byte, error) {
-	switch env {
-	case "", "dev", "test", "prod":
-	default:
-		env = "prod"
+	if env = environment.Normalize(env); !environment.Valid(env) {
+		env = environment.Prod
 	}
 	s, err := c.snapshot(ctx)
 	if err != nil {

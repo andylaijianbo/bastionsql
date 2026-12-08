@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
@@ -147,9 +149,7 @@ func (s *Service) RollbackRelease(ctx context.Context, actor *store.AccountRecor
 	if err := requireHumanLifecycle(via, "rollback", s.HasPermission(ctx, actor, rbac.PermAPIActivate), "api:activate permission is required to rollback releases"); err != nil {
 		return nil, err
 	}
-	if env == "" {
-		env = "dev"
-	}
+	env = environment.Normalize(text.FirstNonEmpty(env, environment.Dev))
 	target, err := s.store.GetReleaseVersion(ctx, apiID, env, targetVersion)
 	if err != nil {
 		return nil, err
