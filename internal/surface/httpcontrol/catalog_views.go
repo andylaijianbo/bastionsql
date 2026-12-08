@@ -11,6 +11,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/governance"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
@@ -93,7 +94,7 @@ func (h *Handler) handleListAPIs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) canInspectDefinitions(ctx context.Context, actor *store.AccountRecord) bool {
-	return h.hasAnyPerm(ctx, actor, "api:edit", "api:approve", "api:activate")
+	return h.hasAnyPerm(ctx, actor, rbac.PermAPIEdit, rbac.PermAPIApprove, rbac.PermAPIActivate)
 }
 
 func redactReleaseDefinitions(rels []store.ReleaseRecord) []store.ReleaseRecord {

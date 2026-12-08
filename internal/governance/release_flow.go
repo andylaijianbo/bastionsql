@@ -7,6 +7,7 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
@@ -27,7 +28,7 @@ func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition)
 	diff := ImpactDiff{HasBaseRelease: base != nil, IsWriteEndpoint: cand.API.Kind == contract.KindSQLWrite}
 	var reasons []RiskReason
 	var ruleHits []string
-	requiredRole, riskLevel := RoleReviewer, "LOW"
+	requiredRole, riskLevel := rbac.RoleReviewer, "LOW"
 	raiseRole := func(r string) {
 		if roleRank(r) > roleRank(requiredRole) {
 			requiredRole = r
@@ -47,14 +48,14 @@ func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition)
 				fmt.Sprintf("Datasource changed %q -> %q", base.API.DataSource, cand.API.DataSource),
 				"from", base.API.DataSource, "to", cand.API.DataSource))
 			riskLevel, ruleHits = "HIGH", append(ruleHits, "R4")
-			raiseRole(RolePlatformAdmin)
+			raiseRole(rbac.RolePlatformAdmin)
 		}
 		if base.API.Kind != cand.API.Kind {
 			reasons = append(reasons, riskReason("RISK_KIND_CHANGED",
 				fmt.Sprintf("Capability kind changed %s -> %s", base.API.Kind, cand.API.Kind),
 				"from", string(base.API.Kind), "to", string(cand.API.Kind)))
 			diff.KindChanged, riskLevel, ruleHits = true, "HIGH", append(ruleHits, "R3")
-			raiseRole(RoleAPIAdmin)
+			raiseRole(rbac.RoleAPIAdmin)
 		}
 		baseF, candF := make(map[string]contract.FieldDef, len(base.Fields)), make(map[string]bool, len(cand.Fields))
 		for _, f := range base.Fields {
@@ -78,7 +79,7 @@ func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition)
 					fmt.Sprintf("Field %q visibility widened (%s -> %s)", f.Name, bf.Permission, f.Permission),
 					"field", f.Name, "from", string(bf.Permission), "to", string(f.Permission)))
 				diff.WidenedFields, riskLevel, ruleHits = append(diff.WidenedFields, f.Name), "HIGH", append(ruleHits, "R3")
-				raiseRole(RoleAPIAdmin)
+				raiseRole(rbac.RoleAPIAdmin)
 			}
 		}
 		for _, f := range base.Fields {
@@ -109,17 +110,17 @@ func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition)
 		if base.API.Agentic != nil && base.API.Agentic.OBORequired && (cand.API.Agentic == nil || !cand.API.Agentic.OBORequired) {
 			reasons = append(reasons, riskReason("RISK_OBO_WEAKENED", "OBO identity enforcement weakened"))
 			diff.WeakenedOBO, riskLevel, ruleHits = true, "HIGH", append(ruleHits, "R4")
-			raiseRole(RolePlatformAdmin)
+			raiseRole(rbac.RolePlatformAdmin)
 		}
 		if !equalRowScope(base.API.Agentic, cand.API.Agentic) {
 			reasons = append(reasons, riskReason("RISK_ROW_SCOPE_MODIFIED", "OBO row-level tenant isolation modified"))
 			riskLevel, ruleHits = "HIGH", append(ruleHits, "R4")
-			raiseRole(RolePlatformAdmin)
+			raiseRole(rbac.RolePlatformAdmin)
 		}
 		if !equalUpstream(base.API.Upstream, cand.API.Upstream) {
 			reasons = append(reasons, riskReason("RISK_UPSTREAM_MODIFIED", "HTTP upstream target or headers modified"))
 			riskLevel, ruleHits = "HIGH", append(ruleHits, "R4")
-			raiseRole(RolePlatformAdmin)
+			raiseRole(rbac.RolePlatformAdmin)
 		}
 		if cand.API.Limits.MaxRows > base.API.Limits.MaxRows ||
 			cand.API.Limits.TimeoutMs > base.API.Limits.TimeoutMs ||
@@ -129,7 +130,7 @@ func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition)
 			if riskLevel == "LOW" {
 				riskLevel = "MEDIUM"
 			}
-			raiseRole(RoleAPIAdmin)
+			raiseRole(rbac.RoleAPIAdmin)
 		}
 	}
 	if diff.IsWriteEndpoint {

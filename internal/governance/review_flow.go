@@ -8,6 +8,7 @@ import (
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
@@ -22,7 +23,7 @@ func (s *Service) ApproveCandidate(ctx context.Context, actor *store.AccountReco
 	var risk CandidateRiskBundle
 	_ = json.Unmarshal(cand.RiskJSON, &risk)
 	reqRole := strings.ToLower(strings.TrimSpace(risk.RequiredRole))
-	allowedApprove := CanApprove(actor, risk.RequiredRole) || ((reqRole == "" || reqRole == RoleReviewer || reqRole == RoleDeveloper) && s.HasPermission(ctx, actor, "api:approve"))
+	allowedApprove := CanApprove(actor, risk.RequiredRole) || ((reqRole == "" || reqRole == rbac.RoleReviewer || reqRole == rbac.RoleDeveloper) && s.HasPermission(ctx, actor, rbac.PermAPIApprove))
 	if !allowedApprove {
 		return nil, berr.New(berr.CodeForbidden, fmt.Sprintf("Human reviewer with role >= %q is required to approve", risk.RequiredRole))
 	}
@@ -87,7 +88,7 @@ func normalizeReviewDecision(decision string) (string, string, error) {
 }
 
 func (s *Service) ActivateCandidate(ctx context.Context, actor *store.AccountRecord, via, candID string) (*store.ReleaseRecord, error) {
-	if err := requireHumanLifecycle(via, "activate", s.HasPermission(ctx, actor, "api:activate"), "api:activate permission is required to activate a release"); err != nil {
+	if err := requireHumanLifecycle(via, "activate", s.HasPermission(ctx, actor, rbac.PermAPIActivate), "api:activate permission is required to activate a release"); err != nil {
 		return nil, err
 	}
 	cand, err := s.getCandidateOrErr(ctx, candID)
@@ -143,7 +144,7 @@ func (s *Service) ActivateCandidate(ctx context.Context, actor *store.AccountRec
 }
 
 func (s *Service) RollbackRelease(ctx context.Context, actor *store.AccountRecord, via, apiID, env string, targetVersion int) (*store.ReleaseRecord, error) {
-	if err := requireHumanLifecycle(via, "rollback", s.HasPermission(ctx, actor, "api:activate"), "api:activate permission is required to rollback releases"); err != nil {
+	if err := requireHumanLifecycle(via, "rollback", s.HasPermission(ctx, actor, rbac.PermAPIActivate), "api:activate permission is required to rollback releases"); err != nil {
 		return nil, err
 	}
 	if env == "" {

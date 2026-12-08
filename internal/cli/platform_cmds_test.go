@@ -15,6 +15,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
 	"github.com/bastionsql/bastionsql/internal/store/migrations"
@@ -91,7 +92,7 @@ func TestCLIPlatformLiveCommands(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "admin", Name: "Admin", Kind: "human", Roles: []string{governance.RolePlatformAdmin}, Status: "active"})
+	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "admin", Name: "Admin", Kind: "human", Roles: []string{rbac.RolePlatformAdmin}, Status: "active"})
 	adminTok := "bsql_a_cli_admin_token_123456789"
 	_ = st.CreateAuthorToken(ctx, store.AuthorTokenRecord{ID: "atok_cli", AccountID: "admin", Name: "cli", Prefix: adminTok[:12], TokenHash: hash.SHA256Hex([]byte(adminTok))})
 	_ = st.UpsertAPI(ctx, store.APIRecord{ID: "demo_api", Name: "Demo API", ActiveReleaseNo: 1})
@@ -222,7 +223,7 @@ func TestCLIVersionInitAndDiff(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "admin", Name: "Admin", Kind: "human", Roles: []string{governance.RolePlatformAdmin}, Status: "active"})
+	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "admin", Name: "Admin", Kind: "human", Roles: []string{rbac.RolePlatformAdmin}, Status: "active"})
 	adminTok := "bsql_a_cli_diff_admin_123456789"
 	_ = st.CreateAuthorToken(ctx, store.AuthorTokenRecord{ID: "atok_diff", AccountID: "admin", Name: "cli", Prefix: adminTok[:12], TokenHash: hash.SHA256Hex([]byte(adminTok))})
 
@@ -282,8 +283,8 @@ func TestCLIWave3SubcommandsFixesAndBackup(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "admin", Name: "Admin", Kind: "human", Roles: []string{governance.RolePlatformAdmin}, Status: "active"})
-	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "author1", Name: "Author One", Kind: "human", Roles: []string{governance.RoleAuthor}, Status: "active"})
+	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "admin", Name: "Admin", Kind: "human", Roles: []string{rbac.RolePlatformAdmin}, Status: "active"})
+	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "author1", Name: "Author One", Kind: "human", Roles: []string{rbac.RoleAuthor}, Status: "active"})
 	adminTok := "bsql_a_wave3_admin_token_1234567"
 	authorTok := "bsql_a_wave3_author_token_123456"
 	_ = st.CreateAuthorToken(ctx, store.AuthorTokenRecord{ID: "atok_w3_admin", AccountID: "admin", Name: "cli", Prefix: adminTok[:12], TokenHash: hash.SHA256Hex([]byte(adminTok))})

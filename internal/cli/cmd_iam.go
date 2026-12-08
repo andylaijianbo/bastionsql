@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -58,7 +59,7 @@ func newUserCmd(opts *cliOpts) *cobra.Command {
 	createCmd.Flags().StringVar(&id, "id", "", "Account slug ID")
 	createCmd.Flags().StringVar(&name, "name", "", "Display name")
 	createCmd.Flags().StringVar(&kind, "kind", "human", "Account kind (human|service)")
-	createCmd.Flags().StringVar(&roles, "roles", "viewer", "Comma-separated role IDs")
+	createCmd.Flags().StringVar(&roles, "roles", rbac.RoleViewer, "Comma-separated role IDs")
 	createCmd.Flags().StringVar(&team, "team", "", "Team")
 	createCmd.Flags().StringVar(&dept, "department", "", "Department")
 	createCmd.Flags().StringVar(&region, "region", "", "Region")

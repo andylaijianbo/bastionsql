@@ -8,6 +8,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
 	"github.com/bastionsql/bastionsql/internal/store/migrations"
@@ -36,9 +37,9 @@ func TestGovernanceLifecycleAndSecurity(t *testing.T) {
 	}
 	gov := NewService(st, pol, Options{AllowSelfApproval: false, EditLockTTL: 2 * time.Minute})
 
-	author1 := &store.AccountRecord{ID: "author-1", Name: "Author One", Kind: "human", Roles: []string{RoleDeveloper}, Status: "active"}
-	author2 := &store.AccountRecord{ID: "author-2", Name: "Author Two", Kind: "human", Roles: []string{RoleDeveloper}, Status: "active"}
-	reviewer := &store.AccountRecord{ID: "rev-1", Name: "Reviewer", Kind: "human", Roles: []string{RoleReviewer}, Status: "active"}
+	author1 := &store.AccountRecord{ID: "author-1", Name: "Author One", Kind: "human", Roles: []string{rbac.RoleDeveloper}, Status: "active"}
+	author2 := &store.AccountRecord{ID: "author-2", Name: "Author Two", Kind: "human", Roles: []string{rbac.RoleDeveloper}, Status: "active"}
+	reviewer := &store.AccountRecord{ID: "rev-1", Name: "Reviewer", Kind: "human", Roles: []string{rbac.RoleReviewer}, Status: "active"}
 
 	def1 := contract.APIDefinition{
 		API: contract.APIMeta{ID: "orders_v", Name: "Orders V1", Kind: contract.KindSQLRead, Method: "GET", Path: "/svc/orders_v", DataSource: "ds1"},
@@ -82,7 +83,7 @@ func TestGovernanceLifecycleAndSecurity(t *testing.T) {
 	}
 
 	// Separation of duties: proposer with reviewer role still cannot self-approve
-	selfReviewer := &store.AccountRecord{ID: author1.ID, Name: author1.Name, Kind: "human", Roles: []string{RoleDeveloper, RoleReviewer}, Status: "active"}
+	selfReviewer := &store.AccountRecord{ID: author1.ID, Name: author1.Name, Kind: "human", Roles: []string{rbac.RoleDeveloper, rbac.RoleReviewer}, Status: "active"}
 	if _, err := gov.ApproveCandidate(ctx, selfReviewer, ViaHTTP, c1.ID, "Approved", "self"); err == nil {
 		t.Fatalf("expected self-approval rejection")
 	}
@@ -147,9 +148,9 @@ func TestGovernanceAccessRequestWorkflow(t *testing.T) {
 	defer func() { _ = st.Close() }()
 
 	gov := NewService(st, &policy.Policy{Version: "1", ADR: "0031", Hash: "p1"}, Options{AllowSelfApproval: false})
-	author := &store.AccountRecord{ID: "author-1", Name: "Author", Kind: "human", Roles: []string{RoleAuthor}, Status: "active"}
-	viewer := &store.AccountRecord{ID: "viewer-1", Name: "Viewer", Kind: "human", Roles: []string{RoleViewer}, Status: "active"}
-	reviewer := &store.AccountRecord{ID: "rev-1", Name: "Reviewer", Kind: "human", Roles: []string{RoleReviewer}, Status: "active"}
+	author := &store.AccountRecord{ID: "author-1", Name: "Author", Kind: "human", Roles: []string{rbac.RoleAuthor}, Status: "active"}
+	viewer := &store.AccountRecord{ID: "viewer-1", Name: "Viewer", Kind: "human", Roles: []string{rbac.RoleViewer}, Status: "active"}
+	reviewer := &store.AccountRecord{ID: "rev-1", Name: "Reviewer", Kind: "human", Roles: []string{rbac.RoleReviewer}, Status: "active"}
 
 	def := contract.APIDefinition{
 		API: contract.APIMeta{ID: "cust_api", Name: "Customers", Kind: contract.KindSQLRead, Method: "GET", Path: "/crm/cust", DataSource: "ds1"},
@@ -186,7 +187,7 @@ func TestGovernanceAccessRequestWorkflow(t *testing.T) {
 	}
 
 	// SoD: requester cannot self-approve even with reviewer role
-	selfRev := &store.AccountRecord{ID: viewer.ID, Name: viewer.Name, Kind: "human", Roles: []string{RoleReviewer}, Status: "active"}
+	selfRev := &store.AccountRecord{ID: viewer.ID, Name: viewer.Name, Kind: "human", Roles: []string{rbac.RoleReviewer}, Status: "active"}
 	if _, _, err := gov.ReviewAccessRequest(ctx, selfRev, ViaHTTP, req.ID, "Approved", "self"); err == nil {
 		t.Fatalf("expected self-approval rejection")
 	}

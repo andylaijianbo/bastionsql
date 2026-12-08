@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"gopkg.in/yaml.v3"
 )
 
@@ -31,13 +32,13 @@ var (
 	ruleIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$`)
 	validEnvs     = map[string]bool{"dev": true, "test": true, "prod": true}
 	outcomeRank   = map[string]int{"Block": 3, "Approval": 2, "Warning": 1, "Passed": 0}
-	roleRank      = map[string]int{"developer-owner": 1, "reviewer": 2, "api-admin": 3, "platform-admin": 4}
+	roleRank      = map[string]int{rbac.RoleDeveloper: 1, rbac.RoleReviewer: 2, rbac.RoleAPIAdmin: 3, rbac.RolePlatformAdmin: 4}
 	builtinRules  = map[string]Rule{
 		"R1": {ID: "R1", Outcome: "Block"},
-		"R2": {ID: "R2", Outcome: "Approval", RequiredRole: "reviewer", RequiredCount: 1},
-		"R3": {ID: "R3", Outcome: "Approval", RequiredRole: "api-admin", RequiredCount: 1},
-		"R4": {ID: "R4", Outcome: "Approval", RequiredRole: "platform-admin", RequiredCount: 1},
-		"R5": {ID: "R5", Outcome: "Approval", RequiredRole: "platform-admin", RequiredCount: 1},
+		"R2": {ID: "R2", Outcome: "Approval", RequiredRole: rbac.RoleReviewer, RequiredCount: 1},
+		"R3": {ID: "R3", Outcome: "Approval", RequiredRole: rbac.RoleAPIAdmin, RequiredCount: 1},
+		"R4": {ID: "R4", Outcome: "Approval", RequiredRole: rbac.RolePlatformAdmin, RequiredCount: 1},
+		"R5": {ID: "R5", Outcome: "Approval", RequiredRole: rbac.RolePlatformAdmin, RequiredCount: 1},
 		"R6": {ID: "R6", Outcome: "Warning"},
 	}
 )
@@ -78,7 +79,7 @@ type rawRule struct {
 }
 
 func (p *Policy) Evaluate(env string, ruleHits []string) Decision {
-	d := Decision{RequiredRole: "reviewer", RequiredCount: 1}
+	d := Decision{RequiredRole: rbac.RoleReviewer, RequiredCount: 1}
 	if p == nil || len(ruleHits) == 0 {
 		return d
 	}

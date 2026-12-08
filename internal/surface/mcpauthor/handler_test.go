@@ -12,6 +12,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
 	"github.com/bastionsql/bastionsql/internal/store/migrations"
@@ -28,7 +29,7 @@ func TestMCPAuthorToolAllowlistAndForbiddenLifecycle(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	if err := st.UpsertAccount(ctx, store.AccountRecord{ID: "author-1", Name: "Author", Kind: "human", Roles: []string{governance.RoleAuthor}, Status: "active"}); err != nil {
+	if err := st.UpsertAccount(ctx, store.AccountRecord{ID: "author-1", Name: "Author", Kind: "human", Roles: []string{rbac.RoleAuthor}, Status: "active"}); err != nil {
 		t.Fatalf("UpsertAccount: %v", err)
 	}
 	tok := "bsql_a_mcpauthor_test_01"
@@ -82,7 +83,7 @@ func TestMCPAuthorToolAllowlistAndForbiddenLifecycle(t *testing.T) {
 	}
 
 	// Viewer cannot execute debug_run or introspect_schema
-	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "viewer-1", Name: "Viewer", Kind: "human", Roles: []string{governance.RoleViewer}, Status: "active"})
+	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "viewer-1", Name: "Viewer", Kind: "human", Roles: []string{rbac.RoleViewer}, Status: "active"})
 	vTok := "bsql_a_mcpviewer_test_01"
 	_ = st.CreateAuthorToken(ctx, store.AuthorTokenRecord{ID: "atok_v1", AccountID: "viewer-1", Name: "cli", Prefix: vTok[:12], TokenHash: hash.SHA256Hex([]byte(vTok))})
 	for _, tool := range []string{"bastion_author_debug_run", "bastion_author_introspect_schema"} {

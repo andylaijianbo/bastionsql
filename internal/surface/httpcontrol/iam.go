@@ -13,6 +13,7 @@ import (
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
@@ -84,7 +85,7 @@ func (h *Handler) upsertAccount(r *http.Request, actor *store.AccountRecord, bod
 		if !validRoles[rl] {
 			return nil, berr.New(berr.CodeValidationFailed, "Unknown role: "+rl)
 		}
-		if strings.EqualFold(rl, governance.RolePlatformAdmin) || strings.EqualFold(rl, governance.RoleAdmin) {
+		if strings.EqualFold(rl, rbac.RolePlatformAdmin) || strings.EqualFold(rl, rbac.RoleAdmin) {
 			assignsPlatformAdmin = true
 		}
 		cleanRoles = append(cleanRoles, rl)
@@ -179,7 +180,7 @@ func (h *Handler) updateConsumerStatus(r *http.Request, actor *store.AccountReco
 
 func (h *Handler) handleListAuthorTokens(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
 	targetID := chi.URLParam(r, "id")
-	if actor.ID != targetID && (h.gov == nil || !h.gov.HasPermission(r.Context(), actor, "iam:manage")) {
+	if actor.ID != targetID && (h.gov == nil || !h.gov.HasPermission(r.Context(), actor, rbac.PermIAMManage)) {
 		httpx.WriteError(w, r, berr.New(berr.CodeForbidden, "Cannot view another user's author tokens"))
 		return
 	}
@@ -192,7 +193,7 @@ func (h *Handler) issueAuthorToken(r *http.Request, actor *store.AccountRecord, 
 	ExpiresInDays int    `json:"expiresInDays"`
 }) (any, error) {
 	targetID := chi.URLParam(r, "id")
-	if actor.ID != targetID && (h.gov == nil || !h.gov.HasPermission(r.Context(), actor, "iam:manage")) {
+	if actor.ID != targetID && (h.gov == nil || !h.gov.HasPermission(r.Context(), actor, rbac.PermIAMManage)) {
 		return nil, berr.New(berr.CodeForbidden, "Cannot issue author tokens for another user")
 	}
 	target, err := h.store.GetAccount(r.Context(), targetID)
@@ -222,7 +223,7 @@ func (h *Handler) issueAuthorToken(r *http.Request, actor *store.AccountRecord, 
 
 func (h *Handler) revokeAuthorToken(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
 	id := chi.URLParam(r, "id")
-	if h.gov == nil || !h.gov.HasPermission(r.Context(), actor, "iam:manage") {
+	if h.gov == nil || !h.gov.HasPermission(r.Context(), actor, rbac.PermIAMManage) {
 		owned, err := h.store.ListAuthorTokens(r.Context(), actor.ID)
 		if err != nil {
 			return nil, err

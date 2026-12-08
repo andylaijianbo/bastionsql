@@ -14,6 +14,7 @@ import (
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 )
@@ -21,13 +22,13 @@ import (
 var (
 	roleSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,62}$`)
 	builtinRoleIDs  = map[string]bool{
-		"viewer": true, "author": true, "developer-owner": true,
-		"reviewer": true, "api-admin": true, "platform-admin": true, "admin": true,
+		rbac.RoleViewer: true, rbac.RoleAuthor: true, rbac.RoleDeveloper: true,
+		rbac.RoleReviewer: true, rbac.RoleAPIAdmin: true, rbac.RolePlatformAdmin: true, rbac.RoleAdmin: true,
 	}
 	validPermKeys = map[string]bool{
-		"api:read": true, "api:edit": true, "api:propose": true, "api:approve": true,
-		"api:activate": true, "access:request": true, "datasource:manage": true,
-		"consumer:manage": true, "component:manage": true, "iam:manage": true,
+		rbac.PermAPIRead: true, rbac.PermAPIEdit: true, rbac.PermAPIPropose: true, rbac.PermAPIApprove: true,
+		rbac.PermAPIActivate: true, rbac.PermAccessRequest: true, rbac.PermDatasourceManage: true,
+		rbac.PermConsumerManage: true, rbac.PermComponentManage: true, rbac.PermIAMManage: true,
 	}
 )
 

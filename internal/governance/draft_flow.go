@@ -11,11 +11,12 @@ import (
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
 func (s *Service) SaveAPIDraft(ctx context.Context, actor *store.AccountRecord, via, apiID string, def contract.APIDefinition, acceptanceCases []AcceptanceCase) (*store.APIRecord, *contract.CapabilityIR, error) {
-	if !s.HasPermission(ctx, actor, "api:edit") {
+	if !s.HasPermission(ctx, actor, rbac.PermAPIEdit) {
 		return nil, nil, berr.New(berr.CodeForbidden, "Account does not have api:edit permission")
 	}
 	if apiID = strings.TrimSpace(apiID); apiID == "" {
@@ -67,7 +68,7 @@ func (s *Service) SaveAPIDraft(ctx context.Context, actor *store.AccountRecord, 
 }
 
 func (s *Service) AcquireEditLock(ctx context.Context, actor *store.AccountRecord, apiID string) (*store.EditLockRecord, error) {
-	if !s.HasPermission(ctx, actor, "api:edit") {
+	if !s.HasPermission(ctx, actor, rbac.PermAPIEdit) {
 		return nil, berr.New(berr.CodeForbidden, "Account does not have api:edit permission")
 	}
 	lock, err := s.store.AcquireEditLock(ctx, apiID, actor.ID, actor.Name, s.editLockTTL)
@@ -89,7 +90,7 @@ func (s *Service) ReleaseEditLock(ctx context.Context, actor *store.AccountRecor
 	if actor == nil || !strings.EqualFold(actor.Status, "active") {
 		return berr.New(berr.CodeUnauthenticated, "Active authentication required")
 	}
-	if err := s.store.ReleaseEditLock(ctx, apiID, actor.ID, s.HasPermission(ctx, actor, "api:activate")); errors.Is(err, store.ErrEditLockHeld) {
+	if err := s.store.ReleaseEditLock(ctx, apiID, actor.ID, s.HasPermission(ctx, actor, rbac.PermAPIActivate)); errors.Is(err, store.ErrEditLockHeld) {
 		return berr.New(berr.CodeLockHeld, "Cannot release an edit lock held by another author")
 	} else if err != nil {
 		return err
@@ -99,7 +100,7 @@ func (s *Service) ReleaseEditLock(ctx context.Context, actor *store.AccountRecor
 }
 
 func (s *Service) ProposeCandidate(ctx context.Context, actor *store.AccountRecord, via, apiID, env string, def contract.APIDefinition, extraCases []AcceptanceCase) (*store.CandidateRecord, *CandidateRiskBundle, error) {
-	if !s.HasPermission(ctx, actor, "api:propose") {
+	if !s.HasPermission(ctx, actor, rbac.PermAPIPropose) {
 		return nil, nil, berr.New(berr.CodeForbidden, "Account does not have api:propose permission")
 	}
 	if env == "" {
@@ -172,7 +173,7 @@ func (s *Service) ProposeCandidate(ctx context.Context, actor *store.AccountReco
 }
 
 func (s *Service) RunCandidateAcceptance(ctx context.Context, actor *store.AccountRecord, candID string) (*store.CandidateRecord, *AcceptanceReport, error) {
-	if !s.HasPermission(ctx, actor, "api:edit") {
+	if !s.HasPermission(ctx, actor, rbac.PermAPIEdit) {
 		return nil, nil, berr.New(berr.CodeForbidden, "Account does not have api:edit permission")
 	}
 	cand, err := s.getCandidateOrErr(ctx, candID)

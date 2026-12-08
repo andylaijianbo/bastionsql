@@ -8,6 +8,7 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 )
@@ -76,7 +77,7 @@ func permRank(p contract.FieldPermission) int {
 	return map[contract.FieldPermission]int{contract.FieldDenied: 1, contract.FieldMasked: 2, contract.FieldAllowed: 3}[p]
 }
 func roleRank(role string) int {
-	return map[string]int{RoleDeveloper: 1, RoleReviewer: 2, RoleAPIAdmin: 3, RolePlatformAdmin: 4, RoleAdmin: 4}[strings.ToLower(strings.TrimSpace(role))]
+	return map[string]int{rbac.RoleDeveloper: 1, rbac.RoleReviewer: 2, rbac.RoleAPIAdmin: 3, rbac.RolePlatformAdmin: 4, rbac.RoleAdmin: 4}[strings.ToLower(strings.TrimSpace(role))]
 }
 func dedupeStrings(in []string) []string {
 	seen, out := make(map[string]bool, len(in)), make([]string, 0, len(in))

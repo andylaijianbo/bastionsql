@@ -10,6 +10,7 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
@@ -151,7 +152,7 @@ func (s *Service) rolePermissions(ctx context.Context) map[string]map[string]boo
 
 func isHumanOnlyPerm(perm string) bool {
 	switch perm {
-	case "api:approve", "api:activate", "iam:manage", "datasource:manage", "consumer:manage", "component:manage", "access:request":
+	case rbac.PermAPIApprove, rbac.PermAPIActivate, rbac.PermIAMManage, rbac.PermDatasourceManage, rbac.PermConsumerManage, rbac.PermComponentManage, rbac.PermAccessRequest:
 		return true
 	default:
 		return false

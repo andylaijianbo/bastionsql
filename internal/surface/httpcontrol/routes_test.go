@@ -14,6 +14,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
 	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
 	"github.com/bastionsql/bastionsql/internal/store/migrations"
@@ -41,7 +42,7 @@ func TestControlPlaneAuthCSRFDeviceAndAudit(t *testing.T) {
 		t.Fatalf("VerifyPassword behaved unexpectedly")
 	}
 	if err := st.UpsertAccount(ctx, store.AccountRecord{
-		ID: "admin", Name: "Admin", Kind: "human", Roles: []string{governance.RolePlatformAdmin}, Status: "active", PasswordHash: pwHash,
+		ID: "admin", Name: "Admin", Kind: "human", Roles: []string{rbac.RolePlatformAdmin}, Status: "active", PasswordHash: pwHash,
 	}); err != nil {
 		t.Fatalf("UpsertAccount: %v", err)
 	}
@@ -173,10 +174,10 @@ func TestControlPlaneCatalogOpenAPIAndAccessRequests(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	if err := st.UpsertAccount(ctx, store.AccountRecord{ID: "bob", Name: "Bob", Kind: "human", Roles: []string{governance.RoleViewer}, Status: "active"}); err != nil {
+	if err := st.UpsertAccount(ctx, store.AccountRecord{ID: "bob", Name: "Bob", Kind: "human", Roles: []string{rbac.RoleViewer}, Status: "active"}); err != nil {
 		t.Fatalf("UpsertAccount bob: %v", err)
 	}
-	if err := st.UpsertAccount(ctx, store.AccountRecord{ID: "rev", Name: "Reviewer", Kind: "human", Roles: []string{governance.RoleReviewer}, Status: "active"}); err != nil {
+	if err := st.UpsertAccount(ctx, store.AccountRecord{ID: "rev", Name: "Reviewer", Kind: "human", Roles: []string{rbac.RoleReviewer}, Status: "active"}); err != nil {
 		t.Fatalf("UpsertAccount rev: %v", err)
 	}
 	bobTok, revTok := "bsql_a_bob_viewer_tok_12345", "bsql_a_rev_tok_12345"
@@ -244,7 +245,7 @@ func TestControlPlaneUsersRBACComponentsAndRevocation(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "admin", Name: "Platform Admin", Kind: "human", Roles: []string{governance.RolePlatformAdmin}, Status: "active"})
+	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "admin", Name: "Platform Admin", Kind: "human", Roles: []string{rbac.RolePlatformAdmin}, Status: "active"})
 	adminTok := "bsql_a_admin_iam_test_12345"
 	_ = st.CreateAuthorToken(ctx, store.AuthorTokenRecord{ID: "atok_admin", AccountID: "admin", Name: "admin-cli", Prefix: adminTok[:12], TokenHash: hash.SHA256Hex([]byte(adminTok))})
 
@@ -422,8 +423,8 @@ func TestControlPlaneWriteApprovalTickets(t *testing.T) {
 	defer func() { _ = st.Close() }()
 
 	for _, acc := range []store.AccountRecord{
-		{ID: "admin", Name: "Admin", Kind: "human", Roles: []string{governance.RolePlatformAdmin}, Status: "active"},
-		{ID: "reviewer", Name: "Reviewer", Kind: "human", Roles: []string{governance.RoleReviewer}, Status: "active"},
+		{ID: "admin", Name: "Admin", Kind: "human", Roles: []string{rbac.RolePlatformAdmin}, Status: "active"},
+		{ID: "reviewer", Name: "Reviewer", Kind: "human", Roles: []string{rbac.RoleReviewer}, Status: "active"},
 	} {
 		if err := st.UpsertAccount(ctx, acc); err != nil {
 			t.Fatalf("UpsertAccount(%s): %v", acc.ID, err)

@@ -9,11 +9,12 @@ import (
 	"github.com/bastionsql/bastionsql/internal/contract"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
 func (s *Service) SubmitAccessRequest(ctx context.Context, actor *store.AccountRecord, consumerID, apiID, env string, requestedFields []string, rateLimitPerMin int, reason string) (*store.AccessRequestRecord, error) {
-	if !s.HasPermission(ctx, actor, "access:request") {
+	if !s.HasPermission(ctx, actor, rbac.PermAccessRequest) {
 		return nil, berr.New(berr.CodeForbidden, "access:request permission is required to submit access requests")
 	}
 	consumerID, apiID = strings.TrimSpace(consumerID), strings.TrimSpace(apiID)
@@ -88,7 +89,7 @@ func (s *Service) SubmitAccessRequest(ctx context.Context, actor *store.AccountR
 }
 
 func (s *Service) ReviewAccessRequest(ctx context.Context, actor *store.AccountRecord, via, reqID, decision, comment string) (*store.AccessRequestRecord, *store.AccessBindingRecord, error) {
-	if err := requireHumanLifecycle(via, "review access requests", s.HasPermission(ctx, actor, "api:approve"), "api:approve permission is required to review access requests"); err != nil {
+	if err := requireHumanLifecycle(via, "review access requests", s.HasPermission(ctx, actor, rbac.PermAPIApprove), "api:approve permission is required to review access requests"); err != nil {
 		return nil, nil, err
 	}
 	req, err := s.store.GetAccessRequest(ctx, reqID)

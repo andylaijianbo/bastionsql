@@ -14,6 +14,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/governance"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/bastionsql/bastionsql/internal/surface/mcptransport"
@@ -113,7 +114,7 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 	str := func(k string) string { s, _ := args[k].(string); return s }
 	switch toolName {
 	case "bastion_author_list_datasources":
-		if h.gov == nil || !h.gov.HasPermission(ctx, actor, "api:read") {
+		if h.gov == nil || !h.gov.HasPermission(ctx, actor, rbac.PermAPIRead) {
 			return toolErr(berr.New(berr.CodeForbidden, "Account does not have api:read permission"))
 		}
 		list, err := h.store.ListDatasources(ctx)
@@ -126,7 +127,7 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 		}
 		return mcptransport.ToolOK(map[string]any{"datasources": items})
 	case "bastion_author_introspect_schema":
-		if h.gov == nil || !h.gov.HasPermission(ctx, actor, "api:edit") {
+		if h.gov == nil || !h.gov.HasPermission(ctx, actor, rbac.PermAPIEdit) {
 			return toolErr(berr.New(berr.CodeForbidden, "Account does not have api:edit permission"))
 		}
 		if dsID := str("datasourceId"); dsID == "" {
@@ -147,7 +148,7 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 		}
 		return mcptransport.ToolOK(map[string]any{"api": saved, "capability": capIR})
 	case "bastion_author_debug_run":
-		if h.gov == nil || !h.gov.HasPermission(ctx, actor, "api:edit") {
+		if h.gov == nil || !h.gov.HasPermission(ctx, actor, rbac.PermAPIEdit) {
 			return toolErr(berr.New(berr.CodeForbidden, "Account does not have api:edit permission"))
 		}
 		var defPtr *contract.APIDefinition
