@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Activity, ArrowRight, Cpu, Database, FileCheck2, ShieldCheck, Users } from "lucide-react";
 import { api } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import type { TabId } from "../App";
 import { Badge, CopyButton, EmptyState, MethodBadge, Panel } from "../components/ui";
 
@@ -11,12 +12,12 @@ interface OverviewViewProps {
 
 export default function OverviewView({ onNavigate }: OverviewViewProps) {
   const { t } = useTranslation();
-  const sysQ = useQuery({ queryKey: ["systemInfo"], queryFn: api.getSystemInfo });
-  const apisQ = useQuery({ queryKey: ["apis"], queryFn: api.listAPIs });
-  const candsQ = useQuery({ queryKey: ["candidates"], queryFn: () => api.listCandidates() });
-  const consQ = useQuery({ queryKey: ["consumers"], queryFn: api.listConsumers });
-  const invQ = useQuery({ queryKey: ["invocations"], queryFn: api.listInvocations });
-  const audQ = useQuery({ queryKey: ["audit"], queryFn: api.listAudit });
+  const sysQ = useQuery({ queryKey: queryKeys.systemInfo, queryFn: api.getSystemInfo });
+  const apisQ = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs });
+  const candsQ = useQuery({ queryKey: queryKeys.candidates, queryFn: () => api.listCandidates() });
+  const consQ = useQuery({ queryKey: queryKeys.consumers, queryFn: api.listConsumers });
+  const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations });
+  const audQ = useQuery({ queryKey: queryKeys.audit, queryFn: api.listAudit });
 
   const sys = sysQ.data;
   const apis = apisQ.data?.items || [];

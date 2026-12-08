@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Blocks, Plus, Trash2 } from "lucide-react";
 import { api, errorMessage, type ComponentKind, type ComponentRecord } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import {
   Badge,
   CopyButton,
@@ -58,7 +59,7 @@ const STARTER_SPECS: Record<ComponentKind, Record<string, unknown>> = {
 export default function ComponentsView() {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const compsQ = useQuery({ queryKey: ["components"], queryFn: () => api.listComponents() });
+  const compsQ = useQuery({ queryKey: queryKeys.components, queryFn: () => api.listComponents() });
   const items = compsQ.data?.items || [];
 
   const [kindFilter, setKindFilter] = useState<string>("all");
@@ -137,7 +138,7 @@ export default function ComponentsView() {
       });
       setSelectedId(saved.id);
       setNotice({ kind: "ok", text: `${t("components.savedNotice")} (${saved.id})` });
-      await qc.invalidateQueries({ queryKey: ["components"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.components });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
@@ -152,7 +153,7 @@ export default function ComponentsView() {
       await api.deleteComponent(id);
       setNotice({ kind: "ok", text: `${t("components.deletedNotice")} (${id})` });
       if (selectedId === id) setSelectedId("");
-      await qc.invalidateQueries({ queryKey: ["components"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.components });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {

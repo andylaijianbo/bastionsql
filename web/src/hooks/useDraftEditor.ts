@@ -11,6 +11,7 @@ import {
   type FieldDef,
   type ParamDef,
 } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import { mergeComponentIntoDraft } from "../views/studio/mergeComponent";
 import type { StudioBanner, StudioEnv } from "../views/studio/types";
 
@@ -30,7 +31,7 @@ export function useDraftEditor({ activeId, env, apis, datasources }: UseDraftEdi
   const qc = useQueryClient();
 
   const detailQ = useQuery({
-    queryKey: ["apiDetail", activeId, env],
+    queryKey: queryKeys.apiDetail(activeId, env),
     queryFn: () => api.getAPI(activeId, env),
     enabled: Boolean(activeId),
   });
@@ -145,7 +146,7 @@ export function useDraftEditor({ activeId, env, apis, datasources }: UseDraftEdi
     if (!draftDef || !activeId) return;
     void runAction(async () => {
       await api.saveDraft(activeId, draftDef);
-      await qc.invalidateQueries({ queryKey: ["apis"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.apis });
       setBanner({ kind: "ok", text: `${t("studio.saveDraft")}: OK` });
     });
   };
@@ -153,7 +154,7 @@ export function useDraftEditor({ activeId, env, apis, datasources }: UseDraftEdi
   const createDraft = (id: string, def: APIDefinitionPayload) =>
     runAction(async () => {
       await api.saveDraft(id, def);
-      await qc.invalidateQueries({ queryKey: ["apis"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.apis });
       loadedForRef.current = `${id}:${env}`;
       setDraftDef(def);
       setBanner({ kind: "ok", text: `${t("studio.saveDraft")}: ${id}` });
@@ -163,7 +164,7 @@ export function useDraftEditor({ activeId, env, apis, datasources }: UseDraftEdi
     if (!activeId) return;
     void runAction(async () => {
       await api.acquireLock(activeId);
-      await qc.invalidateQueries({ queryKey: ["apiDetail", activeId, env] });
+      await qc.invalidateQueries({ queryKey: queryKeys.apiDetail(activeId, env) });
     });
   };
 
@@ -171,7 +172,7 @@ export function useDraftEditor({ activeId, env, apis, datasources }: UseDraftEdi
     if (!activeId) return;
     void runAction(async () => {
       await api.releaseLock(activeId);
-      await qc.invalidateQueries({ queryKey: ["apiDetail", activeId, env] });
+      await qc.invalidateQueries({ queryKey: queryKeys.apiDetail(activeId, env) });
     });
   };
 
@@ -179,8 +180,8 @@ export function useDraftEditor({ activeId, env, apis, datasources }: UseDraftEdi
     if (!draftDef || !activeId) return;
     void runAction(async () => {
       await api.proposeCandidate(activeId, env, draftDef);
-      await qc.invalidateQueries({ queryKey: ["candidates"] });
-      await qc.invalidateQueries({ queryKey: ["apiDetail", activeId, env] });
+      await qc.invalidateQueries({ queryKey: queryKeys.candidates });
+      await qc.invalidateQueries({ queryKey: queryKeys.apiDetail(activeId, env) });
       setBanner({ kind: "ok", text: t("studio.proposeSuccess") });
     });
   };
@@ -197,8 +198,8 @@ export function useDraftEditor({ activeId, env, apis, datasources }: UseDraftEdi
     if (!activeId) return;
     void runAction(async () => {
       await api.rollbackAPI(activeId, releaseNo, environment);
-      await qc.invalidateQueries({ queryKey: ["apiDetail", activeId, env] });
-      await qc.invalidateQueries({ queryKey: ["apis"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.apiDetail(activeId, env) });
+      await qc.invalidateQueries({ queryKey: queryKeys.apis });
       setBanner({ kind: "ok", text: `Rolled back to v${releaseNo}` });
     });
   };

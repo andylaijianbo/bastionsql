@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Code2 } from "lucide-react";
 import { api, errorMessage, type APIListItem } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import type { TabId } from "../App";
 import CatalogActivityPanels from "../components/catalog/CatalogActivityPanels";
 import CatalogDirectoryRail from "../components/catalog/CatalogDirectoryRail";
@@ -19,12 +20,12 @@ export default function CatalogView({ onNavigate }: CatalogViewProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
 
-  const apisQ = useQuery({ queryKey: ["apis"], queryFn: api.listAPIs });
-  const consQ = useQuery({ queryKey: ["consumers"], queryFn: api.listConsumers });
-  const bindQ = useQuery({ queryKey: ["bindings"], queryFn: api.listBindings });
-  const reqsQ = useQuery({ queryKey: ["accessRequests"], queryFn: () => api.listAccessRequests() });
-  const invQ = useQuery({ queryKey: ["invocations"], queryFn: api.listInvocations });
-  const sysQ = useQuery({ queryKey: ["systemInfo"], queryFn: api.getSystemInfo });
+  const apisQ = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs });
+  const consQ = useQuery({ queryKey: queryKeys.consumers, queryFn: api.listConsumers });
+  const bindQ = useQuery({ queryKey: queryKeys.bindings, queryFn: api.listBindings });
+  const reqsQ = useQuery({ queryKey: queryKeys.accessRequests, queryFn: () => api.listAccessRequests() });
+  const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations });
+  const sysQ = useQuery({ queryKey: queryKeys.systemInfo, queryFn: api.getSystemInfo });
 
   const apis = apisQ.data?.items || [];
   const consumers = consQ.data?.items || [];
@@ -52,7 +53,7 @@ export default function CatalogView({ onNavigate }: CatalogViewProps) {
   const meta = def?.api;
 
   const openApiQ = useQuery({
-    queryKey: ["catalogOpenAPI", activeId, env],
+    queryKey: queryKeys.catalogOpenAPI(activeId, env),
     queryFn: () => api.getCatalogOpenAPI(activeId, env),
     enabled: Boolean(activeId),
   });
@@ -235,8 +236,8 @@ export default function CatalogView({ onNavigate }: CatalogViewProps) {
       setReqFields([]);
       setShowRequestForm(false);
       setNotice({ kind: "ok", text: t("catalog.requestSubmittedNotice") });
-      await qc.invalidateQueries({ queryKey: ["accessRequests"] });
-      await qc.invalidateQueries({ queryKey: ["audit"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.accessRequests });
+      await qc.invalidateQueries({ queryKey: queryKeys.audit });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Activity, Download, Search, ShieldAlert, ShieldCheck, Upload } from "lucide-react";
 import { api, errorMessage } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import { useCan } from "../components/permissions";
 import {
   Badge,
@@ -20,8 +21,8 @@ export default function ObservabilityView() {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const canManageIAM = useCan("iam:manage");
-  const invQ = useQuery({ queryKey: ["invocations"], queryFn: api.listInvocations });
-  const audQ = useQuery({ queryKey: ["audit"], queryFn: api.listAudit });
+  const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations });
+  const audQ = useQuery({ queryKey: queryKeys.audit, queryFn: api.listAudit });
 
   const [outcomeFilter, setOutcomeFilter] = useState("ALL");
   const [channelFilter, setChannelFilter] = useState("ALL");

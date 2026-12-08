@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Eye, EyeOff, Key, Play, Plus, Terminal, Users } from "lucide-react";
 import { api, errorMessage } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import {
   Badge,
   CopyButton,
@@ -24,10 +25,10 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
 
-  const consQ = useQuery({ queryKey: ["consumers"], queryFn: api.listConsumers });
-  const bindQ = useQuery({ queryKey: ["bindings"], queryFn: api.listBindings });
-  const apisQ = useQuery({ queryKey: ["apis"], queryFn: api.listAPIs });
-  const sysQ = useQuery({ queryKey: ["systemInfo"], queryFn: api.getSystemInfo });
+  const consQ = useQuery({ queryKey: queryKeys.consumers, queryFn: api.listConsumers });
+  const bindQ = useQuery({ queryKey: queryKeys.bindings, queryFn: api.listBindings });
+  const apisQ = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs });
+  const sysQ = useQuery({ queryKey: queryKeys.systemInfo, queryFn: api.getSystemInfo });
   const dataPlaneBase = (sysQ.data?.dataPlaneUrl || "").replace(/\/+$/, "");
 
   const consumers = consQ.data?.items || [];
@@ -119,7 +120,7 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
       setNewName("");
       setNewTeam("");
       setNewCidrs("");
-      await qc.invalidateQueries({ queryKey: ["consumers"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.consumers });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     }
@@ -130,7 +131,7 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
     try {
       const nextStatus = currentStatus === "active" ? "disabled" : "active";
       await api.updateConsumerStatus(id, nextStatus);
-      await qc.invalidateQueries({ queryKey: ["consumers"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.consumers });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     }
@@ -141,7 +142,7 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
     try {
       const res = await api.issueCredential(consumerId, "workbench-key");
       setIssuedSecret(res.token);
-      await qc.invalidateQueries({ queryKey: ["consumers"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.consumers });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     }
@@ -152,7 +153,7 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
     try {
       await api.revokeConsumerCredential(credentialId);
       setNotice({ kind: "ok", text: `${t("consumersExt.revoked")}: ${credentialId}` });
-      await qc.invalidateQueries({ queryKey: ["consumers"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.consumers });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     }
@@ -163,7 +164,7 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
     try {
       await api.revokeBinding(bindingId);
       setNotice({ kind: "ok", text: `${t("consumersExt.revoked")}: ${bindingId}` });
-      await qc.invalidateQueries({ queryKey: ["bindings"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.bindings });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     }
@@ -186,7 +187,7 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
         rateLimitPerMin: 120,
       });
       setBindFields("");
-      await qc.invalidateQueries({ queryKey: ["bindings"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.bindings });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     }

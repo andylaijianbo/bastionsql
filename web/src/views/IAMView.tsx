@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { KeyRound, Plus, UserCheck, UserX } from "lucide-react";
 import { api, errorMessage, type AccountInfo } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import IAMMatrixPanel from "../components/iam/IAMMatrixPanel";
 import IAMPolicyPanel from "../components/iam/IAMPolicyPanel";
 import IAMWebhooksPanel from "../components/iam/IAMWebhooksPanel";
@@ -28,10 +29,10 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
   const [tab, setTab] = useState<"users" | "matrix" | "webhooks" | "policy">("users");
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
-  const accountsQ = useQuery({ queryKey: ["accounts"], queryFn: api.listAccounts, enabled: canManageIAM });
-  const rolesQ = useQuery({ queryKey: ["roles"], queryFn: api.listRoles });
-  const policyQ = useQuery({ queryKey: ["policy"], queryFn: api.getPolicy });
-  const webhooksQ = useQuery({ queryKey: ["webhooks"], queryFn: api.listWebhooks, enabled: canManageIAM });
+  const accountsQ = useQuery({ queryKey: queryKeys.accounts, queryFn: api.listAccounts, enabled: canManageIAM });
+  const rolesQ = useQuery({ queryKey: queryKeys.roles, queryFn: api.listRoles });
+  const policyQ = useQuery({ queryKey: queryKeys.policy, queryFn: api.getPolicy });
+  const webhooksQ = useQuery({ queryKey: queryKeys.webhooks, queryFn: api.listWebhooks, enabled: canManageIAM });
 
   const accounts = accountsQ.data?.items || [];
   const rolesData = rolesQ.data;
@@ -56,7 +57,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
   const [issuedToken, setIssuedToken] = useState("");
 
   const tokensQ = useQuery({
-    queryKey: ["authorTokens", tokenAccount],
+    queryKey: queryKeys.authorTokens(tokenAccount),
     queryFn: () => api.listAuthorTokens(tokenAccount),
     enabled: Boolean(tokenAccount),
   });
@@ -97,7 +98,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       setUName("");
       setUPass("");
       setNotice({ kind: "ok", text: `Saved account ${saved.id}` });
-      await qc.invalidateQueries({ queryKey: ["accounts"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.accounts });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
@@ -111,7 +112,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
     try {
       const nextStatus = acc.status === "active" ? "disabled" : "active";
       await api.updateAccountStatus(acc.id, nextStatus);
-      await qc.invalidateQueries({ queryKey: ["accounts"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.accounts });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
@@ -127,7 +128,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
     try {
       const res = await api.issueAuthorToken(tokenAccount, tokenLabel.trim() || "cli-token", 90);
       setIssuedToken(res.token);
-      await qc.invalidateQueries({ queryKey: ["authorTokens", tokenAccount] });
+      await qc.invalidateQueries({ queryKey: queryKeys.authorTokens(tokenAccount) });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
@@ -140,7 +141,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
     setBusy(true);
     try {
       await api.revokeAuthorToken(id);
-      await qc.invalidateQueries({ queryKey: ["authorTokens", tokenAccount] });
+      await qc.invalidateQueries({ queryKey: queryKeys.authorTokens(tokenAccount) });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
@@ -163,7 +164,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       setRId("");
       setRName("");
       setRDesc("");
-      await qc.invalidateQueries({ queryKey: ["roles"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.roles });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
@@ -176,7 +177,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
     setBusy(true);
     try {
       await api.deleteRole(id);
-      await qc.invalidateQueries({ queryKey: ["roles"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.roles });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
@@ -205,7 +206,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       setWhUrl("");
       setWhSecret("");
       setNotice({ kind: "ok", text: `Saved webhook ${saved.id}` });
-      await qc.invalidateQueries({ queryKey: ["webhooks"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.webhooks });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
@@ -231,7 +232,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
     setBusy(true);
     try {
       await api.deleteWebhook(id);
-      await qc.invalidateQueries({ queryKey: ["webhooks"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.webhooks });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {

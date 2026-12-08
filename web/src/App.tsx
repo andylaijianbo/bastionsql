@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { api, errorMessage, setCsrfToken, useDomainEvents, type AccountInfo } from "./api/client";
+import { queryKeys } from "./api/queryKeys";
 import { persistLocale, type SupportedLocale } from "./i18n";
 import { applyTheme, detectInitialTheme, type ThemeMode } from "./theme";
 import LoginView from "./components/LoginView";
@@ -126,7 +127,7 @@ export default function App() {
   });
 
   const sessionQ = useQuery({
-    queryKey: ["session"],
+    queryKey: queryKeys.session,
     queryFn: api.getSession,
     retry: false,
   });
@@ -137,8 +138,8 @@ export default function App() {
   useEffect(() => {
     const onUnauth = () => {
       setCsrfToken("");
-      qc.setQueryData(["session"], { authenticated: false });
-      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "session" });
+      qc.setQueryData(queryKeys.session, { authenticated: false });
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== queryKeys.session[0] });
     };
     window.addEventListener("bastion:unauthorized", onUnauth);
     return () => window.removeEventListener("bastion:unauthorized", onUnauth);
@@ -173,7 +174,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         onSuccess={(sess) => {
-          qc.setQueryData(["session"], sess);
+          qc.setQueryData(queryKeys.session, sess);
         }}
       />
     );
@@ -228,14 +229,14 @@ function AuthenticatedShell({
   );
   const [deviceNotice, setDeviceNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
-  const sysQ = useQuery({ queryKey: ["systemInfo"], queryFn: api.getSystemInfo });
-  const candsQ = useQuery({ queryKey: ["candidates"], queryFn: () => api.listCandidates() });
+  const sysQ = useQuery({ queryKey: queryKeys.systemInfo, queryFn: api.getSystemInfo });
+  const candsQ = useQuery({ queryKey: queryKeys.candidates, queryFn: () => api.listCandidates() });
   const reqsQ = useQuery({
-    queryKey: ["accessRequests"],
+    queryKey: queryKeys.accessRequests,
     queryFn: () => api.listAccessRequests("PENDING"),
     enabled: canViewGovernanceQueue,
   });
-  const apisQ = useQuery({ queryKey: ["apis"], queryFn: api.listAPIs });
+  const apisQ = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs });
 
   useEffect(() => {
     const onHashChange = () => {
@@ -458,8 +459,8 @@ function AuthenticatedShell({
               await api.logout();
             } finally {
               setCsrfToken("");
-              qc.setQueryData(["session"], { authenticated: false });
-              qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "session" });
+              qc.setQueryData(queryKeys.session, { authenticated: false });
+              qc.removeQueries({ predicate: (q) => q.queryKey[0] !== queryKeys.session[0] });
             }
           }}
           className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--danger-border)] hover:text-[var(--danger-fg)]"

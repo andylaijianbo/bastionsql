@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, Database, KeyRound, Plus, Search, Table2, XCircle } from "lucide-react";
 import { api, errorMessage, type SchemaIntrospection } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import {
   Badge,
   EmptyState,
@@ -19,7 +20,7 @@ export default function DatasourcesView() {
   const { t } = useTranslation();
   const qc = useQueryClient();
 
-  const dsQ = useQuery({ queryKey: ["datasources"], queryFn: api.listDatasources });
+  const dsQ = useQuery({ queryKey: queryKeys.datasources, queryFn: api.listDatasources });
   const datasources = dsQ.data?.items || [];
 
   const [name, setName] = useState("");
@@ -39,7 +40,7 @@ export default function DatasourcesView() {
       setName("");
       setDsn("");
       setNotice({ kind: "ok", text: t("datasources.addedNotice") });
-      await qc.invalidateQueries({ queryKey: ["datasources"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.datasources });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     }

@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Code2 } from "lucide-react";
 import { api, type APIDefinitionPayload } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import type { ThemeMode } from "../theme";
 import { EmptyState, NoticeBanner } from "../components/ui";
 import { useDebugRun } from "../hooks/useDebugRun";
@@ -37,9 +38,9 @@ function buildSqlSeed(kind: NewApiFormState["kind"]): string | undefined {
 export default function StudioView({ initialApiId, theme = "dark" }: StudioViewProps) {
   const { t } = useTranslation();
 
-  const apisQ = useQuery({ queryKey: ["apis"], queryFn: api.listAPIs });
-  const dsQ = useQuery({ queryKey: ["datasources"], queryFn: api.listDatasources });
-  const compsQ = useQuery({ queryKey: ["components"], queryFn: () => api.listComponents() });
+  const apisQ = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs });
+  const dsQ = useQuery({ queryKey: queryKeys.datasources, queryFn: api.listDatasources });
+  const compsQ = useQuery({ queryKey: queryKeys.components, queryFn: () => api.listComponents() });
   const apis = apisQ.data?.items || [];
   const datasources = dsQ.data?.items || [];
   const components = compsQ.data?.items || [];

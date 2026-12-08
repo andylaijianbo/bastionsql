@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, FileCheck2, KeyRound, Play, Rocket, Search, ShieldAlert, XCircle } from "lucide-react";
 import { api, errorMessage } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import {
   Badge,
   EmptyState,
@@ -21,8 +22,8 @@ export default function GovernanceView() {
   const { t } = useTranslation();
   const qc = useQueryClient();
 
-  const candsQ = useQuery({ queryKey: ["candidates"], queryFn: () => api.listCandidates() });
-  const reqsQ = useQuery({ queryKey: ["accessRequests"], queryFn: () => api.listAccessRequests() });
+  const candsQ = useQuery({ queryKey: queryKeys.candidates, queryFn: () => api.listCandidates() });
+  const reqsQ = useQuery({ queryKey: queryKeys.accessRequests, queryFn: () => api.listAccessRequests() });
   const [queueTab, setQueueTab] = useState<QueueTab>("candidates");
   const [commentById, setCommentById] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
@@ -35,11 +36,11 @@ export default function GovernanceView() {
     setNotice(null);
     try {
       await fn();
-      await qc.invalidateQueries({ queryKey: ["candidates"] });
-      await qc.invalidateQueries({ queryKey: ["accessRequests"] });
-      await qc.invalidateQueries({ queryKey: ["bindings"] });
-      await qc.invalidateQueries({ queryKey: ["apis"] });
-      await qc.invalidateQueries({ queryKey: ["audit"] });
+      await qc.invalidateQueries({ queryKey: queryKeys.candidates });
+      await qc.invalidateQueries({ queryKey: queryKeys.accessRequests });
+      await qc.invalidateQueries({ queryKey: queryKeys.bindings });
+      await qc.invalidateQueries({ queryKey: queryKeys.apis });
+      await qc.invalidateQueries({ queryKey: queryKeys.audit });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {

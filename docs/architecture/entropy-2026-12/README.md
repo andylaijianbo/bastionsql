@@ -18,7 +18,8 @@
 | F | `FirstNonEmpty` 去重，统一到 `kernel/text` | 已完成并验证 | `175b2b8` |
 | G | 前端 `CatalogView`/`IAMView` 特征测试 | 已完成并验证 | `dcc9943` |
 | H | 前端 `CatalogView`/`IAMView` 拆分为内聚面板组件 | 已完成并验证 | `23b1655` |
-| I | 统一前端错误消息归一化 `errorMessage`，并加架构约束测试 | 已完成并验证 | 待记录 |
+| I | 统一前端错误消息归一化 `errorMessage`，并加架构约束测试 | 已完成并验证 | `c1323d6` |
+| J | 前端查询键收敛到 `api/queryKeys.ts` 单一注册表 | 已完成并验证 | 待记录 |
 
 ## 已识别问题池
 
@@ -36,7 +37,7 @@
 10. **[H][完成] 前端超大视图**：`CatalogView.tsx` 848 → 324，`IAMView.tsx` 703 → 479。拆出 `components/catalog/*`（目录栏、Hero 卡、申请表单、文档页签、绑定/申请活动）与 `components/iam/*`（矩阵、Webhook、策略），状态与查询仍由视图持有，纯展示组件显式传参。
 11. **[F][完成] `FirstNonEmpty` 在 CLI 与 httpx 中重复实现**：→ 统一到 `internal/kernel/text`。
 12. **[I][完成] 前端错误消息归一化重复 28 处**：`err instanceof Error ? err.message : String(err)` 散落在 10 个文件。→ 收敛到 `api/client.ts` 的 `errorMessage`，并新增 `test/architecture.test.ts` 禁止重复实现。
-13. **[J] 前端查询键字面量重复**：`["apis"]`、`["consumers"]`、`["accessRequests"]` 等既用于 `useQuery` 又用于 `invalidateQueries`（约 60 处），跨视图失效靠字符串约定。计划收敛为 `api/queryKeys.ts` 单一注册表，并用架构测试禁止裸字面量。
+13. **[J][完成] 前端查询键字面量重复**：`["apis"]`、`["consumers"]`、`["accessRequests"]` 等既用于 `useQuery` 又用于 `invalidateQueries`（约 60 处），跨视图失效靠字符串约定。→ 已收敛到 `api/queryKeys.ts`（静态键 + 参数化键 + `*All` 前缀），并用架构测试禁止裸字面量。
 14. **[扫描][记录] UI 组件与设计系统**：`components/ui.tsx` 已提供 Badge/Panel/PageHeader/NoticeBanner/EmptyState 与按钮类，但危险操作按钮仍有 12 处手写样式、4 种尺寸变体。下一步应定义 `btnDangerCls` 并统一，属视觉调整，需确认后再做。
 15. **[扫描][记录] 前端查询错误展示**：所有 `useQuery` 均未处理 `isError`，列表请求失败会退化为空态，与「无数据」不可区分。需产品决定统一的错误态组件与重试交互，暂不擅自改变行为。
 16. **[扫描][记录] 重试策略隐式**：React Query 默认对查询重试 3 次，仅 session 查询显式 `retry: false`；变更类请求不重试。策略散落在默认值中，建议在 `main.tsx` 显式声明并写入前端约定文档。
@@ -73,6 +74,7 @@
 | G | `npx vitest run` | 5 个文件、15 个测试通过 |
 | H | `npx tsc --noEmit` / `npx vitest run` | 类型检查通过；15 个测试通过 |
 | I | `npx tsc --noEmit` / `npx vitest run` | 类型检查通过；16 个测试通过（含架构约束） |
+| J | `npx tsc --noEmit` / `npx vitest run` | 类型检查通过；17 个测试通过（含查询键约束） |
 
 ## 约束（后续批次必须遵守）
 
