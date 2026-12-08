@@ -22,7 +22,8 @@
 | J | 前端查询键收敛到 `api/queryKeys.ts` 单一注册表 | 已完成并验证 | `91c1a98` |
 | K | `App.tsx` 外壳拆分：错误边界、侧栏、顶栏、命令面板、设备授权 | 已完成并验证 | `b381cf3` |
 | L | 删除 `observability` 未使用的 logger 字段与构造函数 | 已完成并验证 | `2be0ace` |
-| M | 显式声明 React Query 查询重试策略（行为不变） | 已完成并验证 | 待记录 |
+| M | 显式声明 React Query 查询重试策略（行为不变） | 已完成并验证 | `b83b1bf` |
+| N | ADR 0044：前端视图与缓存边界 | 已完成 | `docs/adr/0044` |
 
 ## 已识别问题池
 
@@ -48,6 +49,7 @@
 18. **[K][完成] `App.tsx`（782 → 379）**：拆出 `components/app/*`：`ViewErrorBoundary`、`Sidebar`、`TopBar`、`CommandPalette`（自有查询与焦点陷阱）、`DeviceAuthCard`（自有授权状态），共享 `NavItem`/`NavGroup` 类型。会话门控、标签路由与缓存失效仍留在 Shell。命令面板焦点陷阱特征测试继续通过。
 19. **[L][完成] `observability.Exporter` 死代码**：`logger` 字段从未读取，`NewLogger()` 仅用于填充它。→ 删除字段、构造函数与 `NewExporter` 的 logger 参数，调用方同步更新；构建与全部 141 个 Go 测试通过。
 20. **[扫描][记录] OTLP 导出失败静默**：`emitBatch` 对 marshal/请求/响应错误直接返回或忽略，导出的批处理失败无日志、无指标。属可观测性策略问题（是否需要采样、降级、失败计数），需决策后实施。
+21. **[N][完成] 前端边界缺少成文决策**：批次 H–M 确立了视图/展示组件分工、缓存键注册表与错误归一化约束。→ 新增 `docs/adr/0044-frontend-view-and-cache-boundaries.md`，供并行开发遵循。
 
 ## 待确认事项（不阻塞其他任务）
 
