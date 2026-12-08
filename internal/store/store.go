@@ -191,6 +191,18 @@ type WriteTicketFilter struct {
 	State       string
 }
 
+// DeviceCodeRecord is one device authorization flow. Status is pending,
+// approved, or denied. Token holds the raw author token and is encrypted at
+// rest by the store.
+type DeviceCodeRecord struct {
+	DeviceCode string
+	UserCode   string
+	Status     string
+	ExpiresAt  time.Time
+	AccountID  string
+	Token      string
+}
+
 type InvocationRecord struct {
 	ID             string    `json:"id"`
 	ConsumerID     string    `json:"consumerId,omitempty"`
@@ -352,6 +364,18 @@ type Store interface {
 	ConsumeWriteTicket(ctx context.Context, id string) error
 	RecordInvocation(ctx context.Context, inv InvocationRecord) error
 	ListInvocations(ctx context.Context, apiID string, limit int) ([]InvocationRecord, error)
+	// PurgeInvocations deletes at most batch invocation rows older than before
+	// and returns the number removed. Audit events are retained separately.
+	PurgeInvocations(ctx context.Context, before time.Time, batch int) (int, error)
+
+	// Device authorization codes are stored in the metadata store so the flow
+	// survives restarts and works across replicas. Tokens are sealed at rest.
+	CreateDeviceCode(ctx context.Context, rec DeviceCodeRecord) error
+	CountPendingDeviceCodes(ctx context.Context, now time.Time) (int, error)
+	PruneDeviceCodes(ctx context.Context, now time.Time) error
+	FindPendingDeviceCode(ctx context.Context, userCode string, now time.Time) (*DeviceCodeRecord, error)
+	ResolveDeviceCode(ctx context.Context, userCode, status, accountID, token string, now time.Time) (bool, error)
+	ConsumeDeviceCode(ctx context.Context, deviceCode string, now time.Time) (*DeviceCodeRecord, error)
 	AppendAudit(ctx context.Context, ev audit.Event) (audit.Event, error)
 	ListAuditEvents(ctx context.Context, limit int) ([]audit.Event, error)
 	VerifyAuditChain(ctx context.Context) error

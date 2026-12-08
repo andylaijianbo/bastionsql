@@ -46,13 +46,6 @@ type SystemInfoProvider interface {
 	DataPlaneURL() string
 }
 
-type deviceEntry struct {
-	DeviceCode, UserCode, Token string
-	ExpiresAt                   time.Time
-	Approved, Denied            bool
-	Account                     *store.AccountRecord
-}
-
 const dummyPBKDF2Hash = "pbkdf2_sha256$100000$000102030405060708090a0b0c0d0e0f$000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f"
 
 type Handler struct {
@@ -66,8 +59,6 @@ type Handler struct {
 	trustProxy   bool
 	closeOnce    sync.Once
 	closeCh      chan struct{}
-	deviceMu     sync.Mutex
-	devices      map[string]*deviceEntry
 }
 
 func (h *Handler) SetWebhookDispatcher(d *governance.WebhookDispatcher) { h.webhookDisp = d }
@@ -84,7 +75,7 @@ func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.Executi
 	if len(optLimiter) > 0 && optLimiter[0] != nil {
 		lim = optLimiter[0]
 	}
-	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry, sysInfo: sysInfo, loginLimiter: lim, closeCh: make(chan struct{}), devices: make(map[string]*deviceEntry)}
+	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry, sysInfo: sysInfo, loginLimiter: lim, closeCh: make(chan struct{})}
 }
 
 func HashPassword(password string) (string, error) {
@@ -209,11 +200,11 @@ func (h *Handler) Mount(r chi.Router) {
 
 	r.Route("/api/v1", func(api chi.Router) {
 		api.Use(h.controlAuthMiddleware)
-		api.Get("/system/info", h.handleSystemInfo)
+		api.Get("/system/info", h.requireAnyPerm("api:read permission required", h.handleSystemInfo, "api:read"))
 		api.Get("/whoami", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) {
 			httpx.WriteJSON(w, http.StatusOK, map[string]any{"account": h.accountPayload(r.Context(), a)})
 		}))
-		api.Get("/datasources", h.handleListDatasources)
+		api.Get("/datasources", h.requireAnyPerm("datasource:manage or api:edit permission required to list datasources", h.handleListDatasources, "datasource:manage", "api:edit", "api:approve"))
 		api.Post("/datasources", jsonPermEP(h, "datasource:manage", "datasource:manage permission required", 0, h.upsertDatasource))
 		api.Post("/datasources/{id}/test", h.requireAnyPerm("datasource:manage or api:edit permission required to test datasources", func(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteJSON(w, http.StatusOK, h.dsRegistry.TestConnection(r.Context(), chi.URLParam(r, "id")))
@@ -223,7 +214,7 @@ func (h *Handler) Mount(r chi.Router) {
 			writeRes(w, r, res, err)
 		}, "datasource:manage", "api:edit", "api:approve"))
 
-		api.Get("/apis", h.handleListAPIs)
+		api.Get("/apis", h.requireAnyPerm("api:read permission required", h.handleListAPIs, "api:read"))
 		api.Post("/apis", jsonEP(h, nil, "", 0, func(r *http.Request, actor *store.AccountRecord, req struct {
 			ID              string                      `json:"id"`
 			Definition      contract.APIDefinition      `json:"definition"`
@@ -232,7 +223,13 @@ func (h *Handler) Mount(r chi.Router) {
 			saved, ir, err := h.gov.SaveAPIDraft(r.Context(), actor, governance.ViaHTTP, httpx.FirstNonEmpty(req.ID, req.Definition.API.ID), req.Definition, req.AcceptanceCases)
 			return map[string]any{"api": saved, "capability": ir}, err
 		}))
-		api.Get("/apis/{id}", h.handleGetAPI)
+		api.Get("/apis/{id}", h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
+			if !h.hasAnyPerm(r.Context(), actor, "api:read") {
+				httpx.WriteError(w, r, berr.New(berr.CodeForbidden, "api:read permission required"))
+				return
+			}
+			h.handleGetAPI(w, r, actor)
+		}))
 		api.Post("/apis/{id}/lock", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {
 			return h.gov.AcquireEditLock(r.Context(), a, chi.URLParam(r, "id"))
 		}))
@@ -252,10 +249,17 @@ func (h *Handler) Mount(r chi.Router) {
 				Params: req.Params, RequestedFields: req.Fields, MaxRows: req.MaxRows, TimeoutMs: req.TimeoutMs, DefinitionOverride: req.Definition,
 			})
 		}))
-		api.Get("/apis/{id}/releases", func(w http.ResponseWriter, r *http.Request) {
+		api.Get("/apis/{id}/releases", h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
+			if !h.hasAnyPerm(r.Context(), actor, "api:read") {
+				httpx.WriteError(w, r, berr.New(berr.CodeForbidden, "api:read permission required"))
+				return
+			}
 			items, err := h.store.ListReleases(r.Context(), chi.URLParam(r, "id"), r.URL.Query().Get("env"))
+			if err == nil && !h.canInspectDefinitions(r.Context(), actor) {
+				items = redactReleaseDefinitions(items)
+			}
 			writeRes(w, r, map[string]any{"items": items}, err)
-		})
+		}))
 		api.Post("/apis/{id}/cache/purge", jsonPermEP(h, "api:edit", "api:edit permission required to purge API cache", -1, func(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
 			apiID := chi.URLParam(r, "id")
 			purged := 0
@@ -276,10 +280,17 @@ func (h *Handler) Mount(r chi.Router) {
 			return rel, err
 		}))
 
-		api.Get("/candidates", func(w http.ResponseWriter, r *http.Request) {
+		api.Get("/candidates", h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
+			if !h.hasAnyPerm(r.Context(), actor, "api:read") {
+				httpx.WriteError(w, r, berr.New(berr.CodeForbidden, "api:read permission required"))
+				return
+			}
 			items, err := h.store.ListCandidates(r.Context(), r.URL.Query().Get("apiId"))
+			if err == nil && !h.canInspectDefinitions(r.Context(), actor) {
+				items = redactCandidateDefinitions(items)
+			}
 			writeRes(w, r, map[string]any{"items": items}, err)
-		})
+		}))
 		api.Post("/candidates", jsonEP(h, nil, "", 0, func(r *http.Request, actor *store.AccountRecord, req struct {
 			APIID           string                      `json:"apiId"`
 			Environment     string                      `json:"environment"`
@@ -319,7 +330,7 @@ func (h *Handler) Mount(r chi.Router) {
 		}, "consumer:manage", "api:approve", "access:request", "api:edit"))
 		api.Post("/bindings", jsonPermEP(h, "consumer:manage", "consumer:manage permission required to manage bindings", 0, h.upsertBinding))
 		api.Delete("/bindings/{id}", jsonPermEP(h, "consumer:manage", "consumer:manage permission required to revoke bindings", -1, h.revokeBinding))
-		api.Get("/catalog/openapi", h.handleCatalogOpenAPI)
+		api.Get("/catalog/openapi", h.requireAnyPerm("api:read permission required", h.handleCatalogOpenAPI, "api:read"))
 		api.Get("/access-requests", h.requireAnyPerm("Insufficient permissions to view access requests", func(w http.ResponseWriter, r *http.Request) {
 			items, err := h.store.ListAccessRequests(r.Context(), r.URL.Query().Get("state"))
 			writeRes(w, r, map[string]any{"items": items}, err)
@@ -354,10 +365,10 @@ func (h *Handler) Mount(r chi.Router) {
 		api.Get("/accounts/{id}/tokens", h.requireActor(h.handleListAuthorTokens))
 		api.Post("/accounts/{id}/tokens", jsonEP(h, nil, "", 0, h.issueAuthorToken))
 		api.Delete("/author-tokens/{id}", jsonEP(h, nil, "", -1, h.revokeAuthorToken))
-		api.Get("/roles", h.handleListRoles)
+		api.Get("/roles", h.requireAnyPerm("iam:manage permission required to view roles", h.handleListRoles, "iam:manage"))
 		api.Post("/roles", jsonPermEP(h, "iam:manage", "iam:manage permission required to manage RBAC roles", 0, h.upsertRole))
 		api.Delete("/roles/{id}", jsonPermEP(h, "iam:manage", "iam:manage permission required to delete RBAC roles", -1, h.deleteRole))
-		api.Get("/policy", h.handleGetPolicy)
+		api.Get("/policy", h.requireAnyPerm("api:approve or iam:manage permission required to view policy", h.handleGetPolicy, "api:approve", "iam:manage"))
 		api.Get("/webhooks", jsonPermEP(h, "iam:manage", "iam:manage permission required to view webhooks", -1, func(r *http.Request, _ *store.AccountRecord, _ struct{}) (any, error) {
 			items, err := h.store.ListWebhooks(r.Context())
 			return map[string]any{"items": items}, err
@@ -365,10 +376,10 @@ func (h *Handler) Mount(r chi.Router) {
 		api.Post("/webhooks", jsonPermEP(h, "iam:manage", "iam:manage permission required to manage webhooks", 0, h.upsertWebhook))
 		api.Delete("/webhooks/{id}", jsonPermEP(h, "iam:manage", "iam:manage permission required to delete webhooks", -1, h.deleteWebhook))
 		api.Post("/webhooks/{id}/test", jsonPermEP(h, "iam:manage", "iam:manage permission required to test webhooks", -1, h.testWebhook))
-		api.Get("/components", func(w http.ResponseWriter, r *http.Request) {
+		api.Get("/components", h.requireAnyPerm("api:read permission required", func(w http.ResponseWriter, r *http.Request) {
 			items, err := h.store.ListComponents(r.Context(), strings.TrimSpace(r.URL.Query().Get("kind")))
 			writeRes(w, r, map[string]any{"items": items}, err)
-		})
+		}, "api:read"))
 		api.Post("/components", jsonPermEP(h, "component:manage", "component:manage permission required to manage API components", 0, h.upsertComponent))
 		api.Delete("/components/{id}", jsonPermEP(h, "component:manage", "component:manage permission required to delete API components", -1, h.deleteComponent))
 		api.Get("/invocations", h.requireAnyPerm("Insufficient permissions to view invocations", h.handleListInvocations, "api:approve", "iam:manage", "api:edit"))
@@ -543,19 +554,25 @@ func (h *Handler) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	devCode, userCode, now := httpx.RandomHex(16), strings.ToUpper(httpx.RandomHex(3)[:4])+"-"+strings.ToUpper(httpx.RandomHex(3)[:4]), time.Now().UTC()
-	h.deviceMu.Lock()
-	for k, e := range h.devices {
-		if !e.ExpiresAt.After(now) {
-			delete(h.devices, k)
-		}
+	if err := h.store.PruneDeviceCodes(r.Context(), now); err != nil {
+		httpx.WriteError(w, r, berr.New(berr.CodeExecutionFailed, "Prune expired device codes").WithCause(err))
+		return
 	}
-	if len(h.devices) >= maxPendingDevices {
-		h.deviceMu.Unlock()
+	pending, err := h.store.CountPendingDeviceCodes(r.Context(), now)
+	if err != nil {
+		httpx.WriteError(w, r, berr.New(berr.CodeExecutionFailed, "Count pending device codes").WithCause(err))
+		return
+	}
+	if pending >= maxPendingDevices {
 		httpx.WriteError(w, r, berr.New(berr.CodeRateLimited, "Too many pending device login flows; retry shortly"))
 		return
 	}
-	h.devices[devCode] = &deviceEntry{DeviceCode: devCode, UserCode: userCode, ExpiresAt: now.Add(10 * time.Minute)}
-	h.deviceMu.Unlock()
+	if err := h.store.CreateDeviceCode(r.Context(), store.DeviceCodeRecord{
+		DeviceCode: devCode, UserCode: userCode, Status: "pending", ExpiresAt: now.Add(10 * time.Minute),
+	}); err != nil {
+		httpx.WriteError(w, r, berr.New(berr.CodeExecutionFailed, "Create device code").WithCause(err))
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deviceCode": devCode, "userCode": userCode, "verificationUri": "/auth/device?code=" + url.QueryEscape(userCode), "expiresInSeconds": 600, "intervalSeconds": 2})
 }
 
@@ -567,36 +584,36 @@ func (h *Handler) approveDevice(ctx context.Context, acc *store.AccountRecord, u
 		return nil, err
 	}
 	now := time.Now().UTC()
-	h.deviceMu.Lock()
-	var target *deviceEntry
-	for _, e := range h.devices {
-		if strings.EqualFold(e.UserCode, strings.TrimSpace(userCode)) && e.ExpiresAt.After(now) && !e.Approved && !e.Denied {
-			target = e
-			break
-		}
+	target, err := h.store.FindPendingDeviceCode(ctx, userCode, now)
+	if err != nil {
+		return nil, err
 	}
 	if target == nil {
-		h.deviceMu.Unlock()
 		return nil, berr.New(berr.CodeNotFound, "Device userCode not found or expired")
 	}
 	if !approve {
-		target.Denied = true
-		h.deviceMu.Unlock()
+		ok, err := h.store.ResolveDeviceCode(ctx, target.UserCode, "denied", "", "", now)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, berr.New(berr.CodeNotFound, "Device userCode not found or expired")
+		}
 		return map[string]any{"ok": true, "denied": true}, nil
 	}
-	target.Approved = true
-	h.deviceMu.Unlock()
 	rawTok, exp := "bsql_a_"+httpx.RandomHex(20), now.Add(30*24*time.Hour)
 	tokRec := store.AuthorTokenRecord{ID: "atok_" + httpx.RandomHex(8), AccountID: acc.ID, Name: "device-flow-" + target.UserCode, Prefix: rawTok[:12], TokenHash: hash.SHA256Hex([]byte(rawTok)), ExpiresAt: &exp}
 	if err := h.store.CreateAuthorToken(ctx, tokRec); err != nil {
-		h.deviceMu.Lock()
-		target.Approved = false
-		h.deviceMu.Unlock()
 		return nil, err
 	}
-	h.deviceMu.Lock()
-	target.Token, target.Account = rawTok, acc
-	h.deviceMu.Unlock()
+	ok, err := h.store.ResolveDeviceCode(ctx, target.UserCode, "approved", acc.ID, rawTok, now)
+	if err != nil || !ok {
+		_ = h.store.RevokeAuthorToken(ctx, tokRec.ID)
+		if err != nil {
+			return nil, err
+		}
+		return nil, berr.New(berr.CodeNotFound, "Device userCode not found or expired")
+	}
 	_, _ = h.store.AppendAudit(ctx, audit.Event{ActorID: acc.ID, Action: "auth.device_approved", ResourceType: "author_token", ResourceID: tokRec.ID, Summary: "Device code flow approved"})
 	return map[string]any{"ok": true}, nil
 }
@@ -615,25 +632,28 @@ func (h *Handler) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := strings.TrimSpace(body.DeviceCode)
-	h.deviceMu.Lock()
-	defer h.deviceMu.Unlock()
-	e := h.devices[code]
-	if e == nil || !e.ExpiresAt.After(time.Now().UTC()) {
-		delete(h.devices, code)
+	e, err := h.store.ConsumeDeviceCode(r.Context(), code, time.Now().UTC())
+	if err != nil {
+		httpx.WriteError(w, r, berr.New(berr.CodeExecutionFailed, "Consume device code").WithCause(err))
+		return
+	}
+	if e == nil {
 		httpx.WriteError(w, r, berr.New(berr.CodeNotFound, "Unknown or expired deviceCode"))
 		return
 	}
-	if e.Denied {
-		delete(h.devices, code)
+	switch e.Status {
+	case "denied":
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "denied"})
-		return
-	}
-	if !e.Approved {
+	case "approved":
+		acc, aErr := h.store.GetAccount(r.Context(), e.AccountID)
+		if aErr != nil || acc == nil {
+			httpx.WriteError(w, r, berr.New(berr.CodeNotFound, "Device code account no longer exists"))
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "approved", "token": e.Token, "account": accountDTO(acc)})
+	default:
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "pending"})
-		return
 	}
-	delete(h.devices, code)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "approved", "token": e.Token, "account": accountDTO(e.Account)})
 }
 
 const (
@@ -685,7 +705,7 @@ func (h *Handler) requestWriteTicket(r *http.Request, actor *store.AccountRecord
 	}
 	expiresAt := time.Now().UTC().Add(writeTicketTTL(req.ExpiresInSeconds))
 	rec := store.WriteTicketRecord{
-		ID: "wtk_" + httpx.RandomHex(12), APIID: apiID, Environment: env,
+		ID: "bsql_wtk_" + httpx.RandomHex(12), APIID: apiID, Environment: env,
 		MaxEstimatedRows: req.MaxEstimatedRows, RequestedBy: actor.ID, Reason: reason, ExpiresAt: &expiresAt,
 	}
 	if err := h.store.CreateWriteTicket(r.Context(), rec); err != nil {
@@ -811,7 +831,25 @@ func (h *Handler) handleListAPIs(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-func (h *Handler) handleGetAPI(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) canInspectDefinitions(ctx context.Context, actor *store.AccountRecord) bool {
+	return h.hasAnyPerm(ctx, actor, "api:edit", "api:approve", "api:activate")
+}
+
+func redactReleaseDefinitions(rels []store.ReleaseRecord) []store.ReleaseRecord {
+	for i := range rels {
+		rels[i].DefinitionJSON = nil
+	}
+	return rels
+}
+
+func redactCandidateDefinitions(cands []store.CandidateRecord) []store.CandidateRecord {
+	for i := range cands {
+		cands[i].DefinitionJSON = nil
+	}
+	return cands
+}
+
+func (h *Handler) handleGetAPI(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
 	id := chi.URLParam(r, "id")
 	apiRec, err := h.store.GetAPI(r.Context(), id)
 	if err != nil {
@@ -825,6 +863,10 @@ func (h *Handler) handleGetAPI(w http.ResponseWriter, r *http.Request) {
 	lock, _ := h.store.GetEditLock(r.Context(), id)
 	rels, _ := h.store.ListReleases(r.Context(), id, r.URL.Query().Get("env"))
 	cands, _ := h.store.ListCandidates(r.Context(), id)
+	if !h.canInspectDefinitions(r.Context(), actor) {
+		rels = redactReleaseDefinitions(rels)
+		cands = redactCandidateDefinitions(cands)
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"api": apiRec, "lock": lock, "releases": rels, "candidates": cands})
 }
 

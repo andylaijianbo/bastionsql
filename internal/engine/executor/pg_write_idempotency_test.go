@@ -71,12 +71,15 @@ func TestPostgres16Gate6WriteIdempotencyAllThreeCases(t *testing.T) {
 		t.Fatalf("UpsertDatasource: %v", err)
 	}
 
-	ticketID := "bsql_wtk_g6_" + suffix
-	if err := storeA.CreateWriteTicket(ctx, store.WriteTicketRecord{
-		ID: ticketID, APIID: "restock-api", Environment: "prod", MaxEstimatedRows: 50,
-		RequestedBy: "dev", ApprovedBy: "reviewer", Reason: "Gate 6 test",
-	}); err != nil {
-		t.Fatalf("CreateWriteTicket: %v", err)
+	newTicket := func(tag string) string {
+		id := "bsql_wtk_" + tag + "_" + suffix
+		if err := storeA.CreateWriteTicket(ctx, store.WriteTicketRecord{
+			ID: id, APIID: "restock-api", Environment: "prod", MaxEstimatedRows: 50,
+			RequestedBy: "dev", ApprovedBy: "reviewer", Reason: "Gate 6 test",
+		}); err != nil {
+			t.Fatalf("CreateWriteTicket: %v", err)
+		}
+		return id
 	}
 
 	an, _ := sqlast.NewAnalyzer(64, 4)
@@ -114,6 +117,7 @@ func TestPostgres16Gate6WriteIdempotencyAllThreeCases(t *testing.T) {
 	// Gate 6a: True concurrent competition across Instance A & Instance B
 	// -------------------------------------------------------------------------
 	t.Run("6a_true_concurrent_competition_single_mutation", func(t *testing.T) {
+		ticketID := newTicket("g6a")
 		idemKey := "g6a-concurrent-" + suffix
 		req := executor.ExecutionContext{
 			APIID: "restock-api", Environment: "prod", Kind: contract.KindSQLWrite, Mode: "consume",
@@ -169,6 +173,7 @@ func TestPostgres16Gate6WriteIdempotencyAllThreeCases(t *testing.T) {
 	// Gate 6b: Post-commit restart replay across fresh Instance B2 -> 200 replay, single mutation
 	// -------------------------------------------------------------------------
 	t.Run("6b_post_commit_restart_replay_single_mutation", func(t *testing.T) {
+		ticketID := newTicket("g6b")
 		idemKey := "g6b-restart-" + suffix
 		req := executor.ExecutionContext{
 			APIID: "restock-api", Environment: "prod", Kind: contract.KindSQLWrite, Mode: "consume",
@@ -213,6 +218,7 @@ func TestPostgres16Gate6WriteIdempotencyAllThreeCases(t *testing.T) {
 	// Gate 6c: Post-PG-COMMIT crash injection -> UNCERTAIN 409 Fail-Closed, single mutation
 	// -------------------------------------------------------------------------
 	t.Run("6c_crash_after_pg_commit_uncertain_fail_closed", func(t *testing.T) {
+		ticketID := newTicket("g6c")
 		idemKey := "g6c-crash-" + suffix
 		req := executor.ExecutionContext{
 			APIID: "restock-api", Environment: "prod", Kind: contract.KindSQLWrite, Mode: "consume",

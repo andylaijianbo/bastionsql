@@ -240,7 +240,7 @@ export interface CandidateItem {
     riskLevel?: string;
     requiredRole?: string;
     ruleHits?: string[];
-    reasons?: string[];
+    reasons?: Array<{ code: string; params?: Record<string, string>; text?: string }>;
     diff?: {
       hasBaseRelease?: boolean;
       sqlChanged?: boolean;

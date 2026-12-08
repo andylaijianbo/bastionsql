@@ -64,6 +64,9 @@ type App struct {
 	schemaVersion string
 	otlp          *observability.Exporter
 	webhooks      *governance.WebhookDispatcher
+
+	retentionCancel context.CancelFunc
+	retentionDone   chan struct{}
 }
 
 func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) {
@@ -200,6 +203,7 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	if cfg.OTLPEndpoint != "" {
 		a.otlp = observability.NewExporter(cfg.OTLPEndpoint, nil)
 	}
+	a.startInvocationRetention(ctx, cfg.InvocationRetentionDays)
 	a.HTTPControl = httpcontrol.NewHandler(st, govSvc, execSvc, dsReg, a, limiter)
 	a.HTTPControl.SetWebhookDispatcher(whDisp)
 	a.HTTPControl.SetTrustProxy(cfg.TrustProxy)
@@ -261,8 +265,51 @@ func (a *App) WasmWarmupMs() int64   { return a.wasmWarmupMs }
 func (a *App) SchemaVersion() string { return a.schemaVersion }
 func (a *App) DataPlaneURL() string  { return a.Config.DataPlaneURL }
 
+// startInvocationRetention runs a daily batched purge of invocation history
+// older than the configured retention window. Audit events are not touched.
+func (a *App) startInvocationRetention(parent context.Context, days int) {
+	if days <= 0 || a.Store == nil || a.Config.Role == config.RoleData {
+		return
+	}
+	ctx, cancel := context.WithCancel(parent)
+	a.retentionCancel = cancel
+	a.retentionDone = make(chan struct{})
+	go func() {
+		defer close(a.retentionDone)
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for {
+			purgeInvocations(ctx, a.Store, days)
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
+func purgeInvocations(ctx context.Context, st store.Store, days int) {
+	before := time.Now().UTC().AddDate(0, 0, -days)
+	for {
+		n, err := st.PurgeInvocations(ctx, before, 500)
+		if err != nil || n == 0 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 func (a *App) Close() error {
 	var errs []error
+	if a.retentionCancel != nil {
+		a.retentionCancel()
+		<-a.retentionDone
+	}
 	if a.webhooks != nil {
 		errs = append(errs, a.webhooks.Close())
 	}

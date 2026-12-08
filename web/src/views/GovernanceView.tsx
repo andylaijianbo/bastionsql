@@ -321,12 +321,24 @@ export default function GovernanceView() {
                     {cand.risk?.diff?.sqlChanged && <Badge tone="warning">{t("governance.sqlChanged")}</Badge>}
                   </div>
                   <ul className="space-y-1 text-xs text-[var(--text-secondary)]">
-                    {(cand.risk?.reasons || ["Baseline candidate"]).map((r, i) => (
-                      <li key={i} className="flex items-start gap-2">
+                    {cand.risk?.reasons?.length ? (
+                      cand.risk.reasons.map((reason, i) => (
+                        <li key={`${reason.code}-${i}`} className="flex items-start gap-2">
+                          <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[var(--text-muted)]" />
+                          <span>
+                            {t(`governance.riskReasons.${reason.code}`, {
+                              ...reason.params,
+                              defaultValue: reason.text || reason.code,
+                            })}
+                          </span>
+                        </li>
+                      ))
+                    ) : (
+                      <li className="flex items-start gap-2">
                         <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[var(--text-muted)]" />
-                        <span>{r}</span>
+                        <span>{t("governance.baselineCandidate")}</span>
                       </li>
-                    ))}
+                    )}
                   </ul>
                   {cand.risk?.ruleHits && cand.risk.ruleHits.length > 0 && (
                     <div className="mt-2.5 flex flex-wrap items-center gap-1.5">

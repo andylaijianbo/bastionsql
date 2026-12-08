@@ -43,14 +43,33 @@ type ImpactDiff struct {
 	IsWriteEndpoint bool     `json:"isWriteEndpoint,omitempty"`
 }
 
+// RiskReason is a machine-readable impact reason. Code drives UI i18n; Text is
+// the English fallback used by CLI output.
+type RiskReason struct {
+	Code   string            `json:"code"`
+	Params map[string]string `json:"params,omitempty"`
+	Text   string            `json:"text,omitempty"`
+}
+
 type CandidateRiskBundle struct {
 	RiskLevel     string            `json:"riskLevel"`
 	RequiredRole  string            `json:"requiredRole,omitempty"`
 	RequiredCount int               `json:"requiredCount,omitempty"`
 	RuleHits      []string          `json:"ruleHits,omitempty"`
-	Reasons       []string          `json:"reasons,omitempty"`
+	Reasons       []RiskReason      `json:"reasons,omitempty"`
 	Diff          ImpactDiff        `json:"diff"`
 	Acceptance    *AcceptanceReport `json:"acceptance,omitempty"`
+}
+
+func riskReason(code, text string, params ...string) RiskReason {
+	r := RiskReason{Code: code, Text: text}
+	if len(params) >= 2 {
+		r.Params = make(map[string]string, len(params)/2)
+		for i := 0; i+1 < len(params); i += 2 {
+			r.Params[params[i]] = params[i+1]
+		}
+	}
+	return r
 }
 
 type Service struct {
@@ -74,9 +93,22 @@ func NewService(st store.Store, pol *policy.Policy, opts Options) *Service {
 	return &Service{store: st, policy: pol, allowSelfApproval: opts.AllowSelfApproval, editLockTTL: ttl}
 }
 
-func (s *Service) SetAcceptanceRunner(r AcceptanceChannelRunner) { s.policyMu.Lock(); s.runner = r; s.policyMu.Unlock() }
-func (s *Service) Policy() *policy.Policy                          { s.policyMu.RLock(); p := s.policy; s.policyMu.RUnlock(); return p }
-func (s *Service) ReloadPolicy(pol *policy.Policy)                 { s.policyMu.Lock(); s.policy = pol; s.policyMu.Unlock() }
+func (s *Service) SetAcceptanceRunner(r AcceptanceChannelRunner) {
+	s.policyMu.Lock()
+	s.runner = r
+	s.policyMu.Unlock()
+}
+func (s *Service) Policy() *policy.Policy {
+	s.policyMu.RLock()
+	p := s.policy
+	s.policyMu.RUnlock()
+	return p
+}
+func (s *Service) ReloadPolicy(pol *policy.Policy) {
+	s.policyMu.Lock()
+	s.policy = pol
+	s.policyMu.Unlock()
+}
 
 func (s *Service) rolePermissions(ctx context.Context) map[string]map[string]bool {
 	var seq uint64
@@ -694,7 +726,8 @@ func (s *Service) publishRelease(ctx context.Context, actorID string, rel store.
 
 func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition) (CandidateRiskBundle, error) {
 	diff := ImpactDiff{HasBaseRelease: base != nil, IsWriteEndpoint: cand.API.Kind == contract.KindSQLWrite}
-	var reasons, ruleHits []string
+	var reasons []RiskReason
+	var ruleHits []string
 	requiredRole, riskLevel := RoleReviewer, "LOW"
 	raiseRole := func(r string) {
 		if roleRank(r) > roleRank(requiredRole) {
@@ -703,17 +736,25 @@ func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition)
 	}
 	if base == nil {
 		diff.SQLChanged = true
-		reasons, ruleHits = append(reasons, "Initial release candidate for environment "+env), append(ruleHits, "R2")
+		reasons = append(reasons, riskReason("RISK_INITIAL_RELEASE", "Initial release candidate for environment "+env, "environment", env))
+		ruleHits = append(ruleHits, "R2")
 	} else {
 		if strings.TrimSpace(base.SQL) != strings.TrimSpace(cand.SQL) {
-			diff.SQLChanged, reasons, ruleHits = true, append(reasons, "SQL template modified"), append(ruleHits, "R2")
+			reasons = append(reasons, riskReason("RISK_SQL_TEMPLATE_MODIFIED", "SQL template modified"))
+			diff.SQLChanged, ruleHits = true, append(ruleHits, "R2")
 		}
 		if base.API.DataSource != cand.API.DataSource {
-			reasons, riskLevel, ruleHits = append(reasons, fmt.Sprintf("Datasource changed %q -> %q", base.API.DataSource, cand.API.DataSource)), "HIGH", append(ruleHits, "R4")
+			reasons = append(reasons, riskReason("RISK_DATASOURCE_CHANGED",
+				fmt.Sprintf("Datasource changed %q -> %q", base.API.DataSource, cand.API.DataSource),
+				"from", base.API.DataSource, "to", cand.API.DataSource))
+			riskLevel, ruleHits = "HIGH", append(ruleHits, "R4")
 			raiseRole(RolePlatformAdmin)
 		}
 		if base.API.Kind != cand.API.Kind {
-			diff.KindChanged, reasons, riskLevel, ruleHits = true, append(reasons, fmt.Sprintf("Capability kind changed %s -> %s", base.API.Kind, cand.API.Kind)), "HIGH", append(ruleHits, "R3")
+			reasons = append(reasons, riskReason("RISK_KIND_CHANGED",
+				fmt.Sprintf("Capability kind changed %s -> %s", base.API.Kind, cand.API.Kind),
+				"from", string(base.API.Kind), "to", string(cand.API.Kind)))
+			diff.KindChanged, riskLevel, ruleHits = true, "HIGH", append(ruleHits, "R3")
 			raiseRole(RoleAPIAdmin)
 		}
 		baseF, candF := make(map[string]contract.FieldDef, len(base.Fields)), make(map[string]bool, len(cand.Fields))
@@ -725,19 +766,27 @@ func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition)
 			if bf, ok := baseF[f.Name]; !ok {
 				diff.AddedFields = append(diff.AddedFields, f.Name)
 				if f.Permission != contract.FieldDenied {
-					reasons, ruleHits = append(reasons, fmt.Sprintf("Exposed field %q added (%s)", f.Name, f.Permission)), append(ruleHits, "R2")
+					reasons = append(reasons, riskReason("RISK_FIELD_EXPOSED",
+						fmt.Sprintf("Exposed field %q added (%s)", f.Name, f.Permission),
+						"field", f.Name, "permission", string(f.Permission)))
+					ruleHits = append(ruleHits, "R2")
 					if f.Permission == contract.FieldAllowed && riskLevel == "LOW" {
 						riskLevel = "MEDIUM"
 					}
 				}
 			} else if permRank(f.Permission) > permRank(bf.Permission) || (bf.Mask != "" && f.Mask != bf.Mask) {
-				diff.WidenedFields, reasons, riskLevel, ruleHits = append(diff.WidenedFields, f.Name), append(reasons, fmt.Sprintf("Field %q visibility widened (%s -> %s)", f.Name, bf.Permission, f.Permission)), "HIGH", append(ruleHits, "R3")
+				reasons = append(reasons, riskReason("RISK_FIELD_WIDENED",
+					fmt.Sprintf("Field %q visibility widened (%s -> %s)", f.Name, bf.Permission, f.Permission),
+					"field", f.Name, "from", string(bf.Permission), "to", string(f.Permission)))
+				diff.WidenedFields, riskLevel, ruleHits = append(diff.WidenedFields, f.Name), "HIGH", append(ruleHits, "R3")
 				raiseRole(RoleAPIAdmin)
 			}
 		}
 		for _, f := range base.Fields {
 			if !candF[f.Name] {
-				diff.RemovedFields, reasons, ruleHits = append(diff.RemovedFields, f.Name), append(reasons, fmt.Sprintf("Field %q removed from contract", f.Name)), append(ruleHits, "R2")
+				reasons = append(reasons, riskReason("RISK_FIELD_REMOVED",
+					fmt.Sprintf("Field %q removed from contract", f.Name), "field", f.Name))
+				diff.RemovedFields, ruleHits = append(diff.RemovedFields, f.Name), append(ruleHits, "R2")
 				if riskLevel == "LOW" {
 					riskLevel = "MEDIUM"
 				}
@@ -759,21 +808,25 @@ func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition)
 			}
 		}
 		if base.API.Agentic != nil && base.API.Agentic.OBORequired && (cand.API.Agentic == nil || !cand.API.Agentic.OBORequired) {
-			diff.WeakenedOBO, reasons, riskLevel, ruleHits = true, append(reasons, "OBO identity enforcement weakened"), "HIGH", append(ruleHits, "R4")
+			reasons = append(reasons, riskReason("RISK_OBO_WEAKENED", "OBO identity enforcement weakened"))
+			diff.WeakenedOBO, riskLevel, ruleHits = true, "HIGH", append(ruleHits, "R4")
 			raiseRole(RolePlatformAdmin)
 		}
 		if !equalRowScope(base.API.Agentic, cand.API.Agentic) {
-			reasons, riskLevel, ruleHits = append(reasons, "OBO row-level tenant isolation modified"), "HIGH", append(ruleHits, "R4")
+			reasons = append(reasons, riskReason("RISK_ROW_SCOPE_MODIFIED", "OBO row-level tenant isolation modified"))
+			riskLevel, ruleHits = "HIGH", append(ruleHits, "R4")
 			raiseRole(RolePlatformAdmin)
 		}
 		if !equalUpstream(base.API.Upstream, cand.API.Upstream) {
-			reasons, riskLevel, ruleHits = append(reasons, "HTTP upstream target or headers modified"), "HIGH", append(ruleHits, "R4")
+			reasons = append(reasons, riskReason("RISK_UPSTREAM_MODIFIED", "HTTP upstream target or headers modified"))
+			riskLevel, ruleHits = "HIGH", append(ruleHits, "R4")
 			raiseRole(RolePlatformAdmin)
 		}
 		if cand.API.Limits.MaxRows > base.API.Limits.MaxRows ||
 			cand.API.Limits.TimeoutMs > base.API.Limits.TimeoutMs ||
 			(base.API.Limits.BatchThreshold > 0 && (cand.API.Limits.BatchThreshold == 0 || cand.API.Limits.BatchThreshold > base.API.Limits.BatchThreshold)) {
-			reasons, ruleHits = append(reasons, "Execution guardrail limits relaxed"), append(ruleHits, "R3")
+			reasons = append(reasons, riskReason("RISK_LIMITS_RELAXED", "Execution guardrail limits relaxed"))
+			ruleHits = append(ruleHits, "R3")
 			if riskLevel == "LOW" {
 				riskLevel = "MEDIUM"
 			}
@@ -784,7 +837,8 @@ func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition)
 		if riskLevel == "LOW" {
 			riskLevel = "MEDIUM"
 		}
-		reasons, ruleHits = append(reasons, "Write capability modifies target data"), append(ruleHits, "R2")
+		reasons = append(reasons, riskReason("RISK_WRITE_CAPABILITY", "Write capability modifies target data"))
+		ruleHits = append(ruleHits, "R2")
 	}
 	requiredCount := 1
 	if pol := s.Policy(); pol != nil {

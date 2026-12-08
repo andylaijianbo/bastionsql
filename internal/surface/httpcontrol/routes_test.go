@@ -141,6 +141,14 @@ func TestControlPlaneAuthCSRFDeviceAndAudit(t *testing.T) {
 		t.Fatalf("device poll = (%d, %+v)", rec.Code, pollResp)
 	}
 
+	// Resolved codes are single-use; a replay must not mint another token.
+	req = httptest.NewRequest(http.MethodPost, "/auth/device/token", bytes.NewReader(pollBody))
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("device poll replay status = %d, want 404", rec.Code)
+	}
+
 	// 5. Audit endpoint verifies HMAC hash chain
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/audit", nil)
 	req.Header.Set("Authorization", "Bearer "+pollResp.Token)

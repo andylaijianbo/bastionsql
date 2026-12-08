@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -21,6 +22,8 @@ type Config struct {
 	MasterKey, MasterKeyID, PreviousMasterKey, PreviousKeyID        string
 	AuditHMACKey, ParamHashKey, ApprovalPolicyFile, AdrDir          string
 	DataPlaneURL, OTLPEndpoint, CORSOrigins                         string
+	TLSCertFile, TLSKeyFile                                         string
+	InvocationRetentionDays                                         int
 	OIDCJWKSURL, OIDCIssuer, OIDCAudience                           string
 	OIDCDeptClaim, OIDCRegionClaim                                  string
 	AllowedHosts                                                    []string
@@ -52,10 +55,13 @@ func LoadFromEnv() Config {
 		AuditHMACKey: firstEnv("BASTION_AUDIT_HMAC_KEY", os.Getenv("BASTION_SECRET_KEY")), ParamHashKey: os.Getenv("BASTION_PARAM_HASH_KEY"),
 		ApprovalPolicyFile: os.Getenv("BASTION_APPROVAL_POLICY_FILE"), AdrDir: os.Getenv("BASTION_ADR_DIR"),
 		DataPlaneURL: os.Getenv("BASTION_DATA_PLANE_URL"), OTLPEndpoint: os.Getenv("BASTION_OTLP_ENDPOINT"),
-		CORSOrigins: os.Getenv("BASTION_CORS_ORIGINS"),
-		OIDCJWKSURL: os.Getenv("BASTION_OIDC_JWKS_URL"), OIDCIssuer: os.Getenv("BASTION_OIDC_ISSUER"), OIDCAudience: os.Getenv("BASTION_OIDC_AUDIENCE"),
+		CORSOrigins:             os.Getenv("BASTION_CORS_ORIGINS"),
+		TLSCertFile:             os.Getenv("BASTION_TLS_CERT_FILE"),
+		TLSKeyFile:              os.Getenv("BASTION_TLS_KEY_FILE"),
+		InvocationRetentionDays: envInt("BASTION_INVOCATION_RETENTION_DAYS", 90),
+		OIDCJWKSURL:             os.Getenv("BASTION_OIDC_JWKS_URL"), OIDCIssuer: os.Getenv("BASTION_OIDC_ISSUER"), OIDCAudience: os.Getenv("BASTION_OIDC_AUDIENCE"),
 		OIDCDeptClaim: firstEnv("BASTION_OIDC_DEPT_CLAIM", "department"), OIDCRegionClaim: firstEnv("BASTION_OIDC_REGION_CLAIM", "region"),
-		AllowedHosts: splitCSVEnv("BASTION_ALLOWED_HOSTS"),
+		AllowedHosts:   splitCSVEnv("BASTION_ALLOWED_HOSTS"),
 		AllowPrivateIP: envBool("BASTION_ALLOW_PRIVATE_IP"), AllowSelfApproval: envBool("BASTION_ALLOW_SELF_APPROVAL"), TrustProxy: envBool("BASTION_TRUST_PROXY"),
 	}
 	if cfg.PGURL != "" && os.Getenv("BASTION_STORE_DIALECT") == "" {
@@ -106,6 +112,18 @@ func firstEnv(key, fb string) string {
 func envBool(key string) bool {
 	v := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
 	return v == "1" || v == "true" || v == "yes"
+}
+
+func envInt(key string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return fallback
+	}
+	return n
 }
 func randomSecretHex(n int) (string, error) {
 	b := make([]byte, n)
