@@ -35,12 +35,14 @@ type Dialect interface {
 
 type SQLiteDialect struct{}
 
-func (SQLiteDialect) Name() string                                          { return "sqlite" }
-func (SQLiteDialect) IsPG() bool                                            { return false }
-func (SQLiteDialect) Rebind(q string) string                                { return q }
-func (SQLiteDialect) BeginWriteTx(ctx context.Context, db *sql.DB) (*sql.Tx, error) { return db.BeginTx(ctx, nil) }
-func (SQLiteDialect) MigrationLock(context.Context, *sql.Tx) error          { return nil }
-func (SQLiteDialect) AuditLock(context.Context, *sql.Tx) error              { return nil }
+func (SQLiteDialect) Name() string           { return "sqlite" }
+func (SQLiteDialect) IsPG() bool             { return false }
+func (SQLiteDialect) Rebind(q string) string { return q }
+func (SQLiteDialect) BeginWriteTx(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
+	return db.BeginTx(ctx, nil)
+}
+func (SQLiteDialect) MigrationLock(context.Context, *sql.Tx) error { return nil }
+func (SQLiteDialect) AuditLock(context.Context, *sql.Tx) error     { return nil }
 
 type PGDialect struct{ Schema string }
 
@@ -61,7 +63,9 @@ func (PGDialect) Rebind(query string) string {
 	}
 	return b.String()
 }
-func (PGDialect) BeginWriteTx(ctx context.Context, db *sql.DB) (*sql.Tx, error) { return db.BeginTx(ctx, nil) }
+func (PGDialect) BeginWriteTx(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
+	return db.BeginTx(ctx, nil)
+}
 func (d PGDialect) advKey(base int64) int64 {
 	h := base
 	for i := 0; i < len(d.Schema); i++ {
@@ -118,8 +122,8 @@ func (s *Store) DB() *sql.DB                    { return s.db }
 func (s *Store) Dialect() string                { return s.dialect.Name() }
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 func (s *Store) EventBus() store.EventBus       { return s.bus }
-func (s *Store) MutationSeq() uint64     { return s.mutSeq.Load() }
-func (s *Store) DataMutationSeq() uint64 { return s.dataSeq.Load() }
+func (s *Store) MutationSeq() uint64            { return s.mutSeq.Load() }
+func (s *Store) DataMutationSeq() uint64        { return s.dataSeq.Load() }
 func (s *Store) Close() error {
 	var errs []error
 	if s.bus != nil {
@@ -185,17 +189,42 @@ func (s *Store) q(query string) string {
 	s.rebindMu.Unlock()
 	return rebound
 }
-func (s *Store) jsonCast(ph string) string { if s.dialect.IsPG() { return ph + "::jsonb" }; return ph }
-func (s *Store) textCast(c string) string  { if s.dialect.IsPG() { return c + "::text" }; return c }
-func (s *Store) timeArg(t time.Time) any   { if s.dialect.IsPG() { return t.UTC() }; return t.UTC().Format(StorageTimeFmt) }
+func (s *Store) jsonCast(ph string) string {
+	if s.dialect.IsPG() {
+		return ph + "::jsonb"
+	}
+	return ph
+}
+func (s *Store) textCast(c string) string {
+	if s.dialect.IsPG() {
+		return c + "::text"
+	}
+	return c
+}
+func (s *Store) timeArg(t time.Time) any {
+	if s.dialect.IsPG() {
+		return t.UTC()
+	}
+	return t.UTC().Format(StorageTimeFmt)
+}
 func (s *Store) nullTimeArg(t *time.Time) any {
 	if t == nil {
 		return nil
 	}
 	return s.timeArg(*t)
 }
-func nullStr(v string) any    { if v == "" { return nil }; return v }
-func defStr(v, fb string) string { if v == "" { return fb }; return v }
+func nullStr(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
+}
+func defStr(v, fb string) string {
+	if v == "" {
+		return fb
+	}
+	return v
+}
 func marshalSlice(in []string) (string, error) {
 	if in == nil {
 		return "[]", nil
@@ -262,7 +291,13 @@ type flexTime struct {
 }
 
 func (ft *flexTime) Scan(src any) error { ft.T, ft.Valid, ft.Invalid = ParseTime(src); return nil }
-func (ft flexTime) Ptr() *time.Time   { if !ft.Valid { return nil }; t := ft.T; return &t }
+func (ft flexTime) Ptr() *time.Time {
+	if !ft.Valid {
+		return nil
+	}
+	t := ft.T
+	return &t
+}
 
 func (s *Store) UpsertDatasource(ctx context.Context, rec store.DatasourceRecord, conn store.DatasourceConnection) error {
 	raw, err := json.Marshal(conn)
@@ -853,24 +888,104 @@ func (s *Store) CreateWriteTicket(ctx context.Context, t store.WriteTicketRecord
 		t.ID, t.APIID, defStr(t.Environment, "prod"), t.MaxEstimatedRows, t.RequestedBy, t.ApprovedBy, t.Reason, s.nullTimeArg(t.ExpiresAt), s.timeArg(time.Now().UTC()))
 	return err
 }
+func scanWriteTicket(r rowScanner) (store.WriteTicketRecord, error) {
+	var t store.WriteTicketRecord
+	var exp, cons, cAt flexTime
+	err := r.Scan(&t.ID, &t.APIID, &t.Environment, &t.MaxEstimatedRows, &t.RequestedBy, &t.ApprovedBy, &t.Reason, &exp, &cons, &cAt)
+	t.ExpiresAt, t.ConsumedAt, t.CreatedAt = exp.Ptr(), cons.Ptr(), cAt.T
+	return t, err
+}
+
 func (s *Store) GetWriteTicket(ctx context.Context, id string) (*store.WriteTicketRecord, error) {
-	return queryOne(ctx, s.db, s.q(`SELECT id, api_id, environment, max_estimated_rows, requested_by, approved_by, reason, expires_at, consumed_at, created_at FROM write_tickets WHERE id = ?`),
-		func(r rowScanner) (store.WriteTicketRecord, error) {
-			var t store.WriteTicketRecord
-			var exp, cons, cAt flexTime
-			err := r.Scan(&t.ID, &t.APIID, &t.Environment, &t.MaxEstimatedRows, &t.RequestedBy, &t.ApprovedBy, &t.Reason, &exp, &cons, &cAt)
-			t.ExpiresAt, t.ConsumedAt, t.CreatedAt = exp.Ptr(), cons.Ptr(), cAt.T
-			return t, err
-		}, id)
+	return queryOne(ctx, s.db, s.q(`SELECT id, api_id, environment, max_estimated_rows, requested_by, approved_by, reason, expires_at, consumed_at, created_at FROM write_tickets WHERE id = ?`), scanWriteTicket, id)
+}
+
+func (s *Store) ListWriteTickets(ctx context.Context, filter store.WriteTicketFilter) ([]store.WriteTicketRecord, error) {
+	q := `SELECT id, api_id, environment, max_estimated_rows, requested_by, approved_by, reason, expires_at, consumed_at, created_at FROM write_tickets`
+	var conds []string
+	var args []any
+	if v := strings.TrimSpace(filter.APIID); v != "" {
+		conds = append(conds, "api_id = ?")
+		args = append(args, v)
+	}
+	if v := strings.TrimSpace(filter.Environment); v != "" {
+		conds = append(conds, "environment = ?")
+		args = append(args, v)
+	}
+	now := s.timeArg(time.Now().UTC())
+	switch strings.ToLower(strings.TrimSpace(filter.State)) {
+	case "pending":
+		conds = append(conds, "approved_by = ''")
+	case "approved":
+		conds = append(conds, "approved_by <> '' AND consumed_at IS NULL AND (expires_at IS NULL OR expires_at > ?)")
+		args = append(args, now)
+	case "consumed":
+		conds = append(conds, "consumed_at IS NOT NULL")
+	case "expired":
+		conds = append(conds, "consumed_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?")
+		args = append(args, now)
+	}
+	if len(conds) > 0 {
+		q += " WHERE " + strings.Join(conds, " AND ")
+	}
+	return queryAll(ctx, s.db, s.q(q+` ORDER BY created_at DESC`), scanWriteTicket, args...)
+}
+func (s *Store) ApproveWriteTicket(ctx context.Context, id, approverID string, expiresAt time.Time) error {
+	now := s.timeArg(time.Now().UTC())
+	res, err := s.db.ExecContext(ctx, s.q(`UPDATE write_tickets SET approved_by = ?, expires_at = ? WHERE id = ? AND approved_by = '' AND consumed_at IS NULL AND requested_by <> ? AND (expires_at IS NULL OR expires_at > ?)`),
+		approverID, s.timeArg(expiresAt), id, approverID, now)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		return nil
+	}
+	t, err := s.GetWriteTicket(ctx, id)
+	if err != nil {
+		return err
+	}
+	if t == nil {
+		return berr.New(berr.CodeNotFound, "Write approval ticket not found")
+	}
+	switch {
+	case t.RequestedBy == approverID:
+		return berr.New(berr.CodeForbidden, "Separation of duties: the requester cannot approve their own write ticket")
+	case t.ApprovedBy != "":
+		return berr.New(berr.CodeForbidden, "Write approval ticket has already been approved")
+	case t.ConsumedAt != nil:
+		return berr.New(berr.CodeForbidden, "Write approval ticket has already been consumed")
+	case t.ExpiresAt != nil && !t.ExpiresAt.After(time.Now().UTC()):
+		return berr.New(berr.CodeForbidden, "Write approval ticket has expired")
+	default:
+		return berr.New(berr.CodeForbidden, "Write approval ticket cannot be approved")
+	}
+}
+func (s *Store) RevokeWriteTicket(ctx context.Context, id string) error {
+	now := s.timeArg(time.Now().UTC())
+	res, err := s.db.ExecContext(ctx, s.q(`UPDATE write_tickets SET expires_at = ? WHERE id = ? AND consumed_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`), now, id, now)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		return nil
+	}
+	t, err := s.GetWriteTicket(ctx, id)
+	if err != nil {
+		return err
+	}
+	if t == nil {
+		return berr.New(berr.CodeNotFound, "Write approval ticket not found")
+	}
+	return berr.New(berr.CodeForbidden, "Write approval ticket is already consumed or expired")
 }
 func (s *Store) ConsumeWriteTicket(ctx context.Context, id string) error {
 	now := s.timeArg(time.Now().UTC())
-	res, err := s.db.ExecContext(ctx, s.q(`UPDATE write_tickets SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`), now, id, now)
+	res, err := s.db.ExecContext(ctx, s.q(`UPDATE write_tickets SET consumed_at = ? WHERE id = ? AND approved_by <> '' AND consumed_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`), now, id, now)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		return berr.New(berr.CodeForbidden, "Write approval ticket is invalid, expired, or already consumed")
+		return berr.New(berr.CodeForbidden, "Write approval ticket is unapproved, invalid, expired, or already consumed")
 	}
 	return nil
 }
@@ -1017,7 +1132,9 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]audit.Event, 
 	}
 	return queryAll(ctx, s.db, q+` ORDER BY seq ASC`, scanAudit)
 }
-func (s *Store) VerifyAuditChain(ctx context.Context) error { return s.verifyAuditFrom(ctx, 0, audit.GenesisHash) }
+func (s *Store) VerifyAuditChain(ctx context.Context) error {
+	return s.verifyAuditFrom(ctx, 0, audit.GenesisHash)
+}
 func (s *Store) VerifyAuditChainFast(ctx context.Context) error {
 	s.auditMu.Lock()
 	clean, fromSeq, fromHash := s.verifiedClean, s.verifiedSeq, s.verifiedHash

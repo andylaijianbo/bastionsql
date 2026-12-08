@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
@@ -109,10 +110,14 @@ func TestControlPlaneAuthCSRFDeviceAndAudit(t *testing.T) {
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	var devStart struct {
-		DeviceCode string `json:"deviceCode"`
-		UserCode   string `json:"userCode"`
+		DeviceCode      string `json:"deviceCode"`
+		UserCode        string `json:"userCode"`
+		VerificationURI string `json:"verificationUri"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &devStart)
+	if !strings.Contains(devStart.VerificationURI, "/auth/device?code=") || !strings.Contains(devStart.VerificationURI, devStart.UserCode) {
+		t.Fatalf("verificationUri %q does not carry the user code", devStart.VerificationURI)
+	}
 
 	appBody, _ := json.Marshal(map[string]any{"userCode": devStart.UserCode, "approve": true})
 	req = httptest.NewRequest(http.MethodPost, "/auth/device/approve", bytes.NewReader(appBody))
@@ -396,4 +401,134 @@ func TestCustomRoleRuntimePermissionEnforcement(t *testing.T) {
 	if rec := doReq(http.MethodPost, "/api/v1/datasources", map[string]any{"name": "ds", "dialect": "sqlite", "path": ":memory:"}); rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for datasource without datasource:manage, got %d", rec.Code)
 	}
+}
+
+func TestControlPlaneWriteApprovalTickets(t *testing.T) {
+	ctx := context.Background()
+	kr, _ := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	st, err := sqlite.NewStore(ctx, "file:ctrl_write_ticket_test?mode=memory&cache=shared", migrations.FS, kr, []byte("ctrl-hmac-test-secret-0123456789"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	for _, acc := range []store.AccountRecord{
+		{ID: "admin", Name: "Admin", Kind: "human", Roles: []string{governance.RolePlatformAdmin}, Status: "active"},
+		{ID: "reviewer", Name: "Reviewer", Kind: "human", Roles: []string{governance.RoleReviewer}, Status: "active"},
+	} {
+		if err := st.UpsertAccount(ctx, acc); err != nil {
+			t.Fatalf("UpsertAccount(%s): %v", acc.ID, err)
+		}
+	}
+	if err := st.UpsertAPI(ctx, store.APIRecord{ID: "inventory-restock", Name: "Inventory Restock"}); err != nil {
+		t.Fatalf("UpsertAPI: %v", err)
+	}
+	tokens := map[string]string{}
+	for _, id := range []string{"admin", "reviewer"} {
+		raw := "bsql_a_" + id + "_ticket_token"
+		tokens[id] = raw
+		if err := st.CreateAuthorToken(ctx, store.AuthorTokenRecord{ID: "atok_" + id, AccountID: id, Name: "test", Prefix: raw[:12], TokenHash: hash.SHA256Hex([]byte(raw))}); err != nil {
+			t.Fatalf("CreateAuthorToken(%s): %v", id, err)
+		}
+	}
+
+	gov := governance.NewService(st, &policy.Policy{Version: "1", ADR: "0030", Hash: "p1"}, governance.Options{})
+	h := NewHandler(st, gov, nil, nil, nil)
+	r := chi.NewRouter()
+	h.Mount(r)
+
+	do := func(method, path, token string, body any) (*httptest.ResponseRecorder, map[string]any) {
+		var reader *bytes.Reader
+		if body != nil {
+			raw, _ := json.Marshal(body)
+			reader = bytes.NewReader(raw)
+		} else {
+			reader = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, path, reader)
+		req.Header.Set("Authorization", "Bearer "+token)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec, out
+	}
+
+	t.Run("request creates a pending ticket", func(t *testing.T) {
+		rec, body := do(http.MethodPost, "/api/v1/write-tickets", tokens["admin"], map[string]any{
+			"apiId": "inventory-restock", "environment": "prod", "maxEstimatedRows": 500, "reason": "quarterly restock",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("request status = %d body=%s", rec.Code, rec.Body.String())
+		}
+		if body["approvedBy"] != "" || body["id"] == "" {
+			t.Fatalf("expected pending ticket with id, got %+v", body)
+		}
+	})
+
+	t.Run("requester cannot approve own ticket", func(t *testing.T) {
+		_, created := do(http.MethodPost, "/api/v1/write-tickets", tokens["admin"], map[string]any{
+			"apiId": "inventory-restock", "environment": "prod", "maxEstimatedRows": 10, "reason": "self approval attempt",
+		})
+		id, _ := created["id"].(string)
+		rec, _ := do(http.MethodPost, "/api/v1/write-tickets/"+id+"/approve", tokens["admin"], map[string]any{})
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("self approve status = %d body=%s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("reviewer approves and ticket becomes consumable", func(t *testing.T) {
+		_, created := do(http.MethodPost, "/api/v1/write-tickets", tokens["admin"], map[string]any{
+			"apiId": "inventory-restock", "environment": "prod", "maxEstimatedRows": 25, "reason": "restock batch",
+		})
+		id, _ := created["id"].(string)
+		rec, approved := do(http.MethodPost, "/api/v1/write-tickets/"+id+"/approve", tokens["reviewer"], map[string]any{})
+		if rec.Code != http.StatusOK || approved["approvedBy"] != "reviewer" {
+			t.Fatalf("approve = (%d, %+v) body=%s", rec.Code, approved, rec.Body.String())
+		}
+		if err := st.ConsumeWriteTicket(ctx, id); err != nil {
+			t.Fatalf("ConsumeWriteTicket after approval: %v", err)
+		}
+		if err := st.ConsumeWriteTicket(ctx, id); err == nil {
+			t.Fatalf("expected second consume to fail")
+		}
+	})
+
+	t.Run("unapproved ticket cannot be consumed", func(t *testing.T) {
+		_, created := do(http.MethodPost, "/api/v1/write-tickets", tokens["admin"], map[string]any{
+			"apiId": "inventory-restock", "environment": "prod", "maxEstimatedRows": 5, "reason": "unapproved",
+		})
+		id, _ := created["id"].(string)
+		if err := st.ConsumeWriteTicket(ctx, id); err == nil {
+			t.Fatalf("expected consuming an unapproved ticket to fail")
+		}
+	})
+
+	t.Run("revoked ticket cannot be consumed", func(t *testing.T) {
+		_, created := do(http.MethodPost, "/api/v1/write-tickets", tokens["admin"], map[string]any{
+			"apiId": "inventory-restock", "environment": "prod", "maxEstimatedRows": 5, "reason": "to revoke",
+		})
+		id, _ := created["id"].(string)
+		rec, _ := do(http.MethodPost, "/api/v1/write-tickets/"+id+"/revoke", tokens["reviewer"], nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("revoke status = %d body=%s", rec.Code, rec.Body.String())
+		}
+		if err := st.ConsumeWriteTicket(ctx, id); err == nil {
+			t.Fatalf("expected revoked ticket consumption to fail")
+		}
+	})
+
+	t.Run("list filters by state", func(t *testing.T) {
+		rec, body := do(http.MethodGet, "/api/v1/write-tickets?state=pending", tokens["reviewer"], nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("list status = %d body=%s", rec.Code, rec.Body.String())
+		}
+		items, _ := body["items"].([]any)
+		if len(items) == 0 {
+			t.Fatalf("expected at least one pending ticket")
+		}
+	})
 }

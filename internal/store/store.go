@@ -185,6 +185,12 @@ type WriteTicketRecord struct {
 	CreatedAt        time.Time  `json:"createdAt"`
 }
 
+type WriteTicketFilter struct {
+	APIID       string
+	Environment string
+	State       string
+}
+
 type InvocationRecord struct {
 	ID             string    `json:"id"`
 	ConsumerID     string    `json:"consumerId,omitempty"`
@@ -340,6 +346,9 @@ type Store interface {
 	ReviewAccessRequest(ctx context.Context, id, state, reviewerID, comment, bindingID string) error
 	CreateWriteTicket(ctx context.Context, ticket WriteTicketRecord) error
 	GetWriteTicket(ctx context.Context, id string) (*WriteTicketRecord, error)
+	ListWriteTickets(ctx context.Context, filter WriteTicketFilter) ([]WriteTicketRecord, error)
+	ApproveWriteTicket(ctx context.Context, id, approverID string, expiresAt time.Time) error
+	RevokeWriteTicket(ctx context.Context, id string) error
 	ConsumeWriteTicket(ctx context.Context, id string) error
 	RecordInvocation(ctx context.Context, inv InvocationRecord) error
 	ListInvocations(ctx context.Context, apiID string, limit int) ([]InvocationRecord, error)

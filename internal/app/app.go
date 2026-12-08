@@ -28,8 +28,8 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store/idempotency"
 	"github.com/bastionsql/bastionsql/internal/store/postgres"
 	"github.com/bastionsql/bastionsql/internal/store/sqlite"
-	"github.com/bastionsql/bastionsql/internal/surface/httpcontrol"
 	"github.com/bastionsql/bastionsql/internal/surface/httpconsumer"
+	"github.com/bastionsql/bastionsql/internal/surface/httpcontrol"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/bastionsql/bastionsql/internal/surface/mcpauthor"
 	"github.com/bastionsql/bastionsql/internal/surface/mcpconsumer"
@@ -133,6 +133,9 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		}
 		if t.APIID != apiID || t.Environment != env || t.ConsumedAt != nil || (t.ExpiresAt != nil && t.ExpiresAt.Before(time.Now().UTC())) {
 			return berr.New(berr.CodeForbidden, "Write ticket invalid, expired, or consumed")
+		}
+		if strings.TrimSpace(t.ApprovedBy) == "" {
+			return berr.New(berr.CodeWriteApprovalRequired, "Write ticket has not been approved by a reviewer")
 		}
 		if estRows > t.MaxEstimatedRows {
 			return berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Estimated rows (%d) exceed ticket limit (%d)", estRows, t.MaxEstimatedRows))
@@ -304,7 +307,7 @@ func (r *inProcessAcceptanceRunner) buildReq(env string, capIR *contract.Capabil
 	mode := map[bool]string{true: "dry-run", false: "consume"}[dryRun]
 	return engine.ConsumeRequest{
 		ConsumerOverride: cons, BindingOverride: &store.AccessBindingRecord{ID: "acceptance-binding", ConsumerID: cons.ID, APIID: capIR.APIID, Environment: env, RateLimitPerMin: 1000, ApprovedBy: "acceptance"},
-		ReleaseOverride: &store.ReleaseRecord{APIID: capIR.APIID, ReleaseNo: 0, Environment: env, DefinitionJSON: defBytes},
+		ReleaseOverride:    &store.ReleaseRecord{APIID: capIR.APIID, ReleaseNo: 0, Environment: env, DefinitionJSON: defBytes},
 		OBOAccountOverride: obo, APIID: capIR.APIID, Environment: env, Channel: ch, Params: params, RequestedFields: fields,
 		IdempotencyKey: fmt.Sprintf("accept_%s_%s_%s", capIR.APIID, ch, httpx.RandomHex(6)), Mode: mode,
 	}, nil

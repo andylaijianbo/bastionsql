@@ -71,7 +71,7 @@ type Handler struct {
 }
 
 func (h *Handler) SetWebhookDispatcher(d *governance.WebhookDispatcher) { h.webhookDisp = d }
-func (h *Handler) SetTrustProxy(trust bool)                           { h.trustProxy = trust }
+func (h *Handler) SetTrustProxy(trust bool)                             { h.trustProxy = trust }
 func (h *Handler) Close() {
 	if h == nil || h.closeCh == nil {
 		return
@@ -233,8 +233,12 @@ func (h *Handler) Mount(r chi.Router) {
 			return map[string]any{"api": saved, "capability": ir}, err
 		}))
 		api.Get("/apis/{id}", h.handleGetAPI)
-		api.Post("/apis/{id}/lock", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) { return h.gov.AcquireEditLock(r.Context(), a, chi.URLParam(r, "id")) }))
-		api.Delete("/apis/{id}/lock", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) { return map[string]any{"ok": true}, h.gov.ReleaseEditLock(r.Context(), a, chi.URLParam(r, "id")) }))
+		api.Post("/apis/{id}/lock", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {
+			return h.gov.AcquireEditLock(r.Context(), a, chi.URLParam(r, "id"))
+		}))
+		api.Delete("/apis/{id}/lock", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {
+			return map[string]any{"ok": true}, h.gov.ReleaseEditLock(r.Context(), a, chi.URLParam(r, "id"))
+		}))
 		api.Post("/apis/{id}/debug-run", jsonPermEP(h, "api:edit", "api:edit permission required to execute debug runs", 0, func(r *http.Request, actor *store.AccountRecord, req struct {
 			Environment, Env string
 			Params           map[string]any          `json:"params"`
@@ -248,7 +252,10 @@ func (h *Handler) Mount(r chi.Router) {
 				Params: req.Params, RequestedFields: req.Fields, MaxRows: req.MaxRows, TimeoutMs: req.TimeoutMs, DefinitionOverride: req.Definition,
 			})
 		}))
-		api.Get("/apis/{id}/releases", func(w http.ResponseWriter, r *http.Request) { items, err := h.store.ListReleases(r.Context(), chi.URLParam(r, "id"), r.URL.Query().Get("env")); writeRes(w, r, map[string]any{"items": items}, err) })
+		api.Get("/apis/{id}/releases", func(w http.ResponseWriter, r *http.Request) {
+			items, err := h.store.ListReleases(r.Context(), chi.URLParam(r, "id"), r.URL.Query().Get("env"))
+			writeRes(w, r, map[string]any{"items": items}, err)
+		})
 		api.Post("/apis/{id}/cache/purge", jsonPermEP(h, "api:edit", "api:edit permission required to purge API cache", -1, func(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
 			apiID := chi.URLParam(r, "id")
 			purged := 0
@@ -269,7 +276,10 @@ func (h *Handler) Mount(r chi.Router) {
 			return rel, err
 		}))
 
-		api.Get("/candidates", func(w http.ResponseWriter, r *http.Request) { items, err := h.store.ListCandidates(r.Context(), r.URL.Query().Get("apiId")); writeRes(w, r, map[string]any{"items": items}, err) })
+		api.Get("/candidates", func(w http.ResponseWriter, r *http.Request) {
+			items, err := h.store.ListCandidates(r.Context(), r.URL.Query().Get("apiId"))
+			writeRes(w, r, map[string]any{"items": items}, err)
+		})
 		api.Post("/candidates", jsonEP(h, nil, "", 0, func(r *http.Request, actor *store.AccountRecord, req struct {
 			APIID           string                      `json:"apiId"`
 			Environment     string                      `json:"environment"`
@@ -283,8 +293,12 @@ func (h *Handler) Mount(r chi.Router) {
 			c, rep, err := h.gov.RunCandidateAcceptance(r.Context(), a, chi.URLParam(r, "id"))
 			return map[string]any{"candidate": c, "acceptance": rep}, err
 		}))
-		api.Post("/candidates/{id}/approve", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) { h.decideCandidate(w, r, a, "Approved") }))
-		api.Post("/candidates/{id}/reject", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) { h.decideCandidate(w, r, a, "ChangesRequested") }))
+		api.Post("/candidates/{id}/approve", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) {
+			h.decideCandidate(w, r, a, "Approved")
+		}))
+		api.Post("/candidates/{id}/reject", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) {
+			h.decideCandidate(w, r, a, "ChangesRequested")
+		}))
 		api.Post("/candidates/{id}/activate", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {
 			rel, err := h.gov.ActivateCandidate(r.Context(), a, governance.ViaHTTP, chi.URLParam(r, "id"))
 			if err == nil && h.execSvc != nil {
@@ -320,8 +334,20 @@ func (h *Handler) Mount(r chi.Router) {
 		}) (any, error) {
 			return h.gov.SubmitAccessRequest(r.Context(), a, b.ConsumerID, b.APIID, b.Environment, b.RequestedFields, b.RateLimitPerMin, b.Reason)
 		}))
-		api.Post("/access-requests/{id}/approve", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) { h.decideAccessRequest(w, r, a, "Approved") }))
-		api.Post("/access-requests/{id}/reject", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) { h.decideAccessRequest(w, r, a, "Rejected") }))
+		api.Post("/access-requests/{id}/approve", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) {
+			h.decideAccessRequest(w, r, a, "Approved")
+		}))
+		api.Post("/access-requests/{id}/reject", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) {
+			h.decideAccessRequest(w, r, a, "Rejected")
+		}))
+		api.Get("/write-tickets", h.requireAnyPerm("Insufficient permissions to view write approval tickets", func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			items, err := h.store.ListWriteTickets(r.Context(), store.WriteTicketFilter{APIID: q.Get("apiId"), Environment: q.Get("environment"), State: q.Get("state")})
+			writeRes(w, r, map[string]any{"items": items}, err)
+		}, "api:propose", "api:approve", "api:edit"))
+		api.Post("/write-tickets", jsonPermEP(h, "api:propose", "api:propose permission required to request write approval", 0, h.requestWriteTicket))
+		api.Post("/write-tickets/{id}/approve", jsonPermEP(h, "api:approve", "api:approve permission required to approve write tickets", 0, h.approveWriteTicket))
+		api.Post("/write-tickets/{id}/revoke", jsonPermEP(h, "api:approve", "api:approve permission required to revoke write tickets", -1, h.revokeWriteTicket))
 		api.Get("/accounts", h.requireAnyPerm("iam:manage permission required to view accounts", h.handleListAccounts, "iam:manage"))
 		api.Post("/accounts", jsonPermEP(h, "iam:manage", "iam:manage permission required to manage accounts", 0, h.upsertAccount))
 		api.Post("/accounts/{id}/status", jsonPermEP(h, "iam:manage", "iam:manage permission required to update account status", 0, h.updateAccountStatus))
@@ -530,7 +556,7 @@ func (h *Handler) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
 	}
 	h.devices[devCode] = &deviceEntry{DeviceCode: devCode, UserCode: userCode, ExpiresAt: now.Add(10 * time.Minute)}
 	h.deviceMu.Unlock()
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deviceCode": devCode, "userCode": userCode, "verificationUri": "/auth/device", "expiresInSeconds": 600, "intervalSeconds": 2})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deviceCode": devCode, "userCode": userCode, "verificationUri": "/auth/device?code=" + url.QueryEscape(userCode), "expiresInSeconds": 600, "intervalSeconds": 2})
 }
 
 func (h *Handler) approveDevice(ctx context.Context, acc *store.AccountRecord, userCode string, approve bool) (any, error) {
@@ -608,6 +634,106 @@ func (h *Handler) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
 	}
 	delete(h.devices, code)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "approved", "token": e.Token, "account": accountDTO(e.Account)})
+}
+
+const (
+	defaultWriteTicketTTL = 24 * time.Hour
+	minWriteTicketTTL     = 5 * time.Minute
+	maxWriteTicketTTL     = 7 * 24 * time.Hour
+)
+
+func writeTicketTTL(seconds int) time.Duration {
+	if seconds <= 0 {
+		return defaultWriteTicketTTL
+	}
+	return min(max(time.Duration(seconds)*time.Second, minWriteTicketTTL), maxWriteTicketTTL)
+}
+
+func (h *Handler) requestWriteTicket(r *http.Request, actor *store.AccountRecord, req struct {
+	APIID            string `json:"apiId"`
+	Environment      string `json:"environment"`
+	MaxEstimatedRows int    `json:"maxEstimatedRows"`
+	Reason           string `json:"reason"`
+	ExpiresInSeconds int    `json:"expiresInSeconds"`
+}) (any, error) {
+	apiID := strings.TrimSpace(req.APIID)
+	if apiID == "" {
+		return nil, berr.New(berr.CodeValidationFailed, "apiId is required")
+	}
+	env := strings.ToLower(strings.TrimSpace(req.Environment))
+	if env == "" {
+		env = "prod"
+	}
+	switch env {
+	case "dev", "test", "prod":
+	default:
+		return nil, berr.New(berr.CodeValidationFailed, "environment must be dev, test, or prod")
+	}
+	if req.MaxEstimatedRows <= 0 {
+		return nil, berr.New(berr.CodeValidationFailed, "maxEstimatedRows must be greater than zero")
+	}
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" {
+		return nil, berr.New(berr.CodeValidationFailed, "reason is required for a write approval request")
+	}
+	api, err := h.store.GetAPI(r.Context(), apiID)
+	if err != nil {
+		return nil, err
+	}
+	if api == nil {
+		return nil, berr.New(berr.CodeNotFound, fmt.Sprintf("API %q not found", apiID))
+	}
+	expiresAt := time.Now().UTC().Add(writeTicketTTL(req.ExpiresInSeconds))
+	rec := store.WriteTicketRecord{
+		ID: "wtk_" + httpx.RandomHex(12), APIID: apiID, Environment: env,
+		MaxEstimatedRows: req.MaxEstimatedRows, RequestedBy: actor.ID, Reason: reason, ExpiresAt: &expiresAt,
+	}
+	if err := h.store.CreateWriteTicket(r.Context(), rec); err != nil {
+		return nil, err
+	}
+	if stored, err := h.store.GetWriteTicket(r.Context(), rec.ID); err == nil && stored != nil {
+		rec = *stored
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{
+		ActorID: actor.ID, Action: "write_ticket.requested", ResourceType: "write_ticket", ResourceID: rec.ID,
+		Summary: fmt.Sprintf("Write approval requested for %s (%s, max %d rows): %s", apiID, env, rec.MaxEstimatedRows, reason),
+	})
+	return rec, nil
+}
+
+func (h *Handler) approveWriteTicket(r *http.Request, actor *store.AccountRecord, req struct {
+	ExpiresInSeconds int `json:"expiresInSeconds"`
+}) (any, error) {
+	id := chi.URLParam(r, "id")
+	expiresAt := time.Now().UTC().Add(writeTicketTTL(req.ExpiresInSeconds))
+	if err := h.store.ApproveWriteTicket(r.Context(), id, actor.ID, expiresAt); err != nil {
+		return nil, err
+	}
+	rec, err := h.store.GetWriteTicket(r.Context(), id)
+	if err != nil {
+		return nil, err
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{
+		ActorID: actor.ID, Action: "write_ticket.approved", ResourceType: "write_ticket", ResourceID: id,
+		Summary: fmt.Sprintf("Approved write ticket for %s (%s, max %d rows)", rec.APIID, rec.Environment, rec.MaxEstimatedRows),
+	})
+	return rec, nil
+}
+
+func (h *Handler) revokeWriteTicket(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
+	id := chi.URLParam(r, "id")
+	if err := h.store.RevokeWriteTicket(r.Context(), id); err != nil {
+		return nil, err
+	}
+	rec, err := h.store.GetWriteTicket(r.Context(), id)
+	if err != nil {
+		return nil, err
+	}
+	_, _ = h.store.AppendAudit(r.Context(), audit.Event{
+		ActorID: actor.ID, Action: "write_ticket.revoked", ResourceType: "write_ticket", ResourceID: id,
+		Summary: fmt.Sprintf("Revoked write ticket for %s (%s)", rec.APIID, rec.Environment),
+	})
+	return rec, nil
 }
 
 func (h *Handler) handleSystemInfo(w http.ResponseWriter, _ *http.Request) {
