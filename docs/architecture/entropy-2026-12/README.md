@@ -16,6 +16,7 @@
 | D | 超大文件按领域拆分，提升局部性 | 已完成并验证 | `a8ca5d9` |
 | E | 角色/权限标识集中到 `kernel/rbac`，并加双向一致性约束 | 已完成并验证 | `3478f8a` |
 | F | `FirstNonEmpty` 去重，统一到 `kernel/text` | 已完成并验证 | `175b2b8` |
+| G | 前端 `CatalogView`/`IAMView` 特征测试 | 已完成并验证 | 待记录 |
 
 ## 已识别问题池
 
@@ -30,7 +31,7 @@
 7. **[C][完成] 缺少导入边界自动检查**：→ 已新增 `internal/architecture` AST 测试，并约束 `crypto/rand` 使用范围。
 8. **[D][完成] 超大文件按领域拆分**：`cli/platform_cmds.go`（2030）→ 配置/认证/API/目录/IAM/工单 6 文件；`sqlstore/store.go`（1525）→ 13 个实体文件；`httpcontrol/routes.go`（1534）→ 核心/工单/目录/消费者/IAM/组件与 Webhook/观测 8 文件；`governance/service.go`（973）→ 核心/草稿/评审/访问申请/发布/验收 6 文件。全部保持同包、零行为变更。
 9. **[D][决策] `datasource/registry.go`（817）与 `engine/service.go`（773）不再拆分**：两者分别围绕连接池缓存与执行管线，内聚度高；按 Ousterhout 深模块原则，小于约 800 行的内聚文件拆分收益低于导航成本。
-10. **[D] 前端超大组件**：`CatalogView.tsx`（848）、`IAMView.tsx`（703）、`App.tsx`（782）需按视图与数据访问拆分（待评估；当前缺少这些视图的组件测试，拆分前应先补特征测试）。
+10. **[G] 前端超大组件**：`CatalogView.tsx`（848）、`IAMView.tsx`（703）、`App.tsx`（782）。已补 `CatalogView`/`IAMView` 特征测试（渲染、权限门控、访问申请与账号创建提交），拆分具备行为基线；具体拆分待 Batch H。
 11. **[F][完成] `FirstNonEmpty` 在 CLI 与 httpx 中重复实现**：→ 统一到 `internal/kernel/text`。
 
 ## 待确认事项（不阻塞其他任务）
