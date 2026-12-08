@@ -27,6 +27,8 @@
 | O | 提取组件类型去重与无意义 memo 清理 | 已完成并验证 | `0e3b7a7` |
 | P | `ConsumersView` 特征测试（消费者/绑定/密钥/MCP 沙箱） | 已完成并验证 | `17997dd` |
 | Q | `ConsumersView` 571 → 214，拆出消费者、绑定、数据面沙箱组件 | 已完成并验证 | `b0a1b66` |
+| R | `GovernanceView` 特征测试（候选审批、访问申请授权） | 已完成并验证 | `c89ce14` |
+| S | `GovernanceView` 522 → 184，拆出队列页签、筛选栏、候选卡、申请卡 | 已完成并验证 | 待记录 |
 
 ## 已识别问题池
 
@@ -54,6 +56,7 @@
 20. **[扫描][记录] OTLP 导出失败静默**：`emitBatch` 对 marshal/请求/响应错误直接返回或忽略，导出的批处理失败无日志、无指标。属可观测性策略问题（是否需要采样、降级、失败计数），需决策后实施。
 21. **[N][完成] 前端边界缺少成文决策**：批次 H–M 确立了视图/展示组件分工、缓存键注册表与错误归一化约束。→ 新增 `docs/adr/0044-frontend-view-and-cache-boundaries.md`，供并行开发遵循。
 22. **[P][Q][完成] `ConsumersView`（571）缺少行为基线且过大**：→ 先补 3 个特征测试（渲染、创建消费者、签发密钥与 MCP 沙箱调用），再拆为 `components/consumers/*`：消费者列表与凭据、绑定管理、数据面沙箱（沙箱状态与请求逻辑内聚，仅 token 受控）。视图降至 214 行。
+23. **[R][S][完成] `GovernanceView`（522）缺少行为基线且过大**：→ 先补 3 个特征测试（候选风险/验收渲染、带评论审批、访问申请授权），再拆为 `components/governance/*`：队列页签、筛选/搜索栏、候选卡、申请卡、共享状态徽标与类型。视图降至 184 行，审批副作用仍由视图的 `act` 统一处理。
 
 ## 待确认事项（不阻塞其他任务）
 
@@ -65,7 +68,7 @@
 
 ## 本轮收敛结论
 
-后端高价值治理项已收敛：分层依赖、ID/随机数、角色/权限词汇、配置文档、重复字符串工具、四个超大文件均已处理，并由 `internal/architecture` 测试持续约束。前端已完成行为基线、`CatalogView`/`IAMView`/`App`/`ConsumersView` 拆分、错误消息归一化与查询键注册表；当前最大视图为 `GovernanceView` 522 行，尚无特征测试。设计系统、查询失败态、重试策略与 trace 透传已扫描并记录，其中后三项需要产品/观测方案决策，不阻塞内部结构治理。
+后端高价值治理项已收敛：分层依赖、ID/随机数、角色/权限词汇、配置文档、重复字符串工具、四个超大文件均已处理，并由 `internal/architecture` 测试持续约束。前端已完成行为基线、`CatalogView`/`IAMView`/`App`/`ConsumersView`/`GovernanceView` 拆分、错误消息归一化与查询键注册表；全部路由视图已低于 320 行（最大 `OverviewView` 317），关键视图均具备特征测试。设计系统、查询失败态、重试策略与 trace 透传已扫描并记录，其中后三项需要产品/观测方案决策，不阻塞内部结构治理。
 
 ## 验证记录
 
@@ -95,6 +98,8 @@
 | 最终 | `CGO_ENABLED=1 go test -race ./internal/observability ./internal/app` | 8 个测试通过（gcc 15.2.0） |
 | P | `npx vitest run src/test/ConsumersView.test.tsx` | 3 个测试通过 |
 | Q | `npx tsc --noEmit` / `npx vitest run` / `npm run build` | 类型检查通过；20 个测试通过；生产构建通过 |
+| R | `npx vitest run src/test/GovernanceView.test.tsx` | 3 个测试通过 |
+| S | `npx tsc --noEmit` / `npx vitest run` / `npm run build` | 类型检查通过；23 个测试通过；生产构建通过 |
 
 ## 约束（后续批次必须遵守）
 
