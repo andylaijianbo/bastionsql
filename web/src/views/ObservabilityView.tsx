@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Activity, Download, Search, ShieldAlert, ShieldCheck, Upload } from "lucide-react";
-import { api } from "../api/client";
+import { api, errorMessage } from "../api/client";
 import { useCan } from "../components/permissions";
 import {
   Badge,
@@ -44,7 +44,7 @@ export default function ObservabilityView() {
       URL.revokeObjectURL(url);
       setNotice({ kind: "ok", text: t("observability.exportSuccess") });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setSnapBusy(false);
     }
@@ -63,7 +63,7 @@ export default function ObservabilityView() {
       await qc.invalidateQueries();
       setNotice({ kind: "ok", text: t("observability.importSuccess") });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setSnapBusy(false);
     }

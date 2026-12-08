@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, FileCheck2, KeyRound, Play, Rocket, Search, ShieldAlert, XCircle } from "lucide-react";
-import { api } from "../api/client";
+import { api, errorMessage } from "../api/client";
 import {
   Badge,
   EmptyState,
@@ -41,7 +41,7 @@ export default function GovernanceView() {
       await qc.invalidateQueries({ queryKey: ["apis"] });
       await qc.invalidateQueries({ queryKey: ["audit"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setBusyId(null);
     }

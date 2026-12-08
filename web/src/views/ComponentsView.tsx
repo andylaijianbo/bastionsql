@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Blocks, Plus, Trash2 } from "lucide-react";
-import { api, type ComponentKind, type ComponentRecord } from "../api/client";
+import { api, errorMessage, type ComponentKind, type ComponentRecord } from "../api/client";
 import {
   Badge,
   CopyButton,
@@ -139,7 +139,7 @@ export default function ComponentsView() {
       setNotice({ kind: "ok", text: `${t("components.savedNotice")} (${saved.id})` });
       await qc.invalidateQueries({ queryKey: ["components"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setBusy(false);
     }
@@ -154,7 +154,7 @@ export default function ComponentsView() {
       if (selectedId === id) setSelectedId("");
       await qc.invalidateQueries({ queryKey: ["components"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setBusy(false);
     }

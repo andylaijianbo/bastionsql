@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   api,
+  errorMessage,
   type APIDefinitionPayload,
   type APIListItem,
   type ComponentRecord,
@@ -79,7 +80,7 @@ export function useDraftEditor({ activeId, env, apis, datasources }: UseDraftEdi
       await fn();
       return true;
     } catch (err) {
-      setBanner({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setBanner({ kind: "err", text: errorMessage(err) });
       return false;
     } finally {
       setBusy(false);

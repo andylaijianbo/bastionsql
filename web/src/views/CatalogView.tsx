@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Code2 } from "lucide-react";
-import { api, type APIListItem } from "../api/client";
+import { api, errorMessage, type APIListItem } from "../api/client";
 import type { TabId } from "../App";
 import CatalogActivityPanels from "../components/catalog/CatalogActivityPanels";
 import CatalogDirectoryRail from "../components/catalog/CatalogDirectoryRail";
@@ -238,7 +238,7 @@ export default function CatalogView({ onNavigate }: CatalogViewProps) {
       await qc.invalidateQueries({ queryKey: ["accessRequests"] });
       await qc.invalidateQueries({ queryKey: ["audit"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setSubmitting(false);
     }

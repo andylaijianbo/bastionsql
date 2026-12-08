@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Eye, EyeOff, Key, Play, Plus, Terminal, Users } from "lucide-react";
-import { api } from "../api/client";
+import { api, errorMessage } from "../api/client";
 import {
   Badge,
   CopyButton,
@@ -121,7 +121,7 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
       setNewCidrs("");
       await qc.invalidateQueries({ queryKey: ["consumers"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     }
   };
 
@@ -132,7 +132,7 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
       await api.updateConsumerStatus(id, nextStatus);
       await qc.invalidateQueries({ queryKey: ["consumers"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     }
   };
 
@@ -143,7 +143,7 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
       setIssuedSecret(res.token);
       await qc.invalidateQueries({ queryKey: ["consumers"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     }
   };
 
@@ -154,7 +154,7 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
       setNotice({ kind: "ok", text: `${t("consumersExt.revoked")}: ${credentialId}` });
       await qc.invalidateQueries({ queryKey: ["consumers"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     }
   };
 
@@ -165,7 +165,7 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
       setNotice({ kind: "ok", text: `${t("consumersExt.revoked")}: ${bindingId}` });
       await qc.invalidateQueries({ queryKey: ["bindings"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     }
   };
 
@@ -188,7 +188,7 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
       setBindFields("");
       await qc.invalidateQueries({ queryKey: ["bindings"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     }
   };
 

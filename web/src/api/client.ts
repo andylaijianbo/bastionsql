@@ -27,6 +27,11 @@ export class BastionApiError extends Error {
   }
 }
 
+/** Canonical human-readable message for an unknown thrown value. */
+export function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 let inMemoryCsrfToken = "";
 
 export function setCsrfToken(token?: string): void {

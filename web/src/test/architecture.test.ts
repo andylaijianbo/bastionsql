@@ -1,0 +1,31 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const srcRoot = join(process.cwd(), "src");
+const apiClient = join(srcRoot, "api", "client.ts");
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((entry) => {
+    const path = join(dir, entry);
+    return statSync(path).isDirectory() ? sourceFiles(path) : [path];
+  });
+}
+
+function productionFiles(): string[] {
+  return sourceFiles(srcRoot).filter((file) => {
+    const rel = relative(srcRoot, file).replaceAll("\\", "/");
+    return !rel.startsWith("test/") && /\.(ts|tsx)$/.test(rel) && file !== apiClient;
+  });
+}
+
+describe("frontend architecture constraints", () => {
+  it("routes unknown error normalization through errorMessage", () => {
+    const duplicate = "err instanceof Error ? err.message : String(err)";
+    const offenders = productionFiles()
+      .filter((file) => readFileSync(file, "utf8").includes(duplicate))
+      .map((file) => relative(srcRoot, file).replaceAll("\\", "/"));
+
+    expect(offenders).toEqual([]);
+  });
+});

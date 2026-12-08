@@ -16,7 +16,9 @@
 | D | 超大文件按领域拆分，提升局部性 | 已完成并验证 | `a8ca5d9` |
 | E | 角色/权限标识集中到 `kernel/rbac`，并加双向一致性约束 | 已完成并验证 | `3478f8a` |
 | F | `FirstNonEmpty` 去重，统一到 `kernel/text` | 已完成并验证 | `175b2b8` |
-| G | 前端 `CatalogView`/`IAMView` 特征测试 | 已完成并验证 | 待记录 |
+| G | 前端 `CatalogView`/`IAMView` 特征测试 | 已完成并验证 | `dcc9943` |
+| H | 前端 `CatalogView`/`IAMView` 拆分为内聚面板组件 | 已完成并验证 | `23b1655` |
+| I | 统一前端错误消息归一化 `errorMessage`，并加架构约束测试 | 已完成并验证 | 待记录 |
 
 ## 已识别问题池
 
@@ -31,16 +33,25 @@
 7. **[C][完成] 缺少导入边界自动检查**：→ 已新增 `internal/architecture` AST 测试，并约束 `crypto/rand` 使用范围。
 8. **[D][完成] 超大文件按领域拆分**：`cli/platform_cmds.go`（2030）→ 配置/认证/API/目录/IAM/工单 6 文件；`sqlstore/store.go`（1525）→ 13 个实体文件；`httpcontrol/routes.go`（1534）→ 核心/工单/目录/消费者/IAM/组件与 Webhook/观测 8 文件；`governance/service.go`（973）→ 核心/草稿/评审/访问申请/发布/验收 6 文件。全部保持同包、零行为变更。
 9. **[D][决策] `datasource/registry.go`（817）与 `engine/service.go`（773）不再拆分**：两者分别围绕连接池缓存与执行管线，内聚度高；按 Ousterhout 深模块原则，小于约 800 行的内聚文件拆分收益低于导航成本。
-10. **[G] 前端超大组件**：`CatalogView.tsx`（848）、`IAMView.tsx`（703）、`App.tsx`（782）。已补 `CatalogView`/`IAMView` 特征测试（渲染、权限门控、访问申请与账号创建提交），拆分具备行为基线；具体拆分待 Batch H。
+10. **[H][完成] 前端超大视图**：`CatalogView.tsx` 848 → 324，`IAMView.tsx` 703 → 479。拆出 `components/catalog/*`（目录栏、Hero 卡、申请表单、文档页签、绑定/申请活动）与 `components/iam/*`（矩阵、Webhook、策略），状态与查询仍由视图持有，纯展示组件显式传参。
 11. **[F][完成] `FirstNonEmpty` 在 CLI 与 httpx 中重复实现**：→ 统一到 `internal/kernel/text`。
+12. **[I][完成] 前端错误消息归一化重复 28 处**：`err instanceof Error ? err.message : String(err)` 散落在 10 个文件。→ 收敛到 `api/client.ts` 的 `errorMessage`，并新增 `test/architecture.test.ts` 禁止重复实现。
+13. **[J] 前端查询键字面量重复**：`["apis"]`、`["consumers"]`、`["accessRequests"]` 等既用于 `useQuery` 又用于 `invalidateQueries`（约 60 处），跨视图失效靠字符串约定。计划收敛为 `api/queryKeys.ts` 单一注册表，并用架构测试禁止裸字面量。
+14. **[扫描][记录] UI 组件与设计系统**：`components/ui.tsx` 已提供 Badge/Panel/PageHeader/NoticeBanner/EmptyState 与按钮类，但危险操作按钮仍有 12 处手写样式、4 种尺寸变体。下一步应定义 `btnDangerCls` 并统一，属视觉调整，需确认后再做。
+15. **[扫描][记录] 前端查询错误展示**：所有 `useQuery` 均未处理 `isError`，列表请求失败会退化为空态，与「无数据」不可区分。需产品决定统一的错误态组件与重试交互，暂不擅自改变行为。
+16. **[扫描][记录] 重试策略隐式**：React Query 默认对查询重试 3 次，仅 session 查询显式 `retry: false`；变更类请求不重试。策略散落在默认值中，建议在 `main.tsx` 显式声明并写入前端约定文档。
+17. **[扫描][记录] 日志与可观测性**：前端仅错误边界 `console.error`；`BastionApiError.traceId` 未展示或上报，客户端未向服务端传递 trace/关联 ID。需与后端观测方案一起决策，暂记录。
+18. **[扫描][记录] `App.tsx`（782）**：包含错误边界、会话门控、导航、命令面板、设备授权路由，属于应用外壳而非单一视图。拆分风险高于展示组件，排在前端查询键收敛之后。
 
 ## 待确认事项（不阻塞其他任务）
 
-- 无。当前批次均为内部结构调整，不改变对外契约。
+- 危险操作按钮统一为 `btnDangerCls`：涉及 12 处视觉微调，需确认是否接受统一后的尺寸/圆角。
+- 查询失败态：需要产品确定错误提示与重试入口的交互，之后才能作为「可安全实施」项。
+- 前端 trace 透传：需与后端 OTLP/错误码方案一起确定，当前仅记录。
 
 ## 本轮收敛结论
 
-后端高价值治理项已收敛：分层依赖、ID/随机数、角色/权限词汇、配置文档、重复字符串工具、四个超大文件均已处理，并由 `internal/architecture` 测试持续约束。剩余项为前端超大组件拆分，前置条件是先为 `CatalogView`、`IAMView`、`App` 补齐特征测试；在缺少测试的情况下拆分不属于「可安全实施」的改进。
+后端高价值治理项已收敛：分层依赖、ID/随机数、角色/权限词汇、配置文档、重复字符串工具、四个超大文件均已处理，并由 `internal/architecture` 测试持续约束。前端已完成行为基线、`CatalogView`/`IAMView` 拆分与错误消息归一化；剩余高价值项为查询键注册表与 `App.tsx` 外壳拆分。设计系统、查询失败态、重试策略与 trace 透传已扫描并记录，其中后三项需要产品/观测方案决策，不阻塞内部结构治理。
 
 ## 验证记录
 
@@ -59,6 +70,9 @@
 | E | `go build ./...` / `go vet ./...` / `go test ./...` | 全部包通过 |
 | E | `go test ./internal/architecture/ ./internal/governance/` | 权限字面量禁令与目录一致性测试通过 |
 | F | `go build ./...` / `go vet ./...` / `go test ./...` | 全部包通过 |
+| G | `npx vitest run` | 5 个文件、15 个测试通过 |
+| H | `npx tsc --noEmit` / `npx vitest run` | 类型检查通过；15 个测试通过 |
+| I | `npx tsc --noEmit` / `npx vitest run` | 类型检查通过；16 个测试通过（含架构约束） |
 
 ## 约束（后续批次必须遵守）
 

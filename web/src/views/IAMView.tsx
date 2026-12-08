@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { KeyRound, Plus, UserCheck, UserX } from "lucide-react";
-import { api, type AccountInfo } from "../api/client";
+import { api, errorMessage, type AccountInfo } from "../api/client";
 import IAMMatrixPanel from "../components/iam/IAMMatrixPanel";
 import IAMPolicyPanel from "../components/iam/IAMPolicyPanel";
 import IAMWebhooksPanel from "../components/iam/IAMWebhooksPanel";
@@ -99,7 +99,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       setNotice({ kind: "ok", text: `Saved account ${saved.id}` });
       await qc.invalidateQueries({ queryKey: ["accounts"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setBusy(false);
     }
@@ -113,7 +113,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       await api.updateAccountStatus(acc.id, nextStatus);
       await qc.invalidateQueries({ queryKey: ["accounts"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setBusy(false);
     }
@@ -129,7 +129,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       setIssuedToken(res.token);
       await qc.invalidateQueries({ queryKey: ["authorTokens", tokenAccount] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setBusy(false);
     }
@@ -142,7 +142,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       await api.revokeAuthorToken(id);
       await qc.invalidateQueries({ queryKey: ["authorTokens", tokenAccount] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setBusy(false);
     }
@@ -165,7 +165,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       setRDesc("");
       await qc.invalidateQueries({ queryKey: ["roles"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setBusy(false);
     }
@@ -178,7 +178,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       await api.deleteRole(id);
       await qc.invalidateQueries({ queryKey: ["roles"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setBusy(false);
     }
@@ -207,7 +207,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       setNotice({ kind: "ok", text: `Saved webhook ${saved.id}` });
       await qc.invalidateQueries({ queryKey: ["webhooks"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setBusy(false);
     }
@@ -220,7 +220,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       const res = await api.testWebhook(id);
       setNotice({ kind: "ok", text: `${t("iam.webhookTestedOk")} (${id}, HTTP ${res.status})` });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setBusy(false);
     }
@@ -233,7 +233,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       await api.deleteWebhook(id);
       await qc.invalidateQueries({ queryKey: ["webhooks"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
       setBusy(false);
     }

@@ -21,7 +21,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { api, setCsrfToken, useDomainEvents, type AccountInfo } from "./api/client";
+import { api, errorMessage, setCsrfToken, useDomainEvents, type AccountInfo } from "./api/client";
 import { persistLocale, type SupportedLocale } from "./i18n";
 import { applyTheme, detectInitialTheme, type ThemeMode } from "./theme";
 import LoginView from "./components/LoginView";
@@ -592,7 +592,7 @@ function AuthenticatedShell({
                           await api.approveDevice(deviceCode.trim(), true);
                           setDeviceNotice({ kind: "ok", text: t("deviceAuth.approvedMsg") });
                         } catch (err) {
-                          setDeviceNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+                          setDeviceNotice({ kind: "err", text: errorMessage(err) });
                         }
                       }}
                       className={btnPrimaryCls}
@@ -609,7 +609,7 @@ function AuthenticatedShell({
                           await api.approveDevice(deviceCode.trim(), false);
                           setDeviceNotice({ kind: "ok", text: t("deviceAuth.deniedMsg") });
                         } catch (err) {
-                          setDeviceNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+                          setDeviceNotice({ kind: "err", text: errorMessage(err) });
                         }
                       }}
                       className={btnSecondaryCls}

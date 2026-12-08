@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, Database, KeyRound, Plus, Search, Table2, XCircle } from "lucide-react";
-import { api, type SchemaIntrospection } from "../api/client";
+import { api, errorMessage, type SchemaIntrospection } from "../api/client";
 import {
   Badge,
   EmptyState,
@@ -41,7 +41,7 @@ export default function DatasourcesView() {
       setNotice({ kind: "ok", text: t("datasources.addedNotice") });
       await qc.invalidateQueries({ queryKey: ["datasources"] });
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     }
   };
 
@@ -51,7 +51,7 @@ export default function DatasourcesView() {
       const res = await api.testDatasource(id);
       setTestResults((prev) => ({ ...prev, [id]: res }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       setTestResults((prev) => ({ ...prev, [id]: { ok: false, latencyMs: 0, error: msg } }));
       setNotice({ kind: "err", text: msg });
     }
@@ -63,7 +63,7 @@ export default function DatasourcesView() {
       const schema = await api.introspectDatasource(id);
       setSchemaData(schema);
     } catch (err) {
-      setNotice({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+      setNotice({ kind: "err", text: errorMessage(err) });
     }
   };
 
