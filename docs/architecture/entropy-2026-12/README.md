@@ -31,6 +31,10 @@
 | S | `GovernanceView` 522 → 184，拆出队列页签、筛选栏、候选卡、申请卡 | 已完成并验证 | `ccbc32f` |
 | T | CSV 列表解析与回退规则收敛到 `kernel/text`，并加架构约束 | 已完成并验证 | `d94aa18` |
 | U | `IAMView` 用户/令牌流程下沉 `IAMUsersPanel`，并加 i18n 键一致性约束 | 已完成并验证 | `71b29d2` |
+| V | 剩余 UI 文案（表头、必填徽标、审核/绑定标签、无障碍标签）收敛到 i18n | 已完成并验证 | `f543a95` |
+| W | CLI 保留结构化 API 错误，删除对错误文本的子串匹配 | 已完成并验证 | `ed811bb` |
+| X | `httpcontrol/routes.go` 认证/设备码流程下沉 `auth_handlers.go` | 已完成并验证 | `e0c9b3c` |
+| Y | en/zh 语言数据与 i18n 初始化分离，降低并行编辑冲突 | 已完成并验证 | `5858d4a` |
 
 ## 已识别问题池
 
@@ -61,6 +65,10 @@
 23. **[R][S][完成] `GovernanceView`（522）缺少行为基线且过大**：→ 先补 3 个特征测试（候选风险/验收渲染、带评论审批、访问申请授权），再拆为 `components/governance/*`：队列页签、筛选/搜索栏、候选卡、申请卡、共享状态徽标与类型。视图降至 184 行，审批副作用仍由视图的 `act` 统一处理。
 24. **[T][完成] CSV 列表解析与字符串回退规则重复**：`cli.parseCommaList`（7 个调用方）、`config.splitCSVEnv`、数据面 `fields` 参数、CORS 白名单各自实现「按逗号切分、逐项 trim、丢弃空项」；`engine.defaultStr` 与 `kernel/text.FirstNonEmpty` 语义相同（F 批遗漏）。→ 新增 `text.SplitCSV` 与单元测试，全部调用方迁移并删除本地实现；`defaultStr` 替换为 `FirstNonEmpty`。新增架构测试禁止内联 `strings.Split(x, ",")`，仅允许 `kernel/text` 与两个协议特例（X-Forwarded-For 顺序链、If-None-Match 弱比较）。
 25. **[U][完成] `IAMView` 仍承担用户表单与令牌抽屉**：拆分矩阵/Webhook/策略后，视图仍持有 8 个用户表单状态、4 个令牌状态及对应查询/变更（480 行）。→ 新增 `components/iam/IAMUsersPanel`，内聚用户列表、创建/更新、启停、个人令牌签发/吊销；视图保留页签、共享查询与通知。视图降至 216 行。同时新增 en/zh 翻译键一致性测试，防止两种语言键集合漂移。
+26. **[V][完成] 面板内仍有硬编码英文文案**：拆分后的 Catalog/IAM/Governance/Overview 面板中，表头（Name、Type、Rule、Field、Policy、Permission、API、Endpoint、Kind、Release）、必填/可选徽标、审核人/绑定/ID 标签以及导航与筛选器的 `aria-label` 未走 i18n，中文界面会残留英文。→ 新增对应 en/zh 键并迁移；协议令牌（Authorization、Idempotency-Key、HTTP 方法、HMAC-SHA256）与示例占位符保持原样。
+27. **[W][完成] CLI 用错误文本判断 404**：`apiClient.do` 把结构化错误渲染成字符串，`api diff` 再对 `"BASTION_NOT_FOUND"`/`"HTTP 404"` 做子串匹配，错误契约经字符串往返后退化。→ 新增 `apiError` 保留 status/code/message/hint，`Error()` 输出格式不变；调用方改用 `errors.As` + `berr.CodeNotFound`/`http.StatusNotFound` 判断。
+28. **[X][完成] `httpcontrol/routes.go` 混合路由装配与会话认证**：624 行中同时包含 Handler 构建、路由挂载、Bearer/Cookie 认证、登录/登出、设备码授权流程，修改认证逻辑需在路由文件中定位。→ 认证与设备码流程移至 `auth_handlers.go`（276 行），`routes.go` 保留装配与端点包装（360 行），同包零行为变更。
+29. **[Y][完成] 单一语言文件 979 行**：英文与中文资源对象在同一文件，双语并行修改必然冲突，初始化逻辑也混在数据中。→ 拆分 `src/i18n/en.ts`、`zh.ts` 与 `index.ts`（52 行初始化）；键一致性测试继续覆盖两个 bundle。
 
 ## 待确认事项（不阻塞其他任务）
 
@@ -73,7 +81,7 @@
 
 ## 本轮收敛结论
 
-后端高价值治理项已收敛：分层依赖、ID/随机数、角色/权限词汇、配置文档、重复字符串工具、四个超大文件均已处理，并由 `internal/architecture` 测试持续约束。前端已完成行为基线、`CatalogView`/`IAMView`/`App`/`ConsumersView`/`GovernanceView` 拆分、错误消息归一化与查询键注册表；全部路由视图已低于 320 行（最大 `OverviewView` 317），关键视图均具备特征测试。设计系统、查询失败态、重试策略与 trace 透传已扫描并记录，其中后三项需要产品/观测方案决策，不阻塞内部结构治理。
+后端高价值治理项已收敛：分层依赖、ID/随机数、角色/权限词汇、配置文档、重复字符串与 CSV/回退工具、CLI 结构化错误、五个超大文件均已处理，并由 `internal/architecture` 测试持续约束（导入边界、`crypto/rand`、权限字面量、逗号切分）。前端已完成行为基线、`CatalogView`/`IAMView`/`App`/`ConsumersView`/`GovernanceView` 拆分、错误消息归一化、查询键注册表、IAM 用户/令牌面板下沉、i18n 文案与语言文件分离；全部路由视图已低于 400 行（最大 `ComponentsView` 359），关键视图均具备特征测试。设计系统、查询失败态、重试策略、trace 透传与环境名归一化已扫描并记录，其中多数需要产品/观测方案决策，不阻塞内部结构治理。
 
 ## 验证记录
 
@@ -107,6 +115,10 @@
 | S | `npx tsc --noEmit` / `npx vitest run` / `npm run build` | 类型检查通过；23 个测试通过；生产构建通过 |
 | T | `gofmt -l` / `go build ./...` / `go vet ./...` / `go test ./...` | 无格式问题；构建与 vet 通过；154 个测试、45 个包全部通过 |
 | U | `npx tsc --noEmit` / `npx vitest run` / `npm run build` | 类型检查通过；25 个测试通过；生产构建通过 |
+| V | `npx tsc --noEmit` / `npx vitest run` / `npm run build` | 类型检查通过；25 个测试通过（含 en/zh 键一致性）；生产构建通过 |
+| W | `gofmt -l` / `go build ./...` / `go vet ./...` / `go test ./...` | 无格式问题；构建与 vet 通过；154 个测试、45 个包全部通过 |
+| X | `gofmt -l` / `go build ./...` / `go vet ./...` / `go test ./...` | 无格式问题；构建与 vet 通过；154 个测试、45 个包全部通过 |
+| Y | `npx tsc --noEmit` / `npx vitest run` / `npm run build` | 类型检查通过；25 个测试通过；生产构建通过 |
 
 ## 约束（后续批次必须遵守）
 
