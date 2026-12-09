@@ -111,6 +111,10 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	}
 	closeOnErr := func(msg string, err error) (*App, error) { _ = st.Close(); return nil, fmt.Errorf("%s: %w", msg, err) }
 
+	if err := bootstrapFirstAdmin(ctx, st, cfg); err != nil {
+		return closeOnErr("bootstrap admin", err)
+	}
+
 	var pol *policy.Policy
 	if strings.TrimSpace(cfg.ApprovalPolicyFile) != "" {
 		pol, err = policy.LoadFromOSFile(cfg.ApprovalPolicyFile, cfg.AdrDir, assets.AdrFS)
@@ -134,24 +138,27 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	if !strings.EqualFold(cfg.StoreDialect, "postgres") && !strings.EqualFold(cfg.StoreDialect, "postgresql") {
 		dsReg.SetProtectedPath(cfg.StoreDSN)
 	}
-	ticketVerifier := func(ctx context.Context, ticketID, apiID, env string, estRows int) error {
+	ticketVerifier := func(ctx context.Context, ticketID, apiID, env string, estRows int) (int, error) {
 		t, err := st.GetWriteTicket(ctx, ticketID)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if t == nil {
-			return berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write ticket %q not found", ticketID))
+			return 0, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write ticket %q not found", ticketID))
 		}
 		if t.APIID != apiID || t.Environment != env || t.ConsumedAt != nil || (t.ExpiresAt != nil && t.ExpiresAt.Before(time.Now().UTC())) {
-			return berr.New(berr.CodeForbidden, "Write ticket invalid, expired, or consumed")
+			return 0, berr.New(berr.CodeForbidden, "Write ticket invalid, expired, or consumed")
 		}
 		if strings.TrimSpace(t.ApprovedBy) == "" {
-			return berr.New(berr.CodeWriteApprovalRequired, "Write ticket has not been approved by a reviewer")
+			return 0, berr.New(berr.CodeWriteApprovalRequired, "Write ticket has not been approved by a reviewer")
 		}
 		if estRows > t.MaxEstimatedRows {
-			return berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Estimated rows (%d) exceed ticket limit (%d)", estRows, t.MaxEstimatedRows))
+			return 0, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Estimated rows (%d) exceed ticket limit (%d)", estRows, t.MaxEstimatedRows))
 		}
-		return st.ConsumeWriteTicket(ctx, ticketID)
+		if err := st.ConsumeWriteTicket(ctx, ticketID); err != nil {
+			return 0, err
+		}
+		return t.MaxEstimatedRows, nil
 	}
 
 	executors := []executor.CapabilityExecutor{

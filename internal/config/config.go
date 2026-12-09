@@ -35,6 +35,8 @@ type Config struct {
 	OIDCDeptClaim, OIDCRegionClaim                                  string
 	AllowedHosts                                                    []string
 	AllowPrivateIP, AllowSelfApproval, TrustProxy                   bool
+
+	BootstrapAdminUsername, BootstrapAdminName, BootstrapAdminPassword string
 }
 
 func LoadFromEnv() Config {
@@ -61,6 +63,9 @@ func LoadFromEnv() Config {
 		OIDCDeptClaim: firstEnv("BASTION_OIDC_DEPT_CLAIM", "department"), OIDCRegionClaim: firstEnv("BASTION_OIDC_REGION_CLAIM", "region"),
 		AllowedHosts:   text.SplitCSV(os.Getenv("BASTION_ALLOWED_HOSTS")),
 		AllowPrivateIP: envBool("BASTION_ALLOW_PRIVATE_IP"), AllowSelfApproval: envBool("BASTION_ALLOW_SELF_APPROVAL"), TrustProxy: envBool("BASTION_TRUST_PROXY"),
+		BootstrapAdminUsername: firstEnv("BASTION_BOOTSTRAP_ADMIN_USERNAME", "admin"),
+		BootstrapAdminName:     firstEnv("BASTION_BOOTSTRAP_ADMIN_NAME", "Platform Administrator"),
+		BootstrapAdminPassword: os.Getenv("BASTION_BOOTSTRAP_ADMIN_PASSWORD"),
 	}
 	if cfg.PGURL != "" && os.Getenv("BASTION_STORE_DIALECT") == "" {
 		cfg.StoreDialect = "postgresql"

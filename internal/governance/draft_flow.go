@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
@@ -61,9 +62,20 @@ func (s *Service) SaveAPIDraft(ctx context.Context, actor *store.AccountRecord, 
 	if name == "" {
 		name = apiID
 	}
-	rec := store.APIRecord{ID: apiID, Name: name, OwnerTeam: ownerTeam, OwnerID: ownerID, ActiveReleaseNo: activeNo, AcceptanceCases: casesStr}
+	defBytes, err := json.Marshal(def)
+	if err != nil {
+		return nil, nil, err
+	}
+	now := time.Now().UTC()
+	rec := store.APIRecord{
+		ID: apiID, Name: name, OwnerTeam: ownerTeam, OwnerID: ownerID, ActiveReleaseNo: activeNo,
+		AcceptanceCases: casesStr, DraftDefinitionJSON: defBytes, DraftUpdatedBy: actor.ID, DraftUpdatedAt: &now,
+	}
 	if err := s.store.UpsertAPI(ctx, rec); err != nil {
 		return nil, nil, err
+	}
+	if err := s.store.SaveAPIDraft(ctx, apiID, defBytes, actor.ID); err != nil {
+		return nil, nil, fmt.Errorf("persist API draft: %w", err)
 	}
 	s.appendAudit(ctx, actor.ID, "api.draft_saved", "api", apiID, "API draft saved", map[string]any{"via": via, "compiledKind": capIR.Kind})
 	return &rec, capIR, nil
@@ -154,14 +166,18 @@ func (s *Service) ProposeCandidate(ctx context.Context, actor *store.AccountReco
 			return nil, nil, berr.New(berr.CodeValidationFailed, err.Error())
 		}
 	}
-	if cases = append(cases, extraCases...); len(cases) > 0 {
-		rep := s.runAcceptance(ctx, env, capIR, cases)
-		risk.Acceptance = &rep
+	cases = append(cases, extraCases...)
+	rep := s.runAcceptance(ctx, env, capIR, cases)
+	risk.Acceptance = &rep
+	casesBytes, err := json.Marshal(cases)
+	if err != nil {
+		return nil, nil, err
 	}
 	riskBytes, _ := json.Marshal(risk)
 	cand := store.CandidateRecord{
 		ID: ids.New("cand_", 16), APIID: apiID, Environment: env, BaseReleaseNo: baseNo, State: "PROPOSED",
-		ProposedBy: actor.ID, ProposedVia: via, DefinitionJSON: defBytes, DefinitionHash: defHash, PolicyHash: s.policyHash(), RiskJSON: riskBytes,
+		ProposedBy: actor.ID, ProposedVia: via, DefinitionJSON: defBytes, DefinitionHash: defHash, PolicyHash: s.policyHash(),
+		RiskJSON: riskBytes, AcceptanceCases: string(casesBytes),
 	}
 	if err := s.store.CreateCandidate(ctx, cand); err != nil {
 		return nil, nil, err
@@ -188,11 +204,9 @@ func (s *Service) RunCandidateAcceptance(ctx context.Context, actor *store.Accou
 	if err != nil {
 		return nil, nil, err
 	}
-	var cases []AcceptanceCase
-	if apiRec, _ := s.store.GetAPI(ctx, cand.APIID); apiRec != nil && apiRec.AcceptanceCases != "" {
-		if cases, err = parseAcceptanceCases(apiRec.AcceptanceCases); err != nil {
-			return nil, nil, berr.New(berr.CodeValidationFailed, err.Error())
-		}
+	cases, err := parseAcceptanceCases(cand.AcceptanceCases)
+	if err != nil {
+		return nil, nil, berr.New(berr.CodeValidationFailed, err.Error())
 	}
 	rep := s.runAcceptance(ctx, cand.Environment, capIR, cases)
 	var risk CandidateRiskBundle

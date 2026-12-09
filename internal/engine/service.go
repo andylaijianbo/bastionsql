@@ -502,7 +502,15 @@ func (s *ExecutionService) finalizeResponse(outcome executor.ExecutionOutcome, e
 	budgetedRows, finalTruncated := maskedRows[:keptCount], outcome.Truncated || byteTruncated
 	var nextCursor string
 	if finalTruncated && pg != nil && strings.EqualFold(pg.Mode, "keyset") && keptCount > 0 && cursorColumnsSafe(pg, eff) {
-		if vals, ok := guardrails.ExtractNextCursorValues(budgetedRows[keptCount-1], pg); ok {
+		vals, ok := guardrails.ExtractNextCursorValues(budgetedRows[keptCount-1], pg)
+		if !ok && keptCount <= len(outcome.Rows) {
+			// Requested fields may omit the orderBy columns even though the
+			// caller is allowed to see them. The raw row still carries them,
+			// and cursorColumnsSafe has already ruled out denied or masked
+			// sort keys, so fall back to it instead of dropping the cursor.
+			vals, ok = guardrails.ExtractNextCursorValues(outcome.Rows[keptCount-1], pg)
+		}
+		if ok {
 			nextCursor, _ = guardrails.EncodeKeysetCursor(s.paramKey, guardrails.KeysetCursor{APIID: apiID, Environment: env, ReleaseNo: rel.ReleaseNo, DefinitionHash: rel.DefinitionHash, Values: vals})
 		}
 	}

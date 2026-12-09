@@ -4,7 +4,7 @@ COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 BUILD_DATE := $(shell date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo unknown)
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(BUILD_DATE)
 
-.PHONY: all web build vet fmt fmt-check test test-race bench demo e2e load docker clean
+.PHONY: all web build vet fmt fmt-check test test-race bench demo e2e acceptance load docker clean
 
 all: web build
 
@@ -51,6 +51,9 @@ e2e: build
 		sleep 1; \
 	done; \
 	BASTION_BASE_URL=http://127.0.0.1:4188 node tests/e2e-go/workbench.spec.mjs
+
+acceptance:
+	./scripts/acceptance/clean-deploy.sh
 
 BASE_URL ?= http://127.0.0.1:4174
 CONSUMER_TOKEN ?= bsql_c_demo_ai_assistant_01

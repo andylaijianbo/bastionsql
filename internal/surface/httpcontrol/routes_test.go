@@ -211,6 +211,61 @@ func TestControlPlaneCatalogOpenAPIAndAccessRequests(t *testing.T) {
 		t.Fatalf("ValidateOpenAPI31 failed: %v", err)
 	}
 
+	// 1b. Catalog list and detail must agree: api:read alone may not read SQL
+	// or authoring drafts, while an author (api:edit) sees both.
+	draftJSON := json.RawMessage(`{"api":{"id":"orders_doc","name":"Orders"},"sql":"SELECT id FROM orders WHERE id = :id"}`)
+	if err := st.SaveAPIDraft(ctx, "orders_doc", draftJSON, "dev"); err != nil {
+		t.Fatalf("SaveAPIDraft: %v", err)
+	}
+	getJSON := func(path, tok string, out any) int {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code == http.StatusOK && out != nil {
+			_ = json.Unmarshal(rec.Body.Bytes(), out)
+		}
+		return rec.Code
+	}
+	var viewerList struct {
+		Items []map[string]any `json:"items"`
+	}
+	if code := getJSON("/api/v1/apis", bobTok, &viewerList); code != http.StatusOK || len(viewerList.Items) != 1 {
+		t.Fatalf("viewer list = %d %+v", code, viewerList.Items)
+	}
+	if _, has := viewerList.Items[0]["definition"]; has {
+		t.Fatalf("api:read list leaked definition: %+v", viewerList.Items[0])
+	}
+	if _, has := viewerList.Items[0]["draftDefinition"]; has {
+		t.Fatalf("api:read list leaked draftDefinition: %+v", viewerList.Items[0])
+	}
+	var viewerDetail struct {
+		API      map[string]any   `json:"api"`
+		Releases []map[string]any `json:"releases"`
+	}
+	if code := getJSON("/api/v1/apis/orders_doc?env=prod", bobTok, &viewerDetail); code != http.StatusOK {
+		t.Fatalf("viewer detail status = %d", code)
+	}
+	if _, has := viewerDetail.API["draftDefinition"]; has {
+		t.Fatalf("api:read detail leaked draftDefinition: %+v", viewerDetail.API)
+	}
+	if len(viewerDetail.Releases) != 1 || viewerDetail.Releases[0]["definition"] != nil {
+		t.Fatalf("api:read detail leaked release definition: %+v", viewerDetail.Releases)
+	}
+
+	devTok := "bsql_a_dev_author_tok_12345"
+	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "dev", Name: "Dev", Kind: "human", Roles: []string{rbac.RoleDeveloper}, Status: "active"})
+	_ = st.CreateAuthorToken(ctx, store.AuthorTokenRecord{ID: "atok_dev", AccountID: "dev", Name: "dev", Prefix: devTok[:12], TokenHash: hash.SHA256Hex([]byte(devTok))})
+	var authorList struct {
+		Items []map[string]any `json:"items"`
+	}
+	if code := getJSON("/api/v1/apis", devTok, &authorList); code != http.StatusOK || len(authorList.Items) != 1 {
+		t.Fatalf("author list = %d %+v", code, authorList.Items)
+	}
+	if authorList.Items[0]["definition"] == nil || authorList.Items[0]["draftDefinition"] == nil {
+		t.Fatalf("author list should include definition and draft: %+v", authorList.Items[0])
+	}
+
 	// 2. Viewer submits access request -> reviewer approves -> binding auto-created
 	body, _ := json.Marshal(map[string]any{"consumerId": "cons_doc", "apiId": "orders_doc", "environment": "prod", "rateLimitPerMin": 90, "reason": "Reporting dashboard"})
 	req = httptest.NewRequest(http.MethodPost, "/api/v1/access-requests", bytes.NewReader(body))

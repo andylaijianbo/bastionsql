@@ -162,7 +162,7 @@ Observed on Windows/amd64 (`Intel Core i5-6300HQ`, 4 cores, `CGO_ENABLED=0 go te
 | `BenchmarkMCPConsumerDirectModeParallel` | **76.8 µs/op** | parallel 4-core direct `/mcp` |
 
 - **Full Benchmarks & Methodology**: [docs/benchmarks.md](./docs/benchmarks.md)
-- **Makefile Automation**: `make web`, `make build`, `make test`, `make bench`, `make demo`, `make docker`
+- **Makefile Automation**: `make web`, `make build`, `make test`, `make bench`, `make demo`, `make docker`, `make acceptance` (clean build → empty DB → administrator login)
 - **Distroless Container**: [deploy/Dockerfile](./deploy/Dockerfile) (`gcr.io/distroless/static-debian12:nonroot`, built-in `/bastionsql healthcheck`)
 - **Docker Compose**: [deploy/docker-compose.demo.yml](./deploy/docker-compose.demo.yml), [deploy/docker-compose.yml](./deploy/docker-compose.yml), [deploy/docker-compose.split.yml](./deploy/docker-compose.split.yml)
 - **Helm Chart**: [deploy/helm/bastionsql/](./deploy/helm/bastionsql/Chart.yaml)

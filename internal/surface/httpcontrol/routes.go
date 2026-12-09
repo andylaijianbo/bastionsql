@@ -129,12 +129,18 @@ func (h *Handler) hasAnyPerm(ctx context.Context, actor *store.AccountRecord, pe
 }
 
 func (h *Handler) requireAnyPerm(denyMsg string, fn http.HandlerFunc, perms ...string) http.HandlerFunc {
+	return h.requireAnyPermActor(denyMsg, func(w http.ResponseWriter, r *http.Request, _ *store.AccountRecord) { fn(w, r) }, perms...)
+}
+
+// requireAnyPermActor is requireAnyPerm for handlers whose response depends on
+// the caller's permissions (for example, field-level definition redaction).
+func (h *Handler) requireAnyPermActor(denyMsg string, fn func(http.ResponseWriter, *http.Request, *store.AccountRecord), perms ...string) http.HandlerFunc {
 	return h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
 		if !h.hasAnyPerm(r.Context(), actor, perms...) {
 			httpx.WriteError(w, r, berr.New(berr.CodeForbidden, denyMsg))
 			return
 		}
-		fn(w, r)
+		fn(w, r, actor)
 	})
 }
 
@@ -175,7 +181,7 @@ func (h *Handler) Mount(r chi.Router) {
 			writeRes(w, r, res, err)
 		}, rbac.PermDatasourceManage, rbac.PermAPIEdit, rbac.PermAPIApprove))
 
-		api.Get("/apis", h.requireAnyPerm("api:read permission required", h.handleListAPIs, rbac.PermAPIRead))
+		api.Get("/apis", h.requireAnyPermActor("api:read permission required", h.handleListAPIs, rbac.PermAPIRead))
 		api.Post("/apis", jsonEP(h, nil, "", 0, func(r *http.Request, actor *store.AccountRecord, req struct {
 			ID              string                      `json:"id"`
 			Definition      contract.APIDefinition      `json:"definition"`

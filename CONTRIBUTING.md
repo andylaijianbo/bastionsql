@@ -37,6 +37,10 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bastionsql ./cmd/bastionsql
 
 Or use `make web`, `make build`, `make demo`, `make test`, and `make bench`.
 
+`make acceptance` runs the release acceptance flow end to end: clean frontend
+install and production build, static Go build, start against an empty SQLite
+database, then sign in with the one-time bootstrap administrator.
+
 ## 3. Coding & Security Conventions
 
 - **Zero External CGO Dependencies**: Keep `CGO_ENABLED=0` building cleanly with binary size `<= 48 MB` and `go.mod` / `go.sum` strictly minimal.

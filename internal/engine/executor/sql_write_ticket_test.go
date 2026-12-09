@@ -38,15 +38,19 @@ func TestDefaultStoreTicketVerifierApprovalAndSingleUse(t *testing.T) {
 	verify := executor.DefaultStoreTicketVerifier(st)
 
 	create("bsql_wtk_unapproved", "")
-	if err := verify(ctx, "bsql_wtk_unapproved", "restock", "prod", 5); err == nil {
+	if _, err := verify(ctx, "bsql_wtk_unapproved", "restock", "prod", 5); err == nil {
 		t.Fatalf("expected unapproved ticket to be rejected")
 	}
 
 	create("bsql_wtk_approved", "reviewer")
-	if err := verify(ctx, "bsql_wtk_approved", "restock", "prod", 5); err != nil {
+	maxRows, err := verify(ctx, "bsql_wtk_approved", "restock", "prod", 5)
+	if err != nil {
 		t.Fatalf("first verification failed: %v", err)
 	}
-	if err := verify(ctx, "bsql_wtk_approved", "restock", "prod", 5); err == nil {
+	if maxRows != 10 {
+		t.Fatalf("expected ticket row limit 10, got %d", maxRows)
+	}
+	if _, err := verify(ctx, "bsql_wtk_approved", "restock", "prod", 5); err == nil {
 		t.Fatalf("expected consumed ticket to be rejected on replay")
 	}
 }

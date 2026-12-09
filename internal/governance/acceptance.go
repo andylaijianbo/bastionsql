@@ -40,6 +40,7 @@ type AcceptanceCaseResult struct {
 type AcceptanceReport struct {
 	ExecutedAt time.Time              `json:"executedAt"`
 	Passed     bool                   `json:"passed"`
+	Error      string                 `json:"error,omitempty"`
 	Cases      []AcceptanceCaseResult `json:"cases"`
 }
 

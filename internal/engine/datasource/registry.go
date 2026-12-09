@@ -672,18 +672,37 @@ func (r *Registry) execSQLiteReadOnly(ctx context.Context, dsID string, conn sto
 }
 
 func collectSQLRows(rows *sql.Rows, maxRows int, driverSQL string) (QueryResult, error) {
+	return collectRows(rows, maxRows, 0, driverSQL)
+}
+
+// collectRows scans at most maxRows rows into the result. When countCap > 0 it
+// keeps counting rows after maxRows until the cap is exceeded (reporting
+// countCap+1), so a write can enforce an affected-row limit without buffering
+// an unbounded result. With countCap == 0 it stops at the first extra row.
+func collectRows(rows *sql.Rows, maxRows, countCap int, driverSQL string) (QueryResult, error) {
 	cols, err := rows.Columns()
 	if err != nil {
 		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Read result columns: %v", err))
 	}
-	outRows, dest, ptrs, truncated := make([]map[string]any, 0, min(maxRows, 64)), make([]any, len(cols)), make([]any, len(cols)), false
+	outRows := make([]map[string]any, 0, min(maxRows, 64))
+	dest := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
 	for i := range dest {
 		ptrs[i] = &dest[i]
 	}
+	count, truncated := 0, false
 	for rows.Next() {
-		if len(outRows) >= maxRows {
+		count++
+		if countCap > 0 && count > countCap {
 			truncated = true
 			break
+		}
+		if count > maxRows {
+			truncated = true
+			if countCap == 0 {
+				break
+			}
+			continue
 		}
 		if err := rows.Scan(ptrs...); err != nil {
 			return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Scan SQL row: %v", err))
@@ -697,7 +716,11 @@ func collectSQLRows(rows *sql.Rows, maxRows int, driverSQL string) (QueryResult,
 	if err := rows.Err(); err != nil {
 		return QueryResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("SQL row iteration failed: %v", err))
 	}
-	return QueryResult{Rows: outRows, RowCount: len(outRows), Truncated: truncated, DriverSQL: driverSQL}, nil
+	rowCount := len(outRows)
+	if countCap > 0 {
+		rowCount = count
+	}
+	return QueryResult{Rows: outRows, RowCount: rowCount, Truncated: truncated, DriverSQL: driverSQL}, nil
 }
 
 func normalizeSQLValue(v any) any {

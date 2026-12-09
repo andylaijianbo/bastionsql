@@ -161,7 +161,7 @@ bastionsql audit verify
 | `BenchmarkMCPConsumerDirectModeParallel` | **76.8 µs/op** | 4 核并行直接 MCP 调用 |
 
 - **完整性能评测报告**：[docs/benchmarks.md](./docs/benchmarks.md)
-- **Makefile 自动化构建**：`make web`、`make build`、`make test`、`make bench`、`make demo`、`make docker`
+- **Makefile 自动化构建**：`make web`、`make build`、`make test`、`make bench`、`make demo`、`make docker`、`make acceptance`（干净构建 → 空库启动 → 管理员登录）
 - **Distroless 容器镜像**：[deploy/Dockerfile](./deploy/Dockerfile)（基于 `gcr.io/distroless/static-debian12:nonroot`，内置 `/bastionsql healthcheck`）
 - **Docker Compose 编排**：[deploy/docker-compose.demo.yml](./deploy/docker-compose.demo.yml)、[deploy/docker-compose.yml](./deploy/docker-compose.yml)、[deploy/docker-compose.split.yml](./deploy/docker-compose.split.yml)
 - **Helm Chart**：[deploy/helm/bastionsql/](./deploy/helm/bastionsql/Chart.yaml)

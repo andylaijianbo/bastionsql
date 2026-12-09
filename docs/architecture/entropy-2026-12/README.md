@@ -41,6 +41,7 @@
 | AC | 前端 W3C `traceparent` 透传；重试策略显式化（查询 3、变更 0） | 已完成并验证 | `098ae3d` |
 | AD | OTLP 导出失败告警（marshal/请求/发送/非 2xx），不输出端点与载荷 | 已完成并验证 | `8563dc9` |
 | AE | 环境维度收敛到 `kernel/environment`，并加环境字面量架构约束 | 已完成并验证 | `d1b7ab0` |
+| AF | 发布前控制与日常操作：空库首位管理员引导、写入实际影响行数校验、目录/详情可见范围一致、草稿持久化、keyset 翻页、候选验收快照与零用例门禁、干净部署验收脚本 | 已完成并验证 | 未提交 |
 
 ## 已识别问题池
 
@@ -76,6 +77,13 @@
 28. **[X][完成] `httpcontrol/routes.go` 混合路由装配与会话认证**：624 行中同时包含 Handler 构建、路由挂载、Bearer/Cookie 认证、登录/登出、设备码授权流程，修改认证逻辑需在路由文件中定位。→ 认证与设备码流程移至 `auth_handlers.go`（276 行），`routes.go` 保留装配与端点包装（360 行），同包零行为变更。
 29. **[Y][完成] 单一语言文件 979 行**：英文与中文资源对象在同一文件，双语并行修改必然冲突，初始化逻辑也混在数据中。→ 拆分 `src/i18n/en.ts`、`zh.ts` 与 `index.ts`（52 行初始化）；键一致性测试继续覆盖两个 bundle。
 30. **[AE][完成] 环境名归一化分散**：写工单自行校验、`GetOrBuildOpenAPI` 静默回退 `prod`、访问申请接受任意字符串、存储与引擎只把空串回退且不 trim/lower，大小写环境可能查不到同一发布。→ 新增 `kernel/environment`（`Normalize`/`Default`/`Valid` 与常量），迁移 catalog、contract、sqlstore 读写与过滤、governance、HTTP/MCP 入口、策略校验与写工单；新增 AST 约束禁止新的 `env = "prod"` 式字面量默认。
+31. **[AF][完成] 干净安装后前端构建失败**：`@types/node` 仅由历史 `node_modules` 偶然提供，`npm ci` 后 `tsc -b` 因 `src/test/architecture.test.ts` 引用 `node:fs`/`node:path`/`process` 报错。→ 将 `@types/node@^22` 加入 devDependencies；在全新目录执行 `npm ci && npm run build` 验证通过。
+32. **[AF][完成] 空库没有受控的首位管理员入口**：账号表为空时无人能登录。→ 新增 `BASTION_BOOTSTRAP_ADMIN_*` 一次性引导：仅当账号表为空时创建 `platform-admin`，密码至少 12 位，已有账号时忽略并告警；补充部署文档、单元测试与 `make acceptance` 全链路验收脚本。
+33. **[AF][完成] 写入审批只校验估算行数**：执行器按 EXPLAIN 估算值验票，实际 `RowsAffected` 可能远超票据上限。→ `WriteTicketVerifier` 返回票据授权上限；`ExecuteWrite` 在提交前比较实际影响行数与授权上限（无票据时为批量阈值），超限回滚；`UPDATE ... RETURNING` 使用带上限的收集器，避免无界缓冲。
+34. **[AF][完成] 目录与详情定义可见范围不一致**：`GET /apis` 对仅 `api:read` 的调用方返回完整 `definition`，详情却脱敏。→ 列表改为 actor 感知，仅 `api:edit/approve/activate` 返回定义与草稿；详情同时清除草稿字段；新增 HTTP 测试覆盖 viewer 与 author 两种视角。
+35. **[AF][完成] 草稿保存成功但重开读不回 SQL**：`SaveAPIDraft` 只写元数据，定义未持久化；前端也只从发布版本加载。→ 迁移 `0010` 增加 `apis.draft_definition_json/draft_updated_by/draft_updated_at`，新增 `Store.SaveAPIDraft`，列表/详情返回草稿，前端优先加载草稿并在保存后失效详情缓存。
+36. **[AF][完成] 部分列查询无法翻页**：字段护栏移除 `orderBy` 列后，游标从脱敏行提取失败，`truncated` 却无 `nextCursor`。→ 在列安全的前提下回退到原始结果行提取游标；新增引擎测试。
+37. **[AF][完成] 候选验收用例未固化且零用例判通过**：候选只保存当前 API 用例，重跑会读取最新草稿；空用例直接 `Passed: true` 并允许激活。→ 迁移 `0010` 增加 `candidates.acceptance_cases_json`，提议时快照；`runAcceptance` 对零用例返回失败与原因；激活要求存在通过的验收报告；新增快照与门禁测试。
 
 ## 已裁决事项
 
@@ -137,6 +145,12 @@
 | AE | `gofmt -l cmd internal` / `go build ./...` / `go vet ./...` / `go test ./...` | 无格式问题；构建与 vet 通过；161 个测试、46 个包通过 |
 | AE | `CGO_ENABLED=1 go test -race ./internal/engine/... ./internal/governance/... ./internal/store/sqlstore ./internal/kernel/environment` | 65 个测试、10 个包通过（gcc 15.2.0） |
 | Z/AC | 实际启动 server，请求 `/api/v1/apis?token=...` 并带 `traceparent` | 401 响应回显 `traceparent` 与 `X-Bastion-Trace-Id`；访问日志含方法/路径/状态/耗时/trace_id，查询串与凭据未出现 |
+| AF | `gofmt -l cmd internal` / `go build ./...` / `go vet ./...` | 无格式问题；构建与 vet 通过 |
+| AF | `CGO_ENABLED=0 go test -p 1 -count=1 ./...` | 166 个测试、46 个包全部通过 |
+| AF | `CGO_ENABLED=1 go test -race ./internal/governance/... ./internal/engine/... ./internal/app/... ./internal/surface/httpcontrol/... ./internal/store/...` | 97 个测试、19 个包通过（gcc 15.2.0） |
+| AF | 全新目录 `npm ci && npm run build` | 干净安装后 `tsc -b` 与 Vite 生产构建通过 |
+| AF | `npm --prefix web run typecheck` / `npm --prefix web test` | 类型检查通过；29 个测试、10 个文件通过 |
+| AF | `make acceptance`（脚本：npm ci → build → go build → 空库启动 → `/auth/login` → `/auth/session` → `/api/v1/apis`） | 通过：`authenticated as admin roles: platform-admin` |
 
 ## 约束（后续批次必须遵守）
 

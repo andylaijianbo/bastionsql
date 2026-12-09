@@ -36,6 +36,8 @@ func TestGovernanceLifecycleAndSecurity(t *testing.T) {
 		},
 	}
 	gov := NewService(st, pol, Options{AllowSelfApproval: false, EditLockTTL: 2 * time.Minute})
+	gov.SetAcceptanceRunner(fakeAcceptanceRunner{})
+	smokeCases := []AcceptanceCase{{Name: "smoke"}}
 
 	author1 := &store.AccountRecord{ID: "author-1", Name: "Author One", Kind: "human", Roles: []string{rbac.RoleDeveloper}, Status: "active"}
 	author2 := &store.AccountRecord{ID: "author-2", Name: "Author Two", Kind: "human", Roles: []string{rbac.RoleDeveloper}, Status: "active"}
@@ -45,7 +47,7 @@ func TestGovernanceLifecycleAndSecurity(t *testing.T) {
 		API: contract.APIMeta{ID: "orders_v", Name: "Orders V1", Kind: contract.KindSQLRead, Method: "GET", Path: "/svc/orders_v", DataSource: "ds1"},
 		SQL: "SELECT id FROM orders",
 	}
-	if _, _, err := gov.SaveAPIDraft(ctx, author1, ViaHTTP, "orders_v", def1, nil); err != nil {
+	if _, _, err := gov.SaveAPIDraft(ctx, author1, ViaHTTP, "orders_v", def1, smokeCases); err != nil {
 		t.Fatalf("SaveAPIDraft: %v", err)
 	}
 
@@ -148,6 +150,7 @@ func TestGovernanceAccessRequestWorkflow(t *testing.T) {
 	defer func() { _ = st.Close() }()
 
 	gov := NewService(st, &policy.Policy{Version: "1", ADR: "0031", Hash: "p1"}, Options{AllowSelfApproval: false})
+	gov.SetAcceptanceRunner(fakeAcceptanceRunner{})
 	author := &store.AccountRecord{ID: "author-1", Name: "Author", Kind: "human", Roles: []string{rbac.RoleAuthor}, Status: "active"}
 	viewer := &store.AccountRecord{ID: "viewer-1", Name: "Viewer", Kind: "human", Roles: []string{rbac.RoleViewer}, Status: "active"}
 	reviewer := &store.AccountRecord{ID: "rev-1", Name: "Reviewer", Kind: "human", Roles: []string{rbac.RoleReviewer}, Status: "active"}
@@ -161,7 +164,7 @@ func TestGovernanceAccessRequestWorkflow(t *testing.T) {
 			{Name: "secret", Type: "TEXT", Permission: contract.FieldDenied},
 		},
 	}
-	cand, _, err := gov.ProposeCandidate(ctx, author, ViaHTTP, "cust_api", "prod", def, nil)
+	cand, _, err := gov.ProposeCandidate(ctx, author, ViaHTTP, "cust_api", "prod", def, []AcceptanceCase{{Name: "smoke"}})
 	if err != nil {
 		t.Fatalf("ProposeCandidate: %v", err)
 	}
@@ -204,5 +207,73 @@ func TestGovernanceAccessRequestWorkflow(t *testing.T) {
 	}
 	if err := st.VerifyAuditChain(ctx); err != nil {
 		t.Fatalf("VerifyAuditChain failed: %v", err)
+	}
+}
+
+type fakeAcceptanceRunner struct{}
+
+func (fakeAcceptanceRunner) InvokeHTTP(context.Context, string, *contract.CapabilityIR, map[string]any, []string, *store.AccountRecord, bool) (int, map[string]any, error) {
+	return 200, map[string]any{"data": []any{}}, nil
+}
+
+func (fakeAcceptanceRunner) InvokeMCP(context.Context, string, *contract.CapabilityIR, map[string]any, []string, *store.AccountRecord, bool) (bool, map[string]any, error) {
+	return false, map[string]any{"data": []any{}}, nil
+}
+
+func TestCandidateAcceptanceSnapshotAndZeroCaseGate(t *testing.T) {
+	ctx := context.Background()
+	kr, _ := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	st, err := sqlite.NewStore(ctx, "file:gov_accept_snapshot?mode=memory&cache=shared", migrations.FS, kr, []byte("gov-hmac-test-secret-key-012345"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	gov := NewService(st, &policy.Policy{Version: "1", ADR: "0031", Hash: "p1"}, Options{})
+	gov.SetAcceptanceRunner(fakeAcceptanceRunner{})
+	author := &store.AccountRecord{ID: "author-1", Name: "Author", Kind: "human", Roles: []string{rbac.RoleAuthor}, Status: "active"}
+	reviewer := &store.AccountRecord{ID: "rev-1", Name: "Reviewer", Kind: "human", Roles: []string{rbac.RoleReviewer}, Status: "active"}
+	def := contract.APIDefinition{
+		API: contract.APIMeta{ID: "snap_api", Name: "Snapshot", Kind: contract.KindSQLRead, Method: "GET", Path: "/svc/snap", DataSource: "ds1"},
+		SQL: "SELECT id FROM orders",
+	}
+
+	cand, risk, err := gov.ProposeCandidate(ctx, author, ViaHTTP, "snap_api", "prod", def, []AcceptanceCase{{Name: "smoke"}})
+	if err != nil {
+		t.Fatalf("ProposeCandidate: %v", err)
+	}
+	if risk.Acceptance == nil || !risk.Acceptance.Passed {
+		t.Fatalf("expected snapshotted acceptance to pass, got %+v", risk.Acceptance)
+	}
+
+	// Editing the API-level cases later must not change what this candidate runs.
+	apiRec, err := st.GetAPI(ctx, "snap_api")
+	if err != nil || apiRec == nil {
+		t.Fatalf("GetAPI: %v", err)
+	}
+	apiRec.AcceptanceCases = `[{"name":"later","expectOk":false}]`
+	if err := st.UpsertAPI(ctx, *apiRec); err != nil {
+		t.Fatalf("UpsertAPI: %v", err)
+	}
+	if _, rep, err := gov.RunCandidateAcceptance(ctx, author, cand.ID); err != nil || !rep.Passed {
+		t.Fatalf("RunCandidateAcceptance must use the candidate snapshot, got (%+v, %v)", rep, err)
+	}
+
+	// A candidate with no cases is not "passing" and cannot be activated.
+	def2 := def
+	def2.API.ID, def2.API.Path = "empty_api", "/svc/empty"
+	cand2, risk2, err := gov.ProposeCandidate(ctx, author, ViaHTTP, "empty_api", "prod", def2, nil)
+	if err != nil {
+		t.Fatalf("ProposeCandidate empty: %v", err)
+	}
+	if risk2.Acceptance == nil || risk2.Acceptance.Passed || risk2.Acceptance.Error == "" {
+		t.Fatalf("zero acceptance cases must report a failure, got %+v", risk2.Acceptance)
+	}
+	if _, err := gov.ApproveCandidate(ctx, reviewer, ViaHTTP, cand2.ID, "Approved", "ok"); err != nil {
+		t.Fatalf("ApproveCandidate: %v", err)
+	}
+	if _, err := gov.ActivateCandidate(ctx, reviewer, ViaHTTP, cand2.ID); err == nil {
+		t.Fatalf("expected activation to be blocked without passing acceptance")
+	} else if be, ok := berr.AsBastionError(err); !ok || be.Code != berr.CodeAcceptanceFailed {
+		t.Fatalf("want %s, got %v", berr.CodeAcceptanceFailed, err)
 	}
 }

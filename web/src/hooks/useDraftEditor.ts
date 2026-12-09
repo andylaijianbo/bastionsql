@@ -55,15 +55,21 @@ export function useDraftEditor({ activeId, env, apis, datasources }: UseDraftEdi
     const envRel = detailQ.data?.releases?.find((r) => r.environment === env)?.definition;
     const matched = apis.find((a) => a.id === activeId);
     const matchedRel = matched?.environment === env ? matched.definition : undefined;
+    // A saved draft is authoring state and must win over the active release:
+    // otherwise saving succeeds but reopening shows the old SQL.
+    const draft = detailQ.data?.api?.draftDefinition || matched?.draftDefinition;
     const def =
-      envRel || matchedRel || (detailQ.isFetched ? matched?.definition || detailQ.data?.releases?.[0]?.definition : undefined);
+      draft ||
+      envRel ||
+      matchedRel ||
+      (detailQ.isFetched ? matched?.definition || detailQ.data?.releases?.[0]?.definition : undefined);
     if (def) {
       loadedForRef.current = loadKey;
       setDraftDef(structuredClone(def));
       setDraftLoadSeq((n) => n + 1);
       setBanner(null);
     }
-  }, [activeId, env, apis, detailQ.data?.releases, detailQ.isFetched]);
+  }, [activeId, env, apis, detailQ.data?.api?.draftDefinition, detailQ.data?.releases, detailQ.isFetched]);
 
   const lock = detailQ.data?.lock;
   const releases = detailQ.data?.releases || [];
@@ -147,6 +153,7 @@ export function useDraftEditor({ activeId, env, apis, datasources }: UseDraftEdi
     void runAction(async () => {
       await api.saveDraft(activeId, draftDef);
       await qc.invalidateQueries({ queryKey: queryKeys.apis });
+      await qc.invalidateQueries({ queryKey: queryKeys.apiDetail(activeId, env) });
       setBanner({ kind: "ok", text: `${t("studio.saveDraft")}: OK` });
     });
   };

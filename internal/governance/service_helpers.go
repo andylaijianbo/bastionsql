@@ -16,6 +16,8 @@ import (
 func (s *Service) runAcceptance(ctx context.Context, env string, capIR *contract.CapabilityIR, cases []AcceptanceCase) AcceptanceReport {
 	rep := AcceptanceReport{ExecutedAt: time.Now().UTC(), Passed: true, Cases: make([]AcceptanceCaseResult, 0, len(cases))}
 	if len(cases) == 0 {
+		rep.Passed = false
+		rep.Error = "no acceptance cases configured; add at least one case before proposing or activating"
 		return rep
 	}
 	s.policyMu.RLock()

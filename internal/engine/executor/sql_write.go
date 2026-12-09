@@ -25,7 +25,9 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store/idempotency"
 )
 
-type WriteTicketVerifier func(ctx context.Context, ticketID, apiID, env string, estimatedRows int) error
+// WriteTicketVerifier validates and consumes an approval ticket, returning the
+// maximum number of rows the ticket authorizes the statement to change.
+type WriteTicketVerifier func(ctx context.Context, ticketID, apiID, env string, estimatedRows int) (int, error)
 
 type SQLWriteOptions struct {
 	Datasources           *datasource.Registry
@@ -150,19 +152,27 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 		return replayed, nil
 	}
 	ticketID := strings.TrimSpace(execCtx.ApprovalTicketID)
+	// Without a ticket the batch threshold is the approved bound; with a ticket
+	// the ticket's own maximum applies. The executor compares the rows actually
+	// changed against this bound and rolls back if the statement overshoots.
+	approvedLimit := batchThreshold
 	if estRows > batchThreshold {
 		if ticketID == "" {
 			_ = e.ledger.Abort(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeWriteApprovalRequired, e.leaseOwner)
 			return ExecutionOutcome{}, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write affecting estimated %d row(s) exceeds batch threshold (%d) and requires an approval ticket", estRows, batchThreshold), map[string]any{"estimatedRows": estRows, "batchThreshold": batchThreshold})
 		}
 		if e.verifyTicket != nil {
-			if err := e.verifyTicket(ctx, ticketID, execCtx.APIID, env, estRows); err != nil {
+			maxApproved, err := e.verifyTicket(ctx, ticketID, execCtx.APIID, env, estRows)
+			if err != nil {
 				_ = e.ledger.Abort(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeWriteApprovalRequired, e.leaseOwner)
 				return ExecutionOutcome{}, err
 			}
+			if maxApproved > 0 {
+				approvedLimit = maxApproved
+			}
 		}
 	}
-	wRes, execErr := e.datasources.ExecuteWrite(ctx, dsID, analysis.DriverSQL, driverArgs, timeoutMs, maxRows)
+	wRes, execErr := e.datasources.ExecuteWrite(ctx, dsID, analysis.DriverSQL, driverArgs, timeoutMs, maxRows, approvedLimit)
 	if execErr != nil {
 		if isUncertainWriteError(execErr) {
 			_ = e.ledger.MarkUncertain(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeIdempotencyUncertain, e.leaseOwner)
@@ -254,24 +264,27 @@ func (e *SQLWriteExecutor) recordAuditSafe(ctx context.Context, action, resource
 }
 
 func DefaultStoreTicketVerifier(st store.Store) WriteTicketVerifier {
-	return func(ctx context.Context, ticketID, apiID, env string, estimatedRows int) error {
+	return func(ctx context.Context, ticketID, apiID, env string, estimatedRows int) (int, error) {
 		if !strings.HasPrefix(ticketID, "bsql_wtk_") {
-			return berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Invalid write approval ticket %q", ticketID))
+			return 0, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Invalid write approval ticket %q", ticketID))
 		}
 		t, err := st.GetWriteTicket(ctx, ticketID)
 		if err != nil {
-			return berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Verify write approval ticket: %v", err))
+			return 0, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Verify write approval ticket: %v", err))
 		}
 		if t == nil || t.APIID != apiID || t.Environment != env || t.ApprovedBy == "" || t.ConsumedAt != nil {
-			return berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write approval ticket %q is invalid, unapproved, or consumed", ticketID))
+			return 0, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write approval ticket %q is invalid, unapproved, or consumed", ticketID))
 		}
 		if t.ExpiresAt != nil && t.ExpiresAt.Before(time.Now().UTC()) {
-			return berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write approval ticket %q has expired", ticketID))
+			return 0, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write approval ticket %q has expired", ticketID))
 		}
 		if estimatedRows > t.MaxEstimatedRows {
-			return berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Estimated rows (%d) exceeds ticket %q maxEstimatedRows (%d)", estimatedRows, ticketID, t.MaxEstimatedRows))
+			return 0, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Estimated rows (%d) exceeds ticket %q maxEstimatedRows (%d)", estimatedRows, ticketID, t.MaxEstimatedRows))
 		}
-		return st.ConsumeWriteTicket(ctx, ticketID)
+		if err := st.ConsumeWriteTicket(ctx, ticketID); err != nil {
+			return 0, err
+		}
+		return t.MaxEstimatedRows, nil
 	}
 }
 

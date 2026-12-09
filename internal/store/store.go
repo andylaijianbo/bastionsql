@@ -107,14 +107,20 @@ type DatasourceSSL struct {
 }
 
 type APIRecord struct {
-	ID              string    `json:"id"`
-	Name            string    `json:"name"`
-	OwnerTeam       string    `json:"ownerTeam,omitempty"`
-	OwnerID         string    `json:"ownerId,omitempty"`
-	ActiveReleaseNo int       `json:"activeReleaseNo"`
-	AcceptanceCases string    `json:"acceptanceCasesJson"`
-	CreatedAt       time.Time `json:"createdAt"`
-	UpdatedAt       time.Time `json:"updatedAt"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	OwnerTeam       string `json:"ownerTeam,omitempty"`
+	OwnerID         string `json:"ownerId,omitempty"`
+	ActiveReleaseNo int    `json:"activeReleaseNo"`
+	AcceptanceCases string `json:"acceptanceCasesJson"`
+	// DraftDefinitionJSON is the last saved authoring draft. It is kept apart
+	// from releases so authors can reopen their work before anything is
+	// proposed, approved, or activated.
+	DraftDefinitionJSON json.RawMessage `json:"draftDefinition,omitempty"`
+	DraftUpdatedBy      string          `json:"draftUpdatedBy,omitempty"`
+	DraftUpdatedAt      *time.Time      `json:"draftUpdatedAt,omitempty"`
+	CreatedAt           time.Time       `json:"createdAt"`
+	UpdatedAt           time.Time       `json:"updatedAt"`
 }
 
 type ReleaseRecord struct {
@@ -320,8 +326,11 @@ type CandidateRecord struct {
 	DefinitionHash string          `json:"definitionHash"`
 	PolicyHash     string          `json:"policyHash"`
 	RiskJSON       json.RawMessage `json:"risk"`
-	CreatedAt      time.Time       `json:"createdAt"`
-	UpdatedAt      time.Time       `json:"updatedAt"`
+	// AcceptanceCases is the case set frozen when the candidate was proposed.
+	// Re-running acceptance must use this snapshot, not the current draft.
+	AcceptanceCases string    `json:"acceptanceCasesJson"`
+	CreatedAt       time.Time `json:"createdAt"`
+	UpdatedAt       time.Time `json:"updatedAt"`
 }
 
 type ApprovalRecord struct {
@@ -363,6 +372,7 @@ type Store interface {
 	ListDatasources(ctx context.Context) ([]DatasourceRecord, error)
 	ReEncryptAllDatasources(ctx context.Context) (int, error)
 	UpsertAPI(ctx context.Context, api APIRecord) error
+	SaveAPIDraft(ctx context.Context, apiID string, def json.RawMessage, updatedBy string) error
 	GetAPI(ctx context.Context, id string) (*APIRecord, error)
 	ListAPIs(ctx context.Context) ([]APIRecord, error)
 	CreateRelease(ctx context.Context, rel ReleaseRecord) error

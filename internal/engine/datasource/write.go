@@ -64,7 +64,11 @@ func (r *Registry) EstimateWriteRows(ctx context.Context, dsID, driverSQL string
 	return extractMySQLRows(rawPlan), nil
 }
 
-func (r *Registry) ExecuteWrite(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows int) (WriteResult, error) {
+// ExecuteWrite runs a write inside a transaction. maxAffectedRows is the
+// approved upper bound for rows the statement may change; a statement that
+// affects more is rolled back before commit. A non-positive bound disables the
+// check for internal callers that do not go through approval.
+func (r *Registry) ExecuteWrite(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows, maxAffectedRows int) (WriteResult, error) {
 	if maxRows <= 0 {
 		maxRows = 100
 	}
@@ -77,12 +81,12 @@ func (r *Registry) ExecuteWrite(ctx context.Context, dsID, driverSQL string, dri
 			r.cb.ReleaseProbe(dsID)
 		}
 	}()
-	res, err := r.executeWriteInner(ctx, dsID, driverSQL, driverArgs, timeoutMs, maxRows)
+	res, err := r.executeWriteInner(ctx, dsID, driverSQL, driverArgs, timeoutMs, maxRows, maxAffectedRows)
 	cbHandled = r.recordCircuitOutcome(dsID, err)
 	return res, err
 }
 
-func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows int) (WriteResult, error) {
+func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows, maxAffectedRows int) (WriteResult, error) {
 	dialect, connCfg, fp, cleanSQL, timeoutMs, err := r.prepareSQL(ctx, dsID, driverSQL, timeoutMs, true)
 	if err != nil {
 		return WriteResult{}, err
@@ -127,7 +131,7 @@ func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string
 		if err != nil {
 			return WriteResult{}, wrapQueryErr(qCtx, err, timeoutMs, "Write query failed")
 		}
-		res, colErr := collectSQLRows(rows, maxRows, cleanSQL)
+		res, colErr := collectRows(rows, maxRows, maxAffectedRows, cleanSQL)
 		_ = rows.Close()
 		if colErr != nil {
 			return WriteResult{}, colErr
@@ -140,6 +144,18 @@ func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string
 		}
 		n, _ := res.RowsAffected()
 		rowCount = int(n)
+	}
+	// The approval ticket bounds the estimated row count; the statement must
+	// also honor that bound for the rows it actually changes. Check before
+	// commit so an oversized write leaves no trace.
+	if maxAffectedRows > 0 && rowCount > maxAffectedRows {
+		affected := fmt.Sprintf("%d", rowCount)
+		if truncated {
+			affected = fmt.Sprintf("at least %d", rowCount)
+		}
+		return WriteResult{}, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf(
+			"Write affected %s row(s), exceeding the approved limit of %d; transaction rolled back",
+			affected, maxAffectedRows), map[string]any{"affectedRows": rowCount, "maxAffectedRows": maxAffectedRows})
 	}
 	if err := tx.Commit(); err != nil {
 		return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Commit write tx: %v", err)).WithCause(err)

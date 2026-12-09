@@ -210,6 +210,9 @@ export interface APIListItem {
   activeReleaseNo: number;
   environment?: string;
   definition?: APIDefinitionPayload;
+  draftDefinition?: APIDefinitionPayload;
+  draftUpdatedBy?: string;
+  draftUpdatedAt?: string;
   updatedAt?: string;
 }
 

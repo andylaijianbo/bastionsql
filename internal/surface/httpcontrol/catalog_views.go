@@ -65,7 +65,8 @@ func (h *Handler) upsertDatasource(r *http.Request, actor *store.AccountRecord, 
 	return rec, nil
 }
 
-func (h *Handler) handleListAPIs(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleListAPIs(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
+	inspect := h.canInspectDefinitions(r.Context(), actor)
 	apis, err := h.store.ListAPIs(r.Context())
 	if err != nil {
 		httpx.WriteError(w, r, err)
@@ -86,9 +87,28 @@ func (h *Handler) handleListAPIs(w http.ResponseWriter, r *http.Request) {
 	for i, a := range apis {
 		item := map[string]any{"id": a.ID, "name": a.Name, "ownerTeam": a.OwnerTeam, "ownerId": a.OwnerID, "activeReleaseNo": a.ActiveReleaseNo, "updatedAt": a.UpdatedAt}
 		if rel, ok := relByAPI[a.ID]; ok {
-			var def any
-			_ = json.Unmarshal(rel.DefinitionJSON, &def)
-			item["definition"], item["environment"] = def, rel.Environment
+			item["environment"] = rel.Environment
+			if inspect {
+				var def any
+				_ = json.Unmarshal(rel.DefinitionJSON, &def)
+				item["definition"] = def
+			}
+		}
+		// The list must expose the same definition visibility as the detail
+		// view: api:read alone may browse the catalog but not read SQL,
+		// upstream headers, or authoring drafts.
+		if inspect {
+			if len(a.DraftDefinitionJSON) > 0 {
+				var draft any
+				_ = json.Unmarshal(a.DraftDefinitionJSON, &draft)
+				item["draftDefinition"] = draft
+			}
+			if a.DraftUpdatedBy != "" {
+				item["draftUpdatedBy"] = a.DraftUpdatedBy
+			}
+			if a.DraftUpdatedAt != nil {
+				item["draftUpdatedAt"] = a.DraftUpdatedAt
+			}
 		}
 		items[i] = item
 	}
@@ -128,6 +148,7 @@ func (h *Handler) handleGetAPI(w http.ResponseWriter, r *http.Request, actor *st
 	rels, _ := h.store.ListReleases(r.Context(), id, r.URL.Query().Get("env"))
 	cands, _ := h.store.ListCandidates(r.Context(), id)
 	if !h.canInspectDefinitions(r.Context(), actor) {
+		apiRec.DraftDefinitionJSON, apiRec.DraftUpdatedBy, apiRec.DraftUpdatedAt = nil, "", nil
 		rels = redactReleaseDefinitions(rels)
 		cands = redactCandidateDefinitions(cands)
 	}

@@ -102,8 +102,8 @@ func (s *Service) ActivateCandidate(ctx context.Context, actor *store.AccountRec
 	}
 	var risk CandidateRiskBundle
 	_ = json.Unmarshal(cand.RiskJSON, &risk)
-	if risk.Acceptance != nil && !risk.Acceptance.Passed {
-		return nil, berr.New(berr.CodeAcceptanceFailed, "Candidate cannot be activated while dual-channel acceptance checks are failing")
+	if risk.Acceptance == nil || !risk.Acceptance.Passed {
+		return nil, berr.New(berr.CodeAcceptanceFailed, "Candidate cannot be activated until dual-channel acceptance checks pass")
 	}
 	polHash := s.policyHash()
 	activeRel, err := s.store.GetActiveRelease(ctx, cand.APIID, cand.Environment)

@@ -40,6 +40,9 @@ Required in `server` mode unless running local development (`--allow-private-ip`
 | `BASTION_ALLOW_PRIVATE_IP` | `true` permits private/loopback upstream addresses (development only) |
 | `BASTION_ALLOW_EPHEMERAL_KEYS` | `true` permits generating throwaway keys when no master key is configured (development only) |
 | `BASTION_ALLOW_SELF_APPROVAL` | `true` lets an author approve their own candidate (development only) |
+| `BASTION_BOOTSTRAP_ADMIN_USERNAME` | Account ID for the one-time first administrator (default `admin`; lowercase slug) |
+| `BASTION_BOOTSTRAP_ADMIN_NAME` | Display name for the bootstrap administrator (default `Platform Administrator`) |
+| `BASTION_BOOTSTRAP_ADMIN_PASSWORD` | One-time password for the bootstrap administrator (minimum 12 characters); used only when the account table is empty |
 | `BASTION_APPROVAL_POLICY_FILE` | Path to an approval-policy YAML overriding built-in policy |
 | `BASTION_ADR_DIR` | Directory containing ADR Markdown embedded into approval-policy responses |
 | `BASTION_INVOCATION_RETENTION_DAYS` | Invocation history retention in days (default `90`; `0` disables the purge) |
@@ -57,6 +60,25 @@ Required in `server` mode unless running local development (`--allow-private-ip`
 | `BASTION_OTLP_ENDPOINT` | OTLP/HTTP endpoint for traces and metrics |
 | `BASTION_CORS_ORIGINS` | Comma-separated allowed CORS origins for the Control Plane |
 | `BASTION_TLS_CERT_FILE` / `BASTION_TLS_KEY_FILE` | Serve HTTPS directly with a TLS 1.2 minimum |
+
+### First administrator on an empty database
+
+An empty store has no accounts, so nobody can sign in. Start the server once
+with a bootstrap password; it creates a single `platform-admin` account only if
+the account table is empty, then ignores the variable on every later start:
+
+```bash
+BASTION_MASTER_KEY="replace-with-strong-32-char-master-key" \
+BASTION_BOOTSTRAP_ADMIN_USERNAME="admin" \
+BASTION_BOOTSTRAP_ADMIN_NAME="Platform Administrator" \
+BASTION_BOOTSTRAP_ADMIN_PASSWORD="replace-with-at-least-12-chars" \
+  bastionsql server
+```
+
+Sign in at `/` with that account, create the real operators and roles, then
+remove `BASTION_BOOTSTRAP_ADMIN_PASSWORD` from the environment or secret store.
+If any account already exists the bootstrap is skipped with a warning, so a
+restart can never reset credentials.
 
 ---
 
