@@ -76,7 +76,7 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
       </div>
 
       {/* Runtime & Security Posture Bar */}
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <div
           style={{ boxShadow: "var(--shadow-card)" }}
           className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5"
@@ -89,7 +89,7 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
             <div className="mt-1.5 text-base font-semibold text-[var(--text-primary)]">
               {sys?.approvalPolicyAdr ? `ADR-${sys.approvalPolicyAdr} v${sys.approvalPolicyVersion || "1"}` : "ADR-0031"}
             </div>
-            <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-muted)]">{policyHash}</div>
+            <div className="mt-0.5 truncate font-mono text-xs text-[var(--text-muted)]">{policyHash}</div>
           </div>
           <CopyButton value={policyHash} label={t("common.copy")} copiedLabel={t("common.copied")} />
         </div>
@@ -106,7 +106,7 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
             <div className="mt-1.5 text-base font-semibold text-[var(--text-primary)]">
               {(sys?.storeDialect || "sqlite").toUpperCase()}
             </div>
-            <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-muted)]">
+            <div className="mt-0.5 truncate font-mono text-xs text-[var(--text-muted)]">
               {`schema=${sys?.schemaVersion || "0007"} | role=${sys?.role || "all"}`}
             </div>
           </div>
@@ -115,7 +115,7 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
 
         <div
           style={{ boxShadow: "var(--shadow-card)" }}
-          className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5"
+          className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 md:col-span-2 xl:col-span-1"
         >
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
@@ -125,7 +125,7 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
             <div className="tabular-nums mt-1.5 text-base font-semibold text-[var(--text-primary)]">
               {`${sys?.wasmWarmupMs ?? 0} ms`}
             </div>
-            <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-muted)]">
+            <div className="mt-0.5 truncate font-mono text-xs text-[var(--text-muted)]">
               pg_query WASM + TiDB MySQL AST
             </div>
           </div>
@@ -134,7 +134,7 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
       </div>
 
       {/* Operational Split: Active APIs & Recent Feed */}
-      <div className="grid gap-6 lg:grid-cols-[1.35fr_1fr]">
+      <div className="grid gap-6 xl:grid-cols-[1.35fr_1fr]">
         <Panel
           title={t("overview.activeApisTitle")}
           action={
@@ -153,32 +153,41 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                    <th className="px-4 py-2.5 font-medium">{t("common.api")}</th>
-                    <th className="px-4 py-2.5 font-medium">{t("common.endpoint")}</th>
-                    <th className="px-4 py-2.5 font-medium">{t("common.kind")}</th>
-                    <th className="px-4 py-2.5 text-right font-medium">{t("common.release")}</th>
+                  <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-xs uppercase tracking-wider text-[var(--text-muted)]">
+                    <th className="whitespace-nowrap px-4 py-2.5 font-medium">{t("common.api")}</th>
+                    <th className="whitespace-nowrap px-4 py-2.5 font-medium">{t("common.endpoint")}</th>
+                    <th className="whitespace-nowrap px-4 py-2.5 font-medium">{t("common.kind")}</th>
+                    <th className="whitespace-nowrap px-4 py-2.5 text-right font-medium">{t("common.release")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {apis.slice(0, 6).map((item) => (
                     <tr
                       key={item.id}
+                      tabIndex={0}
                       onClick={() => onNavigate("studio", item.id)}
-                      className="cursor-pointer border-b border-[var(--border-subtle)]/70 transition last:border-b-0 hover:bg-[var(--bg-hover)]"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onNavigate("studio", item.id);
+                        }
+                      }}
+                      className="cursor-pointer border-b border-[var(--border-subtle)]/70 transition last:border-b-0 hover:bg-[var(--bg-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)]"
                     >
                       <td className="px-4 py-2.5">
                         <div className="font-medium text-[var(--text-primary)]">{item.name || item.id}</div>
-                        <div className="font-mono text-[11px] text-[var(--text-muted)]">{item.id}</div>
+                        <div className="font-mono text-xs text-[var(--text-muted)]">{item.id}</div>
                       </td>
                       <td className="px-4 py-2.5">
-                        <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--text-secondary)]">
+                        <div className="flex items-center gap-2 font-mono text-xs text-[var(--text-secondary)]">
                           <MethodBadge method={item.definition?.api.method || "GET"} />
                           <span className="truncate">/svc{item.definition?.api.path || `/${item.id}`}</span>
                         </div>
                       </td>
                       <td className="px-4 py-2.5">
-                        <Badge tone="neutral">{item.definition?.api.kind || "sql-read"}</Badge>
+                        <Badge tone="neutral" className="whitespace-nowrap">
+                          {item.definition?.api.kind || "sql-read"}
+                        </Badge>
                       </td>
                       <td className="tabular-nums px-4 py-2.5 text-right font-mono font-semibold text-[var(--text-primary)]">
                         {`v${item.activeReleaseNo}`}
@@ -220,7 +229,7 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
                       <span className="truncate font-mono font-medium text-[var(--text-primary)]">{inv.apiId}</span>
                       <Badge tone="neutral">{inv.channel}</Badge>
                     </div>
-                    <div className="tabular-nums mt-0.5 font-mono text-[11px] text-[var(--text-muted)]">
+                    <div className="tabular-nums mt-0.5 font-mono text-xs text-[var(--text-muted)]">
                       {`rows=${inv.rowCount} | ${inv.durationMs}ms`}
                     </div>
                   </div>
@@ -239,7 +248,7 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
         <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
           {t("overview.integrationTitle")}
         </h2>
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className="grid gap-4 xl:grid-cols-3">
           <SnippetCard
             title={t("overview.quickHttpTitle")}
             copyLabel={t("common.copy")}
@@ -289,7 +298,7 @@ function KpiCard({
         {icon}
       </div>
       <div className="tabular-nums mt-2.5 text-2xl font-semibold tracking-tight text-[var(--text-primary)]">{value}</div>
-      <div className="mt-1 truncate font-mono text-[11px] text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]">
+      <div className="mt-1 truncate font-mono text-xs text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]">
         {meta}
       </div>
     </button>
@@ -313,7 +322,7 @@ function SnippetCard({
       action={<CopyButton value={code} label={copyLabel} copiedLabel={copiedLabel} />}
       className="flex flex-col"
     >
-      <pre className="whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3 font-mono text-[11px] leading-relaxed text-[var(--accent-fg)]">
+      <pre className="overflow-x-auto whitespace-pre rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3 font-mono text-xs leading-relaxed text-[var(--accent-fg)]">
         {code}
       </pre>
     </Panel>

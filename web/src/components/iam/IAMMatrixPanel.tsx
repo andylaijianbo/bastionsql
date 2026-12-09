@@ -48,12 +48,12 @@ export default function IAMMatrixPanel({
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] text-[var(--text-muted)]">
+              <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-xs text-[var(--text-muted)]">
                 <th className="px-3.5 py-2.5 font-semibold">{t("iam.permission")}</th>
                 {roles.map((role) => (
                   <th key={role.id} className="px-3 py-2.5 text-center font-mono font-semibold text-[var(--text-primary)]">
                     <div>{role.id}</div>
-                    <div className="mt-0.5 text-[10px] font-normal text-[var(--text-muted)]">
+                    <div className="mt-0.5 text-xs font-normal text-[var(--text-muted)]">
                       {role.createdBy === "system" ? t("iam.builtinTag") : t("iam.customTag")}
                     </div>
                   </th>
@@ -65,7 +65,7 @@ export default function IAMMatrixPanel({
                 <tr key={permission.key} className="border-b border-[var(--border-subtle)]/70 last:border-b-0 hover:bg-[var(--bg-hover)]">
                   <td className="px-3.5 py-2.5">
                     <div className="font-mono font-semibold text-[var(--text-primary)]">{permission.key}</div>
-                    <div className="text-[11px] text-[var(--text-muted)]">{permission.label}</div>
+                    <div className="text-xs text-[var(--text-muted)]">{permission.label}</div>
                   </td>
                   {roles.map((role) => {
                     const granted = role.permissions.includes(permission.key);
@@ -114,7 +114,7 @@ export default function IAMMatrixPanel({
               className={inputCls}
             />
             <div>
-              <div className="mb-1.5 text-[11px] font-medium text-[var(--text-secondary)]">{t("iam.rolePerms")}</div>
+              <div className="mb-1.5 text-xs font-medium text-[var(--text-secondary)]">{t("iam.rolePerms")}</div>
               <div className="grid max-h-48 gap-1.5 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-2.5">
                 {permissions.map((permission) => {
                   const checked = rolePermissions.includes(permission.key);
@@ -131,7 +131,7 @@ export default function IAMMatrixPanel({
                           )
                         }
                       />
-                      <span className="font-mono text-[11px]">{permission.key}</span>
+                      <span className="font-mono text-xs">{permission.key}</span>
                     </label>
                   );
                 })}
@@ -154,7 +154,7 @@ export default function IAMMatrixPanel({
                 >
                   <div className="min-w-0">
                     <div className="font-mono font-semibold text-[var(--text-primary)]">{role.id}</div>
-                    <div className="truncate text-[11px] text-[var(--text-muted)]">{role.permissions.join(", ")}</div>
+                    <div className="truncate text-xs text-[var(--text-muted)]">{role.permissions.join(", ")}</div>
                   </div>
                   <button
                     type="button"

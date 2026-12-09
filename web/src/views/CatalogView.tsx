@@ -252,7 +252,7 @@ export default function CatalogView({ onNavigate }: CatalogViewProps) {
 
       <QueryError queries={[apisQ, consQ, bindQ, reqsQ, invQ, sysQ, openApiQ]} />
 
-      <div className="grid gap-6 lg:grid-cols-[310px_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[310px_1fr] lg:items-start">
         <CatalogDirectoryRail
           apis={filteredApis}
           bindings={bindings}

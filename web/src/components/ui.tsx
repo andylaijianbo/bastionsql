@@ -29,7 +29,7 @@ export function Badge({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium leading-tight ${badgeToneStyle[tone]} ${className}`}
+      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs font-medium leading-tight ${badgeToneStyle[tone]} ${className}`}
     >
       {children}
     </span>
@@ -134,10 +134,10 @@ export function CopyButton({
     <button
       type="button"
       onClick={() => void onCopy()}
-      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
     >
       {copied ? <Check className="h-3 w-3 text-[var(--success-fg)]" /> : <Copy className="h-3 w-3" />}
-      <span>{copied ? copiedLabel : label}</span>
+      <span aria-live="polite">{copied ? copiedLabel : label}</span>
     </button>
   );
 }
@@ -157,7 +157,10 @@ export function NoticeBanner({
       : "border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-fg)]";
   const Icon = kind === "ok" ? CheckCircle2 : kind === "warn" ? AlertTriangle : XCircle;
   return (
-    <div className={`flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${styles}`}>
+    <div
+      role={kind === "err" ? "alert" : "status"}
+      className={`flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${styles}`}
+    >
       <Icon className="h-4 w-4 shrink-0" />
       <span className="min-w-0 break-words">{text}</span>
     </div>
@@ -175,7 +178,10 @@ export function EmptyState({
 }) {
   return (
     <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-inset)] px-6 py-10 text-center">
-      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]">
+      <div
+        aria-hidden="true"
+        className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]"
+      >
         {icon}
       </div>
       <div className="text-sm font-medium text-[var(--text-primary)]">{title}</div>
@@ -183,6 +189,9 @@ export function EmptyState({
     </div>
   );
 }
+
+export const fieldLabelCls =
+  "mb-1 block text-xs font-medium text-[var(--text-secondary)]";
 
 export const inputCls =
   "w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition focus:border-[var(--accent)] focus:outline-none";
@@ -199,5 +208,8 @@ export const btnPrimaryCls =
 export const btnDangerCls =
   "inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-1.5 text-xs font-medium text-[var(--danger-fg)] transition hover:opacity-90 disabled:opacity-50";
 
+export const btnSuccessCls =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-3 py-1.5 text-xs font-medium text-[var(--success-fg)] transition hover:opacity-90 disabled:opacity-50";
+
 export const btnDangerSmCls =
-  "inline-flex items-center justify-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--danger-fg)] transition hover:opacity-90 disabled:opacity-50";
+  "inline-flex items-center justify-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2 py-0.5 text-xs font-medium text-[var(--danger-fg)] transition hover:opacity-90 disabled:opacity-50";

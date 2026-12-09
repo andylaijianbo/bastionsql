@@ -51,9 +51,9 @@ export function ParamsPanel({
             value={newParamName}
             onChange={(e) => onNewParamNameChange(e.target.value)}
             placeholder={t("studioExt.paramNamePlaceholder")}
-            className="w-28 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-1 font-mono text-[11px] text-[var(--text-primary)]"
+            className="w-28 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
           />
-          <button type="button" onClick={onAddParam} className={`${btnSecondaryCls} px-2 py-1 text-[11px]`}>
+          <button type="button" onClick={onAddParam} className={`${btnSecondaryCls} px-2 py-1 text-xs`}>
             <Plus className="h-3 w-3" />
             {t("studioExt.addParamBtn")}
           </button>
@@ -90,7 +90,7 @@ export function ParamsPanel({
                   </option>
                 ))}
               </select>
-              <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+              <label className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
                 <input
                   type="checkbox"
                   checked={Boolean(p.required)}
@@ -108,7 +108,7 @@ export function ParamsPanel({
                   onParamChange(idx, { enum: arr.length ? arr : undefined });
                 }}
                 placeholder="enum: paid,pending,shipped"
-                className={`${inputCls} py-1 font-mono text-[11px]`}
+                className={`${inputCls} py-1 font-mono text-xs`}
               />
               <button
                 type="button"

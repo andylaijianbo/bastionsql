@@ -55,8 +55,8 @@ export default function IAMWebhooksPanel({
                     </Badge>
                     {webhook.hasSecret && <Badge tone="accent">HMAC-SHA256</Badge>}
                   </div>
-                  <div className="truncate font-mono text-[11px] text-[var(--text-secondary)]">{webhook.url}</div>
-                  <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                  <div className="truncate font-mono text-xs text-[var(--text-secondary)]">{webhook.url}</div>
+                  <div className="font-mono text-xs text-[var(--text-muted)]">
                     {`${webhook.id} | ${(webhook.events || ["*"]).join(", ")}`}
                   </div>
                 </div>

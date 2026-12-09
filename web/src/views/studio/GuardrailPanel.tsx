@@ -49,7 +49,7 @@ export function GuardrailPanel({
       <div className="space-y-3 text-xs">
         <div className="grid gap-2 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block text-[11px] text-[var(--text-muted)]">{t("studioExt.timeoutMs")}</label>
+            <label className="mb-1 block text-xs text-[var(--text-muted)]">{t("studioExt.timeoutMs")}</label>
             <input
               type="number"
               value={limits?.timeoutMs ?? 3000}
@@ -63,7 +63,7 @@ export function GuardrailPanel({
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] text-[var(--text-muted)]">{t("studioExt.maxRows")}</label>
+            <label className="mb-1 block text-xs text-[var(--text-muted)]">{t("studioExt.maxRows")}</label>
             <input
               type="number"
               value={limits?.maxRows ?? 100}
@@ -77,7 +77,7 @@ export function GuardrailPanel({
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+            <label className="mb-1 block text-xs text-[var(--text-muted)]">
               {t("studioExt.batchThreshold")}
             </label>
             <input
@@ -98,7 +98,7 @@ export function GuardrailPanel({
         </div>
 
         <div className="border-t border-[var(--border-subtle)] pt-3">
-          <div className="mb-2 text-[11px] font-semibold text-[var(--text-secondary)]">
+          <div className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">
             {t("studioExt.paginationTitle")}
           </div>
           <div className="grid gap-2 sm:grid-cols-4">

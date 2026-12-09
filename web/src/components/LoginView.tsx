@@ -88,14 +88,14 @@ export default function LoginView({ theme, onToggleTheme, onSuccess }: LoginView
 
         <div className="max-w-lg space-y-8">
           <div>
-            <div className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-1 text-[11px] font-medium text-[var(--accent-fg)]">
+            <div className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-1 text-xs font-medium text-[var(--accent-fg)]">
               <ShieldCheck className="h-3.5 w-3.5" />
               {t("login.heroEyebrow")}
             </div>
-            <h1 className="text-3xl font-semibold tracking-tight text-[var(--text-primary)] leading-snug">
+            <h1 className="text-balance text-3xl font-semibold leading-snug tracking-tight text-[var(--text-primary)]">
               {t("login.heroTitle")}
             </h1>
-            <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">{t("login.heroDesc")}</p>
+            <p className="mt-3 text-pretty text-sm leading-relaxed text-[var(--text-secondary)]">{t("login.heroDesc")}</p>
           </div>
 
           <div className="space-y-4">
@@ -114,7 +114,7 @@ export default function LoginView({ theme, onToggleTheme, onSuccess }: LoginView
           </div>
         </div>
 
-        <div className="flex items-center gap-4 text-[11px] font-mono text-[var(--text-muted)]">
+        <div className="flex items-center gap-4 text-xs font-mono text-[var(--text-muted)]">
           <span>AES-256-GCM</span>
           <span>/</span>
           <span>HMAC-SHA256 Audit</span>
@@ -143,7 +143,7 @@ export default function LoginView({ theme, onToggleTheme, onSuccess }: LoginView
           >
             <div className="mb-6">
               <h2 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">{t("login.title")}</h2>
-              <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">{t("login.subtitle")}</p>
+              <p className="mt-1.5 text-pretty text-xs leading-relaxed text-[var(--text-secondary)]">{t("login.subtitle")}</p>
             </div>
 
             {errorMsg && (

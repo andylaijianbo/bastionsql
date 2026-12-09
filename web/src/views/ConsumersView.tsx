@@ -168,7 +168,7 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
         </div>
       )}
 
-      <div className="grid gap-6 xl:grid-cols-[1.05fr_1fr]">
+      <div className="grid gap-6 xl:grid-cols-[1.05fr_1fr] xl:items-start">
         {/* Left: Consumers & Bindings */}
         <div className="space-y-5">
           <ConsumerListPanel

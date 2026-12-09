@@ -48,7 +48,7 @@ export default function GovernanceFilterBar({
                 }`}
               >
                 <span>{state === "ALL" ? t("common.all") : state}</span>
-                <span className="tabular-nums font-mono text-[10px] opacity-75">{counts[state]}</span>
+                <span className="tabular-nums font-mono text-xs opacity-75">{counts[state]}</span>
               </button>
             );
           })}

@@ -225,7 +225,7 @@ export default function ComponentsView() {
                           <Badge tone={kindTone(comp.kind)}>{kindLabel(comp.kind)}</Badge>
                         </div>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-[11px] text-[var(--text-muted)]">{comp.id}</span>
+                          <span className="font-mono text-xs text-[var(--text-muted)]">{comp.id}</span>
                           <button
                             type="button"
                             disabled={busy}
@@ -263,7 +263,7 @@ export default function ComponentsView() {
                 />
               }
             >
-              <pre className="max-h-72 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3 font-mono text-[11px] text-[var(--text-primary)]">
+              <pre className="max-h-72 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3 font-mono text-xs text-[var(--text-primary)]">
                 {JSON.stringify(active.spec || {}, null, 2)}
               </pre>
             </Panel>
@@ -285,7 +285,7 @@ export default function ComponentsView() {
           <form onSubmit={handleSave} className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                   {t("components.idPlaceholder")}
                 </label>
                 <input
@@ -296,7 +296,7 @@ export default function ComponentsView() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                   Kind
                 </label>
                 <select
@@ -318,7 +318,7 @@ export default function ComponentsView() {
               </div>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                 {t("components.namePlaceholder")}
               </label>
               <input
@@ -330,7 +330,7 @@ export default function ComponentsView() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                 {t("components.descPlaceholder")}
               </label>
               <input
@@ -341,14 +341,14 @@ export default function ComponentsView() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
                 {t("components.specLabel")}
               </label>
               <textarea
                 rows={11}
                 value={formSpec}
                 onChange={(e) => setFormSpec(e.target.value)}
-                className={`${inputCls} font-mono text-[11px] leading-relaxed`}
+                className={`${inputCls} font-mono text-xs leading-relaxed`}
               />
             </div>
             <button type="submit" disabled={busy} className={btnPrimaryCls}>

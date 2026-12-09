@@ -57,8 +57,8 @@ export default function TopBar({
           className="hidden h-8 items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] md:inline-flex"
         >
           <Search className="h-3.5 w-3.5" />
-          <span className="text-[11px]">{t("commandPalette.trigger")}</span>
-          <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+          <span className="text-xs">{t("commandPalette.trigger")}</span>
+          <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-muted)]">
             Ctrl+K
           </kbd>
         </button>

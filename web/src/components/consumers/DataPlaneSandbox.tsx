@@ -155,7 +155,7 @@ export default function DataPlaneSandbox({
       <div className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               {t("consumers.targetApiSelect")}
             </label>
             <select value={apiId} onChange={(e) => selectApi(e.target.value)} className={`${selectCls} w-full`}>
@@ -167,7 +167,7 @@ export default function DataPlaneSandbox({
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               {t("consumers.apiPathLabel")}
             </label>
             <input value={path} onChange={(e) => setPath(e.target.value)} className={`${inputCls} font-mono`} />
@@ -175,7 +175,7 @@ export default function DataPlaneSandbox({
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
             {t("consumers.tokenLabel")}
           </label>
           <div className="relative">
@@ -201,7 +201,7 @@ export default function DataPlaneSandbox({
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
             {t("consumers.oboLabel")}
           </label>
           <input
@@ -226,7 +226,7 @@ export default function DataPlaneSandbox({
           {output && <CopyButton value={output} label={t("common.copy")} copiedLabel={t("common.copied")} />}
         </div>
 
-        <pre className="h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-[11px] leading-relaxed text-[var(--success-fg)]">
+        <pre className="h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs leading-relaxed text-[var(--success-fg)]">
           {output || "// Execute HTTP /svc/* or MCP tools/call to inspect response payload"}
         </pre>
       </div>

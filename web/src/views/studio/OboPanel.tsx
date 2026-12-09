@@ -70,7 +70,7 @@ export function OboPanel({ draftDef, components, onApplyComponent, onDraftChange
         </label>
         <div className="grid gap-2 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-[11px] text-[var(--text-muted)]">{t("studioExt.regionColumn")}</label>
+            <label className="mb-1 block text-xs text-[var(--text-muted)]">{t("studioExt.regionColumn")}</label>
             <input
               value={agentic?.rowScope?.regionColumn || ""}
               onChange={(e) =>
@@ -88,7 +88,7 @@ export function OboPanel({ draftDef, components, onApplyComponent, onDraftChange
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] text-[var(--text-muted)]">{t("studioExt.deptColumn")}</label>
+            <label className="mb-1 block text-xs text-[var(--text-muted)]">{t("studioExt.deptColumn")}</label>
             <input
               value={agentic?.rowScope?.departmentColumn || ""}
               onChange={(e) =>

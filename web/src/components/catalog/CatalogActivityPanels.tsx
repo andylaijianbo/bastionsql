@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, FileCheck2, Link2 } from "lucide-react";
 import type { AccessBindingItem, AccessRequestItem } from "../../api/client";
-import { Badge, Panel } from "../ui";
+import { Badge, EmptyState, Panel } from "../ui";
 
 interface CatalogActivityPanelsProps {
   bindings: AccessBindingItem[];
@@ -15,7 +15,7 @@ export default function CatalogActivityPanels({ bindings, requests }: CatalogAct
     <div className="grid gap-5 xl:grid-cols-2">
       <Panel title={`${t("catalog.activeBindingsTitle")} (${bindings.length})`}>
         {bindings.length > 0 ? (
-          <div className="space-y-2 font-mono text-[11px]">
+          <div className="space-y-2 font-mono text-xs">
             {bindings.map((binding) => (
               <div
                 key={binding.id}
@@ -24,7 +24,9 @@ export default function CatalogActivityPanels({ bindings, requests }: CatalogAct
                 <span className="font-semibold text-[var(--text-primary)]">{binding.consumerId}</span>
                 <div className="flex items-center gap-2">
                   <span className="text-[var(--text-muted)]">
-                    {binding.allowedFields?.length ? binding.allowedFields.join(", ") : "default fields"}
+                    {binding.allowedFields?.length
+                      ? binding.allowedFields.join(", ")
+                      : t("consumers.defaultFields")}
                   </span>
                   <Badge tone="neutral">{`${binding.rateLimitPerMin}/min`}</Badge>
                 </div>
@@ -32,7 +34,7 @@ export default function CatalogActivityPanels({ bindings, requests }: CatalogAct
             ))}
           </div>
         ) : (
-          <p className="text-xs text-[var(--text-muted)]">{t("common.noData")}</p>
+          <EmptyState icon={<Link2 className="h-5 w-5" />} title={t("common.noData")} />
         )}
       </Panel>
 
@@ -49,7 +51,7 @@ export default function CatalogActivityPanels({ bindings, requests }: CatalogAct
                     <span className="font-semibold text-[var(--text-primary)]">{request.consumerId}</span>
                     <span className="text-[var(--text-muted)]">{request.environment}</span>
                   </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">{request.reason}</div>
+                  <div className="mt-0.5 truncate text-xs text-[var(--text-muted)]">{request.reason}</div>
                 </div>
                 <Badge
                   tone={
@@ -63,7 +65,7 @@ export default function CatalogActivityPanels({ bindings, requests }: CatalogAct
             ))}
           </div>
         ) : (
-          <p className="text-xs text-[var(--text-muted)]">{t("common.noData")}</p>
+          <EmptyState icon={<FileCheck2 className="h-5 w-5" />} title={t("common.noData")} />
         )}
       </Panel>
     </div>

@@ -27,7 +27,7 @@ export function ApiCatalogRail({ apis, activeId, filter, onFilterChange, onSelec
         <button
           type="button"
           onClick={onNewDraft}
-          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-border)]"
+          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-border)]"
         >
           <Plus className="h-3 w-3" />
           {t("studio.newApiBtn")}
@@ -68,13 +68,13 @@ export function ApiCatalogRail({ apis, activeId, filter, onFilterChange, onSelec
                 >
                   {item.name || item.id}
                 </span>
-                <span className="tabular-nums shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                <span className="tabular-nums shrink-0 font-mono text-xs text-[var(--text-muted)]">
                   v{item.activeReleaseNo}
                 </span>
               </div>
               <div className="mt-1.5 flex items-center justify-between gap-2">
                 <MethodBadge method={item.definition?.api.method || "GET"} />
-                <span className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                <span className="truncate font-mono text-xs text-[var(--text-muted)]">
                   {item.definition?.api.kind || "sql-read"}
                 </span>
               </div>

@@ -46,7 +46,7 @@ export default function CatalogRequestForm({
       <form onSubmit={onSubmit} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               {t("catalog.consumerSelect")}
             </label>
             <select
@@ -63,13 +63,13 @@ export default function CatalogRequestForm({
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               {t("common.environment")}
             </label>
             <input value={environment} disabled className={`${inputCls} font-mono opacity-80`} />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               {t("catalog.rateLimitInput")}
             </label>
             <input
@@ -85,7 +85,7 @@ export default function CatalogRequestForm({
 
         {fields.length > 0 && (
           <div>
-            <label className="mb-1.5 block text-[11px] font-medium text-[var(--text-secondary)]">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
               {t("catalog.fieldsScopeLabel")}
             </label>
             <div className="flex flex-wrap gap-2">
@@ -121,7 +121,7 @@ export default function CatalogRequestForm({
         )}
 
         <div>
-          <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
             {t("catalog.reasonLabel")}
           </label>
           <input
@@ -136,7 +136,7 @@ export default function CatalogRequestForm({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5">
             <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
-            <code className="truncate font-mono text-[11px] text-[var(--text-secondary)]">{cliSnippet}</code>
+            <code className="truncate font-mono text-xs text-[var(--text-secondary)]">{cliSnippet}</code>
             <CopyButton value={cliSnippet} label={t("common.copy")} copiedLabel={t("common.copied")} />
           </div>
           <div className="flex justify-end gap-2">

@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Table2, Trash2 } from "lucide-react";
 import type { APIDefinitionPayload, ComponentRecord, FieldDef } from "../../api/client";
-import { Badge, Panel, btnSecondaryCls, selectCls } from "../../components/ui";
+import { Badge, EmptyState, Panel, btnSecondaryCls, selectCls } from "../../components/ui";
 
 export interface FieldsPanelProps {
   draftDef: APIDefinitionPayload;
@@ -35,7 +35,7 @@ export function FieldsPanel({
           <select
             value=""
             onChange={(e) => onApplyComponent(components.find((c) => c.id === e.target.value))}
-            className={selectCls}
+            className={`${selectCls} max-w-[200px]`}
             aria-label={t("studioExt.applyMaskComponent")}
           >
             <option value="">{t("studioExt.applyMaskComponent")}</option>
@@ -51,9 +51,10 @@ export function FieldsPanel({
             value={newFieldName}
             onChange={(e) => onNewFieldNameChange(e.target.value)}
             placeholder={t("studio.fieldNamePlaceholder")}
-            className="w-28 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-1 font-mono text-[11px] text-[var(--text-primary)]"
+            aria-label={t("studioExt.newFieldName")}
+            className="w-36 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-1.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
           />
-          <button type="button" onClick={onAddField} className={`${btnSecondaryCls} px-2 py-1 text-[11px]`}>
+          <button type="button" onClick={onAddField} className={`${btnSecondaryCls} px-2.5`}>
             <Plus className="h-3 w-3" />
             {t("studio.addFieldBtn")}
           </button>
@@ -76,7 +77,7 @@ export function FieldsPanel({
                   <select
                     value={f.mask || "redact"}
                     onChange={(e) => onFieldChange(idx, { mask: e.target.value })}
-                    aria-label={t("studio.maskTypePlaceholder")}
+                    aria-label={`${f.name} ${t("studioExt.maskRule")}`}
                     className={selectCls}
                   >
                     <option value="email">email</option>
@@ -89,6 +90,7 @@ export function FieldsPanel({
                 <select
                   value={f.permission}
                   onChange={(e) => onFieldChange(idx, { permission: e.target.value as FieldDef["permission"] })}
+                  aria-label={`${f.name} ${t("studioExt.fieldPermission")}`}
                   className={selectCls}
                 >
                   <option value="Allowed">Allowed</option>
@@ -98,6 +100,7 @@ export function FieldsPanel({
                 <button
                   type="button"
                   title={t("studioExt.removeField")}
+                  aria-label={`${t("studioExt.removeField")}: ${f.name}`}
                   onClick={() => onRemoveField(idx)}
                   className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
                 >
@@ -108,7 +111,11 @@ export function FieldsPanel({
           ))}
         </div>
       ) : (
-        <p className="text-xs text-[var(--text-muted)]">{t("studio.noFieldsHint")}</p>
+        <EmptyState
+          icon={<Table2 className="h-5 w-5" />}
+          title={t("common.noData")}
+          description={t("studio.noFieldsHint")}
+        />
       )}
     </Panel>
   );

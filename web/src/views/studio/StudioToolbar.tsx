@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Lock, Play, Save, Send, Unlock } from "lucide-react";
 import type { APIDefinitionPayload, EditLock } from "../../api/client";
-import { Badge, MethodBadge, btnPrimaryCls, btnSecondaryCls, selectCls } from "../../components/ui";
+import { Badge, MethodBadge, btnPrimaryCls, btnSecondaryCls, btnSuccessCls, selectCls } from "../../components/ui";
 import type { StudioEnv } from "./types";
 
 export interface StudioToolbarProps {
@@ -106,7 +106,7 @@ export function StudioToolbar({
           type="button"
           disabled={busy}
           onClick={onPropose}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-500 disabled:opacity-50"
+          className={btnSuccessCls}
         >
           <Send className="h-3.5 w-3.5" />
           {t("studio.proposeCandidate")}

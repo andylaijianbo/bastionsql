@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, Play, Rocket, ShieldAlert, XCircle } from "lucide-react";
 import type { CandidateItem } from "../../api/client";
-import { Badge, btnDangerCls, btnPrimaryCls, btnSecondaryCls, inputCls, type BadgeTone } from "../ui";
+import { Badge, btnDangerCls, btnPrimaryCls, btnSecondaryCls, btnSuccessCls, inputCls, type BadgeTone } from "../ui";
 import StateBadge from "./StateBadge";
 
 interface CandidateCardProps {
@@ -15,6 +15,18 @@ interface CandidateCardProps {
   onActivate: () => void;
 }
 
+function formatAcceptanceTime(iso: string | undefined, locale: string): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(locale, {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export default function CandidateCard({
   candidate,
   busy,
@@ -25,12 +37,22 @@ export default function CandidateCard({
   onReject,
   onActivate,
 }: CandidateCardProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const acceptance = candidate.risk?.acceptance;
+  const acceptanceCases = acceptance?.cases ?? [];
+  const failingCases = acceptanceCases.filter((testCase) => !testCase.passed || !testCase.httpOk || !testCase.mcpOk);
+  const acceptanceUnexplained = Boolean(acceptance && !acceptance.passed && failingCases.length === 0);
+  const acceptanceTime = formatAcceptanceTime(acceptance?.executedAt, i18n.language);
   const risk = (candidate.risk?.riskLevel || "LOW").toUpperCase();
-  const accentStrip =
-    risk === "HIGH" ? "border-l-rose-500" : risk === "MEDIUM" ? "border-l-amber-500" : "border-l-sky-500";
-  const riskTone: BadgeTone = risk === "HIGH" ? "danger" : risk === "MEDIUM" ? "warning" : "accent";
+  let accentStrip = "border-l-[var(--accent-fg)]";
+  let riskTone: BadgeTone = "accent";
+  if (risk === "HIGH") {
+    accentStrip = "border-l-[var(--danger-fg)]";
+    riskTone = "danger";
+  } else if (risk === "MEDIUM") {
+    accentStrip = "border-l-[var(--warning-fg)]";
+    riskTone = "warning";
+  }
 
   return (
     <div
@@ -76,7 +98,7 @@ export default function CandidateCard({
                 type="button"
                 disabled={busy}
                 onClick={onApprove}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                className={btnSuccessCls}
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 {t("governance.approve")}
@@ -142,7 +164,7 @@ export default function CandidateCard({
           </ul>
           {candidate.risk?.ruleHits && candidate.risk.ruleHits.length > 0 && (
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-[var(--text-muted)]">{t("governance.ruleHits")}:</span>
+              <span className="text-xs text-[var(--text-muted)]">{t("governance.ruleHits")}:</span>
               {candidate.risk.ruleHits.map((rule) => (
                 <Badge key={rule} tone="accent">
                   {rule}
@@ -153,28 +175,58 @@ export default function CandidateCard({
         </div>
 
         <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5">
-          <div className="mb-2 flex items-center justify-between text-xs font-semibold text-[var(--text-primary)]">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[var(--text-primary)]">
             <span>{t("governance.acceptanceTitle")}</span>
-            {acceptance && (
-              <Badge tone={acceptance.passed ? "success" : "danger"}>{acceptance.passed ? "PASS" : "FAIL"}</Badge>
-            )}
+            <span className="flex items-center gap-2">
+              {acceptanceTime && (
+                <span className="text-xs font-normal text-[var(--text-muted)]">
+                  {t("governance.acceptanceRunAt", { time: acceptanceTime })}
+                </span>
+              )}
+              {acceptance && (
+                <Badge tone={acceptance.passed ? "success" : "danger"}>{acceptance.passed ? "PASS" : "FAIL"}</Badge>
+              )}
+            </span>
           </div>
-          {acceptance?.cases?.length ? (
+          {acceptance && !acceptance.passed && (
+            <p className="mb-2 text-xs leading-relaxed text-[var(--danger-fg)]">
+              {acceptanceUnexplained
+                ? t("governance.acceptanceUnexplained")
+                : t("governance.acceptanceFailedHint")}
+            </p>
+          )}
+          {acceptanceCases.length ? (
             <div className="space-y-1.5 text-xs">
-              {acceptance.cases.map((testCase) => (
-                <div
-                  key={testCase.name}
-                  className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px]"
-                >
-                  <span className="truncate text-[var(--text-primary)]">{testCase.name}</span>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <Badge tone={testCase.httpOk ? "success" : "danger"}>
-                      HTTP {testCase.httpOk ? "OK" : "ERR"}
-                    </Badge>
-                    <Badge tone={testCase.mcpOk ? "success" : "danger"}>MCP {testCase.mcpOk ? "OK" : "ERR"}</Badge>
+              {acceptanceCases.map((testCase) => {
+                const caseFailed = !testCase.passed || !testCase.httpOk || !testCase.mcpOk;
+                const failureDetail = testCase.error
+                  || (testCase.passed ? `HTTP ${testCase.httpStatus}` : t("governance.acceptanceCaseFailed"));
+                return (
+                  <div
+                    key={testCase.name}
+                    className={`rounded-md border px-2.5 py-1.5 font-mono text-xs ${
+                      caseFailed
+                        ? "border-[var(--danger-border)] bg-[var(--danger-soft)]"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[var(--text-primary)]">{testCase.name}</span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Badge tone={testCase.httpOk ? "success" : "danger"}>
+                          HTTP {testCase.httpOk ? "OK" : "ERR"}
+                        </Badge>
+                        <Badge tone={testCase.mcpOk ? "success" : "danger"}>MCP {testCase.mcpOk ? "OK" : "ERR"}</Badge>
+                      </div>
+                    </div>
+                    {caseFailed && (
+                      <div className="mt-1 truncate text-xs text-[var(--danger-fg)]" title={testCase.error || failureDetail}>
+                        {failureDetail}
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <p className="text-xs text-[var(--text-muted)]">{t("common.noData")}</p>

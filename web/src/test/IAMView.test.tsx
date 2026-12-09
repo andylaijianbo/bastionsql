@@ -129,7 +129,7 @@ describe("IAMView", () => {
     renderIAM(["iam:manage"]);
 
     await screen.findByText("Create / Update Account");
-    await user.type(screen.getByPlaceholderText("Display Name"), "Engineer One");
+    await user.type(screen.getByLabelText("Display Name"), "Engineer One");
     await user.click(screen.getByRole("button", { name: /Save Account/ }));
 
     expect(await screen.findByText("Saved account eng-1")).toBeInTheDocument();

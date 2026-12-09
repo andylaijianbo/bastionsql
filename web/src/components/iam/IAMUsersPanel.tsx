@@ -11,6 +11,7 @@ import {
   btnDangerSmCls,
   btnPrimaryCls,
   btnSecondaryCls,
+  fieldLabelCls,
   inputCls,
   selectCls,
 } from "../ui";
@@ -126,7 +127,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+              <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-xs uppercase tracking-wider text-[var(--text-muted)]">
                 <th className="px-4 py-2.5 font-semibold">{t("iam.userId")}</th>
                 <th className="px-4 py-2.5 font-semibold">{t("iam.userRoles")}</th>
                 <th className="px-4 py-2.5 font-semibold">{t("iam.department")} / {t("iam.region")}</th>
@@ -141,7 +142,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
                   <tr key={acc.id} className="border-b border-[var(--border-subtle)]/70 last:border-b-0 hover:bg-[var(--bg-hover)]">
                     <td className="px-4 py-2.5">
                       <div className="font-mono font-semibold text-[var(--text-primary)]">{acc.id}</div>
-                      <div className="text-[11px] text-[var(--text-muted)]">{acc.name}</div>
+                      <div className="text-xs text-[var(--text-muted)]">{acc.name}</div>
                     </td>
                     <td className="px-4 py-2.5">
                       <div className="flex flex-wrap gap-1">
@@ -150,7 +151,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
                         ))}
                       </div>
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-[11px] text-[var(--text-secondary)]">
+                    <td className="px-4 py-2.5 font-mono text-xs text-[var(--text-secondary)]">
                       {[acc.department || "-", acc.region || "-"].join(" / ")}
                     </td>
                     <td className="px-4 py-2.5">
@@ -166,7 +167,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
                             setTokenAccount(acc.id);
                             setIssuedToken("");
                           }}
-                          className={`${btnSecondaryCls} whitespace-nowrap px-2.5 py-1 text-[11px]`}
+                          className={`${btnSecondaryCls} whitespace-nowrap px-2.5 py-1 text-xs`}
                         >
                           <KeyRound className="h-3 w-3 shrink-0" />
                           {t("iam.tokensBtn")}
@@ -176,7 +177,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
                           disabled={busy || (isSelf && acc.status === "active")}
                           title={isSelf ? t("iam.selfDisableGuard") : undefined}
                           onClick={() => void handleToggleStatus(acc)}
-                          className={`${btnSecondaryCls} whitespace-nowrap px-2.5 py-1 text-[11px]`}
+                          className={`${btnSecondaryCls} whitespace-nowrap px-2.5 py-1 text-xs`}
                         >
                           {acc.status === "active" ? <UserX className="h-3 w-3 shrink-0" /> : <UserCheck className="h-3 w-3 shrink-0" />}
                           {acc.status === "active" ? t("iam.disableBtn") : t("iam.enableBtn")}
@@ -195,22 +196,46 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
         <Panel title={t("iam.createUserTitle")}>
           <form onSubmit={handleSaveUser} className="space-y-2.5">
             <div className="grid gap-2.5 sm:grid-cols-2">
-              <input value={uId} onChange={(e) => setUId(e.target.value)} placeholder={`${t("iam.userId")} (eng-1)`} className={`${inputCls} font-mono`} />
-              <input value={uName} onChange={(e) => setUName(e.target.value)} placeholder={t("iam.userName")} required className={inputCls} />
+              <div>
+                <label htmlFor="iam-user-id" className={fieldLabelCls}>{t("iam.userId")}</label>
+                <input id="iam-user-id" value={uId} onChange={(e) => setUId(e.target.value)} placeholder="eng-1" className={`${inputCls} font-mono`} />
+              </div>
+              <div>
+                <label htmlFor="iam-user-name" className={fieldLabelCls}>{t("iam.userName")}</label>
+                <input id="iam-user-name" value={uName} onChange={(e) => setUName(e.target.value)} placeholder="Alice Chen" required className={inputCls} />
+              </div>
             </div>
             <div className="grid gap-2.5 sm:grid-cols-2">
-              <select value={uKind} onChange={(e) => setUKind(e.target.value)} className={selectCls}>
-                <option value="human">human</option>
-                <option value="service">service</option>
-              </select>
-              <input value={uRoles} onChange={(e) => setURoles(e.target.value)} placeholder="author, reviewer" className={`${inputCls} font-mono`} />
+              <div>
+                <label htmlFor="iam-user-kind" className={fieldLabelCls}>{t("iam.userKind")}</label>
+                <select id="iam-user-kind" value={uKind} onChange={(e) => setUKind(e.target.value)} className={`${selectCls} w-full`}>
+                  <option value="human">human</option>
+                  <option value="service">service</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="iam-user-roles" className={fieldLabelCls}>{t("iam.userRoles")}</label>
+                <input id="iam-user-roles" value={uRoles} onChange={(e) => setURoles(e.target.value)} placeholder="author, reviewer" className={`${inputCls} font-mono`} />
+              </div>
             </div>
             <div className="grid gap-2.5 sm:grid-cols-3">
-              <input value={uTeam} onChange={(e) => setUTeam(e.target.value)} placeholder={t("iam.team")} className={inputCls} />
-              <input value={uDept} onChange={(e) => setUDept(e.target.value)} placeholder={t("iam.department")} className={inputCls} />
-              <input value={uRegion} onChange={(e) => setURegion(e.target.value)} placeholder={t("iam.region")} className={inputCls} />
+              <div>
+                <label htmlFor="iam-user-team" className={fieldLabelCls}>{t("iam.team")}</label>
+                <input id="iam-user-team" value={uTeam} onChange={(e) => setUTeam(e.target.value)} placeholder="platform" className={inputCls} />
+              </div>
+              <div>
+                <label htmlFor="iam-user-dept" className={fieldLabelCls}>{t("iam.department")}</label>
+                <input id="iam-user-dept" value={uDept} onChange={(e) => setUDept(e.target.value)} placeholder="engineering" className={inputCls} />
+              </div>
+              <div>
+                <label htmlFor="iam-user-region" className={fieldLabelCls}>{t("iam.region")}</label>
+                <input id="iam-user-region" value={uRegion} onChange={(e) => setURegion(e.target.value)} placeholder="cn-east" className={inputCls} />
+              </div>
             </div>
-            <input type="password" value={uPass} onChange={(e) => setUPass(e.target.value)} placeholder={t("iam.passwordOptional")} className={inputCls} />
+            <div>
+              <label htmlFor="iam-user-password" className={fieldLabelCls}>{t("iam.passwordOptional")}</label>
+              <input id="iam-user-password" type="password" autoComplete="new-password" value={uPass} onChange={(e) => setUPass(e.target.value)} className={inputCls} />
+            </div>
             <button type="submit" disabled={busy} className={btnPrimaryCls}>
               <Plus className="h-3.5 w-3.5" />
               {t("iam.saveUserBtn")}
@@ -223,7 +248,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
             {issuedToken && (
               <div className="mb-3 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-soft)] p-3 text-xs">
                 <div className="font-medium text-[var(--warning-fg)]">{t("iam.issuedTokenBanner")}</div>
-                <div className="mt-2 flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)]">
+                <div className="mt-2 flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]">
                   <span className="truncate">{issuedToken}</span>
                   <CopyButton value={issuedToken} label={t("common.copy")} copiedLabel={t("common.copied")} />
                 </div>
@@ -243,7 +268,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
               </button>
             </form>
 
-            <div className="max-h-48 space-y-1.5 overflow-y-auto font-mono text-[11px]">
+            <div className="max-h-48 space-y-1.5 overflow-y-auto font-mono text-xs">
               {(tokensQ.data?.items || []).map((tok) => (
                 <div
                   key={tok.id}
@@ -256,7 +281,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
                         {tok.revokedAt ? t("iam.revokedBadge") : t("iam.activeBadge")}
                       </Badge>
                     </div>
-                    <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                    <div className="mt-0.5 text-xs text-[var(--text-muted)]">
                       {`${tok.prefix}... | ${tok.id}`}
                     </div>
                   </div>

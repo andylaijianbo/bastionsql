@@ -42,7 +42,7 @@ export default function CatalogDocumentation({
       <div
         role="tablist"
         aria-label={t("catalog.docChannelsLabel")}
-        className="flex flex-wrap gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 w-fit"
+        className="flex w-fit max-w-full flex-nowrap gap-1.5 overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
       >
         {(
           [
@@ -60,7 +60,7 @@ export default function CatalogDocumentation({
               role="tab"
               aria-selected={active}
               onClick={() => onDocTabChange(item.id)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                 active
                   ? "bg-[var(--accent-soft)] text-[var(--accent-fg)] ring-1 ring-inset ring-[var(--accent-border)]"
                   : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -116,7 +116,7 @@ export default function CatalogDocumentation({
               {(definition.params || []).length > 0 ? (
                 <table className="w-full border-collapse text-left font-mono text-xs">
                   <thead>
-                    <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] text-[var(--text-muted)]">
+                    <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-xs text-[var(--text-muted)]">
                       <th className="px-3.5 py-2 font-medium">{t("common.name")}</th>
                       <th className="px-3.5 py-2 font-medium">{t("catalog.paramTypeSource")}</th>
                       <th className="px-3.5 py-2 font-medium">{t("common.rule")}</th>
@@ -151,7 +151,7 @@ export default function CatalogDocumentation({
               {(definition.fields || []).length > 0 ? (
                 <table className="w-full border-collapse text-left font-mono text-xs">
                   <thead>
-                    <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] text-[var(--text-muted)]">
+                    <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-xs text-[var(--text-muted)]">
                       <th className="px-3.5 py-2 font-medium">{t("common.field")}</th>
                       <th className="px-3.5 py-2 font-medium">{t("common.type")}</th>
                       <th className="px-3.5 py-2 font-medium">{t("common.policy")}</th>
@@ -201,7 +201,7 @@ export default function CatalogDocumentation({
               <span className="text-[var(--text-muted)]">{t("catalog.mcpEndpoint")}:</span>
               <code className="font-mono text-[var(--text-primary)]">{`${dataPlaneBase}/mcp`}</code>
             </div>
-            <pre className="max-h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-[11px] text-[var(--accent-fg)]">
+            <pre className="max-h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs text-[var(--accent-fg)]">
               {JSON.stringify(mcpSchema, null, 2)}
             </pre>
           </Panel>
@@ -210,7 +210,7 @@ export default function CatalogDocumentation({
             title={t("catalog.mcpConfigTitle")}
             action={<CopyButton value={codeSnippets.mcpRpc} label={t("common.copy")} copiedLabel={t("common.copied")} />}
           >
-            <pre className="max-h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-[11px] text-[var(--success-fg)]">
+            <pre className="max-h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs text-[var(--success-fg)]">
               {codeSnippets.mcpRpc}
             </pre>
           </Panel>
@@ -223,7 +223,7 @@ export default function CatalogDocumentation({
             title="cURL"
             action={<CopyButton value={codeSnippets.curl} label={t("common.copy")} copiedLabel={t("common.copied")} />}
           >
-            <pre className="whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-[11px] leading-relaxed text-[var(--accent-fg)]">
+            <pre className="whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs leading-relaxed text-[var(--accent-fg)]">
               {codeSnippets.curl}
             </pre>
           </Panel>
@@ -231,7 +231,7 @@ export default function CatalogDocumentation({
             title="TypeScript Fetch"
             action={<CopyButton value={codeSnippets.ts} label={t("common.copy")} copiedLabel={t("common.copied")} />}
           >
-            <pre className="whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-[11px] leading-relaxed text-[var(--success-fg)]">
+            <pre className="whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs leading-relaxed text-[var(--success-fg)]">
               {codeSnippets.ts}
             </pre>
           </Panel>
@@ -251,7 +251,7 @@ export default function CatalogDocumentation({
             )
           }
         >
-          <pre className="max-h-[420px] overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-[11px] text-[var(--accent-fg)]">
+          <pre className="max-h-[420px] overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs text-[var(--accent-fg)]">
             {openApiData ? JSON.stringify(openApiData, null, 2) : t("common.loading")}
           </pre>
         </Panel>

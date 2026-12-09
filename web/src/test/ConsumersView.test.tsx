@@ -112,7 +112,7 @@ describe("ConsumersView", () => {
     await screen.findByText("Orders Reader");
     await user.type(screen.getByPlaceholderText("Service or agent identifier"), "Reporting Agent");
     await user.selectOptions(screen.getAllByRole("combobox")[0], "service");
-    await user.type(screen.getByPlaceholderText("Owning team (optional)"), "analytics");
+    await user.type(screen.getByLabelText("Owning team (optional)"), "analytics");
     await user.click(screen.getByRole("button", { name: "Create Consumer" }));
 
     await waitFor(() => {

@@ -97,11 +97,11 @@ export default function CatalogDirectoryRail({
                 >
                   {item.name || item.id}
                 </span>
-                <span className="tabular-nums shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                <span className="tabular-nums shrink-0 font-mono text-xs text-[var(--text-muted)]">
                   v{item.activeReleaseNo}
                 </span>
               </div>
-              <div className="mt-1 truncate font-mono text-[10px] text-[var(--text-muted)]">
+              <div className="mt-1 truncate font-mono text-xs text-[var(--text-muted)]">
                 /svc{item.definition?.api.path || `/${item.id}`}
               </div>
               <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
@@ -110,7 +110,7 @@ export default function CatalogDirectoryRail({
                   {item.definition?.api.toolset && <Badge tone="neutral">{item.definition.api.toolset}</Badge>}
                   {item.definition?.api.deprecated && <Badge tone="danger">{t("catalogExt.deprecatedBadge")}</Badge>}
                 </div>
-                <span className="tabular-nums font-mono text-[10px] text-[var(--text-muted)]">
+                <span className="tabular-nums font-mono text-xs text-[var(--text-muted)]">
                   {`${boundCount} ${t("catalog.boundConsumers")}`}
                 </span>
               </div>

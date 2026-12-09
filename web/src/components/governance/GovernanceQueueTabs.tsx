@@ -39,7 +39,7 @@ export default function GovernanceQueueTabs({
       >
         <FileCheck2 className="h-3.5 w-3.5" />
         <span>{t("governance.tabCandidates")}</span>
-        <span className="tabular-nums font-mono text-[10px] opacity-80">{candidateCount}</span>
+        <span className="tabular-nums font-mono text-xs opacity-80">{candidateCount}</span>
       </button>
       <button
         type="button"
@@ -51,7 +51,7 @@ export default function GovernanceQueueTabs({
         <KeyRound className="h-3.5 w-3.5" />
         <span>{t("governance.tabAccessRequests")}</span>
         {pendingAccessCount > 0 && (
-          <span className="tabular-nums rounded-full bg-[var(--warning-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--warning-fg)]">
+          <span className="tabular-nums rounded-full bg-[var(--warning-soft)] px-1.5 py-0.5 font-mono text-xs font-semibold text-[var(--warning-fg)]">
             {pendingAccessCount}
           </span>
         )}

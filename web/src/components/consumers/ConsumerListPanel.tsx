@@ -2,7 +2,7 @@ import type { FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Key, Plus, Users } from "lucide-react";
 import type { ConsumerItem } from "../../api/client";
-import { Badge, EmptyState, Panel, btnDangerSmCls, btnPrimaryCls, btnSecondaryCls, inputCls, selectCls } from "../ui";
+import { Badge, EmptyState, Panel, btnDangerSmCls, btnPrimaryCls, btnSecondaryCls, fieldLabelCls, inputCls, selectCls } from "../ui";
 
 interface ConsumerListPanelProps {
   consumers: ConsumerItem[];
@@ -39,36 +39,51 @@ export default function ConsumerListPanel({
 
   return (
     <Panel title={t("nav.consumers")}>
-      <form onSubmit={onCreate} className="mb-4 space-y-2">
-        <div className="grid gap-2 sm:grid-cols-[1fr_100px_1fr_auto]">
-          <input
-            value={newName}
-            onChange={(e) => onNameChange(e.target.value)}
-            placeholder={t("consumers.consumerNamePlaceholder")}
-            className={inputCls}
-          />
-          <select value={newKind} onChange={(e) => onKindChange(e.target.value)} className={selectCls}>
-            <option value="agent">agent</option>
-            <option value="service">service</option>
-            <option value="app">app</option>
-          </select>
-          <input
-            value={newTeam}
-            onChange={(e) => onTeamChange(e.target.value)}
-            placeholder={t("consumers.teamPlaceholder")}
-            className={inputCls}
-          />
-          <button type="submit" className={btnPrimaryCls}>
+      <form onSubmit={onCreate} className="mb-4 space-y-2.5">
+        <div className="grid gap-2 sm:grid-cols-[1fr_110px_1fr_auto] sm:items-end">
+          <div>
+            <label htmlFor="consumer-name" className={fieldLabelCls}>{t("consumers.nameLabel")}</label>
+            <input
+              id="consumer-name"
+              value={newName}
+              onChange={(e) => onNameChange(e.target.value)}
+              placeholder={t("consumers.consumerNamePlaceholder")}
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label htmlFor="consumer-kind" className={fieldLabelCls}>{t("consumers.kindLabel")}</label>
+            <select id="consumer-kind" value={newKind} onChange={(e) => onKindChange(e.target.value)} className={`${selectCls} w-full`}>
+              <option value="agent">agent</option>
+              <option value="service">service</option>
+              <option value="app">app</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="consumer-team" className={fieldLabelCls}>{t("consumers.teamLabel")}</label>
+            <input
+              id="consumer-team"
+              value={newTeam}
+              onChange={(e) => onTeamChange(e.target.value)}
+              placeholder="data-platform"
+              className={inputCls}
+            />
+          </div>
+          <button type="submit" className={`${btnPrimaryCls} h-[34px]`}>
             <Plus className="h-3.5 w-3.5" />
             {t("consumers.createBtn")}
           </button>
         </div>
-        <input
-          value={newCidrs}
-          onChange={(e) => onCidrsChange(e.target.value)}
-          placeholder={t("consumers.cidrsPlaceholder")}
-          className={`${inputCls} font-mono text-xs`}
-        />
+        <div>
+          <label htmlFor="consumer-cidrs" className={fieldLabelCls}>{t("consumers.cidrsLabel")}</label>
+          <input
+            id="consumer-cidrs"
+            value={newCidrs}
+            onChange={(e) => onCidrsChange(e.target.value)}
+            placeholder={t("consumers.cidrsPlaceholder")}
+            className={`${inputCls} font-mono text-xs`}
+          />
+        </div>
       </form>
 
       {consumers.length > 0 ? (
@@ -91,7 +106,7 @@ export default function ConsumerListPanel({
                         : t("consumers.anyIpBadge")}
                     </Badge>
                   </div>
-                  <div className="tabular-nums mt-1 font-mono text-[11px] text-[var(--text-muted)]">
+                  <div className="tabular-nums mt-1 font-mono text-xs text-[var(--text-muted)]">
                     {`${consumer.id} | ${consumer.credentials?.length || 0} ${t("consumers.keysCount")}`}
                   </div>
                 </div>
@@ -114,7 +129,7 @@ export default function ConsumerListPanel({
                   {(consumer.credentials || []).map((credential) => (
                     <div
                       key={credential.id}
-                      className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]"
+                      className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs"
                     >
                       <div className="flex items-center gap-2">
                         <span className="text-[var(--text-secondary)]">{`${credential.prefix}... (${credential.name})`}</span>

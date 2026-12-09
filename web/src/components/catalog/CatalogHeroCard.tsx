@@ -57,7 +57,7 @@ export default function CatalogHeroCard({
           {meta.description && <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{meta.description}</p>}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <select
             value={environment}
             onChange={(e) => onEnvironmentChange(e.target.value as "prod" | "dev" | "test")}

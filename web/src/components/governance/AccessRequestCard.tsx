@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, XCircle } from "lucide-react";
 import type { AccessRequestItem } from "../../api/client";
-import { Badge, btnDangerCls, inputCls } from "../ui";
+import { Badge, btnDangerCls, btnSuccessCls, inputCls } from "../ui";
 import StateBadge from "./StateBadge";
 
 interface AccessRequestCardProps {
@@ -22,12 +22,12 @@ export default function AccessRequestCard({
   onReject,
 }: AccessRequestCardProps) {
   const { t } = useTranslation();
-  const strip =
-    request.state === "APPROVED"
-      ? "border-l-emerald-500"
-      : request.state === "REJECTED"
-      ? "border-l-rose-500"
-      : "border-l-blue-500";
+  let strip = "border-l-[var(--accent-fg)]";
+  if (request.state === "APPROVED") {
+    strip = "border-l-[var(--success-fg)]";
+  } else if (request.state === "REJECTED") {
+    strip = "border-l-[var(--danger-fg)]";
+  }
 
   return (
     <div
@@ -71,7 +71,7 @@ export default function AccessRequestCard({
               type="button"
               disabled={busy}
               onClick={onApprove}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-500 disabled:opacity-50"
+              className={btnSuccessCls}
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               {t("governance.approveGrant")}
@@ -100,7 +100,7 @@ export default function AccessRequestCard({
 
       <div className="grid gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 text-xs md:grid-cols-2">
         <div>
-          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             {t("governance.requestedFields")}
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -116,7 +116,7 @@ export default function AccessRequestCard({
           </div>
         </div>
         <div>
-          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             {t("governance.justification")}
           </div>
           <p className="text-[var(--text-primary)]">{request.reason || "-"}</p>

@@ -29,7 +29,7 @@ export default function QueryError({ queries }: { queries: readonly QueryLike[] 
         <span className="break-words">
           {t("common.loadFailed")}: {errorMessage(failed.error)}
         </span>
-        {traceId && <span className="font-mono text-[11px] opacity-80">Trace: {traceId}</span>}
+        {traceId && <span className="font-mono text-xs opacity-80">Trace: {traceId}</span>}
       </div>
       <button
         type="button"

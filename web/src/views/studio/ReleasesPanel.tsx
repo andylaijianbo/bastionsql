@@ -70,7 +70,7 @@ export function ReleasesPanel({ releases, draftSql, busy, onRollback }: Releases
     <div className="grid gap-5 xl:grid-cols-2">
       <Panel title={t("studioExt.diffTitle")}>
         {sqlDiffLines.some((l) => l.type !== "same") ? (
-          <div className="max-h-72 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-2 font-mono text-[11px]">
+          <div className="max-h-72 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-2 font-mono text-xs">
             {sqlDiffLines.map((line, i) => (
               <div key={i} className={`whitespace-pre-wrap px-2 py-0.5 ${diffLineClass(line.type)}`}>
                 {diffLinePrefix(line.type)}
@@ -97,9 +97,9 @@ export function ReleasesPanel({ releases, draftSql, busy, onRollback }: Releases
                       v{rel.releaseNo}
                     </span>
                     <Badge tone="neutral">{rel.environment}</Badge>
-                    <span className="text-[11px] text-[var(--text-muted)]">{rel.createdBy}</span>
+                    <span className="text-xs text-[var(--text-muted)]">{rel.createdBy}</span>
                   </div>
-                  <div className="mt-1 truncate font-mono text-[10px] text-[var(--text-muted)]">
+                  <div className="mt-1 truncate font-mono text-xs text-[var(--text-muted)]">
                     {rel.definitionHash}
                   </div>
                 </div>
@@ -109,7 +109,7 @@ export function ReleasesPanel({ releases, draftSql, busy, onRollback }: Releases
                     type="button"
                     disabled={busy}
                     onClick={() => onRollback(rel.releaseNo, rel.environment)}
-                    className={`${btnSecondaryCls} px-2 py-1 text-[11px]`}
+                    className={`${btnSecondaryCls} px-2 py-1 text-xs`}
                   >
                     <RotateCcw className="h-3 w-3" />
                     {t("studio.rollback")}

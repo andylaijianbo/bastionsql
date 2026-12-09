@@ -116,7 +116,7 @@ export default function CommandPalette({
           <button
             type="button"
             onClick={onClose}
-            className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]"
+            className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-muted)]"
           >
             ESC
           </button>
@@ -124,7 +124,7 @@ export default function CommandPalette({
         <div className="max-h-80 space-y-3 overflow-y-auto p-2.5">
           {matches.views.length > 0 && (
             <div>
-              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              <div className="px-2 py-1 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 {t("commandPalette.viewsHeading")}
               </div>
               <div className="space-y-0.5">
@@ -139,7 +139,7 @@ export default function CommandPalette({
                       {v.icon}
                       <span>{v.label}</span>
                     </span>
-                    <span className="font-mono text-[10px] text-[var(--text-muted)]">#{v.id}</span>
+                    <span className="font-mono text-xs text-[var(--text-muted)]">#{v.id}</span>
                   </button>
                 ))}
               </div>
@@ -148,7 +148,7 @@ export default function CommandPalette({
 
           {matches.apis.length > 0 && (
             <div>
-              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              <div className="px-2 py-1 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 {t("commandPalette.apisHeading")}
               </div>
               <div className="space-y-0.5">
@@ -160,7 +160,7 @@ export default function CommandPalette({
                     className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                   >
                     <span className="truncate font-medium">{a.name || a.id}</span>
-                    <span className="ml-2 shrink-0 font-mono text-[10px] text-[var(--accent-fg)]">
+                    <span className="ml-2 shrink-0 font-mono text-xs text-[var(--accent-fg)]">
                       {a.definition?.api.path || a.id}
                     </span>
                   </button>
@@ -170,7 +170,7 @@ export default function CommandPalette({
           )}
 
           <div>
-            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <div className="px-2 py-1 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               {t("commandPalette.actionsHeading")}
             </div>
             <div className="grid grid-cols-2 gap-1.5 px-1">

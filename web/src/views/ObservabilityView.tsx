@@ -19,7 +19,7 @@ import {
 import QueryError from "../components/QueryError";
 
 export default function ObservabilityView() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const canManageIAM = useCan("iam:manage");
   const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations });
@@ -178,7 +178,7 @@ export default function ObservabilityView() {
         <Panel title={`${t("observability.invocationsTitle")} (${filteredInv.length})`} noPad>
           {filteredInv.length > 0 ? (
             <div className="max-h-[440px] overflow-auto">
-              <table className="w-full border-collapse text-left font-mono text-[11px]">
+              <table className="w-full border-collapse text-left font-mono text-xs">
                 <thead className="sticky top-0 bg-[var(--bg-inset)]">
                   <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
                     <th className="px-3.5 py-2.5 font-medium">{t("observability.colEndpoint")}</th>
@@ -195,7 +195,7 @@ export default function ObservabilityView() {
                     >
                       <td className="px-3.5 py-2">
                         <div className="font-semibold text-[var(--text-primary)]">{inv.apiId}</div>
-                        <div className="text-[10px] text-[var(--text-muted)]">{`${inv.channel} | ${inv.environment}`}</div>
+                        <div className="text-xs text-[var(--text-muted)]">{`${inv.channel} | ${inv.environment}`}</div>
                       </td>
                       <td className="px-3.5 py-2">
                         <Badge tone={inv.outcome === "allow" ? "success" : "danger"}>
@@ -226,7 +226,7 @@ export default function ObservabilityView() {
         {/* Audit Hash Chain Ledger */}
         <Panel title={`${t("observability.auditTitle")} (${auditItems.length})`}>
           {auditItems.length > 0 ? (
-            <div className="max-h-[416px] space-y-2.5 overflow-y-auto pr-1 font-mono text-[11px]">
+            <div className="max-h-[416px] space-y-2.5 overflow-y-auto pr-1 font-mono text-xs">
               {auditItems.map((ev) => (
                 <div
                   key={ev.seq}
@@ -237,13 +237,18 @@ export default function ObservabilityView() {
                       <Badge tone="accent">{`#${ev.seq}`}</Badge>
                       <span className="font-semibold text-[var(--text-primary)]">{ev.action}</span>
                     </div>
-                    <span className="text-[var(--text-secondary)]">{ev.actorId}</span>
+                    <div className="whitespace-nowrap text-right">
+                      <div className="text-[var(--text-secondary)]">{ev.actorId}</div>
+                      <div className="tabular-nums text-xs text-[var(--text-muted)]">
+                        {formatAuditTime(ev.createdAt, i18n.language)}
+                      </div>
+                    </div>
                   </div>
                   <div className="mt-1.5 text-[var(--text-secondary)]">
                     {`${ev.resourceType}:${ev.resourceId}`}
                   </div>
                   <div className="mt-1.5 flex items-center justify-between gap-2">
-                    <span className="truncate text-[10px] text-[var(--text-muted)]">{`hmac=${ev.eventHash}`}</span>
+                    <span className="truncate text-xs text-[var(--text-muted)]">{`hmac=${ev.eventHash}`}</span>
                     <CopyButton value={ev.eventHash} label={t("common.copy")} copiedLabel={t("common.copied")} />
                   </div>
                 </div>
@@ -256,6 +261,18 @@ export default function ObservabilityView() {
       </div>
     </div>
   );
+}
+
+function formatAuditTime(iso: string, locale: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString(locale, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function StatTile({ label, value }: { label: string; value: string }) {

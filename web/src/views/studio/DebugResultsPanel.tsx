@@ -16,10 +16,10 @@ export function DebugResultsPanel({ result, view, onViewChange }: DebugResultsPa
       title={t("studio.debugResults")}
       action={
         <div className="flex flex-wrap items-center gap-2">
-          <span className="tabular-nums font-mono text-[11px] text-[var(--text-muted)]">
+          <span className="tabular-nums font-mono text-xs text-[var(--text-muted)]">
             {`rows=${String(result.meta?.rowCount ?? result.data.length)} | trace=${String(result.meta?.traceId ?? "-")}`}
           </span>
-          <div className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-0.5 text-[11px]">
+          <div className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-0.5 text-xs">
             <button
               type="button"
               onClick={() => onViewChange("table")}
@@ -73,7 +73,7 @@ export function DebugResultsPanel({ result, view, onViewChange }: DebugResultsPa
           </table>
         </div>
       ) : (
-        <pre className="max-h-72 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3 font-mono text-[11px] text-[var(--success-fg)]">
+        <pre className="max-h-72 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3 font-mono text-xs text-[var(--success-fg)]">
           {JSON.stringify(result, null, 2)}
         </pre>
       )}

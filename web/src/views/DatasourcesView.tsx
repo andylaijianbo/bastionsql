@@ -12,6 +12,7 @@ import {
   Panel,
   btnPrimaryCls,
   btnSecondaryCls,
+  fieldLabelCls,
   inputCls,
   selectCls,
 } from "../components/ui";
@@ -109,7 +110,7 @@ export default function DatasourcesView() {
                         <Badge tone="accent">{ds.dialect}</Badge>
                         <Badge tone="neutral">{ds.environment}</Badge>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-2.5 text-[11px] text-[var(--text-muted)]">
+                      <div className="mt-1 flex flex-wrap items-center gap-2.5 text-xs text-[var(--text-muted)]">
                         <span className="font-mono">{ds.id}</span>
                         <Badge tone="success">
                           <KeyRound className="h-3 w-3" />
@@ -156,32 +157,46 @@ export default function DatasourcesView() {
           >
             <form onSubmit={handleAdd} className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-3">
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={t("datasources.nameLabel")}
-                  required
-                  className={inputCls}
-                />
-                <select value={dialect} onChange={(e) => setDialect(e.target.value)} className={selectCls}>
-                  <option value="postgres">postgres</option>
-                  <option value="mysql">mysql</option>
-                  <option value="sqlite">sqlite</option>
-                  <option value="http_upstream">http_upstream</option>
-                </select>
-                <select value={env} onChange={(e) => setEnv(e.target.value)} className={selectCls}>
-                  <option value="prod">prod</option>
-                  <option value="dev">dev</option>
-                  <option value="test">test</option>
-                </select>
+                <div>
+                  <label htmlFor="ds-name" className={fieldLabelCls}>{t("datasources.nameLabel")}</label>
+                  <input
+                    id="ds-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="commerce-prod"
+                    required
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ds-dialect" className={fieldLabelCls}>{t("datasources.dialectLabel")}</label>
+                  <select id="ds-dialect" value={dialect} onChange={(e) => setDialect(e.target.value)} className={`${selectCls} w-full`}>
+                    <option value="postgres">postgres</option>
+                    <option value="mysql">mysql</option>
+                    <option value="sqlite">sqlite</option>
+                    <option value="http_upstream">http_upstream</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="ds-env" className={fieldLabelCls}>{t("datasources.envLabel")}</label>
+                  <select id="ds-env" value={env} onChange={(e) => setEnv(e.target.value)} className={`${selectCls} w-full`}>
+                    <option value="prod">prod</option>
+                    <option value="dev">dev</option>
+                    <option value="test">test</option>
+                  </select>
+                </div>
               </div>
-              <input
-                value={dsn}
-                onChange={(e) => setDsn(e.target.value)}
-                placeholder={t("datasources.dsnLabel")}
-                required
-                className={`${inputCls} font-mono`}
-              />
+              <div>
+                <label htmlFor="ds-dsn" className={fieldLabelCls}>{t("datasources.dsnLabel")}</label>
+                <input
+                  id="ds-dsn"
+                  value={dsn}
+                  onChange={(e) => setDsn(e.target.value)}
+                  placeholder="postgres://user:pass@host:5432/db"
+                  required
+                  className={`${inputCls} font-mono`}
+                />
+              </div>
               <div className="flex justify-end">
                 <button type="submit" className={btnPrimaryCls}>
                   {t("common.save")}
@@ -227,11 +242,11 @@ export default function DatasourcesView() {
                         <Table2 className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
                         {tbl.schema}.{tbl.name}
                       </span>
-                      <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
+                      <span className="tabular-nums text-xs text-[var(--text-muted)]">
                         {tbl.columns.length} {t("datasources.columnsCount")}
                       </span>
                     </div>
-                    <div className="divide-y divide-[var(--border-subtle)]/50 font-mono text-[11px]">
+                    <div className="divide-y divide-[var(--border-subtle)]/50 font-mono text-xs">
                       {tbl.columns.map((c) => (
                         <div key={c.name} className="flex items-center justify-between gap-2 px-3 py-1.5">
                           <span className="flex items-center gap-1.5 text-[var(--text-primary)]">
