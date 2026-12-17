@@ -5,10 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"strings"
 	"time"
+
+	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	"github.com/bastionsql/bastionsql/internal/store"
@@ -107,10 +108,16 @@ func (s *Store) CreateAccessRequest(ctx context.Context, ar store.AccessRequestR
 		return err
 	}
 	now := s.timeArg(time.Now().UTC())
-	return s.execBump(ctx, "access_request.created", ar.APIID, ar.ConsumerID, env, `
+	err = s.execBump(ctx, "access_request.created", ar.APIID, ar.ConsumerID, env, `
 		INSERT INTO access_requests (id, consumer_id, api_id, environment, requested_fields_json, rate_limit_per_min, reason, state, requested_by, created_at, updated_at, binding_id, requested_expires_at)
 		VALUES (?, ?, ?, ?, `+s.jsonCast("?")+`, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, ar.ID, ar.ConsumerID, ar.APIID, env, fieldsJSON, rate, ar.Reason, state, ar.RequestedBy, now, now, nullStr(ar.BindingID), s.nullTimeArg(ar.RequestedExpiresAt))
+	// Migration 0012 adds the partial unique index idx_access_pending_renewal;
+	// SQLite reports it by column, PostgreSQL by index name.
+	if err != nil && ar.BindingID != "" && (strings.Contains(err.Error(), "idx_access_pending_renewal") || strings.Contains(err.Error(), "access_requests.binding_id")) {
+		return store.ErrRenewalPending
+	}
+	return err
 }
 
 func (s *Store) GetAccessRequest(ctx context.Context, id string) (*store.AccessRequestRecord, error) {

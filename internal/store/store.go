@@ -294,6 +294,10 @@ type InvocationRecord struct {
 var ErrEditLockHeld = errorsError("BASTION_LOCK_HELD")
 var ErrNotFound = errorsError("BASTION_NOT_FOUND")
 
+// ErrRenewalPending is returned by CreateAccessRequest when the binding
+// already has a pending renewal request.
+var ErrRenewalPending = errorsError("BASTION_RENEWAL_PENDING")
+
 type ComponentRecord struct {
 	ID          string          `json:"id"`
 	Kind        string          `json:"kind"`

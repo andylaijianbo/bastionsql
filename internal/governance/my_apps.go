@@ -2,7 +2,7 @@ package governance
 
 import (
 	"context"
-	"strings"
+	"errors"
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
@@ -106,7 +106,7 @@ func (s *Service) RequestRenewal(ctx context.Context, actor *store.AccountRecord
 	req := store.AccessRequestRecord{ID: ids.New("areq_", 16), ConsumerID: c.ID, APIID: apiID, Environment: env, State: store.AccessRequestPending,
 		RequestedBy: actor.ID, RequestedFields: b.AllowedFields, RateLimitPerMin: b.RateLimitPerMin, BindingID: b.ID, RequestedExpiresAt: &expires}
 	if err := s.store.CreateAccessRequest(ctx, req); err != nil {
-		if strings.Contains(err.Error(), "idx_access_pending_renewal") || strings.Contains(err.Error(), "access_requests.binding_id") {
+		if errors.Is(err, store.ErrRenewalPending) {
 			return nil, berr.New(berr.CodeValidationFailed, "A renewal is already pending for this grant")
 		}
 		return nil, err
