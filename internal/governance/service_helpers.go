@@ -108,7 +108,13 @@ func (s *Service) appendAudit(ctx context.Context, actorID, action, resType, res
 }
 func (s *Service) auditPublish(ctx context.Context, actorID, action, resType, resID, summary string, auditMeta map[string]any, evType, apiID, env string, evPayload map[string]any) {
 	s.appendAudit(ctx, actorID, action, resType, resID, summary, auditMeta)
-	_ = s.store.EventBus().Publish(ctx, store.DomainEvent{Type: evType, APIID: apiID, Environment: env, Payload: evPayload})
+	s.publish(ctx, evType, apiID, env, evPayload)
+}
+
+// publish emits a domain event for a change whose audit the store already
+// wrote inside the change's transaction.
+func (s *Service) publish(ctx context.Context, evType, apiID, env string, payload map[string]any) {
+	_ = s.store.EventBus().Publish(ctx, store.DomainEvent{Type: evType, APIID: apiID, Environment: env, Payload: payload})
 }
 func equalRowScope(a, b *contract.AgenticConfig) bool {
 	var ra, rb *contract.RowScopeSpec

@@ -156,8 +156,19 @@ func (s *Store) GetReleaseVersion(ctx context.Context, apiID, env string, releas
 	return queryOne(ctx, s.db, s.q(`SELECT `+s.releaseCols()+` FROM releases WHERE api_id = ? AND environment = ? AND release_no = ?`), scanRelease, apiID, environment.Default(env), releaseNo)
 }
 
-func (s *Store) CreateCandidate(ctx context.Context, c store.CandidateRecord) error {
-	return s.insertCandidate(ctx, s.db, c)
+func (s *Store) CreateCandidate(ctx context.Context, c store.CandidateRecord, details map[string]any) error {
+	tx, err := s.beginAuditTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = s.insertCandidate(ctx, tx, c); err != nil {
+		return err
+	}
+	if err = s.auditChange(ctx, tx, c.ProposedBy, store.AuditCandidateProposed, "candidate", c.ID, "Release candidate proposed", details); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 type sqlWriter interface {

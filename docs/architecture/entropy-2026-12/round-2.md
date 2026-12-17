@@ -54,6 +54,7 @@
 | 2AG | CLI `context set` / `use` 支持 `-o json/yaml` | 完成 | `f73ca32` |
 | 2AH | 删除无调用的 `getCsrfToken`、`api.getReadyz`；`tableQueryDraft` 不再导出 | 完成 | `7ff7977` |
 | 2AJ | 页面级面板移到 `views/<area>/`（`GrantReviewPanel`、`ReleaseBatchesPanel`、`InvocationTrendsPanel`，以及扫描漏掉的 `IAMUsersPanel`）；`useBindingPreview` 移到 `hooks/`，`GrantedFields` 独立成文件；ADR 0044 修订；架构测试限定 components 只能按需加载单条详情 | 完成 | 见下一提交 |
+| 2AK | 候选提案（单个与批次）的 `candidate.proposed` 审计在 `CreateCandidate` / `CreateReleaseBatch` 的同一事务内写入；`MissingGovernanceAudit` 核对每个候选的提案事件；governance 只发布领域事件 | 完成 | 见下一提交 |
 | 2AI | CLI 上下文环境只填充默认值为空的 `--env`（各类 `ls` 过滤）；有自身默认值的命令（`api debug` 默认 dev、`propose` 默认 prod 等）不再被覆盖；`context set` 仅在显式传 `--environment` 时保存环境；全部 `--env` 值在 `applyContextEnv` 统一校验，删除 `consume` 的单独校验 | 完成 | 见下一提交 |
 
 ## 独立复审
@@ -84,7 +85,7 @@
 3. **[评估后保留，见下] 法定票数计算两次**：`sqlstore/api_store.go:239-253`（SQL，精确策略哈希，不排除提议人）与 `review_flow.go:102-118`（Go，空策略通配、排除提议人、ChangesRequested 否决）。存储层可能标记 APPROVED 而激活时拒绝。
 4. **[完成 2K] 发布 JSON 解码+编译重复 19 处**；`engine.compileRelease`、`releasedContract`、`CompiledCatalog` 已有能力未被复用。
 5. **[部分完成 2L：引用语法已统一；「调用 X 的工作流」两处遍历目的不同（血缘按表、影响按契约变更），保留] 工作流引用解析三套**（`contract/workflow.go:72`、`engine/workflow.go:23`、`workflow_impact.go:147` 字符串拼接）；「调用 API X 的工作流」计算两次（`lineage.go:79`、`workflow_impact.go:94`）。
-6. **[部分完成 2Q：核对 SQL 与写入方词汇统一；提案审计策略待确认，见下] 审计写入三种方式**；`MissingGovernanceAudit` 重新手写 9 个动作名与发布引用格式。
+6. **[完成 2Q/2AK] 审计写入三种方式**；`MissingGovernanceAudit` 重新手写 9 个动作名与发布引用格式。
 7. **[完成 2O] 存储层解析治理 JSON**：`sqlstore/release_batch.go:52-76` 影子定义 `CandidateRiskBundle` 并生成展示文本；`GET /release-batches` 绕过 governance。
 8. **[完成 2F] 第二个 SQL 分析器**：`httpcontrol/workbench.go:17` 新建 `sqlast.NewAnalyzer`，而 `app.Analyzer` 已构建并预热。
 9. **[完成 2E] `ActiveAt` 未全面采用**：`engine/service.go:414-419`、`engine/catalog.go:437,446` 内联判断且过期边界相反。
@@ -119,5 +120,5 @@
 ## 待确认事项
 
 - ~~问题 24 CLI 上下文环境覆盖范围~~：2026-12-17 确认「只覆盖默认值为空的命令」，已在 2AI 实施。
-- **问题 6 提案审计是否要求同事务**：激活、回滚、评审、访问决策、吊销、授权复核在业务事务内写审计，并被 `MissingGovernanceAudit` 核对；单个与批次候选提案（`draft_flow.go` 的 `auditPublish`、`release_batch.go:81`）在提交后 best-effort 写审计，`candidate.proposed` 也不在核对集合中。若提案须与其他治理动作同等可追溯，需要让 `CreateCandidate` / `CreateReleaseBatch` 接收审计明细并在事务内写入，同时把提案加入核对。需确认是否提升提案审计等级。
+- ~~问题 6~~：2026-12-17 授权按最合适方式处理，已在 2AK 实施：提案审计改为事务内写入并纳入核对。访问申请的「提交」仍是事务外 best-effort 审计（它的「决定」已在事务内并被核对），未改。原记录：**提案审计是否要求同事务**：激活、回滚、评审、访问决策、吊销、授权复核在业务事务内写审计，并被 `MissingGovernanceAudit` 核对；单个与批次候选提案（`draft_flow.go` 的 `auditPublish`、`release_batch.go:81`）在提交后 best-effort 写审计，`candidate.proposed` 也不在核对集合中。若提案须与其他治理动作同等可追溯，需要让 `CreateCandidate` / `CreateReleaseBatch` 接收审计明细并在事务内写入，同时把提案加入核对。需确认是否提升提案审计等级。
 - ~~问题 25~~：2026-12-17 确认按建议处理，已在 2AJ 实施（见 ADR 0044 修订）。原记录：**组件自取数据与 ADR 0044 冲突**：ADR 0044 规定 `components/*` 不发请求，但 `GrantReviewPanel`、`ReleaseBatchesPanel`、`InvocationTrendsPanel`、`ColumnImpact`、`BindingFieldScope`、`SandboxMock`、`CandidateCard` 自行 `useQuery`。两种收敛方式：（a）把页面级面板移到 `views/<area>/`，维持 ADR；（b）修订 ADR，允许「自带数据的功能面板」并约定它们只读自己的查询键。建议（a），但涉及目录调整，需确认。`DefinitionDiff` 的 components→views 依赖已消除（2S）。

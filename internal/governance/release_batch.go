@@ -122,7 +122,7 @@ func (s *Service) CreateBatch(ctx context.Context, actor *store.AccountRecord, r
 		return nil, err
 	}
 	for _, c := range candidates {
-		s.auditPublish(ctx, actor.ID, "candidate.proposed", "candidate", c.ID, "Batch release candidate proposed", map[string]any{"batchId": b.ID, "definitionHash": c.DefinitionHash}, "candidate.proposed", c.APIID, c.Environment, map[string]any{"batchId": b.ID, "candidateId": c.ID})
+		s.publish(ctx, "candidate.proposed", c.APIID, c.Environment, map[string]any{"batchId": b.ID, "candidateId": c.ID})
 	}
 	return s.matchingBatch(ctx, req.ID, actor.ID, fingerprint)
 }

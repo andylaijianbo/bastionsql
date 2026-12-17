@@ -9,7 +9,7 @@ import (
 )
 
 func (s *Store) CreateReleaseBatch(ctx context.Context, b store.ReleaseBatch, items []store.CandidateRecord) error {
-	tx, err := s.dialect.BeginWriteTx(ctx, s.db)
+	tx, err := s.beginAuditTx(ctx)
 	if err != nil {
 		return err
 	}
@@ -22,6 +22,10 @@ func (s *Store) CreateReleaseBatch(ctx context.Context, b store.ReleaseBatch, it
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, s.q("INSERT INTO release_batch_items(batch_id,candidate_id) VALUES(?,?)"), b.ID, c.ID); err != nil {
+			return err
+		}
+		details := map[string]any{"batchId": b.ID, "apiId": c.APIID, "environment": c.Environment, "definitionHash": c.DefinitionHash}
+		if err = s.auditChange(ctx, tx, c.ProposedBy, store.AuditCandidateProposed, "candidate", c.ID, "Batch release candidate proposed", details); err != nil {
 			return err
 		}
 	}

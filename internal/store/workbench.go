@@ -111,6 +111,8 @@ type WorkbenchStore interface {
 	MissingGovernanceAudit(context.Context) ([]MissingAudit, error)
 	RecordInvocationGap(ctx context.Context, env string, first, last time.Time) error
 	InvocationWindowIncomplete(ctx context.Context, env string, start, end time.Time) (bool, error)
+	// CreateReleaseBatch stores the batch, its candidates and one
+	// AuditCandidateProposed event per candidate in one transaction.
 	CreateReleaseBatch(context.Context, ReleaseBatch, []CandidateRecord) error
 	ReleaseBatches(context.Context, string) ([]ReleaseBatch, error)
 	ActivateCandidates(context.Context, []CandidateRecord, string, string) error

@@ -242,6 +242,7 @@ func (s *Store) MissingGovernanceAudit(ctx context.Context) ([]store.MissingAudi
  FROM releases r WHERE candidate_id LIKE '` + store.RollbackCandidatePrefix + `%' OR EXISTS (SELECT 1 FROM candidates c WHERE c.id=r.candidate_id)
  UNION ALL SELECT 'access_request', CASE state WHEN '` + store.AccessRequestApproved + `' THEN '` + store.AuditAccessRequestDecided(store.AccessRequestApproved) + `' ELSE '` + store.AuditAccessRequestDecided(store.AccessRequestRejected) + `' END, id
  FROM access_requests WHERE state IN ('` + store.AccessRequestApproved + `','` + store.AccessRequestRejected + `')
+ UNION ALL SELECT 'candidate','` + store.AuditCandidateProposed + `',id FROM candidates
  UNION ALL SELECT 'approval', 'candidate.review', id FROM approvals
  UNION ALL SELECT 'binding','` + store.AuditBindingRevoked + `',id FROM access_bindings WHERE revoked_at IS NOT NULL
  UNION ALL SELECT 'grant_review','` + store.AuditGrantReviewed + `',id FROM grant_reviews

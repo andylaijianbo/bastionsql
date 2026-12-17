@@ -203,12 +203,11 @@ func (s *Service) propose(ctx context.Context, actor *store.AccountRecord, via, 
 	if err := s.checkCandidateContracts(ctx, &cand, &risk, capIR, cases); err != nil {
 		return nil, nil, err
 	}
-	if err := s.store.CreateCandidate(ctx, cand); err != nil {
+	auditDetails := map[string]any{"apiId": apiID, "environment": env, "via": via, "baseReleaseNo": baseNo, "definitionHash": defHash, "riskLevel": risk.RiskLevel}
+	if err := s.store.CreateCandidate(ctx, cand, auditDetails); err != nil {
 		return nil, nil, err
 	}
-	s.auditPublish(ctx, actor.ID, "candidate.proposed", "candidate", cand.ID, "Release candidate proposed",
-		map[string]any{"apiId": apiID, "environment": env, "via": via, "baseReleaseNo": baseNo, "definitionHash": defHash, "riskLevel": risk.RiskLevel},
-		"candidate.proposed", apiID, env, map[string]any{"candidateId": cand.ID, "riskLevel": risk.RiskLevel})
+	s.publish(ctx, "candidate.proposed", apiID, env, map[string]any{"candidateId": cand.ID, "riskLevel": risk.RiskLevel})
 	return &cand, &risk, nil
 }
 

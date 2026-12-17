@@ -15,6 +15,7 @@ const (
 	AuditGrantReviewed       = "grant.reviewed"
 	AuditTokenRevoked        = "account.token_revoked"
 	AuditCredentialRevoked   = "consumer.credential_revoked"
+	AuditCandidateProposed   = "candidate.proposed"
 	auditCandidatePrefix     = "candidate."
 	auditAccessRequestPrefix = "access_request."
 )

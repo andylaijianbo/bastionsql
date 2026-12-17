@@ -392,7 +392,9 @@ type Store interface {
 	ListActiveReleases(ctx context.Context) ([]ReleaseRecord, error)
 	ListReleases(ctx context.Context, apiID, env string) ([]ReleaseRecord, error)
 	GetReleaseVersion(ctx context.Context, apiID, env string, releaseNo int) (*ReleaseRecord, error)
-	CreateCandidate(ctx context.Context, cand CandidateRecord) error
+	// CreateCandidate stores the candidate and its AuditCandidateProposed
+	// event, with details as metadata, in one transaction.
+	CreateCandidate(ctx context.Context, cand CandidateRecord, details map[string]any) error
 	GetCandidate(ctx context.Context, id string) (*CandidateRecord, error)
 	ListCandidates(ctx context.Context, apiID string) ([]CandidateRecord, error)
 	UpdateCandidateState(ctx context.Context, id, state string, riskJSON json.RawMessage) error
