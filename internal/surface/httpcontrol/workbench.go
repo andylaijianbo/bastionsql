@@ -5,16 +5,12 @@ import (
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
-	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/go-chi/chi/v5"
 	"net/http"
 	"strconv"
-	"sync"
 	"time"
 )
-
-var lineageAnalyzer = sync.OnceValues(func() (*sqlast.Analyzer, error) { return sqlast.NewAnalyzer(256, 2) })
 
 func (h *Handler) mountWorkbench(api chi.Router) {
 	api.Get("/release-batches", h.requireAnyPerm("Release author or reviewer permission required", func(w http.ResponseWriter, r *http.Request) {
@@ -28,13 +24,8 @@ func (h *Handler) mountWorkbench(api chi.Router) {
 		return h.gov.ActivateBatch(r.Context(), a, chi.URLParam(r, "id"))
 	}))
 	api.Get("/datasources/{id}/downstream", h.requireAnyPerm("Schema inspection permission required", func(w http.ResponseWriter, r *http.Request) {
-		analyzer, err := lineageAnalyzer()
-		if err != nil {
-			writeRes(w, r, nil, err)
-			return
-		}
 		q := r.URL.Query()
-		items, err := h.gov.DownstreamAPIs(r.Context(), analyzer, chi.URLParam(r, "id"), q.Get("schema"), q.Get("table"), q.Get("column"))
+		items, err := h.gov.DownstreamAPIs(r.Context(), chi.URLParam(r, "id"), q.Get("schema"), q.Get("table"), q.Get("column"))
 		writeRes(w, r, map[string]any{"items": items}, err)
 	}, rbac.PermDatasourceManage, rbac.PermAPIEdit, rbac.PermAPIApprove))
 	api.Get("/grant-reviews", h.requireAnyPerm("Grant review permission required", func(w http.ResponseWriter, r *http.Request) {

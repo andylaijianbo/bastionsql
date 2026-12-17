@@ -213,7 +213,7 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 			HTTPClient:  oidcClient,
 		}))
 	}
-	govSvc := governance.NewService(st, pol, governance.Options{InvocationRetentionDays: cfg.InvocationRetentionDays, AllowSelfApproval: cfg.AllowSelfApproval, EditLockTTL: 5 * time.Minute})
+	govSvc := governance.NewService(st, pol, governance.Options{InvocationRetentionDays: cfg.InvocationRetentionDays, AllowSelfApproval: cfg.AllowSelfApproval, EditLockTTL: 5 * time.Minute, Analyzer: analyzer})
 	whClient := &http.Client{
 		Transport:     &http.Transport{DialContext: netGuard.DialContext},
 		Timeout:       5 * time.Second,

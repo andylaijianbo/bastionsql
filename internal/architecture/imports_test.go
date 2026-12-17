@@ -47,6 +47,11 @@ var importRules = []importRule{
 		ModulePrefix: []string{"internal/surface/", "internal/engine/", "internal/governance/"},
 		Why:          "store is a low-level contract; upper layers depend on it, not the reverse",
 	},
+	{
+		From:         "internal/surface",
+		ModulePrefix: []string{"internal/kernel/sqlast"},
+		Why:          "SQL analysis belongs to engine and governance, which share the app's warmed analyzer",
+	},
 }
 
 // cryptoRandAllowlist lists packages allowed to call crypto/rand directly.

@@ -6,7 +6,6 @@ import (
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"strings"
 	"time"
@@ -26,7 +25,8 @@ type ApplicationOwner struct {
 	Team string `json:"team"`
 }
 
-func (s *Service) DownstreamAPIs(ctx context.Context, an *sqlast.Analyzer, dsID, schema, table, column string) ([]DownstreamAPI, error) {
+func (s *Service) DownstreamAPIs(ctx context.Context, dsID, schema, table, column string) ([]DownstreamAPI, error) {
+	an := s.analyzer
 	ds, _, err := s.store.GetDatasource(ctx, dsID)
 	if err != nil {
 		return nil, err

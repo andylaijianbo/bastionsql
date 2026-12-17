@@ -11,6 +11,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
+	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
@@ -23,6 +24,9 @@ type Options struct {
 	InvocationRetentionDays int
 	AllowSelfApproval       bool
 	EditLockTTL             time.Duration
+	// Analyzer parses released SQL for lineage. The app passes its shared,
+	// warmed analyzer; nil builds a small private one.
+	Analyzer *sqlast.Analyzer
 }
 
 type ImpactDiff struct {
@@ -86,6 +90,7 @@ type Service struct {
 	runner            AcceptanceChannelRunner
 	allowSelfApproval bool
 	editLockTTL       time.Duration
+	analyzer          *sqlast.Analyzer
 	roleMu            sync.RWMutex
 	roleCache         map[string]map[string]bool
 	roleSeq           uint64
@@ -97,7 +102,11 @@ func NewService(st store.Store, pol *policy.Policy, opts Options) *Service {
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
-	return &Service{retentionDays: opts.InvocationRetentionDays, store: st, policy: pol, allowSelfApproval: opts.AllowSelfApproval, editLockTTL: ttl}
+	analyzer := opts.Analyzer
+	if analyzer == nil {
+		analyzer, _ = sqlast.NewAnalyzer(256, 2) // NewAnalyzer never fails.
+	}
+	return &Service{retentionDays: opts.InvocationRetentionDays, store: st, policy: pol, allowSelfApproval: opts.AllowSelfApproval, editLockTTL: ttl, analyzer: analyzer}
 }
 
 func (s *Service) SetAcceptanceRunner(r AcceptanceChannelRunner) {
