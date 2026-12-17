@@ -67,8 +67,8 @@ func containsCredential(value any) bool {
 }
 
 func (s *Service) SaveSandboxCase(ctx context.Context, actor *store.AccountRecord, apiID string, input SandboxCase) error {
-	if !s.HasPermission(ctx, actor, rbac.PermAPIEdit) {
-		return berr.New(berr.CodeForbidden, "api:edit permission required")
+	if err := s.requireAny(ctx, actor, rbac.PermAPIEdit); err != nil {
+		return err
 	}
 	if err := s.checkEditLock(ctx, apiID, actor.ID); err != nil {
 		return err

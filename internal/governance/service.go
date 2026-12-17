@@ -220,6 +220,21 @@ func (s *Service) HasPermission(ctx context.Context, acc *store.AccountRecord, p
 	return false
 }
 
+// requireAny returns a BASTION_FORBIDDEN error unless the actor holds at
+// least one of perms. Governance entry points use it so permission failures
+// read the same whichever operation raised them.
+func (s *Service) requireAny(ctx context.Context, acc *store.AccountRecord, perms ...string) error {
+	for _, p := range perms {
+		if s.HasPermission(ctx, acc, p) {
+			return nil
+		}
+	}
+	if len(perms) == 1 {
+		return berr.New(berr.CodeForbidden, perms[0]+" permission required", map[string]any{"required": perms})
+	}
+	return berr.New(berr.CodeForbidden, "One of "+strings.Join(perms, ", ")+" permissions required", map[string]any{"required": perms})
+}
+
 func (s *Service) checkEditLock(ctx context.Context, apiID, actorID string) error {
 	lock, err := s.store.GetEditLock(ctx, apiID)
 	if err != nil {

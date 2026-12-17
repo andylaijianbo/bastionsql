@@ -26,8 +26,8 @@ func (s *Service) CreateAPIDraft(ctx context.Context, actor *store.AccountRecord
 }
 
 func (s *Service) putDraft(ctx context.Context, actor *store.AccountRecord, via, apiID string, def contract.APIDefinition, acceptanceCases []AcceptanceCase, createOnly bool) (*store.APIRecord, *contract.CapabilityIR, error) {
-	if !s.HasPermission(ctx, actor, rbac.PermAPIEdit) {
-		return nil, nil, berr.New(berr.CodeForbidden, "Account does not have api:edit permission")
+	if err := s.requireAny(ctx, actor, rbac.PermAPIEdit); err != nil {
+		return nil, nil, err
 	}
 	if apiID = strings.TrimSpace(apiID); apiID == "" {
 		apiID = strings.TrimSpace(def.API.ID)
@@ -74,8 +74,8 @@ func (s *Service) putDraft(ctx context.Context, actor *store.AccountRecord, via,
 }
 
 func (s *Service) AcquireEditLock(ctx context.Context, actor *store.AccountRecord, apiID string) (*store.EditLockRecord, error) {
-	if !s.HasPermission(ctx, actor, rbac.PermAPIEdit) {
-		return nil, berr.New(berr.CodeForbidden, "Account does not have api:edit permission")
+	if err := s.requireAny(ctx, actor, rbac.PermAPIEdit); err != nil {
+		return nil, err
 	}
 	lock, err := s.store.AcquireEditLock(ctx, apiID, actor.ID, actor.Name, s.editLockTTL)
 	if errors.Is(err, store.ErrEditLockHeld) {
@@ -106,8 +106,8 @@ func (s *Service) ReleaseEditLock(ctx context.Context, actor *store.AccountRecor
 }
 
 func (s *Service) ProposeCandidate(ctx context.Context, actor *store.AccountRecord, via, apiID, env string, def contract.APIDefinition, extraCases []AcceptanceCase) (*store.CandidateRecord, *CandidateRiskBundle, error) {
-	if !s.HasPermission(ctx, actor, rbac.PermAPIPropose) {
-		return nil, nil, berr.New(berr.CodeForbidden, "Account does not have api:propose permission")
+	if err := s.requireAny(ctx, actor, rbac.PermAPIPropose); err != nil {
+		return nil, nil, err
 	}
 	return s.propose(ctx, actor, via, apiID, env, def, extraCases, nil, nil, "")
 }
@@ -213,8 +213,8 @@ func (s *Service) propose(ctx context.Context, actor *store.AccountRecord, via, 
 }
 
 func (s *Service) RunCandidateAcceptance(ctx context.Context, actor *store.AccountRecord, candID string) (*store.CandidateRecord, *AcceptanceReport, error) {
-	if !s.HasPermission(ctx, actor, rbac.PermAPIEdit) {
-		return nil, nil, berr.New(berr.CodeForbidden, "Account does not have api:edit permission")
+	if err := s.requireAny(ctx, actor, rbac.PermAPIEdit); err != nil {
+		return nil, nil, err
 	}
 	cand, err := s.getCandidateOrErr(ctx, candID)
 	if err != nil {

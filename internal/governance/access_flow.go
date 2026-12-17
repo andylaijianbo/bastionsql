@@ -15,8 +15,8 @@ import (
 )
 
 func (s *Service) SubmitAccessRequest(ctx context.Context, actor *store.AccountRecord, consumerID, apiID, env string, requestedFields []string, rateLimitPerMin int, reason string) (*store.AccessRequestRecord, error) {
-	if !s.HasPermission(ctx, actor, rbac.PermAccessRequest) {
-		return nil, berr.New(berr.CodeForbidden, "access:request permission is required to submit access requests")
+	if err := s.requireAny(ctx, actor, rbac.PermAccessRequest); err != nil {
+		return nil, err
 	}
 	consumerID, apiID = strings.TrimSpace(consumerID), strings.TrimSpace(apiID)
 	if consumerID == "" || apiID == "" {

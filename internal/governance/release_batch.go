@@ -37,8 +37,8 @@ func (s *Service) matchingBatch(ctx context.Context, id, actor, fingerprint stri
 }
 
 func (s *Service) CreateBatch(ctx context.Context, actor *store.AccountRecord, req BatchPromotionRequest) (*store.ReleaseBatch, error) {
-	if !s.HasPermission(ctx, actor, rbac.PermAPIPropose) {
-		return nil, berr.New(berr.CodeForbidden, "api:propose permission required")
+	if err := s.requireAny(ctx, actor, rbac.PermAPIPropose); err != nil {
+		return nil, err
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	if !batchIDPattern.MatchString(req.ID) || req.Name == "" || len(req.Name) > 160 || len(req.Items) < 2 || len(req.Items) > 50 {
@@ -103,8 +103,8 @@ func batchItemError(apiID string, err error) error {
 }
 
 func (s *Service) ActivateBatch(ctx context.Context, actor *store.AccountRecord, id string) (*store.ReleaseBatch, error) {
-	if !s.HasPermission(ctx, actor, rbac.PermAPIActivate) {
-		return nil, berr.New(berr.CodeForbidden, "api:activate permission required")
+	if err := s.requireAny(ctx, actor, rbac.PermAPIActivate); err != nil {
+		return nil, err
 	}
 	batches, err := s.store.ReleaseBatches(ctx, id)
 	if err != nil {

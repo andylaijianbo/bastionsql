@@ -46,8 +46,8 @@ type ApplicationSmoke struct {
 // The verifier accepts trace references, never credentials, response bodies
 // or a caller-supplied pass/fail flag.
 func (s *Service) RecordApplicationSmoke(ctx context.Context, actor *store.AccountRecord, id string, in SmokeRequest) (*ApplicationSmoke, error) {
-	if !s.HasPermission(ctx, actor, rbac.PermAPIApprove) && !s.HasPermission(ctx, actor, rbac.PermAPIEdit) {
-		return nil, berr.New(berr.CodeForbidden, "Author or reviewer permission required")
+	if err := s.requireAny(ctx, actor, rbac.PermAPIApprove, rbac.PermAPIEdit); err != nil {
+		return nil, err
 	}
 	if in.ConsumerID == "" || len(in.ExpectedFields) == 0 || in.HTTPTraceID == "" || in.MCPTraceID == "" || in.HTTPTraceID == in.MCPTraceID {
 		return nil, berr.New(berr.CodeValidationFailed, "An application, expected fields and two distinct smoke trace IDs are required")

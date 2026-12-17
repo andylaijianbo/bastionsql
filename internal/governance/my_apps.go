@@ -28,8 +28,8 @@ func ownsApplication(actor *store.AccountRecord, consumer store.ConsumerRecord, 
 
 func (s *Service) MyApplications(ctx context.Context, actor *store.AccountRecord, env string) ([]ApplicationAccess, error) {
 	manage := s.HasPermission(ctx, actor, rbac.PermConsumerManage)
-	if !manage && !s.HasPermission(ctx, actor, rbac.PermAccessRequest) && !s.HasPermission(ctx, actor, rbac.PermAPIEdit) && !s.HasPermission(ctx, actor, rbac.PermAPIApprove) {
-		return nil, berr.New(berr.CodeForbidden, "Insufficient permissions to view applications")
+	if err := s.requireAny(ctx, actor, rbac.PermConsumerManage, rbac.PermAccessRequest, rbac.PermAPIEdit, rbac.PermAPIApprove); err != nil {
+		return nil, err
 	}
 	env = environment.Normalize(env)
 	if !environment.Valid(env) {
@@ -78,8 +78,9 @@ func (s *Service) MyApplications(ctx context.Context, actor *store.AccountRecord
 }
 
 func (s *Service) RequestRenewal(ctx context.Context, actor *store.AccountRecord, consumerID, apiID, env string, expires time.Time) (*store.AccessRequestRecord, error) {
-	if !CanRequestAccess(actor) || !s.HasPermission(ctx, actor, rbac.PermAccessRequest) {
-		return nil, berr.New(berr.CodeForbidden, "access:request permission required")
+	// access:request is human-only, so HasPermission already enforces CanRequestAccess.
+	if err := s.requireAny(ctx, actor, rbac.PermAccessRequest); err != nil {
+		return nil, err
 	}
 	env = environment.Normalize(env)
 	if !environment.Valid(env) || !expires.After(time.Now()) {

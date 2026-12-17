@@ -30,8 +30,8 @@ func (s *Service) PromoteToProduction(ctx context.Context, actor *store.AccountR
 }
 
 func (s *Service) preparePromotion(ctx context.Context, actor *store.AccountRecord, apiID string, req PromotionRequest, batchID string, mappings map[string]string) (*store.CandidateRecord, *CandidateRiskBundle, error) {
-	if !s.HasPermission(ctx, actor, rbac.PermAPIPropose) {
-		return nil, nil, berr.New(berr.CodeForbidden, "api:propose permission required")
+	if err := s.requireAny(ctx, actor, rbac.PermAPIPropose); err != nil {
+		return nil, nil, err
 	}
 	env := environment.Normalize(req.SourceEnvironment)
 	if (env != environment.Dev && env != environment.Test) || req.ReleaseNo < 1 || req.BaseReleaseNo == nil || *req.BaseReleaseNo < 0 {

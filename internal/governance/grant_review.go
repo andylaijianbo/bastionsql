@@ -127,8 +127,8 @@ type GrantReviewRequest struct {
 }
 
 func (s *Service) ReviewGrants(ctx context.Context, actor *store.AccountRecord, req GrantReviewRequest) error {
-	if !s.HasPermission(ctx, actor, rbac.PermConsumerManage) {
-		return berr.New(berr.CodeForbidden, "consumer:manage permission required")
+	if err := s.requireAny(ctx, actor, rbac.PermConsumerManage); err != nil {
+		return err
 	}
 	req.Note = strings.TrimSpace(req.Note)
 	validDecision := req.Decision == store.GrantRetain || req.Decision == store.GrantRevoke || req.Decision == store.GrantRemind
