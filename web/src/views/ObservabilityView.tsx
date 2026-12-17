@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Activity, Download, Search, ShieldAlert, ShieldCheck, Upload } from "lucide-react";
 import { api, errorMessage } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
+import { formatDate } from "../i18n/format";
 import { observabilityReadPermissions, usePermissions } from "../components/permissions";
 import {
   Badge,
@@ -249,7 +250,7 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
             <button type="button" className={btnSecondaryCls} disabled={reconciliation.isFetching} onClick={() => void reconciliation.refetch()}>{t("ops.reconcile")}</button>
             <QueryError queries={[reconciliation]} />
             {reconciliation.isSuccess && <div role="status">
-              {t("ops.auditGaps", { count: reconciliation.data.missingGovernanceAudit.length })} · {new Date(reconciliation.data.verifiedAt).toLocaleString(i18n.language)}
+              {t("ops.auditGaps", { count: reconciliation.data.missingGovernanceAudit.length })} · {formatDate(reconciliation.data.verifiedAt, i18n.language)}
               <ul>{reconciliation.data.missingGovernanceAudit.map(row => <li key={row.action + row.resource}>{row.action} · {row.resource}</li>)}</ul>
             </div>}
           </div>}
@@ -268,7 +269,7 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
                     <div className="whitespace-nowrap text-right">
                       <div className="text-[var(--text-secondary)]">{ev.actorId}</div>
                       <div className="tabular-nums text-xs text-[var(--text-muted)]">
-                        {formatAuditTime(ev.createdAt, i18n.language)}
+                        {formatDate(ev.createdAt, i18n.language)}
                       </div>
                     </div>
                   </div>
@@ -289,18 +290,6 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
       </div>
     </div>
   );
-}
-
-function formatAuditTime(iso: string, locale: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(locale, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 function StatTile({ label, value }: { label: string; value: string }) {

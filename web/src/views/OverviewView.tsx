@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Activity, ArrowRight, Cpu, Database, FileCheck2, ShieldCheck, Users } from "lucide-react";
 import { api, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
+import { formatDate } from "../i18n/format";
 import type { TabId } from "../App";
 import { Badge, CopyButton, EmptyState, MethodBadge, Panel } from "../components/ui";
 import QueryError from "../components/QueryError";
@@ -74,7 +75,7 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
           icon={<ShieldCheck className="h-4 w-4 text-[var(--success-fg)]" />}
           label={t("overview.auditCard")}
           value={auditVerified === undefined ? unknown : t(auditVerified ? "ops.verified" : "ops.verifyFailed")}
-          meta={audQ.data?.verifiedAt ? new Date(audQ.data.verifiedAt).toLocaleString(i18n.language) : unknown}
+          meta={audQ.data?.verifiedAt ? formatDate(audQ.data.verifiedAt, i18n.language) : unknown}
           onClick={() => onNavigate("observability")}
         />}
       </div>

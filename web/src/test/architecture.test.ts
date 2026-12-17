@@ -35,6 +35,11 @@ describe("frontend architecture constraints", () => {
     expect(offenders(/queryKey:\s*\[|[gs]etQueryData\(\s*\[/)).toEqual([]);
   });
 
+  it("formats dates only through i18n/format", () => {
+    const owner = join(srcRoot, "i18n", "format.ts");
+    expect(offenders(/\.toLocale(String|DateString|TimeString)\(/).filter((file) => join(srcRoot, file) !== owner)).toEqual([]);
+  });
+
   it("derives release environments from api/client releaseEnvironments", () => {
     const envLiteral = /<option[^>]*>\s*(dev|test|prod)\s*<\/option>|<option value="(dev|test|prod)"|["'](dev|test)["']\s*\||\|\s*["'](dev|test)["']|===?\s*["'](dev|test)["']|\[\s*["']dev["']\s*,/;
     expect(offenders(envLiteral)).toEqual([]);

@@ -9,6 +9,7 @@ import { useCan } from "../permissions";
 import QueryError from "../QueryError";
 import { DefinitionDiff } from "../../views/studio/ReleasesPanel";
 import { Badge, btnDangerCls, btnPrimaryCls, btnSecondaryCls, btnSuccessCls, inputCls, type BadgeTone } from "../ui";
+import { formatDate } from "../../i18n/format";
 import PassBadge from "./PassBadge";
 import StateBadge from "./StateBadge";
 
@@ -23,17 +24,6 @@ interface CandidateCardProps {
   onActivate: () => void;
 }
 
-function formatAcceptanceTime(iso: string | undefined, locale: string): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString(locale, {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
 
 export default function CandidateCard({
   candidate,
@@ -58,7 +48,7 @@ export default function CandidateCard({
   const acceptanceCases = acceptance?.cases ?? [];
   const failingCases = acceptanceCases.filter((testCase) => !testCase.passed);
   const acceptanceUnexplained = Boolean(acceptance && !acceptance.passed && failingCases.length === 0);
-  const acceptanceTime = formatAcceptanceTime(acceptance?.executedAt, i18n.language);
+  const acceptanceTime = formatDate(acceptance?.executedAt, i18n.language, "short");
   const risk = (candidate.risk?.riskLevel || "LOW").toUpperCase();
   let accentStrip = "border-l-[var(--accent-fg)]";
   let riskTone: BadgeTone = "accent";

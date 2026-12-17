@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, XCircle } from "lucide-react";
 import type { AccessRequestItem } from "../../api/client";
+import { useFormatDate } from "../../i18n/format";
 import { Badge, btnDangerCls, btnSuccessCls, inputCls } from "../ui";
 import StateBadge from "./StateBadge";
 
@@ -22,6 +23,7 @@ export default function AccessRequestCard({
   onReject,
 }: AccessRequestCardProps) {
   const { t } = useTranslation();
+  const fmt = useFormatDate();
   let strip = "border-l-[var(--accent-fg)]";
   if (request.state === "APPROVED") {
     strip = "border-l-[var(--success-fg)]";
@@ -42,7 +44,7 @@ export default function AccessRequestCard({
             <span className="font-mono text-sm font-semibold text-[var(--accent-fg)]">{request.apiId}</span>
             <Badge tone="neutral">{request.environment}</Badge>
             <StateBadge state={request.state} />
-            {request.requestedExpiresAt && <Badge tone="accent">{t("apps.renewUntil", { date: new Date(request.requestedExpiresAt).toLocaleDateString() })}</Badge>}
+            {request.requestedExpiresAt && <Badge tone="accent">{t("apps.renewUntil", { date: fmt(request.requestedExpiresAt, "date") })}</Badge>}
             <Badge tone="neutral" className="tabular-nums">{`${request.rateLimitPerMin}/min`}</Badge>
           </div>
           <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-[var(--text-secondary)]">

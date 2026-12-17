@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { errorMessage, type ReleaseEnvironment } from "../../api/client";
 import { workbench } from "../../api/workbench";
+import { useFormatDate } from "../../i18n/format";
 import { queryKeys } from "../../api/queryKeys";
 import EnvironmentSelect from "../EnvironmentSelect";
 import QueryError from "../QueryError";
@@ -13,6 +14,7 @@ const flags = ["expiring", "inactive", "sensitive"] as const;
 type Flag = typeof flags[number];
 export default function GrantReviewPanel() {
   const { t } = useTranslation();
+  const fmt = useFormatDate();
   const qc = useQueryClient();
   const canManage = useCan("consumer:manage");
   const [env, setEnv] = useState<ReleaseEnvironment>("prod");
@@ -57,9 +59,9 @@ export default function GrantReviewPanel() {
             onChange={e => {setConfirm(false); const next = {...selected}; if (e.target.checked) next[a.binding.id] = a.fingerprint; else delete next[a.binding.id]; setSelected(next);}}/>}
           {a.binding.consumerId} → {a.binding.apiId}</label>
         <p>{a.team || "—"} · {a.binding.allowedFields?.join(", ") || t("consumers.defaultFields")} · {a.binding.rateLimitPerMin}/min</p>
-        <p>{t("ops.lastUse")} · {a.lastUsed ? new Date(a.lastUsed).toLocaleString() : "—"} · {t("ops.expires")} · {a.binding.expiresAt ? new Date(a.binding.expiresAt).toLocaleString() : "—"}</p>
+        <p>{t("ops.lastUse")} · {fmt(a.lastUsed) || "—"} · {t("ops.expires")} · {fmt(a.binding.expiresAt) || "—"}</p>
         {!!a.flags.length && <p className="text-[var(--warning-fg)]">{a.flags.map(f => t("ops.flags." + f)).join(" · ")} {a.sensitiveFields?.join(", ")}</p>}
-        {a.review && <p>{t("ops.decisions." + a.review.decision)} · {a.review.actor} · {new Date(a.review.createdAt).toLocaleString()} · {a.review.note}
+        {a.review && <p>{t("ops.decisions." + a.review.decision)} · {a.review.actor} · {fmt(a.review.createdAt)} · {a.review.note}
           {a.review.fingerprint !== a.fingerprint && " · " + t("ops.changed")}</p>}
       </div>)}
       {canManage && !!count && <div className="space-y-2">

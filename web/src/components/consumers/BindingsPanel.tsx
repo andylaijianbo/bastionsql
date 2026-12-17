@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link2 } from "lucide-react";
+import { useFormatDate } from "../../i18n/format";
 import type { api, AccessBindingItem, ConsumerItem, PublishedAPIItem, ReleaseEnvironment } from "../../api/client";
 import { BindingFieldScope, isActiveBinding, useBindingPreview } from "../BindingFieldScope";
 import { Badge, EmptyState, Panel, btnDangerSmCls, btnPrimaryCls, fieldLabelCls, inputCls, selectCls } from "../ui";
@@ -75,6 +76,7 @@ function BindingEditor({ consumerId, release, binding, onSave }: {
 
 export default function BindingsPanel({ canManage, consumers, apis, bindings, environment, initialApiId, ready, onSave, onRevoke }: BindingsPanelProps) {
   const { t } = useTranslation();
+  const fmt = useFormatDate();
   const [consumerChoice, setConsumerChoice] = useState("");
   const [apiChoice, setApiChoice] = useState(initialApiId || "");
   const activeConsumers = consumers.filter((c) => c.status === "active");
@@ -110,7 +112,7 @@ export default function BindingsPanel({ canManage, consumers, apis, bindings, en
               <div className="min-w-0 break-words">
                 <span className="font-semibold">{b.consumerId}</span> → {b.apiId} · {b.environment}
                 <p className="mt-1 text-[var(--text-secondary)]">{b.allowedFields?.join(", ") || t("consumers.defaultFields")} · {b.rateLimitPerMin}/min</p>
-                {b.expiresAt && <time dateTime={b.expiresAt}>{new Date(b.expiresAt).toLocaleString()}</time>}
+                {b.expiresAt && <time dateTime={b.expiresAt}>{fmt(b.expiresAt)}</time>}
               </div>
               {isActiveBinding(b) ? (
                 <div className="flex items-center gap-2">

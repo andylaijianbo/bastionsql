@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { api, errorMessage, promotionSourceEnvironments, type ReleaseEnvironment } from "../../api/client";
 import { EnvironmentOptions } from "../EnvironmentSelect";
 import { workbench, type BatchRequest, type ReleaseBatch } from "../../api/workbench";
+import { useFormatDate } from "../../i18n/format";
 import { queryKeys } from "../../api/queryKeys";
 import QueryError from "../QueryError";
 import { usePermissions } from "../permissions";
@@ -100,6 +101,7 @@ function BatchForm({ previous, onCreated }: {previous: ReleaseBatch[]; onCreated
 
 export default function ReleaseBatchesPanel({onReview}: {onReview:(id:string) => void}) {
   const { t } = useTranslation();
+  const fmt = useFormatDate();
   const { can } = usePermissions();
   const qc = useQueryClient();
   const q = useQuery({queryKey:queryKeys.batches, queryFn:workbench.batches});
@@ -123,7 +125,7 @@ export default function ReleaseBatchesPanel({onReview}: {onReview:(id:string) =>
       {q.isSuccess && !q.data.items?.length && <p className="text-xs">{t("ops.noBatches")}</p>}
       {q.data?.items?.map(b => <section key={b.id} className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-3 text-xs">
         <h3 className="font-semibold">{b.name} · {t("ops.batchProgress",{ready:b.items.filter(i => i.state === "APPROVED" || i.state === "ACTIVATED").length, count:b.items.length})}</h3>
-        <p>{b.creator} · {new Date(b.createdAt).toLocaleString()}</p>
+        <p>{b.creator} · {fmt(b.createdAt)}</p>
         {b.items.map(i => <div key={i.candidateId} className="rounded bg-[var(--bg-inset)] p-2">
           <button type="button" className="font-mono text-[var(--accent-fg)] underline" onClick={() => onReview(i.candidateId)}>{i.apiId}</button> · {i.sourceEnvironment} v{i.releaseNo} → prod v{i.baseReleaseNo+1} · <StateBadge state={i.state} />
           <PassBadge passed={i.passed} />

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, errorMessage, type AccessBindingItem, type PublishedAPIItem, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
+import { useFormatDate } from "../i18n/format";
 import { GrantedFields, isActiveBinding } from "../components/BindingFieldScope";
 import EnvironmentSelect from "../components/EnvironmentSelect";
 import { useCan } from "../components/permissions";
@@ -13,7 +14,8 @@ import { Badge, NoticeBanner, PageHeader, Panel, btnSecondaryCls, inputCls, sele
 function Grant({ binding, release, activeApp, pending, initiallyExpanded, onSandbox }: {
   binding: AccessBindingItem; release?: PublishedAPIItem; activeApp: boolean; pending: boolean; initiallyExpanded: boolean; onSandbox: () => void;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
+  const fmt = useFormatDate();
   const canRenew = useCan("access:request");
   const qc = useQueryClient();
   const [expanded, setExpanded] = useState(initiallyExpanded);
@@ -38,7 +40,7 @@ function Grant({ binding, release, activeApp, pending, initiallyExpanded, onSand
       <button type="button" className="text-left font-semibold" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{release?.name || binding.apiId} · {binding.apiId}</button>
       <Badge tone={!active ? "danger" : expiring ? "warning" : "success"}>{t(!active ? "workbench.expired" : expiring ? "apps.expiring" : "apps.active")}</Badge>
     </div>
-    <p>{binding.rateLimitPerMin}/min · {expires ? t("apps.until", { date: expires.toLocaleString(i18n.language) }) : t("apps.noExpiry")}</p>
+    <p>{binding.rateLimitPerMin}/min · {expires ? t("apps.until", { date: fmt(expires) }) : t("apps.noExpiry")}</p>
     {expanded && <>
       {release && <GrantedFields release={release} binding={binding} />}
       {activeApp && active && release && <button type="button" className={btnSecondaryCls} onClick={onSandbox}>{t("catalog.trySandboxBtn")}</button>}
@@ -57,6 +59,7 @@ export default function MyAppsView({ environment, selectedApp, selectedApi, onSe
   onEnvChange: (env: ReleaseEnvironment) => void; onSandbox: (apiId: string, app: string) => void;
 }) {
   const { t } = useTranslation();
+  const fmt = useFormatDate();
   const apps = useQuery({queryKey: queryKeys.myApps(environment), queryFn: () => api.listMyApps(environment)});
   const catalog = useQuery({queryKey: queryKeys.publishedAPIs(environment), queryFn: () => api.listPublishedAPIs(environment)});
   const items = apps.data?.items || [];
@@ -76,8 +79,8 @@ export default function MyAppsView({ environment, selectedApp, selectedApi, onSe
       <p className="text-sm">{t("workbench.owner")} · {selected.team || "—"} · {selected.status}</p>
       {!!selected.notices?.length && <Panel title={t("ops.notices")}><ul className="space-y-2 text-sm">
         {selected.notices.map(n => <li key={n.id}><strong>{n.apiId}</strong> · {n.id.startsWith("expiry_")
-          ? t("ops.expiryNotice", { date: new Date(n.message).toLocaleDateString() }) : n.message}
-          <div className="text-xs text-[var(--text-muted)]">{n.actor} · {new Date(n.createdAt).toLocaleString()}</div></li>)}
+          ? t("ops.expiryNotice", { date: fmt(n.message, "date") }) : n.message}
+          <div className="text-xs text-[var(--text-muted)]">{n.actor} · {fmt(n.createdAt)}</div></li>)}
       </ul></Panel>}
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title={t("apps.grants", {count:selected.bindings.length})}>
@@ -89,7 +92,7 @@ export default function MyAppsView({ environment, selectedApp, selectedApi, onSe
         <Panel title={t("apps.pending", {count:selected.requests.length})}>
           <ul className="space-y-2 text-xs">{selected.requests.map((r) => <li key={r.id} className="rounded-lg bg-[var(--bg-inset)] p-3">
             <strong>{r.apiId}</strong> · <StateBadge state={r.state} /><p>{r.requestedFields?.join(", ") || t("consumers.defaultFields")} · {r.rateLimitPerMin}/min</p>
-            {r.requestedExpiresAt && t("apps.renewUntil", {date:new Date(r.requestedExpiresAt).toLocaleString()})}
+            {r.requestedExpiresAt && t("apps.renewUntil", {date: fmt(r.requestedExpiresAt)})}
           </li>)}</ul>{!selected.requests.length && t("common.noData")}
         </Panel>
       </div>
