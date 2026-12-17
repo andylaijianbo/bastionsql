@@ -2,19 +2,7 @@ import { queries } from "./api/queries";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import {
-  Activity,
-  AppWindow,
-  Blocks,
-  BookOpen,
-  Code2,
-  Database,
-  FileCheck2,
-  LayoutDashboard,
-  Shield,
-  UserCog,
-  Users,
-} from "lucide-react";
+import { Shield } from "lucide-react";
 import { api, setCsrfToken, useDomainEvents, type AccountInfo, type ReleaseEnvironment, type APIDefinitionPayload } from "./api/client";
 import { queryKeys } from "./api/queryKeys";
 import { persistLocale, type SupportedLocale } from "./i18n";
@@ -25,7 +13,7 @@ import DeviceAuthCard from "./components/app/DeviceAuthCard";
 import Sidebar from "./components/app/Sidebar";
 import TopBar from "./components/app/TopBar";
 import ViewErrorBoundary from "./components/app/ViewErrorBoundary";
-import type { NavGroup } from "./components/app/types";
+import { useNavGroups } from "./components/app/navigation";
 import LoginView from "./components/LoginView";
 import { consumerReadPermissions, PermissionProvider, usePermissions } from "./components/permissions";
 
@@ -257,38 +245,7 @@ function AuthenticatedShell({
     (candsQ.data?.items || []).filter((c) => c.state === "PROPOSED" || c.state === "APPROVED").length +
     (reqsQ.data?.items || []).filter((r) => r.state === "PENDING").length;
 
-  const navGroups: NavGroup[] = [
-    {
-      group: t("navGroupWorkspace"),
-      items: [
-        { id: "overview", label: t("nav.overview"), icon: <LayoutDashboard className="h-4 w-4" /> },
-        { id: "catalog", label: t("nav.catalog"), icon: <BookOpen className="h-4 w-4" /> },
-        { id: "studio", label: t("nav.studio"), icon: <Code2 className="h-4 w-4" /> },
-        { id: "components", label: t("nav.components"), icon: <Blocks className="h-4 w-4" /> },
-        {
-          id: "governance",
-          label: t("nav.governance"),
-          icon: <FileCheck2 className="h-4 w-4" />,
-          badge: pendingCount > 0 ? String(pendingCount) : undefined,
-        },
-      ],
-    },
-    {
-      group: t("navGroupInfra"),
-      items: [
-        { id: "datasources", label: t("nav.datasources"), icon: <Database className="h-4 w-4" /> },
-        ...(canViewGovernanceQueue ? [{ id: "my-apps" as const, label: t("apps.title"), icon: <AppWindow className="h-4 w-4" /> }] : []),
-        { id: "consumers", label: t("nav.consumers"), icon: <Users className="h-4 w-4" /> },
-      ],
-    },
-    {
-      group: t("navGroupSecurity"),
-      items: [
-        { id: "iam", label: t("nav.iam"), icon: <UserCog className="h-4 w-4" /> },
-        { id: "observability", label: t("nav.observability"), icon: <Activity className="h-4 w-4" /> },
-      ],
-    },
-  ];
+  const navGroups = useNavGroups(pendingCount, canViewGovernanceQueue);
 
   const allNavItems = navGroups.flatMap((g) => g.items);
   const activeNavLabel = allNavItems.find((item) => item.id === activeTab)?.label || t("nav.overview");
