@@ -72,7 +72,9 @@
 
 ## 合并说明
 
-本分支基于主工作区未提交改动的快照 `c35657c`。主仓 `main` 的工作区仍保留这些改动原样。合并前需要先处理主工作区：例如把那批改动按原意提交到 `main`，再合并本分支（快照提交与之内容相同，冲突仅出现在本轮改过的位置）；或在确认无其他本地修改后丢弃主工作区改动，直接快进到本分支。
+2026-12-17 已合并：确认主工作区内容树与快照 `c35657c` 相同（`e6d61c8…`）后，把主工作区改动存入 `stash@{0}`（"backup: main WIP before merging arch/entropy-2026-12b"）作备份，`main` 由 `0805b23` 快进到 `409c91a`。合并后在主仓重跑：`npm ci` / typecheck / 43 个 vitest / 生产构建通过，`gofmt` / `go vet` 无输出，`go test` 202 个测试、46 个包通过。
+
+回退方式：`git reset --hard 0805b23` 后 `git stash pop`。确认无误后可删除该 stash 与 worktree `../bastionsql-entropy-b`。
 
 ## 问题池
 
