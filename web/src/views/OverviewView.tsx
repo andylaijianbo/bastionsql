@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Activity, ArrowRight, Cpu, Database, FileCheck2, ShieldCheck, Users } from "lucide-react";
 import { api, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
+import { dataPlaneBase } from "../api/releaseRequest";
 import { formatDate } from "../i18n/format";
 import type { TabId } from "../App";
 import { Badge, CopyButton, EmptyState, MethodBadge, Panel } from "../components/ui";
@@ -41,8 +42,8 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
   const auditVerified = audQ.data?.verified;
   const invocations = (invQ.data?.items || []).slice(0, 6);
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:4174";
-  const dataPlaneBase = (sys?.dataPlaneUrl || origin).replace(/\/+$/, "");
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const base = dataPlaneBase(sys?.dataPlaneUrl);
   const samplePath = apis.find((a) => a.contract.api.method === "GET" && a.contract.sideEffect === "read")?.contract.api.path;
   const policyHash = sys?.approvalPolicyHash;
 
@@ -258,13 +259,13 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
             title={t("overview.quickHttpTitle")}
             copyLabel={t("common.copy")}
             copiedLabel={t("common.copied")}
-            code={`curl -H "Authorization: Bearer $BASTION_CONSUMER_TOKEN" \\\n  "${dataPlaneBase}/svc${samplePath}?env=prod"`}
+            code={`curl -H "Authorization: Bearer $BASTION_CONSUMER_TOKEN" \\\n  "${base}/svc${samplePath}?env=prod"`}
           />}
           <SnippetCard
             title={t("overview.quickMcpTitle")}
             copyLabel={t("common.copy")}
             copiedLabel={t("common.copied")}
-            code={`POST ${dataPlaneBase}/mcp\nAuthorization: Bearer $BASTION_CONSUMER_TOKEN\n{"jsonrpc":"2.0","id":1,"method":"tools/list"}`}
+            code={`POST ${base}/mcp\nAuthorization: Bearer $BASTION_CONSUMER_TOKEN\n{"jsonrpc":"2.0","id":1,"method":"tools/list"}`}
           />
           <SnippetCard
             title={t("overview.authorMcpTitle")}

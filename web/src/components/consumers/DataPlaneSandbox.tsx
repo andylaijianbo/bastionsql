@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Eye, EyeOff, Play, Terminal } from "lucide-react";
 import { errorMessage, type PublishedAPIItem, type ReleaseEnvironment } from "../../api/client";
-import { releaseRequest, sampleParameters } from "../../api/releaseRequest";
+import { mcpInvokeCall, releaseRef, releaseRequest, sampleParameters } from "../../api/releaseRequest";
 import { Badge, CopyButton, Panel, btnPrimaryCls, btnSecondaryCls, inputCls, selectCls } from "../ui";
 
 import { traceIdFromResponse } from "../../api/trace";
@@ -76,7 +76,7 @@ function InvocationForm({ release, dataPlaneBase, token, obo, application }: {
   const write = sqlWrite || release.contract.sideEffect === "write";
   const ready = Boolean(dataPlaneBase && values && (!application || token.trim()) && !busy);
   const canCommit = Boolean(preview && (!sqlWrite || idemKey.trim()) && (!preview.requiresTicket || ticket.trim()));
-  const expectedRelease = `${release.id}@${release.environment}#v${release.activeReleaseNo}`;
+  const expectedRelease = releaseRef(release);
 
   const execute = async (channel: "http" | "mcp", commit = false) => {
     if (!values || !ready || (commit && (!canCommit || preview?.channel !== channel))) return;
@@ -96,13 +96,10 @@ function InvocationForm({ release, dataPlaneBase, token, obo, application }: {
       if (channel === "mcp") {
         method = "POST";
         url = `${dataPlaneBase}/mcp?env=${release.environment}`;
-        body = JSON.stringify({
-          jsonrpc: "2.0", id: 1, method: "tools/call",
-          params: { name: "bastion_invoke_api", arguments: { apiId: release.id, params: values, expectedRelease, expectedConsumer: application,
-            ...(dryRun ? { mode: "dry-run" } : {}),
-            ...(sqlWrite && idemKey ? { idempotencyKey: idemKey } : {}),
-            ...(sqlWrite && ticket ? { approvalTicketId: ticket } : {}) } },
-        });
+        body = JSON.stringify(mcpInvokeCall({ apiId: release.id, params: values, expectedRelease, expectedConsumer: application,
+          ...(dryRun ? { mode: "dry-run" } : {}),
+          ...(sqlWrite && idemKey ? { idempotencyKey: idemKey } : {}),
+          ...(sqlWrite && ticket ? { approvalTicketId: ticket } : {}) }));
       } else {
         headers["X-Bastion-Expected-Release"] = expectedRelease;
         if (application) headers["X-Bastion-Expected-Consumer"] = application;

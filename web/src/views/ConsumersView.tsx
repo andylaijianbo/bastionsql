@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, errorMessage, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
+import { dataPlaneBase } from "../api/releaseRequest";
 import EnvironmentSelect from "../components/EnvironmentSelect";
 import { consumerReadPermissions, usePermissions } from "../components/permissions";
 import BindingsPanel from "../components/consumers/BindingsPanel";
@@ -37,7 +38,8 @@ export default function ConsumersView({ initialApiId, env, onEnvChange, applicat
   const bindQ = useQuery({ queryKey: queryKeys.bindings, queryFn: api.listBindings, enabled: canRead && manage });
   const apisQ = useQuery({ queryKey: queryKeys.publishedAPIs(env), queryFn: () => api.listPublishedAPIs(env) });
   const sysQ = useQuery({ queryKey: queryKeys.systemInfo, queryFn: api.getSystemInfo });
-  const dataPlaneBase = sysQ.data && (sysQ.data.dataPlaneUrl || window.location.origin).replace(/\/+$/, "");
+  // Undefined until system info loads, so the sandbox waits for the real data plane.
+  const base = sysQ.data && dataPlaneBase(sysQ.data.dataPlaneUrl);
 
   const consumers = consQ.data?.items || [];
   const bindings = bindQ.data?.items || [];
@@ -209,7 +211,7 @@ export default function ConsumersView({ initialApiId, env, onEnvChange, applicat
           loading={apisQ.isLoading}
           failed={apisQ.isError && !apisQ.data}
           onSelectApi={onSelectApi}
-          dataPlaneBase={dataPlaneBase}
+          dataPlaneBase={base}
           initialApiId={initialApiId}
           key={env}
           environment={env}

@@ -1,5 +1,24 @@
 import type { PublishedAPIItem } from "./client";
 
+/** MCP tool every consumer invocation goes through. */
+export const invokeTool = "bastion_invoke_api";
+
+/** Data plane origin: the configured data plane URL, else this page's origin. */
+export function dataPlaneBase(configuredUrl?: string): string {
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  return (configuredUrl || origin).replace(/\/+$/, "");
+}
+
+/** Release reference "api@env#vN" (store.ReleaseRef) sent as the expected release. */
+export function releaseRef(release: PublishedAPIItem): string {
+  return `${release.id}@${release.environment}#v${release.activeReleaseNo}`;
+}
+
+/** JSON-RPC body of an MCP tools/call to the invoke tool. */
+export function mcpInvokeCall(args: Record<string, unknown>) {
+  return { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: invokeTool, arguments: args } };
+}
+
 export function sampleParameters(release: PublishedAPIItem): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   for (const p of release.contract.params || []) {

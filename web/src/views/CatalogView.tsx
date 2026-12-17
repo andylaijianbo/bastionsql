@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Code2, List } from "lucide-react";
 import { api, errorMessage, type ReleaseEnvironment } from "../api/client";
-import { releaseRequest, sampleParameters } from "../api/releaseRequest";
+import { dataPlaneBase, invokeTool, mcpInvokeCall, releaseRequest, sampleParameters } from "../api/releaseRequest";
 import { queryKeys } from "../api/queryKeys";
 import { consumerReadPermissions, observabilityReadPermissions, usePermissions } from "../components/permissions";
 import { GrantedFields, isActiveBinding } from "../components/BindingFieldScope";
@@ -174,9 +174,8 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
   const manage = can("consumer:manage");
   const accessLabel = !application ? undefined : t(granted ? "apps.active" : pending ? "apps.awaiting" : grant ? "workbench.expired" : "workbench.unbound");
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:4174";
-  const dataPlaneBase = (sysQ.data?.dataPlaneUrl || origin).replace(/\/+$/, "");
-  const fullSvcUrl = `${dataPlaneBase}/svc${meta?.path || `/${activeId}`}?env=${env}`;
+  const base = dataPlaneBase(sysQ.data?.dataPlaneUrl);
+  const fullSvcUrl = `${base}/svc${meta?.path || `/${activeId}`}?env=${env}`;
   const toolName = activeId.replace(/[-. /]/g, "_");
 
   const sampleParamsObj = useMemo(() => selectedApi ? sampleParameters(selectedApi) : {}, [selectedApi]);
@@ -199,7 +198,7 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
       if (p.required) required.push(p.name);
     }
     return {
-      name: "bastion_invoke_api",
+      name: invokeTool,
       capabilityToolName: toolName,
       inputSchema: {
         type: "object",
@@ -217,7 +216,7 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
     if (!selectedApi) return { curl: "", ts: "", mcpRpc: "" };
     const request = releaseRequest(selectedApi, sampleParamsObj);
     const method = request.method;
-    const sampleUrl = `${dataPlaneBase}/svc${request.path}`;
+    const sampleUrl = `${base}/svc${request.path}`;
     const oboHdr = meta?.agentic?.oboEnabled ? `\n  -H "X-Delegated-User-Token: $BASTION_USER_OBO_TOKEN" \\` : "";
     const idemHdr = meta?.kind === "sql-write" ? `\n  -H "Idempotency-Key: req-$(uuidgen)" \\` : "";
     const bodyArg =
@@ -232,22 +231,10 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
       request.body ? `\n    "Content-Type": "application/json",` : ""
     }\n  },${request.body ? `\n  body: ${JSON.stringify(request.body)},` : ""}\n});\nconst payload = await res.json();`;
 
-    const mcpRpc = JSON.stringify(
-      {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: {
-          name: "bastion_invoke_api",
-          arguments: { apiId: activeId, params: sampleParamsObj },
-        },
-      },
-      null,
-      2
-    );
+    const mcpRpc = JSON.stringify(mcpInvokeCall({ apiId: activeId, params: sampleParamsObj }), null, 2);
 
     return { curl, ts, mcpRpc };
-  }, [selectedApi, dataPlaneBase, meta, sampleParamsObj, activeId]);
+  }, [selectedApi, base, meta, sampleParamsObj, activeId]);
 
   const handleDownloadOpenAPI = () => {
     if (!openApiQ.data) return;
@@ -401,7 +388,7 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
                 definition={def}
                 mcpSchema={mcpSchema}
                 toolName={toolName}
-                mcpUrl={`${dataPlaneBase}/mcp?env=${env}`}
+                mcpUrl={`${base}/mcp?env=${env}`}
                 codeSnippets={codeSnippets}
                 openApiData={openApiQ.data}
                 openApiFailed={openApiQ.isError}
