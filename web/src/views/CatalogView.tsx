@@ -5,7 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Code2, List } from "lucide-react";
 import { api, errorMessage, type ReleaseEnvironment } from "../api/client";
-import { dataPlaneBase, invokeTool, jsonSchemaType, mcpInvokeCall, releaseRequest, sampleParameters } from "../api/releaseRequest";
+import { dataPlaneBase, sampleParameters } from "../api/releaseRequest";
+import { capabilityToolName, invokeSchema, invokeSnippets, shellArg } from "../components/catalog/snippets";
 import { invalidateAreas, queryKeys } from "../api/queryKeys";
 import { consumerReadPermissions, observabilityReadPermissions, usePermissions } from "../components/permissions";
 import { GrantedFields, isActiveBinding } from "../components/BindingFieldScope";
@@ -37,10 +38,6 @@ interface CatalogViewProps {
   onAppChange: (app: string, automatic?: boolean) => void;
   onEnvChange: (env: ReleaseEnvironment, app?: string) => void;
   onNavigate: (tab: TabId, apiId?: string, environment?: ReleaseEnvironment, app?: string) => void;
-}
-
-function shellArg(value: string) {
-  return "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
 function directoryOptions(values: (string | undefined)[]) {
@@ -178,58 +175,11 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
 
   const base = dataPlaneBase(sysQ.data?.dataPlaneUrl);
   const fullSvcUrl = `${base}/svc${meta?.path || `/${activeId}`}?env=${env}`;
-  const toolName = activeId.replace(/[-. /]/g, "_");
+  const toolName = capabilityToolName(activeId);
 
   const sampleParamsObj = useMemo(() => selectedApi ? sampleParameters(selectedApi) : {}, [selectedApi]);
-
-  const mcpSchema = useMemo(() => {
-    const props: Record<string, unknown> = {};
-    const required: string[] = [];
-    for (const p of def?.params || []) {
-      props[p.name] = {
-        type: jsonSchemaType(p.type),
-        ...(p.pattern ? { pattern: p.pattern } : {}),
-      };
-      if (p.required) required.push(p.name);
-    }
-    return {
-      name: invokeTool,
-      capabilityToolName: toolName,
-      inputSchema: {
-        type: "object",
-        properties: {
-          apiId: { type: "string", const: activeId },
-          params: { type: "object", properties: props, ...(required.length ? { required } : {}) },
-          fields: { type: "array", items: { type: "string" } },
-        },
-        required: ["apiId"],
-      },
-    };
-  }, [def?.params, toolName, activeId]);
-
-  const codeSnippets = useMemo(() => {
-    if (!selectedApi) return { curl: "", ts: "", mcpRpc: "" };
-    const request = releaseRequest(selectedApi, sampleParamsObj);
-    const method = request.method;
-    const sampleUrl = `${base}/svc${request.path}`;
-    const oboHdr = meta?.agentic?.oboEnabled ? `\n  -H "X-Delegated-User-Token: $BASTION_USER_OBO_TOKEN" \\` : "";
-    const idemHdr = meta?.kind === "sql-write" ? `\n  -H "Idempotency-Key: req-$(uuidgen)" \\` : "";
-    const bodyArg =
-      request.body
-        ? `\n  -H "Content-Type: application/json" \\\n  -d ${shellArg(request.body)}`
-        : "";
-    const curl = `curl -X ${method} \\${oboHdr}${idemHdr}\n  -H "Authorization: Bearer $BASTION_CONSUMER_TOKEN" \\\n  ${shellArg(sampleUrl)}${bodyArg}`;
-
-    const ts = `const res = await fetch(${JSON.stringify(sampleUrl)}, {\n  method: "${method}",\n  headers: {\n    Authorization: \`Bearer \${process.env.BASTION_CONSUMER_TOKEN}\`,${
-      meta?.agentic?.oboEnabled ? `\n    "X-Delegated-User-Token": process.env.BASTION_USER_OBO_TOKEN ?? "",` : ""
-    }${meta?.kind === "sql-write" ? `\n    "Idempotency-Key": crypto.randomUUID(),` : ""}${
-      request.body ? `\n    "Content-Type": "application/json",` : ""
-    }\n  },${request.body ? `\n  body: ${JSON.stringify(request.body)},` : ""}\n});\nconst payload = await res.json();`;
-
-    const mcpRpc = JSON.stringify(mcpInvokeCall({ apiId: activeId, params: sampleParamsObj }), null, 2);
-
-    return { curl, ts, mcpRpc };
-  }, [selectedApi, base, meta, sampleParamsObj, activeId]);
+  const mcpSchema = useMemo(() => invokeSchema(activeId, selectedApi), [activeId, selectedApi]);
+  const codeSnippets = useMemo(() => invokeSnippets(activeId, selectedApi, base, sampleParamsObj), [activeId, selectedApi, base, sampleParamsObj]);
 
   const handleDownloadOpenAPI = () => {
     if (!openApiQ.data) return;
