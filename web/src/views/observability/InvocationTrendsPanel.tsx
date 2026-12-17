@@ -1,12 +1,12 @@
 import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { ReleaseEnvironment } from "../api/client";
-import { workbench, type TrendPoint } from "../api/workbench";
-import { queryKeys } from "../api/queryKeys";
-import EnvironmentSelect from "./EnvironmentSelect";
-import QueryError from "./QueryError";
-import { Panel, btnSecondaryCls, inputCls, selectCls } from "./ui";
+import type { ReleaseEnvironment } from "../../api/client";
+import { workbench, type TrendPoint } from "../../api/workbench";
+import { queryKeys } from "../../api/queryKeys";
+import EnvironmentSelect from "../../components/EnvironmentSelect";
+import QueryError from "../../components/QueryError";
+import { Panel, btnSecondaryCls, inputCls, selectCls } from "../../components/ui";
 
 function failureRate(point: TrendPoint) {
   return point.calls ? `${Number((100 * point.failures / point.calls).toFixed(2))}%` : "—";

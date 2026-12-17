@@ -72,6 +72,21 @@ describe("frontend architecture constraints", () => {
     expect(local.filter((path) => !leaves.has(path))).toEqual([]);
   });
 
+  it("lets components fetch only item-scoped details (ADR 0044)", () => {
+    // Page-level data belongs to views. These components load details of the
+    // single item they are given, keyed by props and only when shown.
+    const itemScoped = new Set([
+      "components/ColumnImpact.tsx",
+      "components/GrantedFields.tsx",
+      "components/catalog/CatalogRequestForm.tsx",
+      "components/consumers/BindingsPanel.tsx",
+      "components/consumers/SandboxMock.tsx",
+      "components/governance/CandidateCard.tsx",
+    ]);
+    const fetching = offenders(/\buse(Query|Queries|Mutation|BindingPreview)\(/).filter((file) => file.startsWith("components/"));
+    expect(fetching.filter((file) => !itemScoped.has(file))).toEqual([]);
+  });
+
   it("keeps components independent of views", () => {
     const componentFiles = offenders(/from "(\.\.\/)+views\//).filter((file) => file.startsWith("components/"));
     expect(componentFiles).toEqual([]);

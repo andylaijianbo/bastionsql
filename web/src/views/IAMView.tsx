@@ -7,7 +7,7 @@ import { api, errorMessage } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import IAMMatrixPanel from "../components/iam/IAMMatrixPanel";
 import IAMPolicyPanel from "../components/iam/IAMPolicyPanel";
-import IAMUsersPanel from "../components/iam/IAMUsersPanel";
+import IAMUsersPanel from "./iam/IAMUsersPanel";
 import IAMWebhooksPanel from "../components/iam/IAMWebhooksPanel";
 import { useCan } from "../components/permissions";
 import { NoticeBanner, PageHeader, TabButton } from "../components/ui";

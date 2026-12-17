@@ -2,7 +2,8 @@ import type { FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Send, Terminal } from "lucide-react";
 import type { PublishedAPIItem, ReleaseEnvironment } from "../../api/client";
-import { BindingFieldScope, useBindingPreview } from "../BindingFieldScope";
+import { BindingFieldScope } from "../BindingFieldScope";
+import { useBindingPreview } from "../../hooks/useBindingPreview";
 import { CopyButton, Panel, btnPrimaryCls, btnSecondaryCls, inputCls } from "../ui";
 
 interface CatalogRequestFormProps {

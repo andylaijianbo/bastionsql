@@ -1,5 +1,5 @@
 import { splitCSV } from "../../text";
-import type { Notice } from "../ui";
+import type { Notice } from "../../components/ui";
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -16,7 +16,7 @@ import {
   fieldLabelCls,
   inputCls,
   selectCls,
-} from "../ui";
+} from "../../components/ui";
 
 interface IAMUsersPanelProps {
   accounts: AccountInfo[];

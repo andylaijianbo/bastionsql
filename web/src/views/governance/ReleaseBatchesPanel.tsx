@@ -1,19 +1,19 @@
 import { queries } from "../../api/queries";
-import type { Notice } from "../ui";
+import type { Notice } from "../../components/ui";
 import { useRef, useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, errorMessage, promotionSourceEnvironments, type ReleaseEnvironment } from "../../api/client";
-import { EnvironmentOptions } from "../EnvironmentSelect";
+import { EnvironmentOptions } from "../../components/EnvironmentSelect";
 import { workbench, type BatchRequest, type ReleaseBatch } from "../../api/workbench";
 import { useFormatDate } from "../../i18n/format";
 import { invalidateAreas, queryKeys } from "../../api/queryKeys";
 import { parseUpstreamHeaders, productionTargets } from "../../api/promotion";
-import QueryError from "../QueryError";
-import { usePermissions } from "../permissions";
-import { Panel, NoticeBanner, btnPrimaryCls, btnSecondaryCls, inputCls, selectCls } from "../ui";
-import PassBadge from "./PassBadge";
-import StateBadge from "./StateBadge";
+import QueryError from "../../components/QueryError";
+import { usePermissions } from "../../components/permissions";
+import { Panel, NoticeBanner, btnPrimaryCls, btnSecondaryCls, inputCls, selectCls } from "../../components/ui";
+import PassBadge from "../../components/governance/PassBadge";
+import StateBadge from "../../components/governance/StateBadge";
 
 interface Selection {apiId: string; releaseNo: number; baseReleaseNo: number; url: string; headers: string}
 

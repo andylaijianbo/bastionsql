@@ -53,6 +53,7 @@
 | 2AF | 前端 `candidateStates` / `accessRequestStates` 类型化状态，`isOpenCandidate`；Go 测试按前缀收集 `store/states.go` 常量比对。同时修复 `ab71a01` 漏掉的 `governance` 导入（该提交上架构测试包无法编译） | 完成 | `b06b9af` |
 | 2AG | CLI `context set` / `use` 支持 `-o json/yaml` | 完成 | `f73ca32` |
 | 2AH | 删除无调用的 `getCsrfToken`、`api.getReadyz`；`tableQueryDraft` 不再导出 | 完成 | `7ff7977` |
+| 2AJ | 页面级面板移到 `views/<area>/`（`GrantReviewPanel`、`ReleaseBatchesPanel`、`InvocationTrendsPanel`，以及扫描漏掉的 `IAMUsersPanel`）；`useBindingPreview` 移到 `hooks/`，`GrantedFields` 独立成文件；ADR 0044 修订；架构测试限定 components 只能按需加载单条详情 | 完成 | 见下一提交 |
 | 2AI | CLI 上下文环境只填充默认值为空的 `--env`（各类 `ls` 过滤）；有自身默认值的命令（`api debug` 默认 dev、`propose` 默认 prod 等）不再被覆盖；`context set` 仅在显式传 `--environment` 时保存环境；全部 `--env` 值在 `applyContextEnv` 统一校验，删除 `consume` 的单独校验 | 完成 | 见下一提交 |
 
 ## 独立复审
@@ -105,7 +106,7 @@
 22. **[完成 2T] API kind 列表重复**（`client.ts:187`、`studio/types.ts:11`、`CatalogDirectoryRail.tsx:60`、`NewApiPanel.tsx:62-65`）。
 23. **[完成 2J] CLI 辅助函数重复**：`--params` 两种解析（数字精度不同）、`UseNumber` 解码重复、默认服务器地址硬编码两处、`render` 无表格函数时崩溃。
 24. **[完成 2AI，按确认结论：只覆盖默认值为空的 `--env`] CLI `--env` 默认值与上下文覆盖**：14 个 `--env` 有 5 种默认策略；`context set` 总会保存环境，`selectContext` 会覆盖未显式传入的 `--env`，导致默认 dev 的 `api debug` 实际跑 prod、「不过滤」的 `ls` 变成仅 prod。需要确认上下文环境应覆盖哪些命令。
-25. **[部分完成 2S；其余待确认] 组件自取数据**：7 个 components/* 自行 `useQuery`；`CandidateCard` 从 views 导入 `DefinitionDiff`（唯一的 components→views 运行时依赖）。
+25. **[完成 2S/2AJ] 组件自取数据**：7 个 components/* 自行 `useQuery`；`CandidateCard` 从 views 导入 `DefinitionDiff`（唯一的 components→views 运行时依赖）。
 
 ## 评估后保留（不改）
 
@@ -119,4 +120,4 @@
 
 - ~~问题 24 CLI 上下文环境覆盖范围~~：2026-12-17 确认「只覆盖默认值为空的命令」，已在 2AI 实施。
 - **问题 6 提案审计是否要求同事务**：激活、回滚、评审、访问决策、吊销、授权复核在业务事务内写审计，并被 `MissingGovernanceAudit` 核对；单个与批次候选提案（`draft_flow.go` 的 `auditPublish`、`release_batch.go:81`）在提交后 best-effort 写审计，`candidate.proposed` 也不在核对集合中。若提案须与其他治理动作同等可追溯，需要让 `CreateCandidate` / `CreateReleaseBatch` 接收审计明细并在事务内写入，同时把提案加入核对。需确认是否提升提案审计等级。
-- **问题 25 组件自取数据与 ADR 0044 冲突**：ADR 0044 规定 `components/*` 不发请求，但 `GrantReviewPanel`、`ReleaseBatchesPanel`、`InvocationTrendsPanel`、`ColumnImpact`、`BindingFieldScope`、`SandboxMock`、`CandidateCard` 自行 `useQuery`。两种收敛方式：（a）把页面级面板移到 `views/<area>/`，维持 ADR；（b）修订 ADR，允许「自带数据的功能面板」并约定它们只读自己的查询键。建议（a），但涉及目录调整，需确认。`DefinitionDiff` 的 components→views 依赖已消除（2S）。
+- ~~问题 25~~：2026-12-17 确认按建议处理，已在 2AJ 实施（见 ADR 0044 修订）。原记录：**组件自取数据与 ADR 0044 冲突**：ADR 0044 规定 `components/*` 不发请求，但 `GrantReviewPanel`、`ReleaseBatchesPanel`、`InvocationTrendsPanel`、`ColumnImpact`、`BindingFieldScope`、`SandboxMock`、`CandidateCard` 自行 `useQuery`。两种收敛方式：（a）把页面级面板移到 `views/<area>/`，维持 ADR；（b）修订 ADR，允许「自带数据的功能面板」并约定它们只读自己的查询键。建议（a），但涉及目录调整，需确认。`DefinitionDiff` 的 components→views 依赖已消除（2S）。

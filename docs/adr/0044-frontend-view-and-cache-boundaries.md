@@ -43,3 +43,19 @@
 - 新增查询必须先在 `queryKeys.ts` 注册，再在视图或 API 层使用。
 - 设计系统按钮变体、查询失败态、重试次数与 trace 透传仍是待确认事项，
   见 `docs/architecture/entropy-2026-12/README.md` 的问题池，不由本 ADR 决定。
+
+## 修订（2026-12-17）
+
+工作台功能上线后，有 8 个 `components/*` 自行请求数据。逐个检查后，第 1 条决策细化为：
+
+1. **页面级数据归视图。** 自带筛选、列表与提交操作的面板是子视图，放在 `views/<area>/`：
+   `views/governance/GrantReviewPanel`、`ReleaseBatchesPanel`，
+   `views/observability/InvocationTrendsPanel`，`views/iam/IAMUsersPanel`。
+2. **组件可以按需加载「传入的那一条」的详情。** 查询键完全由 props 决定，只在展开、切换或渲染该条目时发出，且不改写其他缓存。
+   把这类查询提到视图里，视图就得按条目维护一组动态查询，复杂度会扩散到调用方。
+   目前有：`ColumnImpact`（按表/字段的下游依赖）、`CandidateCard`（展开时的影响分析与基线）、
+   `SandboxMock`（按场景的模拟数据），以及通过 `hooks/useBindingPreview` 预览字段范围的
+   `GrantedFields`、`CatalogRequestForm`、`BindingsPanel`。
+3. **共享的取数逻辑放在 `hooks/`。** `useBindingPreview` 从 `BindingFieldScope` 中移出，后者只做展示。
+4. **约束。** `web/src/test/architecture.test.ts` 只允许上述按需加载组件在 `components/` 下调用
+   `useQuery` / `useQueries` / `useMutation` / `useBindingPreview`；新增的页面级面板必须放进 `views/`。

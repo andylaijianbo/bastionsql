@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { Link2 } from "lucide-react";
 import { useFormatDate } from "../../i18n/format";
 import type { api, AccessBindingItem, ConsumerItem, PublishedAPIItem, ReleaseEnvironment } from "../../api/client";
-import { BindingFieldScope, isActiveBinding, useBindingPreview } from "../BindingFieldScope";
+import { BindingFieldScope, isActiveBinding } from "../BindingFieldScope";
+import { useBindingPreview } from "../../hooks/useBindingPreview";
 import { Badge, EmptyState, Panel, btnDangerSmCls, btnPrimaryCls, fieldLabelCls, inputCls, selectCls } from "../ui";
 
 type BindingPayload = Parameters<typeof api.upsertBinding>[0];

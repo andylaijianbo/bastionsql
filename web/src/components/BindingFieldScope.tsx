@@ -1,46 +1,17 @@
-import { useEffect } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { api, type AccessBindingItem, type CatalogField, type PublishedAPIItem } from "../api/client";
-import { queryKeys } from "../api/queryKeys";
+import type { AccessBindingItem, CatalogField } from "../api/client";
+import type { BindingPreview } from "../hooks/useBindingPreview";
 import { Badge } from "./ui";
 
 export function isActiveBinding(binding: AccessBindingItem) {
   return !binding.revokedAt && (!binding.expiresAt || Date.parse(binding.expiresAt) > Date.now());
 }
 
-export function useBindingPreview(release: PublishedAPIItem, selected: string[]) {
-  const qc = useQueryClient();
-  const fields = [...new Set(selected.map((name) => name.trim()).filter(Boolean))].sort();
-  const preview = useQuery({
-    queryKey: queryKeys.fieldScope(release.id, release.environment, release.activeReleaseNo, fields),
-    queryFn: () => api.getFieldScope(release.id, release.environment, fields),
-    enabled: fields.length > 0,
-  });
-  const changed = Boolean(preview.data && preview.data.releaseNo !== release.activeReleaseNo);
-  useEffect(() => {
-    if (changed) void qc.invalidateQueries({ queryKey: queryKeys.publishedAPIs(release.environment) });
-  }, [changed, qc, release.environment]);
-  const error = fields.length > 0 && (changed || preview.isError);
-  const scope = fields.length ? preview.data : release.contract;
-  return { scope: error ? undefined : scope, ready: !error && Boolean(scope), error };
-}
-
-export function GrantedFields({ release, binding }: { release: PublishedAPIItem; binding: AccessBindingItem }) {
-  const { t } = useTranslation();
-  const preview = useBindingPreview(release, binding.allowedFields || []);
-  if (!preview.scope) return <p>{t(preview.error ? "workbench.previewError" : "workbench.previewLoading")}</p>;
-  return <div className="flex flex-wrap gap-2">{preview.scope.fields.length
-    ? preview.scope.fields.map((f) => <Badge key={f.name} tone={f.permission === "Masked" ? "warning" : "neutral"}>
-        {f.name}{f.permission === "Masked" && ` · ${t("workbench.masked")} (${f.mask})`}
-      </Badge>)
-    : t(preview.scope.explicitFields ? "workbench.noVisibleFields" : "workbench.dynamicFields")}</div>;
-}
-
+/** Field picker for a binding plus the server's preview of what it would expose. */
 export function BindingFieldScope({ fields, selected, preview, onChange }: {
   fields: CatalogField[];
   selected: string[];
-  preview: ReturnType<typeof useBindingPreview>;
+  preview: BindingPreview;
   onChange: (next: string[]) => void;
 }) {
   const { t } = useTranslation();

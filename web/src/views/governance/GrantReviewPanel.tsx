@@ -1,4 +1,4 @@
-import type { Notice } from "../ui";
+import type { Notice } from "../../components/ui";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -6,10 +6,10 @@ import { errorMessage, type ReleaseEnvironment } from "../../api/client";
 import { workbench } from "../../api/workbench";
 import { useFormatDate } from "../../i18n/format";
 import { invalidateAreas, queryKeys } from "../../api/queryKeys";
-import EnvironmentSelect from "../EnvironmentSelect";
-import QueryError from "../QueryError";
-import { useCan } from "../permissions";
-import { NoticeBanner, Panel, btnDangerCls, btnSecondaryCls, inputCls, selectCls } from "../ui";
+import EnvironmentSelect from "../../components/EnvironmentSelect";
+import QueryError from "../../components/QueryError";
+import { useCan } from "../../components/permissions";
+import { NoticeBanner, Panel, btnDangerCls, btnSecondaryCls, inputCls, selectCls } from "../../components/ui";
 
 const flags = ["expiring", "inactive", "sensitive"] as const;
 type Flag = typeof flags[number];

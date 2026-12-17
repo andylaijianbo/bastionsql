@@ -18,7 +18,7 @@ import {
   inputCls,
   selectCls,
 } from "../components/ui";
-import InvocationTrendsPanel from "../components/InvocationTrendsPanel";
+import InvocationTrendsPanel from "./observability/InvocationTrendsPanel";
 import QueryError from "../components/QueryError";
 
 export default function ObservabilityView({ trace, onTraceChange }: { trace?: string; onTraceChange?: (id?: string) => void } = {}) {
