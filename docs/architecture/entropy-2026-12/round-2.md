@@ -33,6 +33,14 @@
 | 2M | `Service.requireAny` 替换 12 处权限样板，错误带 `details.required` | 完成 | `1676152` |
 | 2N | 前端 `api/promotion.ts`：生产数据源过滤与上游头部解析共用（线上格式不变） | 完成 | `2764244` |
 | 2O | 发布批次风险 JSON 由 governance 解释；`GET /release-batches` 经由 governance；`releaseBatch` 去重 | 完成 | `f341b3b` |
+| 2P | 续期冲突由存储层映射为 `store.ErrRenewalPending`，governance 不再匹配驱动错误文本 | 完成 | `75848d4` |
+| 2Q | 被核对的审计动作、`ReleaseRef`、回滚候选 ID 收敛到 `store/audit_actions.go`；写入方、核对 SQL、`X-Bastion-Expected-Release` 校验共用 | 完成 | `cfa23a4` |
+| 2R | 调用日志管线移出 `engine/service.go`（938 → 723 行），声明集合前后一致 | 完成 | `69b44fb` |
+| 2S | `DefinitionDiff` 移到 `components/`，消除 components→views 依赖并加约束 | 完成 | `53091c1` |
+| 2T | 前端 `apiKinds` 单一来源；Go 测试校验与 `contract.CapabilityKind` 一致 | 完成 | `f0d4d97` |
+| 2U | `client.ts` 不再反向导入 `workbench.ts`；约束 `client.ts` 只依赖叶子模块 | 完成 | `c40e997` |
+| 2V | `dataPlaneBase`、`releaseRef`、`mcpInvokeCall` 收敛到 `api/releaseRequest.ts` | 完成 | `a701e90` |
+| — | ADR 0045：持久化词汇的唯一来源与前端镜像 | 完成 | 见 `docs/adr/0045` |
 
 ## 问题池
 
@@ -41,34 +49,43 @@
 ### 后端
 
 1. **[完成 2C] 调用通道/结果词汇跨三层散落，且有真实缺陷**。通道 `http`/`mcp`/`smoke-*`/`workflow-step`/`acceptance-step`/`workflow-debug` 在 engine 写入、sqlstore 与 governance 读取；三处「真实流量」过滤口径不同（`sqlstore/grant_review.go:13` 排除 `smoke-*`，`invocation_store.go:73` 与 `trends.go:17` 只排除 debug/acceptance，`trends.go:18` 另写 `acceptance-runner`）。`trends.go:32` 匹配 `'deny'`，引擎实际写 `denied`。
-2. **[待办] 两套契约差异引擎**：`release_flow.go:13 evaluateImpact`（原始定义）与 `impact.go:127 ImpactReport.compare`（编译后 IR）结论不一致；`cli/cmd_api.go:390` 是第三套。
-3. **[待办] 法定票数计算两次**：`sqlstore/api_store.go:239-253`（SQL，精确策略哈希，不排除提议人）与 `review_flow.go:102-118`（Go，空策略通配、排除提议人、ChangesRequested 否决）。存储层可能标记 APPROVED 而激活时拒绝。
+2. **[评估后保留，见下] 两套契约差异引擎**：`release_flow.go:13 evaluateImpact`（原始定义）与 `impact.go:127 ImpactReport.compare`（编译后 IR）结论不一致；`cli/cmd_api.go:390` 是第三套。
+3. **[评估后保留，见下] 法定票数计算两次**：`sqlstore/api_store.go:239-253`（SQL，精确策略哈希，不排除提议人）与 `review_flow.go:102-118`（Go，空策略通配、排除提议人、ChangesRequested 否决）。存储层可能标记 APPROVED 而激活时拒绝。
 4. **[完成 2K] 发布 JSON 解码+编译重复 19 处**；`engine.compileRelease`、`releasedContract`、`CompiledCatalog` 已有能力未被复用。
 5. **[部分完成 2L：引用语法已统一；「调用 X 的工作流」两处遍历目的不同（血缘按表、影响按契约变更），保留] 工作流引用解析三套**（`contract/workflow.go:72`、`engine/workflow.go:23`、`workflow_impact.go:147` 字符串拼接）；「调用 API X 的工作流」计算两次（`lineage.go:79`、`workflow_impact.go:94`）。
-6. **[待办] 审计写入三种方式**；`MissingGovernanceAudit` 重新手写 9 个动作名与发布引用格式。
+6. **[部分完成 2Q：核对 SQL 与写入方词汇统一；批次提案在事务外 best-effort 审计（`release_batch.go:81`）仍待改为事务内写入] 审计写入三种方式**；`MissingGovernanceAudit` 重新手写 9 个动作名与发布引用格式。
 7. **[完成 2O] 存储层解析治理 JSON**：`sqlstore/release_batch.go:52-76` 影子定义 `CandidateRiskBundle` 并生成展示文本；`GET /release-batches` 绕过 governance。
 8. **[完成 2F] 第二个 SQL 分析器**：`httpcontrol/workbench.go:17` 新建 `sqlast.NewAnalyzer`，而 `app.Analyzer` 已构建并预热。
 9. **[完成 2E] `ActiveAt` 未全面采用**：`engine/service.go:414-419`、`engine/catalog.go:437,446` 内联判断且过期边界相反。
-10. **[待办] 访问申请构建两处**（`access_flow.go:17`、`my_apps.go:80`），环境处理不同；`my_apps.go:108` 用错误文本匹配索引名判断冲突。
+10. **[完成 2P；两处构建语义不同，保留] 访问申请构建两处**（`access_flow.go:17`、`my_apps.go:80`），环境处理不同；`my_apps.go:108` 用错误文本匹配索引名判断冲突。
 11. **[完成 2M] 权限检查样板 13 处、4 种文案**；部分检查只在 surface 层。
 12. **[完成 2E/2G；变更码随问题 2 处理] 无常量字面量**：候选状态约 18 处（含 SQL）、授权复核决策、变更码、30 天窗口 5 处。
 13. **[完成 2D] 绕过规范工具**：`batchItemError` 丢失错误详情；`store.GrantFingerprint` 手写 sha256。
 14. **[完成 2D] 死代码**：`Store.SetAPIActiveRelease`（0 调用）、`governance/rbac.go` 中 4 个 `Can*`（0 调用）、`UpdateCandidateState` 不可达分支。
-15. **[待办] 体量**：`engine/service.go` 938 行，`ExecuteConsume` 181 行，工作流分派重复（`service.go:498-503`、`630-644`）。
+15. **[完成 2R；分派分支保留，见下] 体量**：`engine/service.go` 938 行，`ExecuteConsume` 181 行，工作流分派重复（`service.go:498-503`、`630-644`）。
 
 ### 前端与 CLI
 
-16. **[待办] 数据面调用在两处构造**（`CatalogView.tsx:184-250`、`DataPlaneSandbox.tsx:89-118`），`dataPlaneBase` 计算三次。
+16. **[完成 2V] 数据面调用在两处构造**（`CatalogView.tsx:184-250`、`DataPlaneSandbox.tsx:89-118`），`dataPlaneBase` 计算三次。
 17. **[完成 2N] 晋级逻辑复制**：`ReleasesPanel.tsx` 与 `ReleaseBatchesPanel.tsx` 的头部 JSON 校验、prod 数据源过滤、`targetUpstream` 构造。
 18. **[完成 2H；`OBO`、`Python` 为协议/语言名保留] 新组件中的硬编码英文文案**：`InvocationTrendsPanel`、`DataPlaneSandbox`、`CandidateCard`、`ReleaseBatchesPanel`、`SandboxMock`、`SandboxCaseForm`、`SqlPanel`。
 19. **[完成 2I] 日期格式化 12 处内联 `toLocale*`**，9 处忽略 `i18n.language`。
-20. **[待办] `client.ts` 822 行且与 `workbench.ts` 互相导入**；类型移至 `api/types.ts`。
+20. **[完成 2U：环已消除；类型整体迁出 `client.ts` 只是搬家，不做] `client.ts` 822 行且与 `workbench.ts` 互相导入**；类型移至 `api/types.ts`。
 21. **[完成 2H；`traceInvocations` 为精确查询、代价低，保留在前缀下] `trends`/`traceInvocations` 查询键位于 `["invocations"]` 前缀下**，每个服务端事件都会让趋势面板重算。
-22. **[待办] API kind 列表重复**（`client.ts:187`、`studio/types.ts:11`、`CatalogDirectoryRail.tsx:60`、`NewApiPanel.tsx:62-65`）。
+22. **[完成 2T] API kind 列表重复**（`client.ts:187`、`studio/types.ts:11`、`CatalogDirectoryRail.tsx:60`、`NewApiPanel.tsx:62-65`）。
 23. **[完成 2J] CLI 辅助函数重复**：`--params` 两种解析（数字精度不同）、`UseNumber` 解码重复、默认服务器地址硬编码两处、`render` 无表格函数时崩溃。
 24. **[待确认] CLI `--env` 默认值与上下文覆盖**：14 个 `--env` 有 5 种默认策略；`context set` 总会保存环境，`selectContext` 会覆盖未显式传入的 `--env`，导致默认 dev 的 `api debug` 实际跑 prod、「不过滤」的 `ls` 变成仅 prod。需要确认上下文环境应覆盖哪些命令。
-25. **[待办] 组件自取数据**：7 个 components/* 自行 `useQuery`；`CandidateCard` 从 views 导入 `DefinitionDiff`（唯一的 components→views 运行时依赖）。
+25. **[部分完成 2S；其余待确认] 组件自取数据**：7 个 components/* 自行 `useQuery`；`CandidateCard` 从 views 导入 `DefinitionDiff`（唯一的 components→views 运行时依赖）。
+
+## 评估后保留（不改）
+
+- **问题 2 两套差异引擎**：`evaluateImpact` 比较原始定义，输出风险等级、审批角色与策略规则命中（SQL、数据源、上游、限额、OBO、行级范围）；`ImpactReport.compare` 比较编译后 IR，输出对调用方的兼容性与权限变化（路由、工具名、参数形状、字段投影）。两者只在字段可见性比较上重叠，目的与输出不同，合并会把策略判定与调用方兼容性耦合。工作流输出字段移除不进 `RemovedFields`，因为工作流变更已由 `RISK_WORKFLOW_CHANGED` 计入风险。CLI `api diff` 比较本地与线上 JSON 文本，是第三种用途。
+- **问题 3 法定票数两处计算**：`ReviewCandidate` 在写入投票的事务内计算并推进状态（快速路径）；`validatedCandidate` 在激活时按当前策略、职责分离与否决规则重新校验（权威判定）。两者只在运行中切换 `AllowSelfApproval` 或策略为空时出现差异，差异方向是「标记已批准但激活被拒」，不会放行。保留双重校验。
+- **问题 15 工作流分派**：`ExecuteConsume` 与 `ExecuteDebug` 各 4 行的分支，构造的父请求不同，抽取后只是转发层。已把调用日志管线移出 `service.go`（938 → 723 行）。
+- **问题 10 访问申请两处构建**：新申请校验字段与限流，续期沿用现有绑定并校验到期时间与归属，语义不同不合并；错误文本匹配已改为存储层哨兵错误（2P）。
+- **`OBO`、`Python`、`HTTP`** 等协议/语言名不进 i18n。
 
 ## 待确认事项
 
-- 问题 24：CLI 上下文环境的覆盖范围。
+- **问题 24 CLI 上下文环境覆盖范围**：`context set` 总会保存环境，`selectContext` 会覆盖所有未显式传入的 `--env`，导致默认 dev 的 `api debug` 实际在 prod 运行，「不过滤」的 `ls` 变成仅 prod。需要产品确认：上下文环境应覆盖全部命令，还是只覆盖默认值为空的命令。确认后再统一为一个校验型 `envFlag`。
+- **问题 25 组件自取数据与 ADR 0044 冲突**：ADR 0044 规定 `components/*` 不发请求，但 `GrantReviewPanel`、`ReleaseBatchesPanel`、`InvocationTrendsPanel`、`ColumnImpact`、`BindingFieldScope`、`SandboxMock`、`CandidateCard` 自行 `useQuery`。两种收敛方式：（a）把页面级面板移到 `views/<area>/`，维持 ADR；（b）修订 ADR，允许「自带数据的功能面板」并约定它们只读自己的查询键。建议（a），但涉及目录调整，需确认。`DefinitionDiff` 的 components→views 依赖已消除（2S）。
