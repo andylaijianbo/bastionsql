@@ -67,7 +67,7 @@ func (h *Handler) requestWriteTicket(r *http.Request, actor *store.AccountRecord
 	if stored, err := h.store.GetWriteTicket(r.Context(), rec.ID); err == nil && stored != nil {
 		rec = *stored
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{
+	audit.Record(r.Context(), h.store, audit.Event{
 		ActorID: actor.ID, Action: "write_ticket.requested", ResourceType: "write_ticket", ResourceID: rec.ID,
 		Summary: fmt.Sprintf("Write approval requested for %s (%s, max %d rows): %s", apiID, env, rec.MaxEstimatedRows, reason),
 	})
@@ -86,7 +86,7 @@ func (h *Handler) approveWriteTicket(r *http.Request, actor *store.AccountRecord
 	if err != nil {
 		return nil, err
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{
+	audit.Record(r.Context(), h.store, audit.Event{
 		ActorID: actor.ID, Action: "write_ticket.approved", ResourceType: "write_ticket", ResourceID: id,
 		Summary: fmt.Sprintf("Approved write ticket for %s (%s, max %d rows)", rec.APIID, rec.Environment, rec.MaxEstimatedRows),
 	})
@@ -102,7 +102,7 @@ func (h *Handler) revokeWriteTicket(r *http.Request, actor *store.AccountRecord,
 	if err != nil {
 		return nil, err
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{
+	audit.Record(r.Context(), h.store, audit.Event{
 		ActorID: actor.ID, Action: "write_ticket.revoked", ResourceType: "write_ticket", ResourceID: id,
 		Summary: fmt.Sprintf("Revoked write ticket for %s (%s)", rec.APIID, rec.Environment),
 	})

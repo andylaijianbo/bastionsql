@@ -113,7 +113,7 @@ func (h *Handler) upsertAccount(r *http.Request, actor *store.AccountRecord, bod
 	if err := h.store.UpsertAccount(r.Context(), acc); err != nil {
 		return nil, err
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "account.upserted", ResourceType: "account", ResourceID: id, Summary: fmt.Sprintf("Upserted account %s (%s)", id, strings.Join(cleanRoles, ","))})
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "account.upserted", ResourceType: "account", ResourceID: id, Summary: fmt.Sprintf("Upserted account %s (%s)", id, strings.Join(cleanRoles, ","))})
 	saved, err := h.store.GetAccount(r.Context(), id)
 	if err != nil || saved == nil {
 		return nil, err
@@ -143,7 +143,7 @@ func (h *Handler) updateAccountStatus(r *http.Request, actor *store.AccountRecor
 	if err := h.store.UpsertAccount(r.Context(), *acc); err != nil {
 		return nil, err
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "account.status_changed", ResourceType: "account", ResourceID: targetID, Summary: fmt.Sprintf("Account %s status set to %s", targetID, status)})
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "account.status_changed", ResourceType: "account", ResourceID: targetID, Summary: fmt.Sprintf("Account %s status set to %s", targetID, status)})
 	return accountDTO(acc), nil
 }
 
@@ -175,7 +175,7 @@ func (h *Handler) updateConsumerStatus(r *http.Request, actor *store.AccountReco
 	if h.execSvc != nil {
 		h.execSvc.InvalidateCatalog()
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "consumer.status_changed", ResourceType: "consumer", ResourceID: id, Summary: fmt.Sprintf("Consumer %s status set to %s", id, status)})
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "consumer.status_changed", ResourceType: "consumer", ResourceID: id, Summary: fmt.Sprintf("Consumer %s status set to %s", id, status)})
 	return h.store.GetConsumer(r.Context(), id)
 }
 
@@ -218,7 +218,7 @@ func (h *Handler) issueAuthorToken(r *http.Request, actor *store.AccountRecord, 
 	if err := h.store.CreateAuthorToken(r.Context(), tok); err != nil {
 		return nil, err
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "account.token_issued", ResourceType: "author_token", ResourceID: tok.ID, Summary: fmt.Sprintf("Author token issued for %s", targetID)})
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "account.token_issued", ResourceType: "author_token", ResourceID: tok.ID, Summary: fmt.Sprintf("Author token issued for %s", targetID)})
 	return map[string]any{"tokenId": tok.ID, "accountId": targetID, "name": tok.Name, "prefix": tok.Prefix, "token": raw, "expiresAt": tok.ExpiresAt}, nil
 }
 
@@ -309,7 +309,7 @@ func (h *Handler) upsertRole(r *http.Request, actor *store.AccountRecord, body s
 	if err := h.store.UpsertRole(r.Context(), rec); err != nil {
 		return nil, err
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "role.upserted", ResourceType: "role", ResourceID: id, Summary: fmt.Sprintf("Upserted custom RBAC role %s", id)})
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "role.upserted", ResourceType: "role", ResourceID: id, Summary: fmt.Sprintf("Upserted custom RBAC role %s", id)})
 	return rec, nil
 }
 
@@ -318,7 +318,7 @@ func (h *Handler) deleteRole(r *http.Request, actor *store.AccountRecord, _ stru
 	if err := h.store.DeleteRole(r.Context(), id); err != nil {
 		return nil, mapNotFoundErr(err, "Custom role not found")
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "role.deleted", ResourceType: "role", ResourceID: id, Summary: "Deleted custom RBAC role"})
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "role.deleted", ResourceType: "role", ResourceID: id, Summary: "Deleted custom RBAC role"})
 	return map[string]any{"deleted": true, "id": id}, nil
 }
 

@@ -1,0 +1,65 @@
+# 架构熵治理第三轮（2026-12-17 起）
+
+分支：`arch/entropy-2026-12c`（worktree `../bastionsql-entropy-c`），基线 `main@34d569d`（第二轮已合并）。
+前两轮记录：[README.md](README.md)、[round-2.md](round-2.md)。
+
+本轮覆盖前两轮较少触及的领域：工具链与 CI、对外契约文档、测试基础设施、认证与错误处理、配置默认值、日志与机密、前端设计系统残留。
+
+## 基线验证
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm ci && npm run build`（web） | 通过 |
+| `go test -p 2 -count=1 ./...` | 202 个测试、46 个包通过 |
+
+## 批次
+
+| 批次 | 内容 | 状态 | Commit |
+| --- | --- | --- | --- |
+| 3A | 控制面 OpenAPI 补齐 5 个已上线操作（write-tickets 四个、`POST /accounts`）与 `WriteTicket` schema；新增测试遍历 chi 路由与规范双向比对 | 完成 | `6299ced` |
+
+## 问题池
+
+状态：`待办` / `完成` / `待确认`（需要产品或运维决策）/ `受阻`（工具权限）。
+
+### 对外契约与文档
+
+1. **[完成 3A] 控制面规范缺 5 个路由，且无测试。**
+2. **[受阻] `web/package.json` 的 `gen:api` 写入已删除的 `src/api/schema.d.ts`，`openapi-typescript` 无人使用。** 前端类型已手写在 `api/client.ts`。删除需要 `npm uninstall openapi-typescript`，本会话 auto mode 拦截了该命令。
+3. **[待办] 文档漂移**：`docs/ops/deployment.md:12-14` 相对链接少一级；`docs/guides/mcp-and-obo-integration.md:46` 引用不存在的 `tests/interop/node/mcp-interop.mjs`；`deployment.md:60` 称 OTLP 导出指标，实际只导出 span；`ci.yml:5` 触发不存在的 `go-v1`、`master` 分支；`scripts/acceptance/clean-deploy.sh:25` 写死 `/d/tools/go/bin/go`；CLI 读取的 `BASTION_CONFIG`、`BASTION_CONTEXT`、`BASTION_DELEGATED_TOKEN` 等未入文档，`config_docs_test.go` 只扫 `config.go`。
+4. **[待办] 消费面 OpenAPI 未声明 `X-Approval-Ticket` 头**（`contract/openapi.go:86-90`）。
+
+### 构建、发布与 CI
+
+5. **[待办] 发布构建与测试构建不一致**：`.goreleaser.yaml` 无 `-trimpath`；`release.yml` 名为 tidy 的步骤不执行 `go mod tidy`；Go 构建命令 7 份、4 种参数；CI 不调用 Makefile。
+6. **[待办] 版本号写在 9 处**（Makefile 1.1.0；Helm、web、OpenAPI 1.0.0；两个 MCP `serverInfo` 写死 "1.0.0"；CLI 回退 `1.1.0-rc.1`）。
+7. **[待办] 就绪等待循环写了 6 份**，CI 中的副本失败时静默且不打印日志；`make acceptance`、Python MCP 互操作测试、`helm lint` 未进 CI。
+8. **[待确认] `deploy/docker-compose.split.yml` 未跟随 CHANGELOG 记录的 Compose 加固**（默认数据库密码、全接口暴露端口、`sslmode=disable`）。照 `docker-compose.yml` 改会让依赖默认密码的部署启动失败。
+9. **[待确认] `config.go:85` 在 `AllowPrivateIP` 时跳过主密钥要求**：无 `BASTION_MASTER_KEY` 时每次启动生成新随机密钥，重启后存量加密凭据不可解密、审计链连续性中断。建议只由 `BASTION_ALLOW_EPHEMERAL_KEYS` 控制，但会让现有开发配置启动报错。
+
+### 后端
+
+10. **[待办] 令牌前缀、生成与哈希散落**：`bsql_a_`/`bsql_c_` 出现 12 处；生成（前缀 + 随机 + 取前 12 位 + SHA-256）3 份；作者令牌校验 5 份、消费者认证 + CIDR 4 份。
+11. **[待确认] MCP 认证失败的状态码与错误码不一致**：存储故障在 `/api` 返回 500、在 `/mcp`、`/mcp-author` 返回 401；Forbidden 在两个 MCP 端点分别是 -32003 与 -32001。统一会改变对外错误响应。
+12. **[待办] 审计写入失败被丢弃**：`_, _ = AppendAudit` 20 处（httpcontrol 18、bootstrap、sql_write）。
+13. **[待办] 内部错误细节外泄且不记日志**：约 40 处 `berr.New(..., fmt.Sprintf("…%v", err))` 把驱动错误文本返回客户端；`httpx.WriteError` 只记录非 berr 错误，这些 500 从不进日志。
+14. **[待办] 默认值重复**：超时 3000 ms、行数 100 在编译器之外又有 12 处回退；批量阈值、编辑锁 TTL、绑定限流 120/min 各重复 2–4 处。
+15. **[待办] 幂等租约 owner 固定为 `"bastion-instance"`**，多副本无法区分持有者（`ledger.go:193` 的检查失效）；webhook 分发器已有每进程 ID。
+16. **[待确认] 写工单职责分离在 SQL 中硬编码，忽略 `AllowSelfApproval`**；两个工单校验器对过期工单分别返回 403 与 202。
+17. **[待办] 角色等级定义两份**（`policy.go:35` 含 admin，`service_helpers.go:90` 不含）；`kernel/bundle` 重新列举全部角色与权限。
+18. **[待办] 匿名接口探测绕过 `store.Store`**（`MutationSeq` 4 处等），sqlstore 全部实现，fallback 分支是死代码；另有 5 个无生产调用方的导出函数。
+19. **[待办] HTTP 管道**：CORS 允许/暴露头与服务端实际读写的头不一致（`traceparent`、`Mcp-Session-Id`、`ETag`、`Deprecation`…）；请求 scheme 判断 3 份、两种信任规则（`httpconsumer` 无条件信任 `X-Forwarded-Proto`）。
+20. **[待办] 机密与日志**：webhook 完整 URL 写入不可变审计链（Slack 类 URL 含密钥）；未鉴权的 `/readyz` 返回原始 ping 错误；trace ID 日志键 `trace_id` / `traceId` 两种。
+21. **[待办] 账号状态与类型字面量**（`"active"` 约 20 处、`"human"` 约 7 处）未收敛；`auth_handlers.go` 重写了 `isActiveHuman`。
+22. **[待办] 包边界**：`kernel/bundle` 依赖 `contract`、`store` 并写审计；`guardrails.ExtractClientIP` 属于 HTTP 管道；CLI 与 app 重复打开存储、"是否 Postgres" 判断 5 种写法。
+
+### 测试
+
+23. **[待办] Go 测试夹具每包各写一份**（`sqlite.NewStore` 35 处、`crypto.NewKeyRing` 36 处、策略字面量 12 处、Postgres 跳过检查 5 处、`internal/app` 三种建 app 方式）。
+24. **[待办] 基于 sleep 的等待**（`webhook_test.go:54`、`postgres_test.go:119` 及 LISTEN 无就绪信号、`dual_plane_test.go:286,306`）。
+
+### 前端
+
+25. **[待办] 设计系统残留**：卡片外观 + `boxShadow` 内联写 13 次；`fieldLabelCls` 字面量复制 10 次；`TabButton` 必须传 `className`，6 个标签栏两种外观三种内边距。
+26. **[待办] i18n 残留**：10 条通知与 2 条默认评审意见为英文；23 处 `${t(..)}: ${id}` 拼接；`CopyButton` 默认英文标签被 18 个调用方覆盖。
+27. **[待办，低] 其他**：Node 22 写在 10 处且无 `engines`；web 测试 `baseHandler` 与渲染包装重复。

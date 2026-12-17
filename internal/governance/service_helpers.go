@@ -3,7 +3,6 @@ package governance
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -101,10 +100,7 @@ func dedupeStrings(in []string) []string {
 }
 func (s *Service) appendAudit(ctx context.Context, actorID, action, resType, resID, summary string, meta map[string]any) {
 	metaBytes, _ := json.Marshal(meta)
-	_, err := s.store.AppendAudit(ctx, audit.Event{EventID: ids.New("evt_", 16), ActorID: actorID, Action: action, ResourceType: resType, ResourceID: resID, Summary: summary, MetadataJSON: string(metaBytes)})
-	if err != nil {
-		slog.Error("Append governance audit event", "action", action, "resource", resID, "error", err)
-	}
+	audit.Record(ctx, s.store, audit.Event{EventID: ids.New("evt_", 16), ActorID: actorID, Action: action, ResourceType: resType, ResourceID: resID, Summary: summary, MetadataJSON: string(metaBytes)})
 }
 func (s *Service) auditPublish(ctx context.Context, actorID, action, resType, resID, summary string, auditMeta map[string]any, evType, apiID, env string, evPayload map[string]any) {
 	s.appendAudit(ctx, actorID, action, resType, resID, summary, auditMeta)

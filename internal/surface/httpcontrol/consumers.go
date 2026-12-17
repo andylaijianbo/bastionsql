@@ -91,7 +91,7 @@ func (h *Handler) issueCredential(r *http.Request, actor *store.AccountRecord, b
 	if err := h.store.CreateConsumerCredential(r.Context(), cred); err != nil {
 		return nil, err
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "consumer.credential_issued", ResourceType: "consumer", ResourceID: consumerID, Summary: "Consumer API key issued"})
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "consumer.credential_issued", ResourceType: "consumer", ResourceID: consumerID, Summary: "Consumer API key issued"})
 	return map[string]any{"credentialId": cred.ID, "token": rawSecret, "prefix": cred.Prefix, "expiresAt": cred.ExpiresAt}, nil
 }
 

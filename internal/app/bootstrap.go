@@ -65,7 +65,7 @@ func bootstrapFirstAdmin(ctx context.Context, st store.Store, cfg config.Config)
 	if err := st.UpsertAccount(ctx, account); err != nil {
 		return fmt.Errorf("create bootstrap admin: %w", err)
 	}
-	_, _ = st.AppendAudit(ctx, audit.Event{
+	audit.Record(ctx, st, audit.Event{
 		ActorID: "system", Action: "account.bootstrapped", ResourceType: "account", ResourceID: username,
 		Summary: "Created the first platform administrator from bootstrap configuration",
 	})

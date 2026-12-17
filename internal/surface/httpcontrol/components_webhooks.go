@@ -47,7 +47,7 @@ func (h *Handler) upsertComponent(r *http.Request, actor *store.AccountRecord, b
 	if err := h.store.UpsertComponent(r.Context(), rec); err != nil {
 		return nil, err
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "component.upserted", ResourceType: "component", ResourceID: id, Summary: fmt.Sprintf("Upserted %s component %s", kind, id)})
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "component.upserted", ResourceType: "component", ResourceID: id, Summary: fmt.Sprintf("Upserted %s component %s", kind, id)})
 	return h.store.GetComponent(r.Context(), id)
 }
 
@@ -56,7 +56,7 @@ func (h *Handler) deleteComponent(r *http.Request, actor *store.AccountRecord, _
 	if err := h.store.DeleteComponent(r.Context(), id); err != nil {
 		return nil, mapNotFoundErr(err, "Component not found")
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "component.deleted", ResourceType: "component", ResourceID: id, Summary: "Deleted API component"})
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "component.deleted", ResourceType: "component", ResourceID: id, Summary: "Deleted API component"})
 	return map[string]any{"deleted": true, "id": id}, nil
 }
 
@@ -109,7 +109,7 @@ func (h *Handler) upsertWebhook(r *http.Request, actor *store.AccountRecord, bod
 	if err := h.store.UpsertWebhook(r.Context(), rec); err != nil {
 		return nil, err
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "webhook.upserted", ResourceType: "webhook", ResourceID: id, Summary: fmt.Sprintf("Configured webhook %s -> %s", id, rec.URL)})
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "webhook.upserted", ResourceType: "webhook", ResourceID: id, Summary: fmt.Sprintf("Configured webhook %s -> %s", id, rec.URL)})
 	saved, err := h.store.GetWebhook(r.Context(), id)
 	if saved != nil {
 		saved.Secret = ""
@@ -122,7 +122,7 @@ func (h *Handler) deleteWebhook(r *http.Request, actor *store.AccountRecord, _ s
 	if err := h.store.DeleteWebhook(r.Context(), id); err != nil {
 		return nil, mapNotFoundErr(err, "Webhook not found")
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "webhook.deleted", ResourceType: "webhook", ResourceID: id, Summary: "Deleted outbound webhook"})
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "webhook.deleted", ResourceType: "webhook", ResourceID: id, Summary: "Deleted outbound webhook"})
 	return map[string]any{"deleted": true, "id": id}, nil
 }
 

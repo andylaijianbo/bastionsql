@@ -135,7 +135,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.SetSessionCookie(w, r, sessionCookieName, sessID, 12*3600, h.trustProxy)
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: matched.ID, Action: "auth.login", ResourceType: "session", ResourceID: sessID, Summary: "User signed in to Control Plane"})
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: matched.ID, Action: "auth.login", ResourceType: "session", ResourceID: sessID, Summary: "User signed in to Control Plane"})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"authenticated": true, "csrfToken": csrf, "account": h.accountPayload(r.Context(), matched)})
 }
 
@@ -233,7 +233,7 @@ func (h *Handler) approveDevice(ctx context.Context, acc *store.AccountRecord, u
 		}
 		return nil, berr.New(berr.CodeNotFound, "Device userCode not found or expired")
 	}
-	_, _ = h.store.AppendAudit(ctx, audit.Event{ActorID: acc.ID, Action: "auth.device_approved", ResourceType: "author_token", ResourceID: tokRec.ID, Summary: "Device code flow approved"})
+	audit.Record(ctx, h.store, audit.Event{ActorID: acc.ID, Action: "auth.device_approved", ResourceType: "author_token", ResourceID: tokRec.ID, Summary: "Device code flow approved"})
 	return map[string]any{"ok": true}, nil
 }
 

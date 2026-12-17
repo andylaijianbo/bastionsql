@@ -240,7 +240,7 @@ func (h *Handler) Mount(r chi.Router) {
 			if h.execSvc != nil {
 				purged = h.execSvc.PurgeCache(apiID)
 			}
-			_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "api.cache_purged", ResourceType: "api", ResourceID: apiID, Summary: fmt.Sprintf("Purged %d cached responses for %s", purged, apiID)})
+			audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "api.cache_purged", ResourceType: "api", ResourceID: apiID, Summary: fmt.Sprintf("Purged %d cached responses for %s", purged, apiID)})
 			return map[string]any{"purged": purged, "apiId": apiID}, nil
 		}))
 		api.Post("/apis/{id}/acceptance-cases", jsonEP(h, nil, "", 0, func(r *http.Request, actor *store.AccountRecord, req governance.SandboxCase) (any, error) {

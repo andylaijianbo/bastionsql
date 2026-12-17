@@ -261,7 +261,7 @@ func (e *SQLWriteExecutor) recordAuditSafe(ctx context.Context, action, resource
 	if e.store == nil {
 		return
 	}
-	_, _ = e.store.AppendAudit(ctx, audit.Event{EventID: ids.New("evt_", 16), ActorID: e.leaseOwner, Action: action, ResourceType: "api", ResourceID: resourceID, Summary: summary})
+	audit.Record(ctx, e.store, audit.Event{EventID: ids.New("evt_", 16), ActorID: e.leaseOwner, Action: action, ResourceType: "api", ResourceID: resourceID, Summary: summary})
 }
 
 func DefaultStoreTicketVerifier(st store.Store) WriteTicketVerifier {

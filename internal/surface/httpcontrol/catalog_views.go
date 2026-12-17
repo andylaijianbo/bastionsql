@@ -62,7 +62,7 @@ func (h *Handler) upsertDatasource(r *http.Request, actor *store.AccountRecord, 
 	if h.execSvc != nil {
 		h.execSvc.InvalidateCatalog()
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "datasource.upserted", ResourceType: "datasource", ResourceID: id, Summary: "Datasource configuration updated"})
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "datasource.upserted", ResourceType: "datasource", ResourceID: id, Summary: "Datasource configuration updated"})
 	rec, _, _ := h.store.GetDatasource(r.Context(), id)
 	return rec, nil
 }
