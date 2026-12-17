@@ -7,7 +7,7 @@ import { api, errorMessage, promotionSourceEnvironments, type ReleaseEnvironment
 import { EnvironmentOptions } from "../EnvironmentSelect";
 import { workbench, type BatchRequest, type ReleaseBatch } from "../../api/workbench";
 import { useFormatDate } from "../../i18n/format";
-import { queryKeys } from "../../api/queryKeys";
+import { invalidateAreas, queryKeys } from "../../api/queryKeys";
 import { parseUpstreamHeaders, productionTargets } from "../../api/promotion";
 import QueryError from "../QueryError";
 import { usePermissions } from "../permissions";
@@ -110,7 +110,7 @@ export default function ReleaseBatchesPanel({onReview}: {onReview:(id:string) =>
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<Notice | null>(null);
   const refresh = async () => {
-    await Promise.all([queryKeys.batches,queryKeys.candidates,queryKeys.apis,queryKeys.apiDetailAll,queryKeys.audit].map(queryKey => qc.invalidateQueries({queryKey})));
+    await invalidateAreas(qc, "releases", "activity");
   };
   const activate = async (b:ReleaseBatch) => {
     setBusy(b.id); setNotice(null);

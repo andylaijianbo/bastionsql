@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { queryKeys } from "./queryKeys";
+import { invalidateAreas, type AffectedArea } from "./queryKeys";
 import { newTraceparent, traceIdFromResponse } from "./trace";
 
 export interface BastionApiErrorPayload {
@@ -821,39 +821,17 @@ export function useDomainEvents(enabled: boolean): void {
       } catch {
         // fallback to targeted refresh
       }
-      if (!evType || evType.startsWith("datasource")) {
-        void qc.invalidateQueries({ queryKey: queryKeys.datasources });
-      }
-      if (!evType || evType.startsWith("api") || evType.startsWith("release") || evType.startsWith("candidate")) {
-        void qc.invalidateQueries({ queryKey: queryKeys.apis });
-        void qc.invalidateQueries({ queryKey: queryKeys.apiDetailAll });
-        void qc.invalidateQueries({ queryKey: queryKeys.catalogOpenAPIAll });
-        void qc.invalidateQueries({ queryKey: queryKeys.candidates });
-        void qc.invalidateQueries({ queryKey: queryKeys.batches });
-      }
-      if (!evType || /^(release|binding|consumer|datasource|grant)/.test(evType)) {
-        void qc.invalidateQueries({ queryKey: queryKeys.grantsAll });
-        void qc.invalidateQueries({ queryKey: queryKeys.downstreamAll });
-      }
-      if (!evType || evType.startsWith("consumer") || evType.startsWith("binding") || evType.startsWith("grant") || evType.startsWith("access_request")) {
-        void qc.invalidateQueries({ queryKey: queryKeys.myAppsAll });
-        void qc.invalidateQueries({ queryKey: queryKeys.consumers });
-        void qc.invalidateQueries({ queryKey: queryKeys.bindings });
-        void qc.invalidateQueries({ queryKey: queryKeys.accessRequests });
-      }
-      if (!evType || evType.startsWith("component")) {
-        void qc.invalidateQueries({ queryKey: queryKeys.components });
-      }
-      if (!evType || evType.startsWith("account") || evType.startsWith("role")) {
-        void qc.invalidateQueries({ queryKey: queryKeys.accounts });
-        void qc.invalidateQueries({ queryKey: queryKeys.roles });
-        void qc.invalidateQueries({ queryKey: queryKeys.authorTokensAll });
-      }
-      if (!evType || evType.startsWith("webhook")) {
-        void qc.invalidateQueries({ queryKey: queryKeys.webhooks });
-      }
-      void qc.invalidateQueries({ queryKey: queryKeys.audit });
-      void qc.invalidateQueries({ queryKey: queryKeys.invocations });
+      // An event without a type refreshes everything.
+      const areas: AffectedArea[] = ["activity"];
+      const on = (match: RegExp, area: AffectedArea) => { if (!evType || match.test(evType)) areas.push(area); };
+      on(/^datasource/, "datasources");
+      on(/^(api|release|candidate)/, "releases");
+      on(/^(release|binding|consumer|datasource|grant)/, "dependencies");
+      on(/^(consumer|binding|grant|access_request)/, "access");
+      on(/^component/, "components");
+      on(/^(account|role)/, "identity");
+      on(/^webhook/, "webhooks");
+      void invalidateAreas(qc, ...areas);
     };
     es.addEventListener("domain", onDomain);
     return () => {

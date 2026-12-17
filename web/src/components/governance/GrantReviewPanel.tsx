@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { errorMessage, type ReleaseEnvironment } from "../../api/client";
 import { workbench } from "../../api/workbench";
 import { useFormatDate } from "../../i18n/format";
-import { queryKeys } from "../../api/queryKeys";
+import { invalidateAreas, queryKeys } from "../../api/queryKeys";
 import EnvironmentSelect from "../EnvironmentSelect";
 import QueryError from "../QueryError";
 import { useCan } from "../permissions";
@@ -39,7 +39,7 @@ export default function GrantReviewPanel() {
       const result = await workbench.review({environment:env, decision, note, grants});
       reset(); setNote("");
       setNotice({kind:"ok", text:t("ops.reviewed", {count: result.reviewed})});
-      await Promise.all([queryKeys.bindings, queryKeys.myAppsAll, queryKeys.audit, queryKeys.accessRequests].map(queryKey => qc.invalidateQueries({queryKey})));
+      await invalidateAreas(qc, "access", "dependencies", "activity");
     } catch (err) {setNotice({kind:"err",text:errorMessage(err)}); setSelected({}); setConfirm(false);}
     finally {await q.refetch(); setBusy(false);}
   };

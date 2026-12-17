@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, errorMessage, grantExpiryNoticeDays, type AccessBindingItem, type PublishedAPIItem, type ReleaseEnvironment } from "../api/client";
-import { queryKeys } from "../api/queryKeys";
+import { invalidateAreas, queryKeys } from "../api/queryKeys";
 import { useFormatDate } from "../i18n/format";
 import { GrantedFields, isActiveBinding } from "../components/BindingFieldScope";
 import EnvironmentSelect from "../components/EnvironmentSelect";
@@ -33,7 +33,7 @@ function Grant({ binding, release, activeApp, pending, initiallyExpanded, onSand
     setNotice(undefined);
     try {
       await api.requestRenewal(binding.consumerId, binding.apiId, release.environment, new Date(expiry).toISOString());
-      await Promise.all([qc.invalidateQueries({ queryKey: queryKeys.myAppsAll }), qc.invalidateQueries({ queryKey: queryKeys.accessRequests })]);
+      await invalidateAreas(qc, "access");
       setNotice({kind: "ok", text: t("catalog.requestSubmittedNotice")});
     } catch (err) { setNotice({kind: "err", text: errorMessage(err)}); } finally {setBusy(false);}
   };

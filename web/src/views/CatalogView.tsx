@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Code2, List } from "lucide-react";
 import { api, errorMessage, type ReleaseEnvironment } from "../api/client";
 import { dataPlaneBase, invokeTool, jsonSchemaType, mcpInvokeCall, releaseRequest, sampleParameters } from "../api/releaseRequest";
-import { queryKeys } from "../api/queryKeys";
+import { invalidateAreas, queryKeys } from "../api/queryKeys";
 import { consumerReadPermissions, observabilityReadPermissions, usePermissions } from "../components/permissions";
 import { GrantedFields, isActiveBinding } from "../components/BindingFieldScope";
 import EnvironmentSelect from "../components/EnvironmentSelect";
@@ -260,9 +260,7 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
       setReqFields([]);
       setShowRequestForm(false);
       setNotice({ kind: "ok", text: t("catalog.requestSubmittedNotice") });
-      await qc.invalidateQueries({ queryKey: queryKeys.myAppsAll });
-      await qc.invalidateQueries({ queryKey: queryKeys.accessRequests });
-      await qc.invalidateQueries({ queryKey: queryKeys.audit });
+      await invalidateAreas(qc, "access", "activity");
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {

@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { FileCheck2, KeyRound } from "lucide-react";
 import { api, errorMessage } from "../api/client";
-import { queryKeys } from "../api/queryKeys";
+import { invalidateAreas, queryKeys } from "../api/queryKeys";
 import ReleaseBatchesPanel from "../components/governance/ReleaseBatchesPanel";
 import GrantReviewPanel from "../components/governance/GrantReviewPanel";
 import { usePermissions } from "../components/permissions";
@@ -37,13 +37,7 @@ export default function GovernanceView() {
     setNotice(null);
     try {
       await fn();
-      await qc.invalidateQueries({ queryKey: queryKeys.candidates });
-      await qc.invalidateQueries({ queryKey: queryKeys.accessRequests });
-      await qc.invalidateQueries({ queryKey: queryKeys.batches });
-      await qc.invalidateQueries({ queryKey: queryKeys.bindings });
-      await qc.invalidateQueries({ queryKey: queryKeys.myAppsAll });
-      await qc.invalidateQueries({ queryKey: queryKeys.apis });
-      await qc.invalidateQueries({ queryKey: queryKeys.audit });
+      await invalidateAreas(qc, "releases", "access", "activity");
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {

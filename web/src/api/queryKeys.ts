@@ -52,3 +52,26 @@ export const queryKeys = {
   catalogOpenAPIAll: ["catalogOpenAPI"] as const,
   catalogOpenAPI: (apiId: string, env: string, version = "") => ["catalogOpenAPI", apiId, env, version] as const,
 };
+
+/**
+ * Cache keys a change in each domain area can affect. Server domain events
+ * and local mutations refresh the same groups, so "what does a grant change
+ * touch" is answered in one place.
+ */
+export const affectedKeys = {
+  datasources: [queryKeys.datasources],
+  releases: [queryKeys.apis, queryKeys.apiDetailAll, queryKeys.catalogOpenAPIAll, queryKeys.candidates, queryKeys.batches],
+  dependencies: [queryKeys.grantsAll, queryKeys.downstreamAll],
+  access: [queryKeys.myAppsAll, queryKeys.consumers, queryKeys.bindings, queryKeys.accessRequests],
+  components: [queryKeys.components],
+  identity: [queryKeys.accounts, queryKeys.roles, queryKeys.authorTokensAll],
+  webhooks: [queryKeys.webhooks],
+  activity: [queryKeys.audit, queryKeys.invocations],
+} as const;
+
+export type AffectedArea = keyof typeof affectedKeys;
+
+/** Invalidates every key the given areas can affect. */
+export function invalidateAreas(qc: { invalidateQueries: (filters: { queryKey: readonly unknown[] }) => Promise<void> }, ...areas: AffectedArea[]) {
+  return Promise.all(areas.flatMap((area) => affectedKeys[area].map((queryKey) => qc.invalidateQueries({ queryKey }))));
+}
