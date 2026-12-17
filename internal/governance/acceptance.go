@@ -48,11 +48,11 @@ type AcceptanceCaseResult struct {
 }
 
 type AcceptanceReport struct {
-	Dependencies []WorkflowDependency `json:"dependencies,omitempty"`
-	ExecutedAt time.Time              `json:"executedAt"`
-	Passed     bool                   `json:"passed"`
-	Error      string                 `json:"error,omitempty"`
-	Cases      []AcceptanceCaseResult `json:"cases"`
+	Dependencies []WorkflowDependency   `json:"dependencies,omitempty"`
+	ExecutedAt   time.Time              `json:"executedAt"`
+	Passed       bool                   `json:"passed"`
+	Error        string                 `json:"error,omitempty"`
+	Cases        []AcceptanceCaseResult `json:"cases"`
 }
 
 func parseAcceptanceCases(rawJSON string) ([]AcceptanceCase, error) {
