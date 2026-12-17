@@ -20,6 +20,19 @@
 | --- | --- | --- | --- |
 | 2A | gofmt `acceptance.go` | 完成 | `dce60ca` |
 | 2B | 前端环境集合单一来源：`releaseEnvironments`、`EnvironmentOptions`、`isPromotionSource`；删除 `StudioEnv`；Go `environment.All()` 与前端列表跨语言一致性测试；前端架构测试补查询键/错误归一化漏检 | 完成 | `ef931d1` |
+| 2C | 调用通道/结果/合成身份收敛到 `store/invocation.go`；三处流量过滤改为两个命名口径（排除编排调试、排除冒烟）；删除从未写入的 `deny`；AST 约束 | 完成 | `4c7850e` |
+| 2D | 删除 `SetAPIActiveRelease` 与 4 个无调用 `Can*`；`GrantFingerprint` 用 `hash.SHA256Hex`（输出不变）；`batchItemError` 保留错误详情 | 完成 | `5dc7e79` |
+| 2E | 引擎与绑定缓存统一用 `ActiveAt`；授权复核两个 30 天规则命名；`retain/revoke/remind` 常量 | 完成 | `d7b8b0f` |
+| 2F | 血缘复用 app 预热的 SQL 分析器；导入规则禁止 surface 依赖 `kernel/sqlast` | 完成 | `db2027e` |
+| 2G | 候选、评审决策、访问申请状态常量 `store/states.go`（两组分开）；AST 约束 | 完成 | `b81383e` |
+| 2H | 趋势查询键移出 `["invocations"]` 前缀，避免每个事件重算聚合；`PassBadge`；徽标与表头 i18n | 完成 | `bd4622c` |
+| 2I | 日期格式化收敛到 `i18n/format.ts`，随语言切换；架构约束禁止散落 `toLocale*` | 完成 | `f2a84cb` |
+| 2J | CLI：`parseParamsFlag`（`api debug` 不再丢大整数精度）、`decodeExactJSON`、`defaultServer`、`render` 无表格函数时回退 JSON | 完成 | `ffd4020` |
+| 2K | `contract.CompileStored` 替换 9 处「解码+编译」与 `releasedContract` | 完成 | `bc5df9e` |
+| 2L | `contract.ParseWorkflowRef` / `WorkflowConfig.Refs`：校验、执行、影响分析共用引用语法 | 完成 | `0e5a8d4` |
+| 2M | `Service.requireAny` 替换 12 处权限样板，错误带 `details.required` | 完成 | `1676152` |
+| 2N | 前端 `api/promotion.ts`：生产数据源过滤与上游头部解析共用（线上格式不变） | 完成 | `2764244` |
+| 2O | 发布批次风险 JSON 由 governance 解释；`GET /release-batches` 经由 governance；`releaseBatch` 去重 | 完成 | `f341b3b` |
 
 ## 问题池
 
@@ -27,32 +40,32 @@
 
 ### 后端
 
-1. **[待办] 调用通道/结果词汇跨三层散落，且有真实缺陷**。通道 `http`/`mcp`/`smoke-*`/`workflow-step`/`acceptance-step`/`workflow-debug` 在 engine 写入、sqlstore 与 governance 读取；三处「真实流量」过滤口径不同（`sqlstore/grant_review.go:13` 排除 `smoke-*`，`invocation_store.go:73` 与 `trends.go:17` 只排除 debug/acceptance，`trends.go:18` 另写 `acceptance-runner`）。`trends.go:32` 匹配 `'deny'`，引擎实际写 `denied`。
+1. **[完成 2C] 调用通道/结果词汇跨三层散落，且有真实缺陷**。通道 `http`/`mcp`/`smoke-*`/`workflow-step`/`acceptance-step`/`workflow-debug` 在 engine 写入、sqlstore 与 governance 读取；三处「真实流量」过滤口径不同（`sqlstore/grant_review.go:13` 排除 `smoke-*`，`invocation_store.go:73` 与 `trends.go:17` 只排除 debug/acceptance，`trends.go:18` 另写 `acceptance-runner`）。`trends.go:32` 匹配 `'deny'`，引擎实际写 `denied`。
 2. **[待办] 两套契约差异引擎**：`release_flow.go:13 evaluateImpact`（原始定义）与 `impact.go:127 ImpactReport.compare`（编译后 IR）结论不一致；`cli/cmd_api.go:390` 是第三套。
 3. **[待办] 法定票数计算两次**：`sqlstore/api_store.go:239-253`（SQL，精确策略哈希，不排除提议人）与 `review_flow.go:102-118`（Go，空策略通配、排除提议人、ChangesRequested 否决）。存储层可能标记 APPROVED 而激活时拒绝。
-4. **[待办] 发布 JSON 解码+编译重复 19 处**；`engine.compileRelease`、`releasedContract`、`CompiledCatalog` 已有能力未被复用。
-5. **[待办] 工作流引用解析三套**（`contract/workflow.go:72`、`engine/workflow.go:23`、`workflow_impact.go:147` 字符串拼接）；「调用 API X 的工作流」计算两次（`lineage.go:79`、`workflow_impact.go:94`）。
+4. **[完成 2K] 发布 JSON 解码+编译重复 19 处**；`engine.compileRelease`、`releasedContract`、`CompiledCatalog` 已有能力未被复用。
+5. **[部分完成 2L：引用语法已统一；「调用 X 的工作流」两处遍历目的不同（血缘按表、影响按契约变更），保留] 工作流引用解析三套**（`contract/workflow.go:72`、`engine/workflow.go:23`、`workflow_impact.go:147` 字符串拼接）；「调用 API X 的工作流」计算两次（`lineage.go:79`、`workflow_impact.go:94`）。
 6. **[待办] 审计写入三种方式**；`MissingGovernanceAudit` 重新手写 9 个动作名与发布引用格式。
-7. **[待办] 存储层解析治理 JSON**：`sqlstore/release_batch.go:52-76` 影子定义 `CandidateRiskBundle` 并生成展示文本；`GET /release-batches` 绕过 governance。
-8. **[待办] 第二个 SQL 分析器**：`httpcontrol/workbench.go:17` 新建 `sqlast.NewAnalyzer`，而 `app.Analyzer` 已构建并预热。
-9. **[待办] `ActiveAt` 未全面采用**：`engine/service.go:414-419`、`engine/catalog.go:437,446` 内联判断且过期边界相反。
+7. **[完成 2O] 存储层解析治理 JSON**：`sqlstore/release_batch.go:52-76` 影子定义 `CandidateRiskBundle` 并生成展示文本；`GET /release-batches` 绕过 governance。
+8. **[完成 2F] 第二个 SQL 分析器**：`httpcontrol/workbench.go:17` 新建 `sqlast.NewAnalyzer`，而 `app.Analyzer` 已构建并预热。
+9. **[完成 2E] `ActiveAt` 未全面采用**：`engine/service.go:414-419`、`engine/catalog.go:437,446` 内联判断且过期边界相反。
 10. **[待办] 访问申请构建两处**（`access_flow.go:17`、`my_apps.go:80`），环境处理不同；`my_apps.go:108` 用错误文本匹配索引名判断冲突。
-11. **[待办] 权限检查样板 13 处、4 种文案**；部分检查只在 surface 层。
-12. **[待办] 无常量字面量**：候选状态约 18 处（含 SQL）、授权复核决策、变更码、30 天窗口 5 处。
-13. **[待办] 绕过规范工具**：`batchItemError` 丢失错误详情；`store.GrantFingerprint` 手写 sha256。
-14. **[待办] 死代码**：`Store.SetAPIActiveRelease`（0 调用）、`governance/rbac.go` 中 4 个 `Can*`（0 调用）、`UpdateCandidateState` 不可达分支。
+11. **[完成 2M] 权限检查样板 13 处、4 种文案**；部分检查只在 surface 层。
+12. **[完成 2E/2G；变更码随问题 2 处理] 无常量字面量**：候选状态约 18 处（含 SQL）、授权复核决策、变更码、30 天窗口 5 处。
+13. **[完成 2D] 绕过规范工具**：`batchItemError` 丢失错误详情；`store.GrantFingerprint` 手写 sha256。
+14. **[完成 2D] 死代码**：`Store.SetAPIActiveRelease`（0 调用）、`governance/rbac.go` 中 4 个 `Can*`（0 调用）、`UpdateCandidateState` 不可达分支。
 15. **[待办] 体量**：`engine/service.go` 938 行，`ExecuteConsume` 181 行，工作流分派重复（`service.go:498-503`、`630-644`）。
 
 ### 前端与 CLI
 
 16. **[待办] 数据面调用在两处构造**（`CatalogView.tsx:184-250`、`DataPlaneSandbox.tsx:89-118`），`dataPlaneBase` 计算三次。
-17. **[待办] 晋级逻辑复制**：`ReleasesPanel.tsx` 与 `ReleaseBatchesPanel.tsx` 的头部 JSON 校验、prod 数据源过滤、`targetUpstream` 构造。
-18. **[待办] 新组件中的硬编码英文文案**：`InvocationTrendsPanel`、`DataPlaneSandbox`、`CandidateCard`、`ReleaseBatchesPanel`、`SandboxMock`、`SandboxCaseForm`、`SqlPanel`。
-19. **[待办] 日期格式化 12 处内联 `toLocale*`**，9 处忽略 `i18n.language`。
+17. **[完成 2N] 晋级逻辑复制**：`ReleasesPanel.tsx` 与 `ReleaseBatchesPanel.tsx` 的头部 JSON 校验、prod 数据源过滤、`targetUpstream` 构造。
+18. **[完成 2H；`OBO`、`Python` 为协议/语言名保留] 新组件中的硬编码英文文案**：`InvocationTrendsPanel`、`DataPlaneSandbox`、`CandidateCard`、`ReleaseBatchesPanel`、`SandboxMock`、`SandboxCaseForm`、`SqlPanel`。
+19. **[完成 2I] 日期格式化 12 处内联 `toLocale*`**，9 处忽略 `i18n.language`。
 20. **[待办] `client.ts` 822 行且与 `workbench.ts` 互相导入**；类型移至 `api/types.ts`。
-21. **[待办] `trends`/`traceInvocations` 查询键位于 `["invocations"]` 前缀下**，每个服务端事件都会让趋势面板重算。
+21. **[完成 2H；`traceInvocations` 为精确查询、代价低，保留在前缀下] `trends`/`traceInvocations` 查询键位于 `["invocations"]` 前缀下**，每个服务端事件都会让趋势面板重算。
 22. **[待办] API kind 列表重复**（`client.ts:187`、`studio/types.ts:11`、`CatalogDirectoryRail.tsx:60`、`NewApiPanel.tsx:62-65`）。
-23. **[待办] CLI 辅助函数重复**：`--params` 两种解析（数字精度不同）、`UseNumber` 解码重复、默认服务器地址硬编码两处、`render` 无表格函数时崩溃。
+23. **[完成 2J] CLI 辅助函数重复**：`--params` 两种解析（数字精度不同）、`UseNumber` 解码重复、默认服务器地址硬编码两处、`render` 无表格函数时崩溃。
 24. **[待确认] CLI `--env` 默认值与上下文覆盖**：14 个 `--env` 有 5 种默认策略；`context set` 总会保存环境，`selectContext` 会覆盖未显式传入的 `--env`，导致默认 dev 的 `api debug` 实际跑 prod、「不过滤」的 `ls` 变成仅 prod。需要确认上下文环境应覆盖哪些命令。
 25. **[待办] 组件自取数据**：7 个 components/* 自行 `useQuery`；`CandidateCard` 从 views 导入 `DefinitionDiff`（唯一的 components→views 运行时依赖）。
 
