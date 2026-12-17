@@ -8,10 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
-
-	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 

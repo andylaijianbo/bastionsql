@@ -107,5 +107,5 @@ func (s *Service) checkSmokeTrace(ctx context.Context, rel *store.ReleaseRecord,
 	fields := slices.Clone(call.ReturnedFields)
 	slices.Sort(fields)
 	return SmokeChannel{TraceID: trace, CalledAt: call.CreatedAt, Fields: fields, Rows: call.RowCount, ErrorCode: call.ErrorCode,
-		Passed: call.Outcome == "allow" && call.RowCount > 0 && slices.Equal(fields, expected)}, nil
+		Passed: call.Outcome == store.OutcomeAllow && call.RowCount > 0 && slices.Equal(fields, expected)}, nil
 }

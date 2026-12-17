@@ -91,8 +91,8 @@ func (h *Handler) handleListAPIs(w http.ResponseWriter, r *http.Request, actor *
 			if env != "" && rel.Environment != env {
 				continue
 			}
-			var def contract.APIDefinition
-			if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
+			def, err := contract.DecodeStored(rel.APIID, rel.DefinitionJSON)
+			if err != nil {
 				httpx.WriteError(w, r, err)
 				return
 			}

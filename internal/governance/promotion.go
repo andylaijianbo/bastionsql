@@ -2,7 +2,6 @@ package governance
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
@@ -44,8 +43,8 @@ func (s *Service) preparePromotion(ctx context.Context, actor *store.AccountReco
 	if rel == nil {
 		return nil, nil, berr.New(berr.CodeNotFound, "Source release not found")
 	}
-	var def contract.APIDefinition
-	if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
+	def, err := contract.DecodeStored(apiID, rel.DefinitionJSON)
+	if err != nil {
 		return nil, nil, err
 	}
 	source := &PromotionSource{Environment: env, ReleaseNo: rel.ReleaseNo, DefinitionHash: rel.DefinitionHash, DataSource: def.API.DataSource}

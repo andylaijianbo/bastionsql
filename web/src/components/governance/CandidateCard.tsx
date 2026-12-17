@@ -164,7 +164,7 @@ export default function CandidateCard({
                   return <p key={channel} className="break-all">
                     <a className="underline" href={routeHash({ tab: "observability", trace: call.traceId })}>
                       {channel.toUpperCase()} {t("common.trace", { id: call.traceId })}
-                    </a>{" "}<PassBadge passed={call.passed} /> ·{call.errorCode || call.fields?.join(", ") || "—"}
+                    </a>{" "}<PassBadge passed={call.passed} /> · {call.errorCode || call.fields?.join(", ") || "—"}
                   </p>;
                 })}
               </article>)}

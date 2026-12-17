@@ -40,6 +40,12 @@ describe("frontend architecture constraints", () => {
     expect(offenders(/\.toLocale(String|DateString|TimeString)\(/).filter((file) => join(srcRoot, file) !== owner)).toEqual([]);
   });
 
+  it("keeps the api leaf modules free of api imports", () => {
+    for (const leaf of ["queryKeys.ts", "trace.ts"]) {
+      expect(readFileSync(join(srcRoot, "api", leaf), "utf8")).not.toMatch(/from "\.\//);
+    }
+  });
+
   it("keeps api/client.ts at the bottom of the api layer", () => {
     // Other api modules build on client.ts; it may only import leaf modules
     // that import nothing from the api layer, or a cycle forms.

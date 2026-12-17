@@ -49,8 +49,9 @@ func TestLifecycleStatesUseStoreConstants(t *testing.T) {
 				return true
 			}
 			for _, s := range states {
-				// Exact Go values, or values quoted inside SQL text.
-				if v == s || strings.Contains(v, "'"+s+"'") {
+				// Exact Go values, values quoted inside SQL text, or query
+				// strings such as "?state=PENDING".
+				if v == s || strings.Contains(v, "'"+s+"'") || strings.HasSuffix(v, "="+s) || strings.Contains(v, "="+s+"&") {
 					t.Errorf("%s:%d spells lifecycle state %q; use the constants in %s", rel, fset.Position(lit.Pos()).Line, s, owner)
 				}
 			}

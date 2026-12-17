@@ -229,7 +229,7 @@ func newReviewCmd(opts *cliOpts) *cobra.Command {
 			if _, err := c.do(cmd.Context(), http.MethodGet, "/api/v1/candidates", nil, &cands); err != nil {
 				return err
 			}
-			if _, err := c.do(cmd.Context(), http.MethodGet, "/api/v1/access-requests?state=PENDING", nil, &reqs); err != nil {
+			if _, err := c.do(cmd.Context(), http.MethodGet, "/api/v1/access-requests?state="+store.AccessRequestPending, nil, &reqs); err != nil {
 				return err
 			}
 			return c.render(cmd, map[string]any{"candidates": cands.Items, "accessRequests": reqs.Items}, func(w *tabwriter.Writer) {

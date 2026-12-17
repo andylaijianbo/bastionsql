@@ -22,7 +22,7 @@ func newHealthcheckCmd() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&targetURL, "url", "http://127.0.0.1:4174/readyz", "Readiness endpoint URL to probe")
+	cmd.Flags().StringVar(&targetURL, "url", defaultServer+"/readyz", "Readiness endpoint URL to probe")
 	cmd.Flags().DurationVar(&timeout, "timeout", 3*time.Second, "HTTP request timeout")
 	return cmd
 }

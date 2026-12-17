@@ -2,7 +2,6 @@ package governance
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 
@@ -87,8 +86,8 @@ func (s *Service) checkAffectedWorkflows(ctx context.Context, c *store.Candidate
 		if r.Environment != c.Environment || r.APIID == c.APIID {
 			continue
 		}
-		var def contract.APIDefinition
-		if err := json.Unmarshal(r.DefinitionJSON, &def); err != nil {
+		def, err := contract.DecodeStored(r.APIID, r.DefinitionJSON)
+		if err != nil {
 			return nil, err
 		}
 		w := def.API.Workflow

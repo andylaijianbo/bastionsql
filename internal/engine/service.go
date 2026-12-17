@@ -406,7 +406,7 @@ func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (
 		return ConsumeResponse{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Load release for debug: %v", err))
 	} else if rel == nil {
 		return ConsumeResponse{}, berr.New(berr.CodeNotFound, fmt.Sprintf("No active release for API %q in %q", req.APIID, env))
-	} else if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
+	} else if def, err = contract.DecodeStored(req.APIID, rel.DefinitionJSON); err != nil {
 		return ConsumeResponse{}, err
 	} else {
 		releaseNo = rel.ReleaseNo

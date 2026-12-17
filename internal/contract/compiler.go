@@ -28,12 +28,22 @@ func clonePtr[T any](p *T) *T {
 // JSON) and compiles it. Readers of stored definitions use it so a row that no
 // longer decodes fails the same way everywhere.
 func CompileStored(apiID string, raw []byte) (APIDefinition, *CapabilityIR, error) {
-	var def APIDefinition
-	if err := json.Unmarshal(raw, &def); err != nil {
-		return def, nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Corrupt stored definition for %s: %v", apiID, err))
+	def, err := DecodeStored(apiID, raw)
+	if err != nil {
+		return def, nil, err
 	}
 	ir, err := CompileCapabilityIR(apiID, def)
 	return def, ir, err
+}
+
+// DecodeStored decodes a persisted definition without compiling it, for
+// readers that compile only some rows. It fails like CompileStored.
+func DecodeStored(apiID string, raw []byte) (APIDefinition, error) {
+	var def APIDefinition
+	if err := json.Unmarshal(raw, &def); err != nil {
+		return def, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Corrupt stored definition for %s: %v", apiID, err))
+	}
+	return def, nil
 }
 
 func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error) {

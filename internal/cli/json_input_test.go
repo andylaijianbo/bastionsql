@@ -16,7 +16,7 @@ func TestParseParamsFlag(t *testing.T) {
 	if got, err := parseParamsFlag("  "); err != nil || len(got) != 0 {
 		t.Fatalf("empty value = %v, %v; want no parameters", got, err)
 	}
-	for _, bad := range []string{"null", "[1]", "{", `"x"`} {
+	for _, bad := range []string{"null", "[1]", "{", `"x"`, `{"id":1} {"id":2}`, `{"id":1}}`} {
 		if _, err := parseParamsFlag(bad); err == nil {
 			t.Errorf("parseParamsFlag(%q) accepted a non-object", bad)
 		}

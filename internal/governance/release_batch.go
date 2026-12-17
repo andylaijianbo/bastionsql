@@ -5,9 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"slices"
-
 	"regexp"
+	"slices"
 	"strings"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
@@ -47,8 +46,8 @@ func (s *Service) ReleaseBatches(ctx context.Context, id string) ([]store.Releas
 			}
 			if acc := risk.Acceptance; acc != nil {
 				it.Passed, it.Failure = acc.Passed, acc.Error
-				if i := slices.IndexFunc(acc.Cases, func(c AcceptanceCaseResult) bool { return !c.Passed }); i >= 0 {
-					it.Failure = fmt.Sprintf("%s: %s", acc.Cases[i].Name, acc.Cases[i].Error)
+				if k := slices.IndexFunc(acc.Cases, func(c AcceptanceCaseResult) bool { return !c.Passed }); k >= 0 {
+					it.Failure = fmt.Sprintf("%s: %s", acc.Cases[k].Name, acc.Cases[k].Error)
 				}
 			}
 		}

@@ -14,6 +14,10 @@ const defaultServer = "http://127.0.0.1:4174"
 // decodeExactJSON decodes JSON keeping numbers as json.Number, so values such
 // as 64-bit IDs and decimals reach the server or a diff unchanged.
 func decodeExactJSON(raw []byte, dst any) error {
+	// Decoder.Decode stops after the first value; reject trailing content.
+	if !json.Valid(raw) {
+		return errors.New("invalid JSON")
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	return dec.Decode(dst)

@@ -1,10 +1,15 @@
 package architecture
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -45,9 +50,36 @@ func TestWebEnvironmentsMatchKernel(t *testing.T) {
 // TestWebAPIKindsMatchContract keeps the web client's API kind list equal to
 // the contract's capability kinds.
 func TestWebAPIKindsMatchContract(t *testing.T) {
-	want := []string{
-		string(contract.KindSQLRead), string(contract.KindSQLWrite), string(contract.KindHTTPUpstream),
-		string(contract.KindPythonTransform), string(contract.KindWorkflow),
+	// Collect every CapabilityKind constant, so adding a kind without
+	// mirroring it in the web client fails here.
+	pkgs, err := parser.ParseDir(token.NewFileSet(), filepath.Join(repoRoot(t), "internal", "contract"),
+		func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
+	if err != nil {
+		t.Fatalf("parse internal/contract: %v", err)
+	}
+	var want []string
+	for _, pkg := range pkgs {
+		for _, file := range pkg.Files {
+			ast.Inspect(file, func(n ast.Node) bool {
+				spec, ok := n.(*ast.ValueSpec)
+				if !ok {
+					return true
+				}
+				if id, ok := spec.Type.(*ast.Ident); !ok || id.Name != "CapabilityKind" {
+					return true
+				}
+				for _, v := range spec.Values {
+					if lit, ok := v.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						s, _ := strconv.Unquote(lit.Value)
+						want = append(want, s)
+					}
+				}
+				return true
+			})
+		}
+	}
+	if !slices.Contains(want, string(contract.KindSQLRead)) {
+		t.Fatalf("found no CapabilityKind constants in internal/contract: %v", want)
 	}
 	web := webConstList(t, "apiKinds")
 	slices.Sort(web)

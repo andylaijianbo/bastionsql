@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,9 +22,13 @@ import (
 func TestInvocationVocabularyUsesStoreConstants(t *testing.T) {
 	root := repoRoot(t)
 	const owner = "internal/store/invocation.go"
+	outcomes := map[string]bool{store.OutcomeAllow: true, store.OutcomeDenied: true, store.OutcomeError: true, "deny": true}
+	// outcome='allow' or outcome IN ('denied', ...) written out in SQL text,
+	// as opposed to a quote followed by a concatenated store constant.
+	sqlOutcomeLiteral := regexp.MustCompile(`(?i)outcome\s*(=|in\s*\()\s*'[a-z]`)
 	tokens := []string{
 		store.ChannelWorkflowStep, store.ChannelAcceptanceStep, store.ChannelWorkflowDebug,
-		store.SmokeChannelPrefix, store.AcceptanceRunnerConsumerID, store.AcceptanceBindingID,
+		store.AcceptanceRunnerConsumerID, store.AcceptanceBindingID,
 	}
 	err := filepath.WalkDir(filepath.Join(root, "internal"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -41,20 +46,54 @@ func TestInvocationVocabularyUsesStoreConstants(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			lit, ok := n.(*ast.BasicLit)
+		report := func(pos token.Pos, what string) {
+			t.Errorf("%s:%d spells invocation %s; use the constants in %s", rel, fset.Position(pos).Line, what, owner)
+		}
+		isOutcome := func(e ast.Expr) bool {
+			if sel, ok := e.(*ast.SelectorExpr); ok {
+				return sel.Sel.Name == "Outcome"
+			}
+			id, ok := e.(*ast.Ident)
+			return ok && id.Name == "Outcome"
+		}
+		// Only invocation outcome values: policy rules also have an Outcome field.
+		isString := func(e ast.Expr) bool {
+			lit, ok := e.(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING {
-				return true
+				return false
 			}
-			v, err := strconv.Unquote(lit.Value)
-			if err != nil {
-				return true
-			}
-			for _, tok := range tokens {
-				// Exact Go values, or values quoted inside SQL text.
-				if v == tok || strings.Contains(v, "'"+tok) {
-					t.Errorf("%s:%d spells invocation vocabulary %q; use the constants in %s",
-						rel, fset.Position(lit.Pos()).Line, tok, owner)
+			v, _ := strconv.Unquote(lit.Value)
+			return outcomes[strings.ToLower(v)]
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.BinaryExpr: // rec.Outcome == "allow"
+				if (isOutcome(node.X) && isString(node.Y)) || (isOutcome(node.Y) && isString(node.X)) {
+					report(node.Pos(), "outcome")
+				}
+			case *ast.KeyValueExpr: // InvocationRecord{Outcome: "allow"}
+				if isOutcome(node.Key) && isString(node.Value) {
+					report(node.Pos(), "outcome")
+				}
+			case *ast.BasicLit:
+				if node.Kind != token.STRING {
+					return true
+				}
+				v, err := strconv.Unquote(node.Value)
+				if err != nil {
+					return true
+				}
+				if strings.HasPrefix(v, store.SmokeChannelPrefix) || strings.Contains(v, "'"+store.SmokeChannelPrefix) {
+					report(node.Pos(), "smoke channel")
+				}
+				if sqlOutcomeLiteral.MatchString(v) {
+					report(node.Pos(), "outcome in SQL")
+				}
+				for _, tok := range tokens {
+					// Exact Go values, or values quoted inside SQL text.
+					if v == tok || strings.Contains(v, "'"+tok) {
+						report(node.Pos(), "vocabulary "+strconv.Quote(tok))
+					}
 				}
 			}
 			return true

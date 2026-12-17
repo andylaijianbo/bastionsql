@@ -2,13 +2,13 @@ package governance
 
 import (
 	"context"
-	"encoding/json"
+	"strings"
+	"time"
+
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/store"
-	"strings"
-	"time"
 )
 
 type DownstreamAPI struct {
@@ -81,8 +81,8 @@ func (s *Service) DownstreamAPIs(ctx context.Context, dsID, schema, table, colum
 		if rel.Environment != env {
 			continue
 		}
-		var def contract.APIDefinition
-		if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
+		def, err := contract.DecodeStored(rel.APIID, rel.DefinitionJSON)
+		if err != nil {
 			return nil, err
 		}
 		if def.API.Workflow != nil {

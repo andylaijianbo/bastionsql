@@ -2,7 +2,6 @@ package governance
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -37,8 +36,8 @@ func (s *Service) SubmitAccessRequest(ctx context.Context, actor *store.AccountR
 	if rel == nil {
 		return nil, berr.New(berr.CodeNotFound, fmt.Sprintf("No active release for API %q in environment %q", apiID, env))
 	}
-	var def contract.APIDefinition
-	if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
+	def, err := contract.DecodeStored(apiID, rel.DefinitionJSON)
+	if err != nil {
 		return nil, err
 	}
 	fieldByLower := make(map[string]contract.FieldDef, len(def.Fields))
