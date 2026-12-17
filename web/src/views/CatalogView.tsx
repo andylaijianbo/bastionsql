@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Code2, List } from "lucide-react";
 import { api, errorMessage, type ReleaseEnvironment } from "../api/client";
-import { dataPlaneBase, invokeTool, mcpInvokeCall, releaseRequest, sampleParameters } from "../api/releaseRequest";
+import { dataPlaneBase, invokeTool, jsonSchemaType, mcpInvokeCall, releaseRequest, sampleParameters } from "../api/releaseRequest";
 import { queryKeys } from "../api/queryKeys";
 import { consumerReadPermissions, observabilityReadPermissions, usePermissions } from "../components/permissions";
 import { GrantedFields, isActiveBinding } from "../components/BindingFieldScope";
@@ -186,14 +186,7 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
     const required: string[] = [];
     for (const p of def?.params || []) {
       props[p.name] = {
-        type:
-          p.type === "INTEGER"
-            ? "integer"
-            : p.type === "NUMBER" || p.type === "NUMERIC"
-            ? "number"
-            : p.type === "BOOLEAN"
-            ? "boolean"
-            : "string",
+        type: jsonSchemaType(p.type),
         ...(p.pattern ? { pattern: p.pattern } : {}),
       };
       if (p.required) required.push(p.name);

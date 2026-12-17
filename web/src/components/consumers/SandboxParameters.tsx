@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { ParamDef } from "../../api/client";
+import { isNumericParamType } from "../../api/releaseRequest";
 import { inputCls, selectCls } from "../ui";
 
 export default function SandboxParameters({ params, values, onChange }: {
@@ -12,7 +13,7 @@ export default function SandboxParameters({ params, values, onChange }: {
     {params.map((p) => {
       const value = values?.[p.name];
       const display = value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
-      const numeric = ["NUMBER", "NUMERIC", "INTEGER"].includes(p.type);
+      const numeric = isNumericParamType(p.type);
       const options = p.enum?.length ? p.enum : p.type === "BOOLEAN" ? ["true", "false"] : undefined;
       const change = (raw: string) => {
         const next = { ...values };

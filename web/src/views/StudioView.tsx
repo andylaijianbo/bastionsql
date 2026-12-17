@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Code2, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { api, type APIDefinitionPayload, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
+import { isWorkflowStepCandidate } from "../api/releaseRequest";
 import type { ThemeMode } from "../theme";
 import { EmptyState, NoticeBanner, btnSecondaryCls } from "../components/ui";
 import QueryError from "../components/QueryError";
@@ -116,7 +117,7 @@ export default function StudioView({ initialApiId, initialEnv = "prod", onTarget
   }, [datasources, newApi.datasourceId]);
 
   const childrenQ = useQuery({queryKey:queryKeys.publishedAPIs(env), queryFn:() => api.listPublishedAPIs(env), enabled:showNewModal && newApi.kind === "workflow"});
-  const childrenAPIs = (childrenQ.data?.items || []).filter(a => a.contract.sideEffect === "read" && a.contract.api.kind !== "workflow");
+  const childrenAPIs = (childrenQ.data?.items || []).filter(isWorkflowStepCandidate);
   const handleNewApiChange = (patch: Partial<NewApiFormState>) => {
     setNewApi((prev) => ({ ...prev, ...patch }));
   };

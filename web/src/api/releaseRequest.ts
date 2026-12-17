@@ -1,5 +1,25 @@
 import type { PublishedAPIItem } from "./client";
 
+/** Parameter types the server coerces to numbers (kernel/params). */
+export function isNumericParamType(type: string): boolean {
+  return type === "INTEGER" || type === "NUMBER" || type === "NUMERIC";
+}
+
+/** JSON Schema type the MCP surface advertises for a parameter type. */
+export function jsonSchemaType(type: string): "integer" | "number" | "boolean" | "string" {
+  if (type === "INTEGER") return "integer";
+  if (isNumericParamType(type)) return "number";
+  return type === "BOOLEAN" ? "boolean" : "string";
+}
+
+/**
+ * Whether a published API can be a workflow step: the engine only runs
+ * read-only, non-workflow children ("Workflow steps require a read-only leaf API").
+ */
+export function isWorkflowStepCandidate(release: PublishedAPIItem): boolean {
+  return release.contract.sideEffect === "read" && release.contract.api.kind !== "workflow";
+}
+
 /** MCP tool every consumer invocation goes through. */
 export const invokeTool = "bastion_invoke_api";
 
@@ -25,7 +45,7 @@ export function sampleParameters(release: PublishedAPIItem): Record<string, unkn
     if (p.example !== undefined && p.example !== "") values[p.name] = p.example;
     else if (p.default !== undefined && p.default !== "") values[p.name] = p.default;
     else if (p.required) {
-      if (["INTEGER", "NUMBER", "NUMERIC"].includes(p.type)) values[p.name] = 1;
+      if (isNumericParamType(p.type)) values[p.name] = 1;
       else if (p.type === "BOOLEAN") values[p.name] = true;
       else values[p.name] = p.enum?.[0] || `<${p.name}>`;
     }

@@ -2,7 +2,7 @@ import type { Notice } from "../components/ui";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { api, errorMessage, type AccessBindingItem, type PublishedAPIItem, type ReleaseEnvironment } from "../api/client";
+import { api, errorMessage, grantExpiryNoticeDays, type AccessBindingItem, type PublishedAPIItem, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import { useFormatDate } from "../i18n/format";
 import { GrantedFields, isActiveBinding } from "../components/BindingFieldScope";
@@ -25,7 +25,7 @@ function Grant({ binding, release, activeApp, pending, initiallyExpanded, onSand
   const [notice, setNotice] = useState<Notice>();
   const active = isActiveBinding(binding);
   const expires = binding.expiresAt ? new Date(binding.expiresAt) : null;
-  const expiring = active && expires && expires.getTime() - Date.now() <= 30 * 86400000;
+  const expiring = active && expires && expires.getTime() - Date.now() <= grantExpiryNoticeDays * 86_400_000;
   const renew = async () => {
     if (!expiry || !release || busy) return;
     setBusy(true);

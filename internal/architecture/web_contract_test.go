@@ -47,6 +47,22 @@ func TestWebEnvironmentsMatchKernel(t *testing.T) {
 	}
 }
 
+// TestWebGrantExpiryWindowMatchesGovernance keeps the "expiring" badge in My
+// Apps on the same window as the server's expiry flag and notices.
+func TestWebGrantExpiryWindowMatchesGovernance(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join(repoRoot(t), "web", "src", "api", "client.ts"))
+	if err != nil {
+		t.Fatalf("read web/src/api/client.ts: %v", err)
+	}
+	m := regexp.MustCompile(`export const grantExpiryNoticeDays = (\d+);`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("web/src/api/client.ts must declare `export const grantExpiryNoticeDays = <days>;`")
+	}
+	if got, _ := strconv.Atoi(string(m[1])); got != governance.GrantExpiryNoticeDays {
+		t.Fatalf("web grantExpiryNoticeDays = %d, governance.GrantExpiryNoticeDays = %d", got, governance.GrantExpiryNoticeDays)
+	}
+}
+
 // TestWebAPIKindsMatchContract keeps the web client's API kind list equal to
 // the contract's capability kinds.
 func TestWebAPIKindsMatchContract(t *testing.T) {

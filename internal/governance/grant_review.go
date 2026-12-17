@@ -19,9 +19,9 @@ const (
 	// grantActivityWindowDays is how far back a grant must have been used
 	// before the review flags it inactive.
 	grantActivityWindowDays = 30
-	// grantExpiryNoticeDays is how close to expiry a grant is flagged
-	// "expiring" and its owner is notified.
-	grantExpiryNoticeDays = 30
+	// GrantExpiryNoticeDays is how close to expiry a grant is flagged
+	// "expiring" and its owner is notified. The web client mirrors it.
+	GrantExpiryNoticeDays = 30
 )
 
 type GrantAssessment struct {
@@ -184,5 +184,5 @@ func (s *Service) NotifyExpiringGrants(ctx context.Context, now time.Time) error
 
 // grantExpiring reports whether the grant expires within the notice window.
 func grantExpiring(b store.AccessBindingRecord, now time.Time) bool {
-	return b.ExpiresAt != nil && !b.ExpiresAt.After(now.AddDate(0, 0, grantExpiryNoticeDays))
+	return b.ExpiresAt != nil && !b.ExpiresAt.After(now.AddDate(0, 0, GrantExpiryNoticeDays))
 }

@@ -231,6 +231,9 @@ export type APIExecutionMeta = APIDefinitionPayload["api"];
 export const apiKinds = ["sql-read", "sql-write", "http-upstream", "python-transform", "workflow"] as const;
 export type APIKind = (typeof apiKinds)[number];
 
+// Mirrors governance.GrantExpiryNoticeDays; internal/architecture checks that they stay equal.
+export const grantExpiryNoticeDays = 30;
+
 // Mirrors internal/kernel/environment; internal/architecture checks that they stay equal.
 export const releaseEnvironments = ["dev", "test", "prod"] as const;
 export type ReleaseEnvironment = (typeof releaseEnvironments)[number];
