@@ -162,6 +162,23 @@ components:
             details:
               type: object
               additionalProperties: true
+    WriteTicket:
+      type: object
+      description: >
+        Human approval for one sql-write execution of at most maxEstimatedRows
+        rows. The executor consumes an approved, unexpired ticket once.
+      required: [id, apiId, environment, maxEstimatedRows, requestedBy, reason, createdAt]
+      properties:
+        id: { type: string, examples: [bsql_wtk_0123456789ab] }
+        apiId: { type: string }
+        environment: { type: string, enum: [dev, test, prod] }
+        maxEstimatedRows: { type: integer, minimum: 1 }
+        requestedBy: { type: string }
+        approvedBy: { type: string }
+        reason: { type: string }
+        expiresAt: { type: string, format: date-time }
+        consumedAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
     AccountSummary:
       type: object
       required: [id, name, kind, roles, status]
@@ -1647,6 +1664,112 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/AccountSummary'
+    post:
+      tags: [Accounts]
+      summary: Create or update an account (requires iam:manage)
+      description: >
+        Assigning platform-admin or admin requires the caller to hold that role.
+        A password sets or rotates the local login credential.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, roles]
+              properties:
+                id: { type: string, description: Lowercase slug; generated when omitted }
+                name: { type: string }
+                kind: { type: string, enum: [human, service], default: human }
+                roles: { type: array, minItems: 1, items: { type: string } }
+                team: { type: string }
+                department: { type: string }
+                region: { type: string }
+                status: { type: string, enum: [active, disabled], default: active }
+                password: { type: string, writeOnly: true }
+      responses:
+        '200':
+          description: Saved account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountSummary'
+  /api/v1/write-tickets:
+    get:
+      tags: [APIs]
+      summary: List write approval tickets (requires api:propose, api:approve or api:edit)
+      parameters:
+        - { name: apiId, in: query, schema: { type: string } }
+        - { name: environment, in: query, schema: { type: string, enum: [dev, test, prod] } }
+        - { name: state, in: query, schema: { type: string, enum: [pending, approved, consumed, expired] } }
+      responses:
+        '200':
+          description: Ticket list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WriteTicket'
+    post:
+      tags: [APIs]
+      summary: Request human approval for a sql-write execution (requires api:propose)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [apiId, maxEstimatedRows, reason]
+              properties:
+                apiId: { type: string }
+                environment: { type: string, enum: [dev, test, prod], default: prod }
+                maxEstimatedRows: { type: integer, minimum: 1 }
+                reason: { type: string }
+                expiresInSeconds:
+                  type: integer
+                  description: Ticket lifetime; default 24 hours, clamped to 5 minutes – 7 days.
+      responses:
+        '200':
+          description: Pending ticket
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WriteTicket'
+  /api/v1/write-tickets/{id}/approve:
+    post:
+      tags: [APIs]
+      summary: Approve a pending write ticket (requires api:approve; requester cannot approve)
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expiresInSeconds:
+                  type: integer
+                  description: New lifetime from approval; same default and limits as the request.
+      responses:
+        '200':
+          description: Approved ticket
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WriteTicket'
+  /api/v1/write-tickets/{id}/revoke:
+    post:
+      tags: [APIs]
+      summary: Revoke a write ticket before it is consumed (requires api:approve)
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Revoked ticket
   /api/v1/invocations:
     get:
       tags: [Observability]
