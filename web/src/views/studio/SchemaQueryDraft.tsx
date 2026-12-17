@@ -15,7 +15,7 @@ function parameterType(sqlType: string) {
   return "STRING";
 }
 
-export function tableQueryDraft(id: string, ds: DatasourceItem, table: SchemaTable, columns: string[], filters: string[]): APIDefinitionPayload {
+function tableQueryDraft(id: string, ds: DatasourceItem, table: SchemaTable, columns: string[], filters: string[]): APIDefinitionPayload {
   const delimiter = ds.dialect.toLowerCase() === "mysql" ? String.fromCharCode(96) : '"';
   const quote = (name: string) => delimiter + name.replaceAll(delimiter, delimiter + delimiter) + delimiter;
   const fields = table.columns.filter((c) => columns.includes(c.name)).map((c) => ({

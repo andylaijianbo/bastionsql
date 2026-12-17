@@ -40,10 +40,6 @@ export function setCsrfToken(token?: string): void {
   inMemoryCsrfToken = token || "";
 }
 
-export function getCsrfToken(): string {
-  return inMemoryCsrfToken;
-}
-
 export async function apiFetch<T>(url: string, init: RequestInit = {}, acceptedStatuses: readonly number[] = []): Promise<T> {
   const method = (init.method || "GET").toUpperCase();
   const headers = new Headers(init.headers || {});
@@ -607,7 +603,6 @@ export const api = {
     await apiFetch("/auth/logout", { method: "POST" });
     setCsrfToken("");
   },
-  getReadyz: () => apiFetch<Record<string, unknown>>("/readyz"),
   getSystemInfo: () => apiFetch<SystemInfoPayload>("/api/v1/system/info"),
 
   listDatasources: () => apiFetch<{ items: DatasourceItem[] }>("/api/v1/datasources"),
