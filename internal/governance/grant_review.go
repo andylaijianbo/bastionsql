@@ -15,6 +15,15 @@ import (
 	"time"
 )
 
+const (
+	// grantActivityWindowDays is how far back a grant must have been used
+	// before the review flags it inactive.
+	grantActivityWindowDays = 30
+	// grantExpiryNoticeDays is how close to expiry a grant is flagged
+	// "expiring" and its owner is notified.
+	grantExpiryNoticeDays = 30
+)
+
 type GrantAssessment struct {
 	Binding         store.AccessBindingRecord `json:"binding"`
 	Fingerprint     string                    `json:"fingerprint"`
@@ -70,19 +79,19 @@ func (s *Service) GrantAssessments(ctx context.Context, env string) ([]GrantAsse
 		versions[r.APIID] = r.ReleaseNo
 	}
 	now := time.Now().UTC()
-	cutoff := now.AddDate(0, 0, -30)
+	cutoff := now.AddDate(0, 0, -grantActivityWindowDays)
 	incomplete, err := s.store.InvocationWindowIncomplete(ctx, env, cutoff, now)
 	if err != nil {
 		return nil, err
 	}
-	incomplete = incomplete || (s.retentionDays > 0 && s.retentionDays < 30)
+	incomplete = incomplete || (s.retentionDays > 0 && s.retentionDays < grantActivityWindowDays)
 	out := []GrantAssessment{}
 	for _, b := range bindings {
 		if !b.ActiveAt(now) {
 			continue
 		}
 		a := GrantAssessment{Binding: b, Fingerprint: store.GrantFingerprint(b, versions[b.APIID]), Team: teams[b.ConsumerID], Flags: []string{}, SensitiveFields: []string{}}
-		if b.ExpiresAt != nil && !b.ExpiresAt.After(now.AddDate(0, 0, 30)) {
+		if grantExpiring(b, now) {
 			a.Flags = append(a.Flags, "expiring")
 		}
 		since := b.CreatedAt
@@ -126,7 +135,8 @@ func (s *Service) ReviewGrants(ctx context.Context, actor *store.AccountRecord, 
 		return berr.New(berr.CodeForbidden, "consumer:manage permission required")
 	}
 	req.Note = strings.TrimSpace(req.Note)
-	if (req.Decision != "retain" && req.Decision != "revoke" && req.Decision != "remind") || len(req.Grants) == 0 || len(req.Grants) > 100 || len(req.Note) > 1200 || ((req.Decision == "revoke" || req.Decision == "remind") && req.Note == "") {
+	validDecision := req.Decision == store.GrantRetain || req.Decision == store.GrantRevoke || req.Decision == store.GrantRemind
+	if !validDecision || len(req.Grants) == 0 || len(req.Grants) > 100 || len(req.Note) > 1200 || (req.Decision != store.GrantRetain && req.Note == "") {
 		return berr.New(berr.CodeValidationFailed, "Select 1–100 grants, a decision, and a reason for revocation or reminder")
 	}
 	if !environment.Valid(req.Environment) {
@@ -151,7 +161,7 @@ func (s *Service) ReviewGrants(ctx context.Context, actor *store.AccountRecord, 
 		delete(byID, g.ID)
 		r := store.GrantReview{ID: ids.New("review_", 16), BindingID: g.ID, Fingerprint: g.Fingerprint, Actor: actor.ID, Decision: req.Decision, Note: req.Note}
 		reviews = append(reviews, r)
-		if req.Decision != "retain" {
+		if req.Decision != store.GrantRetain {
 			notices = append(notices, store.GrantNotice{ID: r.ID, BindingID: g.ID, ConsumerID: b.ConsumerID, APIID: b.APIID, Environment: b.Environment, Actor: actor.ID, Message: req.Note})
 		}
 	}
@@ -164,7 +174,7 @@ func (s *Service) NotifyExpiringGrants(ctx context.Context, now time.Time) error
 		return err
 	}
 	for _, b := range grants {
-		if !b.ActiveAt(now) || b.ExpiresAt == nil || b.ExpiresAt.After(now.AddDate(0, 0, 30)) {
+		if !b.ActiveAt(now) || !grantExpiring(b, now) {
 			continue
 		}
 		expiry := b.ExpiresAt.UTC().Format(time.RFC3339Nano)
@@ -174,4 +184,9 @@ func (s *Service) NotifyExpiringGrants(ctx context.Context, now time.Time) error
 		}
 	}
 	return nil
+}
+
+// grantExpiring reports whether the grant expires within the notice window.
+func grantExpiring(b store.AccessBindingRecord, now time.Time) bool {
+	return b.ExpiresAt != nil && !b.ExpiresAt.After(now.AddDate(0, 0, grantExpiryNoticeDays))
 }

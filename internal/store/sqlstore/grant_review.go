@@ -104,7 +104,7 @@ func (s *Store) SaveGrantReviews(ctx context.Context, reviews []store.GrantRevie
 		if err := s.auditChange(ctx, tx, r.Actor, "grant.reviewed", "grant_review", r.ID, "Grant review recorded", map[string]any{"bindingId": r.BindingID, "decision": r.Decision, "note": r.Note, "fingerprint": r.Fingerprint}); err != nil {
 			return err
 		}
-		if r.Decision == "revoke" {
+		if r.Decision == store.GrantRevoke {
 			if _, err := tx.ExecContext(ctx, s.q("UPDATE access_bindings SET revoked_at=? WHERE id=?"), now, b.ID); err != nil {
 				return err
 			}

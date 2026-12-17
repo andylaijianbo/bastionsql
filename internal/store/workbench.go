@@ -28,6 +28,14 @@ type BatchItem struct {
 	Passed            bool   `json:"passed"`
 	Failure           string `json:"failure,omitempty"`
 }
+
+// Grant review decisions. GrantRevoke also revokes the binding when the review is saved.
+const (
+	GrantRetain = "retain"
+	GrantRevoke = "revoke"
+	GrantRemind = "remind"
+)
+
 type GrantReview struct {
 	ID          string    `json:"id"`
 	BindingID   string    `json:"bindingId"`

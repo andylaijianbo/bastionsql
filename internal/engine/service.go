@@ -416,7 +416,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		return ConsumeResponse{}, berr.New(berr.CodeForbidden, fmt.Sprintf("Consumer %q is not authorized to invoke API %q in environment %q", consumer.ID, req.APIID, env)).
 			WithRemediation("request_access", "Ask an API administrator to grant an Access Binding for this API and environment.", false)
 	}
-	if binding.ExpiresAt != nil && binding.ExpiresAt.Before(time.Now().UTC()) {
+	if !binding.ActiveAt(time.Now()) {
 		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeForbidden, started, 0, nil, "", traceID)
 		return ConsumeResponse{}, berr.New(berr.CodeForbidden, "Consumer access binding has expired")
 	}

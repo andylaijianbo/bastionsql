@@ -434,7 +434,7 @@ func (c *CompiledCatalog) GetBindingCached(ctx context.Context, consumerID, apiI
 	env = environment.Default(env)
 	key, now, seq, gen := bindingKey{consumerID: consumerID, apiID: apiID, env: env}, time.Now().UnixNano(), c.storeSeq(), c.forceGen.Load()
 	if b, ok := c.bindingCache.get(key, now, seq, gen); ok {
-		if b != nil && (b.RevokedAt != nil || (b.ExpiresAt != nil && b.ExpiresAt.Before(time.Now().UTC()))) {
+		if b != nil && !b.ActiveAt(time.Now()) {
 			c.bindingCache.mu.Lock()
 			delete(c.bindingCache.items, key)
 			c.bindingCache.mu.Unlock()
