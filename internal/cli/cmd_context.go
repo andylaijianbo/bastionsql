@@ -118,8 +118,26 @@ func (opts *cliOpts) selectContext(cmd *cobra.Command) error {
 		return err
 	}
 	opts.Context, opts.profile = name, cfg
-	if f := cmd.Flags().Lookup("env"); f != nil && !f.Changed && cfg.Environment != "" {
-		return cmd.Flags().Set("env", cfg.Environment)
+	return applyContextEnv(cmd, cfg.Environment)
+}
+
+// applyContextEnv gives the context's environment to an --env flag the user
+// did not set, but only when the command has no default of its own: a command
+// that defaults to dev (api debug) or prod (propose) keeps that default, and
+// filters that default to "all" pick up the context. Every --env value is
+// then validated here, so commands need not check it themselves.
+func applyContextEnv(cmd *cobra.Command, contextEnv string) error {
+	f := cmd.Flags().Lookup("env")
+	if f == nil {
+		return nil
+	}
+	if !f.Changed && f.DefValue == "" && contextEnv != "" {
+		if err := cmd.Flags().Set("env", contextEnv); err != nil {
+			return err
+		}
+	}
+	if v := f.Value.String(); v != "" && !environment.Valid(v) {
+		return fmt.Errorf("unknown environment %q (want %s)", v, strings.Join(environment.All(), ", "))
 	}
 	return nil
 }
@@ -167,8 +185,8 @@ func newContextCmd(opts *cliOpts) *cobra.Command {
 			}
 			cfg.ConsumerTokenEnv = tokenEnv
 		}
-		if cmd.Flags().Changed("environment") || cfg.Environment == "" {
-			if !environment.Valid(env) {
+		if cmd.Flags().Changed("environment") {
+			if env != "" && !environment.Valid(env) {
 				return fmt.Errorf("unknown environment %q", env)
 			}
 			cfg.Environment = environment.Normalize(env)
@@ -185,7 +203,7 @@ func newContextCmd(opts *cliOpts) *cobra.Command {
 	_ = set.MarkFlagRequired("control-server")
 	set.Flags().StringVar(&tokenEnv, "consumer-token-env", "", "Environment variable holding this context's consumer credential")
 	set.Flags().StringVar(&data, "data-server", "", "Separate data plane URL (default: control plane)")
-	set.Flags().StringVar(&env, "environment", "prod", "Default environment (dev|test|prod)")
+	set.Flags().StringVar(&env, "environment", "", "Environment for commands whose --env has no default of its own, such as ls filters (dev|test|prod; empty clears it)")
 	use := &cobra.Command{Use: "use <name>", Short: "Select the default context", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		if _, err := loadContext(args[0]); err != nil {
 			return err

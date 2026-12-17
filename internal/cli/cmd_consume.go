@@ -25,10 +25,8 @@ func (conn *consumerConnection) flags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&conn.env, "env", defaultProjectEnv(environment.Prod), "Target environment")
 }
 
+// client builds the data plane client; --env was validated by applyContextEnv.
 func (conn consumerConnection) client(opts *cliOpts) (*apiClient, error) {
-	if !environment.Valid(conn.env) {
-		return nil, fmt.Errorf("unknown environment %q", conn.env)
-	}
 	c := newAPIClient(opts)
 	c.server = strings.TrimRight(text.FirstNonEmpty(conn.server, os.Getenv("BASTION_DATA_SERVER"), opts.Server, opts.profile.DataServer, os.Getenv("BASTION_SERVER"), opts.profile.Server, defaultServer), "/")
 	if err := validateServer(c.server); err != nil {
