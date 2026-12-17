@@ -7,7 +7,7 @@ import { routeHash } from "../app/route";
 import { queryKeys } from "../../api/queryKeys";
 import { useCan } from "../permissions";
 import QueryError from "../QueryError";
-import { DefinitionDiff } from "../../views/studio/ReleasesPanel";
+import DefinitionDiff from "../DefinitionDiff";
 import { Badge, btnDangerCls, btnPrimaryCls, btnSecondaryCls, btnSuccessCls, inputCls, type BadgeTone } from "../ui";
 import { formatDate } from "../../i18n/format";
 import PassBadge from "./PassBadge";
