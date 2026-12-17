@@ -176,8 +176,10 @@ func newContextCmd(opts *cliOpts) *cobra.Command {
 		if err := saveContext(name, cfg); err != nil {
 			return err
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "Saved context %s (%s, %s)\n", name, server, cfg.Environment)
-		return nil
+		saved := map[string]string{"name": name, "server": server, "dataServer": cfg.DataServer, "environment": cfg.Environment}
+		return newAPIClient(opts).render(cmd, saved, func(w *tabwriter.Writer) {
+			fmt.Fprintf(w, "Saved context %s (%s, %s)\n", name, server, cfg.Environment)
+		})
 	}}
 	set.Flags().StringVar(&server, "control-server", "", "Control plane URL")
 	_ = set.MarkFlagRequired("control-server")
@@ -195,8 +197,9 @@ func newContextCmd(opts *cliOpts) *cobra.Command {
 		if err := saveLocalFile(p+".current", []byte(args[0]+"\n")); err != nil {
 			return err
 		}
-		fmt.Fprintln(cmd.OutOrStdout(), args[0])
-		return nil
+		return newAPIClient(opts).render(cmd, map[string]string{"current": args[0]}, func(w *tabwriter.Writer) {
+			fmt.Fprintln(w, args[0])
+		})
 	}}
 	ls := &cobra.Command{Use: "ls", Short: "List configured contexts without credentials", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		p, err := configFilePath()
