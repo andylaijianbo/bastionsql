@@ -63,21 +63,7 @@ func (s *ExecutionService) writeInvocationBatch(batch []store.InvocationRecord) 
 	outstanding := batch
 	for attempt := 0; attempt < 2; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		var err error
-		if bs, ok := s.store.(batchInvocationStore); ok {
-			err = bs.RecordInvocationsBatch(ctx, outstanding)
-		} else {
-			for len(outstanding) > 0 {
-				err = s.store.RecordInvocation(ctx, outstanding[0])
-				if err != nil {
-					break
-				}
-				outstanding = outstanding[1:]
-				if attempt > 0 {
-					s.retriedInvs.Add(1)
-				}
-			}
-		}
+		err := s.store.RecordInvocationsBatch(ctx, outstanding)
 		cancel()
 		if err == nil {
 			if attempt > 0 {

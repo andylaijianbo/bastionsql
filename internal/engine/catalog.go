@@ -154,15 +154,7 @@ func (c *CompiledCatalog) Close() error {
 	return nil
 }
 
-func (c *CompiledCatalog) storeSeq() uint64 {
-	if dp, ok := c.store.(interface{ DataMutationSeq() uint64 }); ok {
-		return dp.DataMutationSeq()
-	}
-	if mp, ok := c.store.(interface{ MutationSeq() uint64 }); ok {
-		return mp.MutationSeq()
-	}
-	return 0
-}
+func (c *CompiledCatalog) storeSeq() uint64 { return c.store.DataMutationSeq() }
 
 func (c *CompiledCatalog) SetOnInvalidate(fn func())          { c.onInvalidate = fn }
 func (c *CompiledCatalog) SetOnInvalidateAPI(fn func(string)) { c.onInvalidateAPI = fn }
@@ -409,13 +401,7 @@ func (c *CompiledCatalog) AuthenticateConsumerDetailCached(ctx context.Context, 
 	var cons *store.ConsumerRecord
 	var credExp *time.Time
 	var err error
-	if cs, ok := c.store.(interface {
-		AuthenticateConsumerCredential(context.Context, string) (*store.ConsumerRecord, *time.Time, error)
-	}); ok {
-		cons, credExp, err = cs.AuthenticateConsumerCredential(ctx, secretHash)
-	} else {
-		cons, err = c.store.AuthenticateConsumerBySecretHash(ctx, secretHash)
-	}
+	cons, credExp, err = c.store.AuthenticateConsumerCredential(ctx, secretHash)
 	if err != nil || cons == nil {
 		return CachedConsumer{}, err
 	}

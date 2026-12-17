@@ -67,11 +67,6 @@ func (s *Store) ListAllConsumerCredentials(ctx context.Context) ([]store.Consume
 			return cr, err
 		})
 }
-func (s *Store) AuthenticateConsumerBySecretHash(ctx context.Context, secretHash string) (*store.ConsumerRecord, error) {
-	c, _, err := s.AuthenticateConsumerCredential(ctx, secretHash)
-	return c, err
-}
-
 func (s *Store) AuthenticateConsumerCredential(ctx context.Context, secretHash string) (*store.ConsumerRecord, *time.Time, error) {
 	var c store.ConsumerRecord
 	var team sql.NullString

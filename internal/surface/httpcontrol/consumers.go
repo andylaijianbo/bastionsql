@@ -1,7 +1,6 @@
 package httpcontrol
 
 import (
-	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -25,14 +24,10 @@ func (h *Handler) handleListConsumers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var credsByCons map[string][]store.ConsumerCredentialRecord
-	if batchStore, ok := h.store.(interface {
-		ListAllConsumerCredentials(context.Context) ([]store.ConsumerCredentialRecord, error)
-	}); ok {
-		if allCreds, err := batchStore.ListAllConsumerCredentials(r.Context()); err == nil {
-			credsByCons = make(map[string][]store.ConsumerCredentialRecord, len(list))
-			for _, cr := range allCreds {
-				credsByCons[cr.ConsumerID] = append(credsByCons[cr.ConsumerID], cr)
-			}
+	if allCreds, err := h.store.ListAllConsumerCredentials(r.Context()); err == nil {
+		credsByCons = make(map[string][]store.ConsumerCredentialRecord, len(list))
+		for _, cr := range allCreds {
+			credsByCons[cr.ConsumerID] = append(credsByCons[cr.ConsumerID], cr)
 		}
 	}
 	items := make([]map[string]any, len(list))

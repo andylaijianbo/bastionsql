@@ -33,11 +33,7 @@ func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
 	var verifyErr error
 	forceFull := r.URL.Query().Get("full") == "true" || len(items) < 200
 	if !forceFull {
-		if fv, ok := h.store.(interface{ VerifyAuditChainFast(context.Context) error }); ok {
-			verifyErr = fv.VerifyAuditChainFast(r.Context())
-		} else {
-			verifyErr = h.store.VerifyAuditChain(r.Context())
-		}
+		verifyErr = h.store.VerifyAuditChainFast(r.Context())
 	} else {
 		verifyErr = h.store.VerifyAuditChain(r.Context())
 	}

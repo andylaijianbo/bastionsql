@@ -127,10 +127,7 @@ func (s *Service) ReloadPolicy(pol *policy.Policy) {
 }
 
 func (s *Service) rolePermissions(ctx context.Context) map[string]map[string]bool {
-	var seq uint64
-	if mp, ok := s.store.(interface{ MutationSeq() uint64 }); ok {
-		seq = mp.MutationSeq()
-	}
+	seq := s.store.MutationSeq()
 	now := time.Now().UnixNano()
 	s.roleMu.RLock()
 	if s.roleCache != nil && s.roleSeq == seq && now < s.roleExpNano {

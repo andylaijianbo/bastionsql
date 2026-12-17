@@ -255,11 +255,7 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 
 	r := chi.NewRouter()
 	r.Use(httpx.SecurityAndCORSMiddleware(cfg.CORSOrigins), observability.Middleware(a.otlp), httpx.AccessLogMiddleware, a.Metrics.Middleware, httpx.GzipMiddleware)
-	var pingFn func(context.Context) error
-	if p, ok := st.(interface{ Ping(context.Context) error }); ok {
-		pingFn = p.Ping
-	}
-	info := ops.ReadinessInfo{Version: assets.Version, Mode: cfg.Mode, Role: cfg.Role, Dialect: st.Dialect(), WasmWarmupMs: a.wasmWarmupMs, Policy: pol, Store: migStatus, Ping: pingFn, InvocationWriteStats: execSvc.InvocationWriteStats, DroppedInvocations: execSvc.DroppedInvocations}
+	info := ops.ReadinessInfo{Version: assets.Version, Mode: cfg.Mode, Role: cfg.Role, Dialect: st.Dialect(), WasmWarmupMs: a.wasmWarmupMs, Policy: pol, Store: migStatus, Ping: st.Ping, InvocationWriteStats: execSvc.InvocationWriteStats, DroppedInvocations: execSvc.DroppedInvocations}
 	if pg, ok := st.(*postgres.Store); ok {
 		info.PGPoolWait = func() (int64, time.Duration) {
 			stats := pg.Pool().Stat()

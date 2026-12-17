@@ -377,6 +377,10 @@ type Store interface {
 	Dialect() string
 	Ping(ctx context.Context) error
 	Close() error
+	// MutationSeq advances on every committed change and DataMutationSeq on
+	// changes that affect the data plane; caches compare them to invalidate.
+	MutationSeq() uint64
+	DataMutationSeq() uint64
 	UpsertDatasource(ctx context.Context, rec DatasourceRecord, conn DatasourceConnection) error
 	GetDatasource(ctx context.Context, id string) (*DatasourceRecord, *DatasourceConnection, error)
 	ListDatasources(ctx context.Context) ([]DatasourceRecord, error)
@@ -409,7 +413,11 @@ type Store interface {
 	CreateConsumerCredential(ctx context.Context, cred ConsumerCredentialRecord) error
 	ListConsumerCredentials(ctx context.Context, consumerID string) ([]ConsumerCredentialRecord, error)
 	RevokeConsumerCredential(ctx context.Context, id, actor string) error
-	AuthenticateConsumerBySecretHash(ctx context.Context, secretHash string) (*ConsumerRecord, error)
+	// ListAllConsumerCredentials returns every credential in one query, for lists that show all consumers.
+	ListAllConsumerCredentials(ctx context.Context) ([]ConsumerCredentialRecord, error)
+	// AuthenticateConsumerCredential resolves an active credential hash to its
+	// consumer and the credential's expiry.
+	AuthenticateConsumerCredential(ctx context.Context, secretHash string) (*ConsumerRecord, *time.Time, error)
 	UpsertAccount(ctx context.Context, acc AccountRecord) error
 	GetAccount(ctx context.Context, id string) (*AccountRecord, error)
 	ListAccounts(ctx context.Context) ([]AccountRecord, error)
@@ -452,6 +460,7 @@ type Store interface {
 	RevokeWriteTicket(ctx context.Context, id string) error
 	ConsumeWriteTicket(ctx context.Context, id string) error
 	RecordInvocation(ctx context.Context, inv InvocationRecord) error
+	RecordInvocationsBatch(ctx context.Context, batch []InvocationRecord) error
 	ListInvocations(ctx context.Context, apiID string, limit int) ([]InvocationRecord, error)
 	ListInvocationsByTrace(ctx context.Context, traceID, apiID string, limit int) ([]InvocationRecord, error)
 	ListRecentConsumers(ctx context.Context, apiID, env string, since time.Time) ([]string, error)
@@ -476,5 +485,7 @@ type Store interface {
 	ListResourceAudit(ctx context.Context, kind, resourceID, action string, limit int) ([]audit.Event, error)
 	GetAuditEvent(ctx context.Context, seq int64) (*audit.Event, error)
 	VerifyAuditChain(ctx context.Context) error
+	// VerifyAuditChainFast verifies from the latest trusted checkpoint.
+	VerifyAuditChainFast(ctx context.Context) error
 	EventBus() EventBus
 }

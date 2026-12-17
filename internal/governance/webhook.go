@@ -139,12 +139,7 @@ func (d *WebhookDispatcher) InvalidateCache() {
 	d.hookMu.Unlock()
 }
 
-func (d *WebhookDispatcher) storeSeq() uint64 {
-	if mp, ok := d.store.(interface{ MutationSeq() uint64 }); ok {
-		return mp.MutationSeq()
-	}
-	return 0
-}
+func (d *WebhookDispatcher) storeSeq() uint64 { return d.store.MutationSeq() }
 
 func (d *WebhookDispatcher) loadEnabledHooks(ctx context.Context, forceRefresh bool) ([]store.WebhookRecord, error) {
 	seq, now := d.storeSeq(), time.Now()

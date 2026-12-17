@@ -246,12 +246,7 @@ func (r *Registry) Close() error {
 	return nil
 }
 
-func (r *Registry) storeSeq() uint64 {
-	if mp, ok := r.store.(interface{ MutationSeq() uint64 }); ok {
-		return mp.MutationSeq()
-	}
-	return 0
-}
+func (r *Registry) storeSeq() uint64 { return r.store.MutationSeq() }
 func (r *Registry) GetMetadata(ctx context.Context, dsID string) (*store.DatasourceRecord, error) {
 	rec, _, err := r.store.GetDatasource(ctx, dsID)
 	return rec, err

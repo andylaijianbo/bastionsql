@@ -102,10 +102,6 @@ type ResponseMeta struct {
 	Metadata        map[string]any `json:"metadata,omitempty"`
 }
 
-type batchInvocationStore interface {
-	RecordInvocationsBatch(ctx context.Context, batch []store.InvocationRecord) error
-}
-
 type ExecutionService struct {
 	store         store.Store
 	catalog       *CompiledCatalog

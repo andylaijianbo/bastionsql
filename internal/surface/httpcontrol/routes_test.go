@@ -393,7 +393,7 @@ func TestControlPlaneUsersRBACComponentsAndRevocation(t *testing.T) {
 	if rec := doReq(http.MethodDelete, "/api/v1/credentials/cred_rev", adminTok, nil); rec.Code != http.StatusOK {
 		t.Fatalf("DELETE /api/v1/credentials/{id} status = %d body=%s", rec.Code, rec.Body.String())
 	}
-	if cons, _ := st.AuthenticateConsumerBySecretHash(ctx, hash.SHA256Hex([]byte(rawKey))); cons != nil {
+	if cons, _, _ := st.AuthenticateConsumerCredential(ctx, hash.SHA256Hex([]byte(rawKey))); cons != nil {
 		t.Fatalf("expected revoked consumer credential to fail auth")
 	}
 	if rec := doReq(http.MethodDelete, "/api/v1/bindings/bind_rev", adminTok, nil); rec.Code != http.StatusOK {
