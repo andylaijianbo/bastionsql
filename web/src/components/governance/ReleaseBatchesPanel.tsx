@@ -6,6 +6,7 @@ import { EnvironmentOptions } from "../EnvironmentSelect";
 import { workbench, type BatchRequest, type ReleaseBatch } from "../../api/workbench";
 import { useFormatDate } from "../../i18n/format";
 import { queryKeys } from "../../api/queryKeys";
+import { parseUpstreamHeaders, productionTargets } from "../../api/promotion";
 import QueryError from "../QueryError";
 import { usePermissions } from "../permissions";
 import { Panel, NoticeBanner, btnPrimaryCls, btnSecondaryCls, inputCls, selectCls } from "../ui";
@@ -14,13 +15,11 @@ import StateBadge from "./StateBadge";
 
 interface Selection {apiId: string; releaseNo: number; baseReleaseNo: number; url: string; headers: string}
 
-function parseHeaders(value: string): Record<string,string> | undefined {
-  if (!value.trim()) return {};
-  try {
-    const result = JSON.parse(value);
-    if (result && typeof result === "object" && !Array.isArray(result) && Object.values(result).every(v => typeof v === "string")) return result;
-  } catch { /* An incomplete header object cannot be submitted. */ }
-}
+// Batches historically send {} for blank headers; keep that wire shape.
+const batchHeaders = (text: string) => {
+  const parsed = parseUpstreamHeaders(text);
+  return parsed.valid ? parsed.headers ?? {} : undefined;
+};
 
 function BatchForm({ previous, onCreated }: {previous: ReleaseBatch[]; onCreated: () => Promise<void>}) {
   const { t } = useTranslation();
@@ -35,7 +34,7 @@ function BatchForm({ previous, onCreated }: {previous: ReleaseBatch[]; onCreated
   const prod = useQuery({queryKey:queryKeys.publishedAPIs("prod"), queryFn:() => api.listPublishedAPIs("prod")});
   const data = useQuery({queryKey:queryKeys.datasources, queryFn:api.listDatasources});
   const details = useQueries({queries: selection.map(a => ({queryKey:queryKeys.apiDetail(a.apiId,source), queryFn:() => api.getAPI(a.apiId, source)}))});
-  const targets = (data.data?.items || []).filter(d => d.environment === "prod" && !d.dialect.startsWith("http"));
+  const targets = productionTargets(data.data?.items || []);
   const releases = details.map(detail => detail.data?.releases?.filter(r => r.environment === source) || []);
   const definitions = selection.map((row,i) => releases[i].find(r => r.releaseNo === row.releaseNo)?.definition);
   const srcIds = [...new Set(definitions.flatMap(d => d?.api.dataSource ? [d.api.dataSource] : []))];
@@ -45,7 +44,7 @@ function BatchForm({ previous, onCreated }: {previous: ReleaseBatch[]; onCreated
       const meta = definitions[i]?.api;
       if (!meta || a.baseReleaseNo !== baseOf(a.apiId)) return false;
       if (meta.kind === "workflow") return true;
-      if (meta.kind === "http-upstream") return !!a.url.trim() && !!parseHeaders(a.headers);
+      if (meta.kind === "http-upstream") return !!a.url.trim() && !!batchHeaders(a.headers);
       return targets.some(d => d.id === mappings[meta.dataSource || ""]);
     });
   const change = (id:string, patch:Partial<Selection>) => setSelection(rows => rows.map(a => a.apiId === id ? {...a,...patch} : a));
@@ -53,7 +52,7 @@ function BatchForm({ previous, onCreated }: {previous: ReleaseBatch[]; onCreated
     if (!ready || busy) return;
     const items = selection.map((a,i) => ({
       apiId: a.apiId, sourceEnvironment:source, releaseNo:a.releaseNo, baseReleaseNo:a.baseReleaseNo,
-      targetUpstream: definitions[i]?.api.kind === "http-upstream" ? {url:a.url.trim(), headers:parseHeaders(a.headers)} : undefined,
+      targetUpstream: definitions[i]?.api.kind === "http-upstream" ? {url:a.url.trim(), headers:batchHeaders(a.headers)} : undefined,
     }));
     const body = {name:name.trim(), items, datasourceMappings:Object.fromEntries(srcIds.map(id => [id, mappings[id]]))};
     const signature = JSON.stringify(body);
@@ -83,7 +82,7 @@ function BatchForm({ previous, onCreated }: {previous: ReleaseBatch[]; onCreated
       {definitions[i]?.api.kind === "http-upstream" && <div className="grid gap-2 sm:grid-cols-2">
         <label>{t("promotion.upstream")}<input className={inputCls} value={a.url} onChange={e => change(a.apiId,{url:e.target.value})} /></label>
         <label>{t("promotion.headers")}<input type="password" autoComplete="off" className={inputCls} value={a.headers} onChange={e => change(a.apiId,{headers:e.target.value})} /></label>
-        {!parseHeaders(a.headers) && <p role="alert">{t("promotion.invalidHeaders")}</p>}
+        {!parseUpstreamHeaders(a.headers).valid && <p role="alert">{t("promotion.invalidHeaders")}</p>}
       </div>}
     </div>)}
     {!!srcIds.length && <div className="space-y-2">

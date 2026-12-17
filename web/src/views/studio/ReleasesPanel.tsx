@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Code2, RotateCcw } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "../../api/queryKeys";
+import { parseUpstreamHeaders, productionTargets } from "../../api/promotion";
 import { useCan } from "../../components/permissions";
 import QueryError from "../../components/QueryError";
 import { api, errorMessage, isPromotionSource, type DatasourceItem, type APIDefinitionPayload, type ReleaseItem } from "../../api/client";
@@ -147,19 +148,10 @@ function PromoteRelease({ release, datasources, onClose }: {
   const baseline = production.data?.releases?.find((r) => r.environment === "prod");
   const upstream = release.definition.api.kind === "http-upstream";
   const workflow = release.definition.api.kind === "workflow";
-  let headers: Record<string, string> | undefined;
-  let headersValid = true;
-  if (upstream && headersText.trim()) {
-    try {
-      const parsed = JSON.parse(headersText);
-      headersValid = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-        && Object.values(parsed).every((value) => typeof value === "string");
-      if (headersValid) headers = parsed;
-    } catch { headersValid = false; }
-  }
+  const { valid: headersValid, headers } = upstream ? parseUpstreamHeaders(headersText) : { valid: true, headers: undefined };
   const targetUpstream = upstream ? { ...release.definition.api.upstream, url: url.trim(), headers } : undefined;
   const target = { ...release.definition, api: { ...release.definition.api, dataSource: upstream || workflow ? undefined : dsId, upstream: targetUpstream } };
-  const targets = datasources.filter((ds) => ds.environment === "prod" && !ds.dialect.startsWith("http"));
+  const targets = productionTargets(datasources);
   const ready = production.isSuccess && !production.isFetching && (upstream ? url.trim() && headersValid : workflow || targets.some((ds) => ds.id === dsId));
   const submit = async () => {
     if (!ready || busy || candidateId) return;
