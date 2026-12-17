@@ -404,7 +404,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	if req.ExpectedConsumer != "" && req.ExpectedConsumer != consumer.ID {
 		return ConsumeResponse{}, berr.New(berr.CodeForbidden, "Credential belongs to a different application")
 	}
-	if req.ExpectedRelease != "" && req.ExpectedRelease != fmt.Sprintf("%s@%s#v%d", rel.APIID, env, rel.ReleaseNo) {
+	if req.ExpectedRelease != "" && req.ExpectedRelease != store.ReleaseRef(rel.APIID, env, rel.ReleaseNo) {
 		return ConsumeResponse{}, berr.New(berr.CodeApprovalStale, "The published contract changed. Refresh and preview the active release.")
 	}
 	binding, err := s.resolveBinding(ctx, req, consumer.ID, env)

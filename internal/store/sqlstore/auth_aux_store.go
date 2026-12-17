@@ -27,11 +27,11 @@ func (s *Store) ListAuthorTokens(ctx context.Context, accountID string) ([]store
 }
 
 func (s *Store) RevokeAuthorToken(ctx context.Context, id, actor string) error {
-	return s.revokeByID(ctx, "author_tokens", "author_token", "account.token_revoked", id, actor)
+	return s.revokeByID(ctx, "author_tokens", "author_token", store.AuditTokenRevoked, id, actor)
 }
 
 func (s *Store) RevokeConsumerCredential(ctx context.Context, id, actor string) error {
-	return s.revokeByID(ctx, "consumer_credentials", "consumer_credential", "consumer.credential_revoked", id, actor)
+	return s.revokeByID(ctx, "consumer_credentials", "consumer_credential", store.AuditCredentialRevoked, id, actor)
 }
 
 func (s *Store) RevokeBinding(ctx context.Context, id, actor string) error {
@@ -53,7 +53,7 @@ func (s *Store) RevokeBinding(ctx context.Context, id, actor string) error {
 	if _, err = tx.ExecContext(ctx, s.q("UPDATE access_bindings SET revoked_at=? WHERE id=?"), s.timeArg(time.Now()), id); err != nil {
 		return err
 	}
-	if err = s.auditChange(ctx, tx, actor, "binding.revoked", "binding", id, "Access binding revoked", map[string]any{"apiId": b.APIID, "consumerId": b.ConsumerID, "environment": b.Environment}); err != nil {
+	if err = s.auditChange(ctx, tx, actor, store.AuditBindingRevoked, "binding", id, "Access binding revoked", map[string]any{"apiId": b.APIID, "consumerId": b.ConsumerID, "environment": b.Environment}); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {

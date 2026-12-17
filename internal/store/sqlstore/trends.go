@@ -3,8 +3,9 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
-	"github.com/bastionsql/bastionsql/internal/store"
 	"time"
+
+	"github.com/bastionsql/bastionsql/internal/store"
 )
 
 // Use the nearest-rank percentile over every call, including failures. A total

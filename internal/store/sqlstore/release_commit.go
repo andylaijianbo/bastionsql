@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"time"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
@@ -63,7 +62,7 @@ func (s *Store) ActivateCandidates(ctx context.Context, candidates []store.Candi
 		if batchID != "" {
 			details["batchId"] = batchID
 		}
-		if err := s.finishRelease(ctx, tx, rel, "release.activated", "Release activated", details); err != nil {
+		if err := s.finishRelease(ctx, tx, rel, store.AuditReleaseActivated, "Release activated", details); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM edit_locks WHERE api_id=?"), c.APIID); err != nil {
@@ -84,8 +83,7 @@ func (s *Store) finishRelease(ctx context.Context, tx *sql.Tx, rel store.Release
 	if _, err := tx.ExecContext(ctx, s.q("UPDATE apis SET active_release_no=?, updated_at=? WHERE id=?"), rel.ReleaseNo, s.timeArg(time.Now()), rel.APIID); err != nil {
 		return err
 	}
-	id := fmt.Sprintf("%s@%s#v%d", rel.APIID, rel.Environment, rel.ReleaseNo)
-	return s.auditChange(ctx, tx, rel.CreatedBy, action, "release", id, summary, details)
+	return s.auditChange(ctx, tx, rel.CreatedBy, action, "release", store.ReleaseRef(rel.APIID, rel.Environment, rel.ReleaseNo), summary, details)
 }
 
 func (s *Store) CommitRollback(ctx context.Context, rel store.ReleaseRecord, target int) error {
@@ -105,7 +103,7 @@ func (s *Store) CommitRollback(ctx context.Context, rel store.ReleaseRecord, tar
 		return err
 	}
 	details := map[string]any{"targetVersion": target, "newReleaseNo": rel.ReleaseNo, "releaseNo": rel.ReleaseNo, "candidateId": rel.CandidateID}
-	if err = s.finishRelease(ctx, tx, rel, "release.rolled_back", "Release rolled back", details); err != nil {
+	if err = s.finishRelease(ctx, tx, rel, store.AuditReleaseRolledBack, "Release rolled back", details); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {

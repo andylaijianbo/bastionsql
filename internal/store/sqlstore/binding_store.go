@@ -184,7 +184,7 @@ func (s *Store) DecideAccessRequest(ctx context.Context, id, state, reviewer, co
 			return nil, nil, berr.New(berr.CodeApprovalStale, "Another reviewer already decided this request")
 		}
 		req.State, req.ReviewedBy, req.ReviewComment, req.UpdatedAt, req.ReviewedAt = state, reviewer, comment, now, &now
-		if err = s.auditChange(ctx, tx, reviewer, "access_request."+strings.ToLower(state), "access_request", id, "Consumer access decision", map[string]any{"bindingId": req.BindingID, "consumerId": req.ConsumerID, "apiId": req.APIID, "environment": req.Environment, "comment": comment}); err != nil {
+		if err = s.auditChange(ctx, tx, reviewer, store.AuditAccessRequestDecided(state), "access_request", id, "Consumer access decision", map[string]any{"bindingId": req.BindingID, "consumerId": req.ConsumerID, "apiId": req.APIID, "environment": req.Environment, "comment": comment}); err != nil {
 			return nil, nil, err
 		}
 	}

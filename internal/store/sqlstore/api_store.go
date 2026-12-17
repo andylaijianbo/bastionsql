@@ -255,7 +255,7 @@ func (s *Store) ReviewCandidate(ctx context.Context, a store.ApprovalRecord, req
 	if _, err = tx.ExecContext(ctx, s.q("UPDATE candidates SET state=?,updated_at=? WHERE id=?"), state, now, a.CandidateID); err != nil {
 		return "", err
 	}
-	action := "candidate." + strings.ToLower(state)
+	action := store.AuditCandidateReviewed(state)
 	details := map[string]any{"approvalId": a.ID, "candidateId": a.CandidateID, "decision": a.Decision, "definitionHash": a.DefinitionHash, "policyHash": a.PolicyHash, "comment": a.Comment}
 	if err = s.auditChange(ctx, tx, a.ReviewerID, action, "approval", a.ID, "Candidate review recorded", details); err != nil {
 		return "", err

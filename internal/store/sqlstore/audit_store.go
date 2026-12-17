@@ -234,19 +234,22 @@ func (s *Store) deleteByID(ctx context.Context, table, evType, id string) error 
 // Reconcile business rows, including older records, independently of chain verification.
 // Seed releases without a governance candidate are outside the publication workflow.
 func (s *Store) MissingGovernanceAudit(ctx context.Context) ([]store.MissingAudit, error) {
+	// Actions, resource IDs (store.ReleaseRef as api@env#vN) and the rollback
+	// marker come from store/audit_actions.go, which the writers also use.
 	q := `WITH changes(kind,action,resource) AS (
- SELECT 'release', CASE WHEN candidate_id LIKE 'rollback-from-v%' THEN 'release.rolled_back' ELSE 'release.activated' END,
+ SELECT 'release', CASE WHEN candidate_id LIKE '` + store.RollbackCandidatePrefix + `%' THEN '` + store.AuditReleaseRolledBack + `' ELSE '` + store.AuditReleaseActivated + `' END,
  api_id || '@' || environment || '#v' || CAST(release_no AS TEXT)
- FROM releases r WHERE candidate_id LIKE 'rollback-from-v%' OR EXISTS (SELECT 1 FROM candidates c WHERE c.id=r.candidate_id)
- UNION ALL SELECT 'access_request','access_request.' || lower(state),id FROM access_requests WHERE state IN ('` + store.AccessRequestApproved + `','` + store.AccessRequestRejected + `')
+ FROM releases r WHERE candidate_id LIKE '` + store.RollbackCandidatePrefix + `%' OR EXISTS (SELECT 1 FROM candidates c WHERE c.id=r.candidate_id)
+ UNION ALL SELECT 'access_request', CASE state WHEN '` + store.AccessRequestApproved + `' THEN '` + store.AuditAccessRequestDecided(store.AccessRequestApproved) + `' ELSE '` + store.AuditAccessRequestDecided(store.AccessRequestRejected) + `' END, id
+ FROM access_requests WHERE state IN ('` + store.AccessRequestApproved + `','` + store.AccessRequestRejected + `')
  UNION ALL SELECT 'approval', 'candidate.review', id FROM approvals
- UNION ALL SELECT 'binding','binding.revoked',id FROM access_bindings WHERE revoked_at IS NOT NULL
- UNION ALL SELECT 'grant_review','grant.reviewed',id FROM grant_reviews
- UNION ALL SELECT 'author_token','account.token_revoked',id FROM author_tokens WHERE revoked_at IS NOT NULL
- UNION ALL SELECT 'consumer_credential','consumer.credential_revoked',id FROM consumer_credentials WHERE revoked_at IS NOT NULL)
+ UNION ALL SELECT 'binding','` + store.AuditBindingRevoked + `',id FROM access_bindings WHERE revoked_at IS NOT NULL
+ UNION ALL SELECT 'grant_review','` + store.AuditGrantReviewed + `',id FROM grant_reviews
+ UNION ALL SELECT 'author_token','` + store.AuditTokenRevoked + `',id FROM author_tokens WHERE revoked_at IS NOT NULL
+ UNION ALL SELECT 'consumer_credential','` + store.AuditCredentialRevoked + `',id FROM consumer_credentials WHERE revoked_at IS NOT NULL)
  SELECT action,resource FROM changes c WHERE NOT EXISTS (
  SELECT 1 FROM audit_events e WHERE e.resource_type=c.kind AND e.resource_id=c.resource AND
- (e.action=c.action OR (c.kind='approval' AND e.action IN ('candidate.approved','candidate.proposed','candidate.rejected'))))
+ (e.action=c.action OR (c.kind='approval' AND e.action IN ('` + store.AuditCandidateReviewed(store.CandidateApproved) + `','` + store.AuditCandidateReviewed(store.CandidateProposed) + `','` + store.AuditCandidateReviewed(store.CandidateRejected) + `'))))
  ORDER BY action,resource`
 	return queryAll(ctx, s.db, q, func(r rowScanner) (store.MissingAudit, error) {
 		var m store.MissingAudit

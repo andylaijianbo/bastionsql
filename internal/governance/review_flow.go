@@ -150,6 +150,6 @@ func (s *Service) RollbackRelease(ctx context.Context, actor *store.AccountRecor
 	if curActive != nil {
 		nextRelNo = curActive.ReleaseNo + 1
 	}
-	rel := store.ReleaseRecord{APIID: apiID, ReleaseNo: nextRelNo, Environment: env, CandidateID: fmt.Sprintf("rollback-from-v%d", targetVersion), DefinitionJSON: target.DefinitionJSON, DefinitionHash: target.DefinitionHash, CreatedBy: actor.ID}
+	rel := store.ReleaseRecord{APIID: apiID, ReleaseNo: nextRelNo, Environment: env, CandidateID: store.RollbackCandidateID(targetVersion), DefinitionJSON: target.DefinitionJSON, DefinitionHash: target.DefinitionHash, CreatedBy: actor.ID}
 	return &rel, s.store.CommitRollback(ctx, rel, targetVersion)
 }

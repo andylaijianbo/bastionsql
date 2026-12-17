@@ -4,9 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
+
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/store"
-	"time"
 )
 
 func (s *Store) LastBindingActivity(ctx context.Context, env string) (map[string]time.Time, error) {
@@ -101,14 +102,14 @@ func (s *Store) SaveGrantReviews(ctx context.Context, reviews []store.GrantRevie
 		if _, err := tx.ExecContext(ctx, s.q("INSERT INTO grant_reviews(id,binding_id,fingerprint,actor,decision,note,created_at) VALUES(?,?,?,?,?,?,?)"), r.ID, b.ID, r.Fingerprint, r.Actor, r.Decision, r.Note, now); err != nil {
 			return err
 		}
-		if err := s.auditChange(ctx, tx, r.Actor, "grant.reviewed", "grant_review", r.ID, "Grant review recorded", map[string]any{"bindingId": r.BindingID, "decision": r.Decision, "note": r.Note, "fingerprint": r.Fingerprint}); err != nil {
+		if err := s.auditChange(ctx, tx, r.Actor, store.AuditGrantReviewed, "grant_review", r.ID, "Grant review recorded", map[string]any{"bindingId": r.BindingID, "decision": r.Decision, "note": r.Note, "fingerprint": r.Fingerprint}); err != nil {
 			return err
 		}
 		if r.Decision == store.GrantRevoke {
 			if _, err := tx.ExecContext(ctx, s.q("UPDATE access_bindings SET revoked_at=? WHERE id=?"), now, b.ID); err != nil {
 				return err
 			}
-			if err := s.auditChange(ctx, tx, r.Actor, "binding.revoked", "binding", b.ID, "Access binding revoked", map[string]any{"reviewId": r.ID}); err != nil {
+			if err := s.auditChange(ctx, tx, r.Actor, store.AuditBindingRevoked, "binding", b.ID, "Access binding revoked", map[string]any{"reviewId": r.ID}); err != nil {
 				return err
 			}
 			changed = append(changed, b)
