@@ -53,7 +53,7 @@
 3. **[评估后保留，见下] 法定票数计算两次**：`sqlstore/api_store.go:239-253`（SQL，精确策略哈希，不排除提议人）与 `review_flow.go:102-118`（Go，空策略通配、排除提议人、ChangesRequested 否决）。存储层可能标记 APPROVED 而激活时拒绝。
 4. **[完成 2K] 发布 JSON 解码+编译重复 19 处**；`engine.compileRelease`、`releasedContract`、`CompiledCatalog` 已有能力未被复用。
 5. **[部分完成 2L：引用语法已统一；「调用 X 的工作流」两处遍历目的不同（血缘按表、影响按契约变更），保留] 工作流引用解析三套**（`contract/workflow.go:72`、`engine/workflow.go:23`、`workflow_impact.go:147` 字符串拼接）；「调用 API X 的工作流」计算两次（`lineage.go:79`、`workflow_impact.go:94`）。
-6. **[部分完成 2Q：核对 SQL 与写入方词汇统一；批次提案在事务外 best-effort 审计（`release_batch.go:81`）仍待改为事务内写入] 审计写入三种方式**；`MissingGovernanceAudit` 重新手写 9 个动作名与发布引用格式。
+6. **[部分完成 2Q：核对 SQL 与写入方词汇统一；提案审计策略待确认，见下] 审计写入三种方式**；`MissingGovernanceAudit` 重新手写 9 个动作名与发布引用格式。
 7. **[完成 2O] 存储层解析治理 JSON**：`sqlstore/release_batch.go:52-76` 影子定义 `CandidateRiskBundle` 并生成展示文本；`GET /release-batches` 绕过 governance。
 8. **[完成 2F] 第二个 SQL 分析器**：`httpcontrol/workbench.go:17` 新建 `sqlast.NewAnalyzer`，而 `app.Analyzer` 已构建并预热。
 9. **[完成 2E] `ActiveAt` 未全面采用**：`engine/service.go:414-419`、`engine/catalog.go:437,446` 内联判断且过期边界相反。
@@ -88,4 +88,5 @@
 ## 待确认事项
 
 - **问题 24 CLI 上下文环境覆盖范围**：`context set` 总会保存环境，`selectContext` 会覆盖所有未显式传入的 `--env`，导致默认 dev 的 `api debug` 实际在 prod 运行，「不过滤」的 `ls` 变成仅 prod。需要产品确认：上下文环境应覆盖全部命令，还是只覆盖默认值为空的命令。确认后再统一为一个校验型 `envFlag`。
+- **问题 6 提案审计是否要求同事务**：激活、回滚、评审、访问决策、吊销、授权复核在业务事务内写审计，并被 `MissingGovernanceAudit` 核对；单个与批次候选提案（`draft_flow.go` 的 `auditPublish`、`release_batch.go:81`）在提交后 best-effort 写审计，`candidate.proposed` 也不在核对集合中。若提案须与其他治理动作同等可追溯，需要让 `CreateCandidate` / `CreateReleaseBatch` 接收审计明细并在事务内写入，同时把提案加入核对。需确认是否提升提案审计等级。
 - **问题 25 组件自取数据与 ADR 0044 冲突**：ADR 0044 规定 `components/*` 不发请求，但 `GrantReviewPanel`、`ReleaseBatchesPanel`、`InvocationTrendsPanel`、`ColumnImpact`、`BindingFieldScope`、`SandboxMock`、`CandidateCard` 自行 `useQuery`。两种收敛方式：（a）把页面级面板移到 `views/<area>/`，维持 ADR；（b）修订 ADR，允许「自带数据的功能面板」并约定它们只读自己的查询键。建议（a），但涉及目录调整，需确认。`DefinitionDiff` 的 components→views 依赖已消除（2S）。
