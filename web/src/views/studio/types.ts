@@ -1,4 +1,4 @@
-import { apiKinds, type APIDefinitionPayload, type APIKind } from "../../api/client";
+import { apiKinds, type api, type APIDefinitionPayload, type APIKind } from "../../api/client";
 import type { Notice } from "../../components/ui";
 
 export type StudioBanner = Notice & { retrySave?: boolean };
@@ -24,10 +24,7 @@ export interface NewApiFormState {
   returnField?: string;
 }
 
-export type DebugRunResult = {
-  data: Record<string, unknown>[];
-  meta: Record<string, unknown>;
-};
+export type DebugRunResult = Awaited<ReturnType<typeof api.debugRun>>;
 
 export type RunAction = (fn: () => Promise<void>) => Promise<boolean>;
 

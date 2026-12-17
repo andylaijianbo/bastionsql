@@ -3,19 +3,15 @@ import type { Notice } from "../ui";
 import { useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { api, errorMessage } from "../../api/client";
+import { api, errorMessage, type SandboxCase } from "../../api/client";
 import { queryKeys } from "../../api/queryKeys";
 import { NoticeBanner, btnSecondaryCls, inputCls } from "../ui";
 
-export interface RunExample {
-  draft?: boolean;
-  params: Record<string, unknown>;
+/** A run the user just made, offered as the starting point of a saved case. */
+export type RunExample = Pick<SandboxCase, "draft" | "params" | "environment" | "releaseNo" | "oboUserId"> & {
   fields: string[];
-  environment: string;
-  releaseNo: number;
-  oboUserId?: string;
   dryRun: boolean;
-}
+};
 
 export default function SandboxCaseForm({ apiId, example }: { apiId: string; example: RunExample }) {
   const { t } = useTranslation();
