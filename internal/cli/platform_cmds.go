@@ -93,7 +93,7 @@ type apiClient struct {
 func newAPIClient(opts *cliOpts) *apiClient {
 	cfg := opts.profile
 	proj, _ := loadProjectConfig()
-	srv := text.FirstNonEmpty(opts.Server, os.Getenv("BASTION_SERVER"), cfg.Server, proj.Server, "http://127.0.0.1:4174")
+	srv := text.FirstNonEmpty(opts.Server, os.Getenv("BASTION_SERVER"), cfg.Server, proj.Server, defaultServer)
 	savedToken := cfg.Token
 	if strings.TrimRight(srv, "/") != strings.TrimRight(cfg.Server, "/") {
 		savedToken = ""
@@ -209,6 +209,12 @@ func (c *apiClient) render(cmd *cobra.Command, jsonPayload any, tableFn func(*ta
 		enc.SetIndent(2)
 		defer func() { _ = enc.Close() }()
 		return enc.Encode(norm)
+	}
+	if tableFn == nil {
+		// Payloads without a table layout (contracts, result sets) read best as JSON.
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(jsonPayload)
 	}
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	tableFn(tw)

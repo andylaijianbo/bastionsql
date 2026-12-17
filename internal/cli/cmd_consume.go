@@ -30,7 +30,7 @@ func (conn consumerConnection) client(opts *cliOpts) (*apiClient, error) {
 		return nil, fmt.Errorf("unknown environment %q", conn.env)
 	}
 	c := newAPIClient(opts)
-	c.server = strings.TrimRight(text.FirstNonEmpty(conn.server, os.Getenv("BASTION_DATA_SERVER"), opts.Server, opts.profile.DataServer, os.Getenv("BASTION_SERVER"), opts.profile.Server, "http://127.0.0.1:4174"), "/")
+	c.server = strings.TrimRight(text.FirstNonEmpty(conn.server, os.Getenv("BASTION_DATA_SERVER"), opts.Server, opts.profile.DataServer, os.Getenv("BASTION_SERVER"), opts.profile.Server, defaultServer), "/")
 	if err := validateServer(c.server); err != nil {
 		return nil, err
 	}
@@ -84,14 +84,9 @@ func addConsumerCommands(root *cobra.Command, opts *cliOpts) {
 	var params, fields, cursor, idempotencyKey, ticket string
 	var dryRun bool
 	call := &cobra.Command{Use: "call <api-id>", Short: "Invoke a released API as a consumer", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		var input map[string]any
-		dec := json.NewDecoder(strings.NewReader(params))
-		dec.UseNumber()
-		if !json.Valid([]byte(params)) {
-			return errors.New("--params must be a JSON object")
-		}
-		if err := dec.Decode(&input); err != nil || input == nil {
-			return errors.New("--params must be a JSON object")
+		input, err := parseParamsFlag(params)
+		if err != nil {
+			return err
 		}
 		payload := map[string]any{"apiId": args[0], "params": input, "fields": text.SplitCSV(fields), "cursor": cursor, "idempotencyKey": idempotencyKey, "approvalTicketId": ticket}
 		if dryRun {
@@ -146,10 +141,6 @@ func (conn consumerConnection) runTool(cmd *cobra.Command, opts *cliOpts, name s
 	}
 	if !json.Valid(rpc.Result.Structured) {
 		return errors.New("data plane omitted structuredContent")
-	}
-	// JSON is the natural terminal representation of a contract or result set.
-	if c.output == "table" {
-		c.output = "json"
 	}
 	return c.render(cmd, rpc.Result.Structured, nil)
 }

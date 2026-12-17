@@ -231,9 +231,7 @@ func (c *apiClient) planResources(ctx context.Context, items []projectResource) 
 
 func normalizedJSON(raw json.RawMessage) (any, error) {
 	var val any
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.UseNumber()
-	err := dec.Decode(&val)
+	err := decodeExactJSON(raw, &val)
 	return val, err
 }
 

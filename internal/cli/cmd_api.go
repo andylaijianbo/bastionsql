@@ -142,11 +142,9 @@ func newAPICmd(opts *cliOpts) *cobra.Command {
 		Short: "Execute a governed Debug Run against an API",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			paramMap := map[string]any{}
-			if strings.TrimSpace(dbgParams) != "" {
-				if err := json.Unmarshal([]byte(dbgParams), &paramMap); err != nil {
-					return fmt.Errorf("invalid --params JSON: %w", err)
-				}
+			paramMap, err := parseParamsFlag(dbgParams)
+			if err != nil {
+				return err
 			}
 			req := map[string]any{
 				"environment": dbgEnv,
@@ -404,9 +402,7 @@ func computeContractDiff(local, live contract.APIDefinition) []string {
 		}
 		raw, _ := json.Marshal(def)
 		var m map[string]any
-		dec := json.NewDecoder(strings.NewReader(string(raw)))
-		dec.UseNumber()
-		_ = dec.Decode(&m)
+		_ = decodeExactJSON(raw, &m)
 		return m
 	}
 	var changes []string
