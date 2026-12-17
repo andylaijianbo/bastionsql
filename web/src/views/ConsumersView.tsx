@@ -1,3 +1,4 @@
+import type { Notice } from "../components/ui";
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -50,7 +51,7 @@ export default function ConsumersView({ initialApiId, env, onEnvChange, applicat
   const [newTeam, setNewTeam] = useState("");
   const [newCidrs, setNewCidrs] = useState("");
   const [issuedSecret, setIssuedSecret] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   const [sandboxToken, setSandboxToken] = useState("");
 

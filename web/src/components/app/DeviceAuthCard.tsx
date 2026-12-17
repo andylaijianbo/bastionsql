@@ -1,3 +1,4 @@
+import type { Notice } from "../ui";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KeyRound } from "lucide-react";
@@ -12,7 +13,7 @@ interface DeviceAuthCardProps {
 export default function DeviceAuthCard({ initialCode, onReturn }: DeviceAuthCardProps) {
   const { t } = useTranslation();
   const [code, setCode] = useState(initialCode);
-  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   const decide = async (approved: boolean) => {
     setNotice(null);

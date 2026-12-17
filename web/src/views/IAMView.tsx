@@ -1,3 +1,4 @@
+import type { Notice } from "../components/ui";
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -18,7 +19,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
   const canManageIAM = useCan("iam:manage");
 
   const [tab, setTab] = useState<"users" | "matrix" | "webhooks" | "policy">("users");
-  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   const accountsQ = useQuery({ queryKey: queryKeys.accounts, queryFn: api.listAccounts, enabled: canManageIAM });
   const rolesQ = useQuery({ queryKey: queryKeys.roles, queryFn: api.listRoles });

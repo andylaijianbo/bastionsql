@@ -1,3 +1,4 @@
+import type { Notice } from "../components/ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -84,7 +85,7 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
   const [reqRate, setReqRate] = useState(120);
   const [reqReason, setReqReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   const q = filters.search.trim().toLowerCase();
   const directoryLoading = apisQ.isLoading || (filters.boundOnly && appsQ.isLoading);

@@ -35,6 +35,11 @@ describe("frontend architecture constraints", () => {
     expect(offenders(/queryKey:\s*\[|[gs]etQueryData\(\s*\[/)).toEqual([]);
   });
 
+  it("types action notices with the shared Notice type", () => {
+    const uiFile = join(srcRoot, "components", "ui.tsx");
+    expect(offenders(/kind:\s*"ok"\s*\|\s*"err"\s*;/).filter((file) => join(srcRoot, file) !== uiFile)).toEqual([]);
+  });
+
   it("formats dates only through i18n/format", () => {
     const owner = join(srcRoot, "i18n", "format.ts");
     expect(offenders(/\.toLocale(String|DateString|TimeString)\(/).filter((file) => join(srcRoot, file) !== owner)).toEqual([]);

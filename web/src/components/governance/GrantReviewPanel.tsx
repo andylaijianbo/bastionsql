@@ -1,3 +1,4 @@
+import type { Notice } from "../ui";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -23,7 +24,7 @@ export default function GrantReviewPanel() {
   const [note, setNote] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{kind:"ok" | "err"; text:string} | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const q = useQuery({queryKey: queryKeys.grants(env), queryFn: () => workbench.grants(env)});
   const visible = (q.data?.items || []).filter(a => !flag || a.flags.includes(flag));
   const count = Object.keys(selected).length;

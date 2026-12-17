@@ -1,3 +1,4 @@
+import type { Notice } from "../components/ui";
 import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -67,7 +68,7 @@ export default function ComponentsView() {
 
   const [kindFilter, setKindFilter] = useState<string>("all");
   const [selectedId, setSelectedId] = useState<string>("");
-  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   const [formId, setFormId] = useState("");
   const [formKind, setFormKind] = useState<ComponentKind>("param_schema");

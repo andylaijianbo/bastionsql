@@ -1,3 +1,4 @@
+import type { Notice } from "../components/ui";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -25,7 +26,7 @@ export default function GovernanceView() {
   const reqsQ = useQuery({ queryKey: queryKeys.accessRequests, queryFn: () => api.listAccessRequests() });
   const [queueTab, setQueueTab] = useState<QueueTab>("candidates");
   const [commentById, setCommentById] = useState<Record<string, string>>({});
-  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [stateFilter, setStateFilter] = useState<FilterState>("ALL");
   const [search, setSearch] = useState("");

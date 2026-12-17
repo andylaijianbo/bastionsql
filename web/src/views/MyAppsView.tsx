@@ -1,3 +1,4 @@
+import type { Notice } from "../components/ui";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -21,7 +22,7 @@ function Grant({ binding, release, activeApp, pending, initiallyExpanded, onSand
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const [expiry, setExpiry] = useState("");
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string }>();
+  const [notice, setNotice] = useState<Notice>();
   const active = isActiveBinding(binding);
   const expires = binding.expiresAt ? new Date(binding.expiresAt) : null;
   const expiring = active && expires && expires.getTime() - Date.now() <= 30 * 86400000;

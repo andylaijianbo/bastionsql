@@ -166,11 +166,14 @@ export function CopyButton({
   );
 }
 
+/** Outcome message a view shows after an action; rendered by NoticeBanner. */
+export type Notice = { kind: "ok" | "err"; text: string };
+
 export function NoticeBanner({
   kind,
   text,
 }: {
-  kind: "ok" | "err" | "warn";
+  kind: Notice["kind"] | "warn";
   text: string;
 }) {
   const styles =

@@ -1,6 +1,7 @@
 import { apiKinds, type APIDefinitionPayload, type APIKind } from "../../api/client";
+import type { Notice } from "../../components/ui";
 
-export type StudioBanner = { kind: "ok" | "err"; text: string; retrySave?: boolean };
+export type StudioBanner = Notice & { retrySave?: boolean };
 
 export type ContractTab = "fields" | "params" | "orchestration" | "releases";
 

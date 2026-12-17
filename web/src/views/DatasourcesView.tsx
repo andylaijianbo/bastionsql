@@ -1,3 +1,4 @@
+import type { Notice } from "../components/ui";
 import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -40,7 +41,7 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
   const selectedDS = datasources.find((ds) => ds.id === schemaData?.datasourceId);
   const [schemaFilter, setSchemaFilter] = useState("");
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; latencyMs: number; error?: string }>>({});
-  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   const handleAdd = async (e: FormEvent) => {
     e.preventDefault();

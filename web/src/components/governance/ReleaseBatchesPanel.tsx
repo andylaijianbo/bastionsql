@@ -1,3 +1,4 @@
+import type { Notice } from "../ui";
 import { useRef, useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -106,7 +107,7 @@ export default function ReleaseBatchesPanel({onReview}: {onReview:(id:string) =>
   const q = useQuery({queryKey:queryKeys.batches, queryFn:workbench.batches});
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState("");
-  const [notice, setNotice] = useState<{kind:"ok" | "err";text:string} | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const refresh = async () => {
     await Promise.all([queryKeys.batches,queryKeys.candidates,queryKeys.apis,queryKeys.apiDetailAll,queryKeys.audit].map(queryKey => qc.invalidateQueries({queryKey})));
   };

@@ -1,3 +1,4 @@
+import type { Notice } from "../ui";
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -19,7 +20,7 @@ import {
 interface IAMUsersPanelProps {
   accounts: AccountInfo[];
   currentAccountId: string;
-  onNotice: (notice: { kind: "ok" | "err"; text: string } | null) => void;
+  onNotice: (notice: Notice | null) => void;
 }
 
 export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: IAMUsersPanelProps) {
