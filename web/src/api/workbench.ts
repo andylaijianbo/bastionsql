@@ -1,9 +1,9 @@
-import { apiFetch, type AccessBindingItem, type PromotionRequest, type ReleaseEnvironment } from "./client";
+import { apiFetch, type AccessBindingItem, type CandidateState, type PromotionRequest, type ReleaseEnvironment } from "./client";
 
 export interface BatchItem {
   candidateId: string;
   apiId: string;
-  state: string;
+  state: CandidateState;
   sourceEnvironment: string;
   releaseNo: number;
   baseReleaseNo: number;

@@ -3,7 +3,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Shield } from "lucide-react";
-import { api, setCsrfToken, useDomainEvents, type AccountInfo, type ReleaseEnvironment, type APIDefinitionPayload } from "./api/client";
+import { api, isOpenCandidate, setCsrfToken, useDomainEvents, type AccountInfo, type ReleaseEnvironment, type APIDefinitionPayload } from "./api/client";
 import { queryKeys } from "./api/queryKeys";
 import { persistLocale, type SupportedLocale } from "./i18n";
 import { applyTheme, detectInitialTheme, type ThemeMode } from "./theme";
@@ -242,7 +242,7 @@ function AuthenticatedShell({
   };
 
   const pendingCount =
-    (candsQ.data?.items || []).filter((c) => c.state === "PROPOSED" || c.state === "APPROVED").length +
+    (candsQ.data?.items || []).filter((c) => isOpenCandidate(c.state)).length +
     (reqsQ.data?.items || []).filter((r) => r.state === "PENDING").length;
 
   const navGroups = useNavGroups(pendingCount, canViewGovernanceQueue);

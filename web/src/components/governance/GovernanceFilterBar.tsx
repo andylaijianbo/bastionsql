@@ -1,9 +1,10 @@
 import { useTranslation } from "react-i18next";
 import { Search } from "lucide-react";
 import { TabButton, inputCls } from "../ui";
+import { candidateStates } from "../../api/client";
 import type { FilterState, QueueTab } from "./types";
 
-const FILTER_STATES: FilterState[] = ["ALL", "PROPOSED", "APPROVED", "ACTIVATED", "REJECTED"];
+const FILTER_STATES: FilterState[] = ["ALL", ...candidateStates];
 
 interface GovernanceFilterBarProps {
   queueTab: QueueTab;

@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { FileCheck2, KeyRound } from "lucide-react";
-import { api, errorMessage } from "../api/client";
+import { api, candidateStates, errorMessage } from "../api/client";
 import { invalidateAreas, queryKeys } from "../api/queryKeys";
 import ReleaseBatchesPanel from "../components/governance/ReleaseBatchesPanel";
 import GrantReviewPanel from "../components/governance/GrantReviewPanel";
@@ -69,9 +69,7 @@ export default function GovernanceView() {
       REJECTED: 0,
     };
     for (const c of candidates) {
-      if (c.state === "PROPOSED" || c.state === "APPROVED" || c.state === "ACTIVATED" || c.state === "REJECTED") {
-        map[c.state]++;
-      }
+      if (candidateStates.includes(c.state)) map[c.state]++;
     }
     return map;
   }, [candidates]);

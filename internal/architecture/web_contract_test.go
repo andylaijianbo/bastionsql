@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
+	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 )
 

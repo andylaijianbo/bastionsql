@@ -1,6 +1,7 @@
+import type { AccessRequestState, CandidateState } from "../../api/client";
 import { Badge, type BadgeTone } from "../ui";
 
-export default function StateBadge({ state }: { state: string }) {
+export default function StateBadge({ state }: { state: CandidateState | AccessRequestState }) {
   const tone: BadgeTone =
     state === "ACTIVATED"
       ? "success"

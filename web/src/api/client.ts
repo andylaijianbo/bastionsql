@@ -231,6 +231,18 @@ export type APIExecutionMeta = APIDefinitionPayload["api"];
 export const apiKinds = ["sql-read", "sql-write", "http-upstream", "python-transform", "workflow"] as const;
 export type APIKind = (typeof apiKinds)[number];
 
+// Mirror internal/store/states.go; internal/architecture checks that they stay equal.
+// Candidate states are listed in lifecycle order for filters.
+export const candidateStates = ["PROPOSED", "APPROVED", "ACTIVATED", "REJECTED"] as const;
+export type CandidateState = (typeof candidateStates)[number];
+export const accessRequestStates = ["PENDING", "APPROVED", "REJECTED"] as const;
+export type AccessRequestState = (typeof accessRequestStates)[number];
+
+/** Candidates still under review or approved but not yet activated. */
+export function isOpenCandidate(state: CandidateState): boolean {
+  return state === "PROPOSED" || state === "APPROVED";
+}
+
 // Mirrors governance.GrantExpiryNoticeDays; internal/architecture checks that they stay equal.
 export const grantExpiryNoticeDays = 30;
 
@@ -397,7 +409,7 @@ export interface CandidateItem {
   apiId: string;
   environment: string;
   baseReleaseNo: number;
-  state: string;
+  state: CandidateState;
   proposedBy: string;
   proposedVia: string;
   definitionHash: string;
@@ -468,7 +480,7 @@ export interface AccessRequestItem {
   requestedFields: string[];
   rateLimitPerMin: number;
   reason?: string;
-  state: string;
+  state: AccessRequestState;
   requestedBy: string;
   reviewedBy?: string;
   reviewComment?: string;
@@ -709,7 +721,7 @@ export const api = {
     for (const field of fields) query.append("field", field);
     return apiFetch<{ fields: CatalogField[]; explicitFields: boolean; releaseNo: number }>(`/api/v1/catalog/field-scope?${query}`);
   },
-  listAccessRequests: (state = "") =>
+  listAccessRequests: (state: AccessRequestState | "" = "") =>
     apiFetch<{ items: AccessRequestItem[] }>(`/api/v1/access-requests${state ? `?state=${encodeURIComponent(state)}` : ""}`),
   createAccessRequest: (payload: {
     consumerId: string;
