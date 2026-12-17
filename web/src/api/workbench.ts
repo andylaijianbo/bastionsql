@@ -1,19 +1,5 @@
 import { apiFetch, type AccessBindingItem, type PromotionRequest, type ReleaseEnvironment } from "./client";
 
-export interface WorkflowStep {
-  id: string;
-  apiId: string;
-  params?: Record<string, string>;
-  when?: { ref: string; equals: unknown };
-  onError?: "stop" | "continue";
-}
-
-export interface Workflow {
-  steps: WorkflowStep[];
-  rowsFrom?: string;
-  output: Record<string, string>;
-}
-
 export interface BatchItem {
   candidateId: string;
   apiId: string;
@@ -50,14 +36,6 @@ export interface GrantAssessment {
   team: string;
   lastUsed?: string;
   review?: { decision: string; actor: string; note: string; createdAt: string; fingerprint: string };
-}
-
-export interface GrantNotice {
-  id: string;
-  apiId: string;
-  actor: string;
-  message: string;
-  createdAt: string;
 }
 
 export interface TrendPoint {

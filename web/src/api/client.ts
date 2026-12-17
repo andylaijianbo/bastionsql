@@ -177,7 +177,27 @@ export interface FieldDef {
   sensitive?: boolean;
 }
 
-import type { GrantNotice, Workflow } from "./workbench";
+export interface WorkflowStep {
+  id: string;
+  apiId: string;
+  params?: Record<string, string>;
+  when?: { ref: string; equals: unknown };
+  onError?: "stop" | "continue";
+}
+
+export interface Workflow {
+  steps: WorkflowStep[];
+  rowsFrom?: string;
+  output: Record<string, string>;
+}
+
+export interface GrantNotice {
+  id: string;
+  apiId: string;
+  actor: string;
+  message: string;
+  createdAt: string;
+}
 
 export interface APIDefinitionPayload {
   api: {

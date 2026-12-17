@@ -1,8 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { api, type ReleaseEnvironment } from "../../api/client";
+import { api, type ReleaseEnvironment, type Workflow, type WorkflowStep } from "../../api/client";
 import { queryKeys } from "../../api/queryKeys";
-import type { Workflow, WorkflowStep } from "../../api/workbench";
 import QueryError from "../../components/QueryError";
 import { btnSecondaryCls, inputCls, selectCls } from "../../components/ui";
 
