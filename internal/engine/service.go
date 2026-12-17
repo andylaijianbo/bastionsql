@@ -7,9 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,7 +22,6 @@ import (
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
-	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/observability"
@@ -170,195 +167,6 @@ func (s *ExecutionService) PurgeCache(apiID string) int {
 		return 0
 	}
 	return s.respCache.Purge(apiID)
-}
-
-func (s *ExecutionService) DroppedInvocations() uint64 {
-	return s.droppedInvs.Load()
-}
-
-type invocationGap struct{ first, last time.Time }
-
-func (s *ExecutionService) InvocationWriteStats() (failed, recovered, lost uint64) {
-	return s.writeFailures.Load(), s.retriedInvs.Load(), s.lostInvs.Load()
-}
-
-// Merge lost timestamps without blocking the request path on metadata storage.
-func (s *ExecutionService) rememberGap(env string, first, last time.Time) {
-	s.gapMu.Lock()
-	defer s.gapMu.Unlock()
-	if s.pendingGaps == nil {
-		s.pendingGaps = make(map[string]invocationGap)
-	}
-	prev, ok := s.pendingGaps[env]
-	if ok && prev.first.Before(first) {
-		first = prev.first
-	}
-	if ok && prev.last.After(last) {
-		last = prev.last
-	}
-	s.pendingGaps[env] = invocationGap{first, last}
-}
-
-func (s *ExecutionService) persistGaps() {
-	s.gapMu.Lock()
-	pending := s.pendingGaps
-	s.pendingGaps = nil
-	s.gapMu.Unlock()
-	s.gapErr = nil
-	for env, gap := range pending {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		err := s.store.RecordInvocationGap(ctx, env, gap.first, gap.last)
-		cancel()
-		if err != nil {
-			s.rememberGap(env, gap.first, gap.last)
-			s.gapErr = fmt.Errorf("persist invocation gap for %s (%s to %s): %w", env, gap.first, gap.last, err)
-			slog.Warn("Invocation gap pending", "error", s.gapErr)
-		}
-	}
-}
-func (s *ExecutionService) writeInvocationBatch(batch []store.InvocationRecord) {
-	outstanding := batch
-	for attempt := 0; attempt < 2; attempt++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		var err error
-		if bs, ok := s.store.(batchInvocationStore); ok {
-			err = bs.RecordInvocationsBatch(ctx, outstanding)
-		} else {
-			for len(outstanding) > 0 {
-				err = s.store.RecordInvocation(ctx, outstanding[0])
-				if err != nil {
-					break
-				}
-				outstanding = outstanding[1:]
-				if attempt > 0 {
-					s.retriedInvs.Add(1)
-				}
-			}
-		}
-		cancel()
-		if err == nil {
-			if attempt > 0 {
-				s.retriedInvs.Add(uint64(len(outstanding)))
-			}
-			return
-		}
-		s.writeFailures.Add(uint64(len(outstanding)))
-		if attempt == 0 {
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
-	s.lostInvs.Add(uint64(len(outstanding)))
-	for _, r := range outstanding {
-		s.rememberGap(r.Environment, r.CreatedAt, r.CreatedAt)
-	}
-}
-
-func (s *ExecutionService) FlushInvocations() {
-	if s.store == nil || s.closed.Load() {
-		return
-	}
-	done := make(chan struct{})
-	select {
-	case s.flushReq <- done:
-		<-done
-	case <-time.After(2 * time.Second):
-	}
-}
-
-func (s *ExecutionService) Close() error {
-	var err error
-	s.stopOnce.Do(func() {
-		s.closed.Store(true)
-		close(s.stopCh)
-		s.workerWG.Wait()
-		if s.catalog != nil {
-			err = s.catalog.Close()
-		}
-	})
-	return errors.Join(err, s.gapErr)
-}
-
-func (s *ExecutionService) runInvocationFlusher() {
-	defer s.workerWG.Done()
-	const (
-		maxBatch     = 128
-		lingerWindow = 15 * time.Millisecond
-	)
-	batch := make([]store.InvocationRecord, 0, maxBatch)
-	linger := time.NewTimer(lingerWindow)
-	if !linger.Stop() {
-		select {
-		case <-linger.C:
-		default:
-		}
-	}
-	defer linger.Stop()
-	armed := false
-	disarm := func() {
-		if !armed {
-			return
-		}
-		if !linger.Stop() {
-			select {
-			case <-linger.C:
-			default:
-			}
-		}
-		armed = false
-	}
-	flush := func() {
-		disarm()
-		if len(batch) == 0 {
-			return
-		}
-		s.writeInvocationBatch(batch)
-		batch = batch[:0]
-	}
-	drain := func() {
-		for len(batch) < maxBatch {
-			select {
-			case m := <-s.invCh:
-				batch = append(batch, m)
-			default:
-				return
-			}
-		}
-	}
-	gapRetry := time.NewTicker(time.Second)
-	defer gapRetry.Stop()
-	for {
-		select {
-		case <-gapRetry.C:
-			s.persistGaps()
-		case rec := <-s.invCh:
-			batch = append(batch, rec)
-			drain()
-			if len(batch) >= maxBatch {
-				flush()
-			} else if !armed {
-				linger.Reset(lingerWindow)
-				armed = true
-			}
-		case <-linger.C:
-			armed = false
-			drain()
-			flush()
-		case done := <-s.flushReq:
-			for len(s.invCh) > 0 || len(batch) > 0 {
-				drain()
-				flush()
-			}
-			s.persistGaps()
-			close(done)
-		case <-s.stopCh:
-			for len(s.invCh) > 0 || len(batch) > 0 {
-				drain()
-				flush()
-			}
-			s.persistGaps()
-			return
-		}
-	}
 }
 
 func (s *ExecutionService) AuthenticateConsumer(ctx context.Context, bearerToken string) (*store.ConsumerRecord, error) {
@@ -901,24 +709,6 @@ func (s *ExecutionService) computeLoopKey(env string, req ConsumeRequest) string
 	var hexOut [64]byte
 	hex.Encode(hexOut[:], mac.Sum(sumBuf[:0]))
 	return string(hexOut[:])
-}
-
-func (s *ExecutionService) recordInvocation(consumerID, bindingID, apiID string, releaseNo int, env, channel, outcome, errorCode string, started time.Time, rowCount int, returnedFields []string, paramHash, traceID string) {
-	if s.store == nil || apiID == "" || s.closed.Load() {
-		return
-	}
-	select {
-	case s.invCh <- store.InvocationRecord{
-		CreatedAt: time.Now().UTC(), ID: ids.New("inv_", 8), ConsumerID: consumerID, BindingID: bindingID,
-		APIID: apiID, ReleaseNo: releaseNo, Environment: env, Channel: channel, Outcome: outcome, ErrorCode: errorCode,
-		DurationMs: int(time.Since(started).Milliseconds()), RowCount: rowCount, ReturnedFields: returnedFields, ParamHash: paramHash, TraceID: traceID,
-	}:
-	default:
-		s.droppedInvs.Add(1)
-		s.lostInvs.Add(1)
-		now := time.Now().UTC()
-		s.rememberGap(env, now, now)
-	}
 }
 
 func clampPositive(reqVal, defVal, floor int) int {
