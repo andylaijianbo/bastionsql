@@ -70,18 +70,11 @@ func (s *Service) CandidateImpact(ctx context.Context, id string) (*ImpactReport
 		if base == nil {
 			return nil, fmt.Errorf("base release %d is unavailable", cand.BaseReleaseNo)
 		}
-		var old, newDef contract.APIDefinition
-		if err := json.Unmarshal(base.DefinitionJSON, &old); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(cand.DefinitionJSON, &newDef); err != nil {
-			return nil, err
-		}
-		before, err := contract.CompileCapabilityIR(cand.APIID, old)
+		_, before, err := contract.CompileStored(cand.APIID, base.DefinitionJSON)
 		if err != nil {
 			return nil, err
 		}
-		after, err := contract.CompileCapabilityIR(cand.APIID, newDef)
+		_, after, err := contract.CompileStored(cand.APIID, cand.DefinitionJSON)
 		if err != nil {
 			return nil, err
 		}

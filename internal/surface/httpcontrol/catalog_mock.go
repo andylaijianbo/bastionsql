@@ -1,7 +1,6 @@
 package httpcontrol
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -36,12 +35,7 @@ func (h *Handler) handleCatalogMock(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, berr.New(berr.CodeNotFound, "Published release not found"))
 		return
 	}
-	var def contract.APIDefinition
-	if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	ir, err := contract.CompileCapabilityIR(apiID, def)
+	_, ir, err := contract.CompileStored(apiID, rel.DefinitionJSON)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return

@@ -811,12 +811,7 @@ func compileRelease(apiID string, rel *store.ReleaseRecord, compiled *CompiledRo
 	if compiled != nil && compiled.IR != nil {
 		return compiled.Definition, compiled.IR, nil
 	}
-	var def contract.APIDefinition
-	if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
-		return def, nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Corrupt release definition: %v", err))
-	}
-	ir, err := contract.CompileCapabilityIR(apiID, def)
-	return def, ir, err
+	return contract.CompileStored(apiID, rel.DefinitionJSON)
 }
 
 func cursorColumnsSafe(pg *contract.PaginationConfig, eff contract.EffectiveContract) bool {

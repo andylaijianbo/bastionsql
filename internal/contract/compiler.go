@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"strings"
@@ -21,6 +22,18 @@ func clonePtr[T any](p *T) *T {
 	}
 	c := *p
 	return &c
+}
+
+// CompileStored decodes a persisted definition (release, candidate or draft
+// JSON) and compiles it. Readers of stored definitions use it so a row that no
+// longer decodes fails the same way everywhere.
+func CompileStored(apiID string, raw []byte) (APIDefinition, *CapabilityIR, error) {
+	var def APIDefinition
+	if err := json.Unmarshal(raw, &def); err != nil {
+		return def, nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Corrupt stored definition for %s: %v", apiID, err))
+	}
+	ir, err := CompileCapabilityIR(apiID, def)
+	return def, ir, err
 }
 
 func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error) {

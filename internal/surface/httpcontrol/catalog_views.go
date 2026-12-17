@@ -235,12 +235,7 @@ func (h *Handler) handleCatalogReleases(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, r, err)
 		return
 	}
-	var def contract.APIDefinition
-	if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	ir, err := contract.CompileCapabilityIR(rel.APIID, def)
+	_, ir, err := contract.CompileStored(rel.APIID, rel.DefinitionJSON)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -265,12 +260,7 @@ func (h *Handler) handleCatalogFieldScope(w http.ResponseWriter, r *http.Request
 		httpx.WriteError(w, r, berr.New(berr.CodeNotFound, "No active release in this environment"))
 		return
 	}
-	var def contract.APIDefinition
-	if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	ir, err := contract.CompileCapabilityIR(apiID, def)
+	_, ir, err := contract.CompileStored(apiID, rel.DefinitionJSON)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -387,11 +377,7 @@ func (h *Handler) handleCatalogOpenAPI(w http.ResponseWriter, r *http.Request) {
 		if (qAPI != "" && rel.APIID != qAPI) || (qEnv != "" && rel.Environment != qEnv) {
 			continue
 		}
-		var def contract.APIDefinition
-		if json.Unmarshal(rel.DefinitionJSON, &def) != nil {
-			continue
-		}
-		ir, err := contract.CompileCapabilityIR(rel.APIID, def)
+		_, ir, err := contract.CompileStored(rel.APIID, rel.DefinitionJSON)
 		if err != nil {
 			continue
 		}

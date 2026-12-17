@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"net/netip"
 	"sort"
 	"strings"
@@ -253,11 +252,7 @@ func (c *CompiledCatalog) snapshot(ctx context.Context) (*catalogSnapshot, error
 	}
 	for i := range releases {
 		rel := releases[i]
-		var def contract.APIDefinition
-		if json.Unmarshal(rel.DefinitionJSON, &def) != nil {
-			continue
-		}
-		ir, err := contract.CompileCapabilityIR(rel.APIID, def)
+		def, ir, err := contract.CompileStored(rel.APIID, rel.DefinitionJSON)
 		if err != nil {
 			continue
 		}

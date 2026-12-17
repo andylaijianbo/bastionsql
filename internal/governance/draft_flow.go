@@ -257,11 +257,7 @@ func (s *Service) RunCandidateAcceptance(ctx context.Context, actor *store.Accou
 }
 
 func (s *Service) checkFrozenCandidate(ctx context.Context, cand *store.CandidateRecord, risk *CandidateRiskBundle) (*AcceptanceReport, error) {
-	var def contract.APIDefinition
-	if err := json.Unmarshal(cand.DefinitionJSON, &def); err != nil {
-		return nil, err
-	}
-	capIR, err := contract.CompileCapabilityIR(cand.APIID, def)
+	_, capIR, err := contract.CompileStored(cand.APIID, cand.DefinitionJSON)
 	if err != nil {
 		return nil, err
 	}

@@ -54,14 +54,6 @@ func (s *Service) pinWorkflowDependencies(ctx context.Context, w *contract.Workf
 	return ctx, deps, nil
 }
 
-func releasedContract(r *store.ReleaseRecord) (*contract.CapabilityIR, error) {
-	var def contract.APIDefinition
-	if err := json.Unmarshal(r.DefinitionJSON, &def); err != nil {
-		return nil, err
-	}
-	return contract.CompileCapabilityIR(r.APIID, def)
-}
-
 func (s *Service) checkAffectedWorkflows(ctx context.Context, c *store.CandidateRecord, ir *contract.CapabilityIR) ([]WorkflowImpact, error) {
 	if c.BaseReleaseNo == 0 {
 		return nil, nil
@@ -73,7 +65,7 @@ func (s *Service) checkAffectedWorkflows(ctx context.Context, c *store.Candidate
 	if base == nil {
 		return nil, fmt.Errorf("missing base release %s v%d", c.APIID, c.BaseReleaseNo)
 	}
-	old, err := releasedContract(base)
+	_, old, err := contract.CompileStored(base.APIID, base.DefinitionJSON)
 	if err != nil {
 		return nil, err
 	}

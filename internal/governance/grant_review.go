@@ -2,7 +2,10 @@ package governance
 
 import (
 	"context"
-	"encoding/json"
+	"sort"
+	"strings"
+	"time"
+
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
@@ -10,9 +13,6 @@ import (
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
-	"sort"
-	"strings"
-	"time"
 )
 
 const (
@@ -68,11 +68,7 @@ func (s *Service) GrantAssessments(ctx context.Context, env string) ([]GrantAsse
 		if r.Environment != env {
 			continue
 		}
-		var d contract.APIDefinition
-		if err := json.Unmarshal(r.DefinitionJSON, &d); err != nil {
-			return nil, err
-		}
-		contracts[r.APIID], err = contract.CompileCapabilityIR(r.APIID, d)
+		_, contracts[r.APIID], err = contract.CompileStored(r.APIID, r.DefinitionJSON)
 		if err != nil {
 			return nil, err
 		}
