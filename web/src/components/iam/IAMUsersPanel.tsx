@@ -1,3 +1,4 @@
+import { splitCSV } from "../../text";
 import type { Notice } from "../ui";
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -53,10 +54,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
     onNotice(null);
     setBusy(true);
     try {
-      const rolesList = uRoles
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const rolesList = splitCSV(uRoles);
       const saved = await api.upsertAccount({
         id: uId.trim() || undefined,
         name: uName.trim(),

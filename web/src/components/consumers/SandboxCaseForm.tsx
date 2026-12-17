@@ -1,3 +1,4 @@
+import { splitCSV } from "../../text";
 import type { Notice } from "../ui";
 import { useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -25,7 +26,7 @@ export default function SandboxCaseForm({ apiId, example }: { apiId: string; exa
   const [forbidden, setForbidden] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice>();
-  const excluded = [...new Set(forbidden.split(",").map((s) => s.trim()).filter(Boolean))];
+  const excluded = [...new Set(splitCSV(forbidden))];
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (busy || !name.trim() || excluded.some((f) => required.includes(f))) return;

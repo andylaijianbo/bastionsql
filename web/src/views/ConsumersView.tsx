@@ -1,3 +1,4 @@
+import { splitCSV } from "../text";
 import type { Notice } from "../components/ui";
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -60,10 +61,7 @@ export default function ConsumersView({ initialApiId, env, onEnvChange, applicat
     if (!newName.trim()) return;
     setNotice(null);
     try {
-      const allowedCidrs = newCidrs
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const allowedCidrs = splitCSV(newCidrs);
       await api.createConsumer({
         name: newName.trim(),
         kind: newKind,

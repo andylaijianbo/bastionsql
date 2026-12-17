@@ -1,3 +1,4 @@
+import { splitCSV } from "../text";
 import type { Notice } from "../components/ui";
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -87,10 +88,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
     setNotice(null);
     setBusy(true);
     try {
-      const events = whEvents
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const events = splitCSV(whEvents);
       const saved = await api.upsertWebhook({
         name: whName.trim(),
         url: whUrl.trim(),

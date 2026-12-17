@@ -1,3 +1,4 @@
+import { splitCSV } from "../../text";
 import { useTranslation } from "react-i18next";
 import { Plus, Trash2 } from "lucide-react";
 import type { APIDefinitionPayload, ComponentRecord, ParamDef } from "../../api/client";
@@ -105,10 +106,7 @@ export function ParamsPanel({
               <input
                 aria-label={t("interaction.paramEnum", { name: p.name })} value={(p.enum || []).join(",")}
                 onChange={(e) => {
-                  const arr = e.target.value
-                    .split(",")
-                    .map((v) => v.trim())
-                    .filter(Boolean);
+                  const arr = splitCSV(e.target.value);
                   onParamChange(idx, { enum: arr.length ? arr : undefined });
                 }}
                 placeholder="enum: paid,pending,shipped"

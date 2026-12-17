@@ -35,6 +35,12 @@ describe("frontend architecture constraints", () => {
     expect(offenders(/queryKey:\s*\[|[gs]etQueryData\(\s*\[/)).toEqual([]);
   });
 
+  it("parses comma-separated form values with splitCSV", () => {
+    // BindingsPanel keeps raw items while typing and trims on blur.
+    const allowed = new Set(["text.ts", "components/consumers/BindingsPanel.tsx"]);
+    expect(offenders(/\.split\(\s*","\s*\)/).filter((file) => !allowed.has(file))).toEqual([]);
+  });
+
   it("types action notices with the shared Notice type", () => {
     const uiFile = join(srcRoot, "components", "ui.tsx");
     expect(offenders(/kind:\s*"ok"\s*\|\s*"err"\s*;/).filter((file) => join(srcRoot, file) !== uiFile)).toEqual([]);
