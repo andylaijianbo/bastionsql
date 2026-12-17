@@ -2,15 +2,18 @@ package governance
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
+
+	"regexp"
+	"strings"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
-	"regexp"
-	"strings"
 )
 
 type BatchPromotionRequest struct {
@@ -25,8 +28,48 @@ type BatchPromotionRequest struct {
 
 var batchIDPattern = regexp.MustCompile("^[A-Za-z0-9_-]{1,80}$")
 
+// ReleaseBatches lists batches (one when id is set) with each item's source
+// release and acceptance outcome taken from its candidate risk bundle.
+func (s *Service) ReleaseBatches(ctx context.Context, id string) ([]store.ReleaseBatch, error) {
+	batches, err := s.store.ReleaseBatches(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for i := range batches {
+		for j := range batches[i].Items {
+			it := &batches[i].Items[j]
+			var risk CandidateRiskBundle
+			if err := json.Unmarshal(it.RiskJSON, &risk); err != nil {
+				return nil, err
+			}
+			if src := risk.Source; src != nil {
+				it.SourceEnvironment, it.ReleaseNo, it.SourceDatasource, it.TargetDatasource = src.Environment, src.ReleaseNo, src.DataSource, src.TargetDataSource
+			}
+			if acc := risk.Acceptance; acc != nil {
+				it.Passed, it.Failure = acc.Passed, acc.Error
+				if i := slices.IndexFunc(acc.Cases, func(c AcceptanceCaseResult) bool { return !c.Passed }); i >= 0 {
+					it.Failure = fmt.Sprintf("%s: %s", acc.Cases[i].Name, acc.Cases[i].Error)
+				}
+			}
+		}
+	}
+	return batches, nil
+}
+
+// releaseBatch loads exactly one batch.
+func (s *Service) releaseBatch(ctx context.Context, id string) (*store.ReleaseBatch, error) {
+	batches, err := s.ReleaseBatches(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(batches) != 1 {
+		return nil, berr.New(berr.CodeNotFound, "Release batch not found")
+	}
+	return &batches[0], nil
+}
+
 func (s *Service) matchingBatch(ctx context.Context, id, actor, fingerprint string) (*store.ReleaseBatch, error) {
-	items, err := s.store.ReleaseBatches(ctx, id)
+	items, err := s.ReleaseBatches(ctx, id)
 	if err != nil || len(items) == 0 {
 		return nil, err
 	}
@@ -106,14 +149,11 @@ func (s *Service) ActivateBatch(ctx context.Context, actor *store.AccountRecord,
 	if err := s.requireAny(ctx, actor, rbac.PermAPIActivate); err != nil {
 		return nil, err
 	}
-	batches, err := s.store.ReleaseBatches(ctx, id)
+	bp, err := s.releaseBatch(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if len(batches) != 1 {
-		return nil, berr.New(berr.CodeNotFound, "Release batch not found")
-	}
-	b := batches[0]
+	b := *bp
 	allActive := true
 	for _, item := range b.Items {
 		if item.State != store.CandidateActivated {
@@ -135,9 +175,5 @@ func (s *Service) ActivateBatch(ctx context.Context, actor *store.AccountRecord,
 	if err := s.store.ActivateCandidates(ctx, candidates, actor.ID, b.ID); err != nil {
 		return nil, err
 	}
-	batches, err = s.store.ReleaseBatches(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return &batches[0], nil
+	return s.releaseBatch(ctx, id)
 }

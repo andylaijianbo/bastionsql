@@ -228,15 +228,12 @@ func (s *Service) RunCandidateAcceptance(ctx context.Context, actor *store.Accou
 		return nil, nil, err
 	}
 	if risk.BatchID != "" {
-		batches, err := s.store.ReleaseBatches(ctx, risk.BatchID)
+		batch, err := s.releaseBatch(ctx, risk.BatchID)
 		if err != nil {
 			return nil, nil, err
 		}
-		if len(batches) != 1 {
-			return nil, nil, berr.New(berr.CodeNotFound, "Release batch not found")
-		}
-		items := make([]store.CandidateRecord, 0, len(batches[0].Items))
-		for _, item := range batches[0].Items {
+		items := make([]store.CandidateRecord, 0, len(batch.Items))
+		for _, item := range batch.Items {
 			sibling, err := s.getCandidateOrErr(ctx, item.CandidateID)
 			if err != nil {
 				return nil, nil, err

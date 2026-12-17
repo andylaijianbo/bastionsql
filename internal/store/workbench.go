@@ -16,17 +16,22 @@ type ReleaseBatch struct {
 	CreatedAt   time.Time   `json:"createdAt"`
 	Items       []BatchItem `json:"items"`
 }
+
+// BatchItem is one candidate of a release batch. The store fills the
+// candidate columns and RiskJSON; governance derives the source and
+// acceptance fields from the risk bundle it owns.
 type BatchItem struct {
-	CandidateID       string `json:"candidateId"`
-	APIID             string `json:"apiId"`
-	State             string `json:"state"`
-	SourceEnvironment string `json:"sourceEnvironment"`
-	ReleaseNo         int    `json:"releaseNo"`
-	BaseReleaseNo     int    `json:"baseReleaseNo"`
-	SourceDatasource  string `json:"sourceDataSource,omitempty"`
-	TargetDatasource  string `json:"targetDataSource,omitempty"`
-	Passed            bool   `json:"passed"`
-	Failure           string `json:"failure,omitempty"`
+	RiskJSON          json.RawMessage `json:"-"`
+	CandidateID       string          `json:"candidateId"`
+	APIID             string          `json:"apiId"`
+	State             string          `json:"state"`
+	SourceEnvironment string          `json:"sourceEnvironment"`
+	ReleaseNo         int             `json:"releaseNo"`
+	BaseReleaseNo     int             `json:"baseReleaseNo"`
+	SourceDatasource  string          `json:"sourceDataSource,omitempty"`
+	TargetDatasource  string          `json:"targetDataSource,omitempty"`
+	Passed            bool            `json:"passed"`
+	Failure           string          `json:"failure,omitempty"`
 }
 
 // Grant review decisions. GrantRevoke also revokes the binding when the review is saved.

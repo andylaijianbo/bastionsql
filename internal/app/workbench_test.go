@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -133,7 +134,7 @@ func checkBatchWithWorkflow(t *testing.T, rt *app.App) {
 		t.Fatalf("unexpected batch: %+v", batch)
 	}
 	retry := readResult[store.ReleaseBatch](t, call("POST", path, demo.DemoAuthorToken, request))
-	if !slices.Equal(batch.Items, retry.Items) {
+	if !reflect.DeepEqual(batch.Items, retry.Items) {
 		t.Fatalf("retry created other candidates: %+v", retry.Items)
 	}
 	activate := func() *httptest.ResponseRecorder {

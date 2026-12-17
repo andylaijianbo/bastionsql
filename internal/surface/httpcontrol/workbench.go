@@ -14,7 +14,7 @@ import (
 
 func (h *Handler) mountWorkbench(api chi.Router) {
 	api.Get("/release-batches", h.requireAnyPerm("Release author or reviewer permission required", func(w http.ResponseWriter, r *http.Request) {
-		items, err := h.store.ReleaseBatches(r.Context(), "")
+		items, err := h.gov.ReleaseBatches(r.Context(), "")
 		writeRes(w, r, map[string]any{"items": items}, err)
 	}, rbac.PermAPIPropose, rbac.PermAPIApprove, rbac.PermAPIActivate))
 	api.Post("/release-batches", jsonPermEP(h, rbac.PermAPIPropose, "api:propose permission required", 0, func(r *http.Request, a *store.AccountRecord, b governance.BatchPromotionRequest) (any, error) {

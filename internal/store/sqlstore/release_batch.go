@@ -3,9 +3,9 @@ package sqlstore
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"github.com/bastionsql/bastionsql/internal/store"
 	"time"
+
+	"github.com/bastionsql/bastionsql/internal/store"
 )
 
 func (s *Store) CreateReleaseBatch(ctx context.Context, b store.ReleaseBatch, items []store.CandidateRecord) error {
@@ -49,31 +49,7 @@ func (s *Store) ReleaseBatches(ctx context.Context, id string) ([]store.ReleaseB
 		if err = rows.Scan(&b.ID, &b.Name, &b.Creator, &b.RequestHash, &at, &item.CandidateID, &item.APIID, &item.State, &item.BaseReleaseNo, &raw); err != nil {
 			return nil, err
 		}
-		var risk struct {
-			Source struct {
-				Environment, DataSource, TargetDataSource string
-				ReleaseNo                                 int
-			}
-			Acceptance struct {
-				Passed bool
-				Error  string
-				Cases  []struct {
-					Name, Error string
-					Passed      bool
-				}
-			}
-		}
-		if err = json.Unmarshal([]byte(raw), &risk); err != nil {
-			return nil, err
-		}
-		item.SourceEnvironment, item.ReleaseNo, item.SourceDatasource, item.TargetDatasource = risk.Source.Environment, risk.Source.ReleaseNo, risk.Source.DataSource, risk.Source.TargetDataSource
-		item.Passed, item.Failure = risk.Acceptance.Passed, risk.Acceptance.Error
-		for _, c := range risk.Acceptance.Cases {
-			if !c.Passed {
-				item.Failure = fmt.Sprintf("%s: %s", c.Name, c.Error)
-				break
-			}
-		}
+		item.RiskJSON = json.RawMessage(raw)
 		if len(batches) == 0 || batches[len(batches)-1].ID != b.ID {
 			b.CreatedAt = at.T
 			batches = append(batches, b)
