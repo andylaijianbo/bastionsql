@@ -70,18 +70,15 @@ func validateWorkflow(id string, d APIDefinition) error {
 	}
 	steps := map[string]bool{}
 	valid := func(expr string, output bool) bool {
-		if value, ok := strings.CutPrefix(expr, "const:"); ok {
-			return json.Valid([]byte(value))
-		}
-		group, path, _ := strings.Cut(expr, ".")
-		switch group {
-		case "input":
-			return params[path]
-		case "row":
-			return output && w.RowsFrom != "" && path != ""
-		case "steps":
-			step, field, ok := strings.Cut(path, ".")
-			return ok && steps[step] && field != ""
+		switch ref := ParseWorkflowRef(expr); ref.Kind {
+		case RefConst:
+			return true
+		case RefInput:
+			return params[ref.Field]
+		case RefRow:
+			return output && w.RowsFrom != ""
+		case RefStep:
+			return steps[ref.Step]
 		}
 		return false
 	}

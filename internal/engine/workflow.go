@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"strings"
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
@@ -21,27 +20,24 @@ type workflowValues struct {
 }
 
 func (v workflowValues) value(expr string, row map[string]any) (any, bool) {
-	if text, ok := strings.CutPrefix(expr, "const:"); ok {
-		var value any
-		err := json.Unmarshal([]byte(text), &value)
-		return value, err == nil
-	}
-	group, path, _ := strings.Cut(expr, ".")
+	ref := contract.ParseWorkflowRef(expr)
 	var fields map[string]any
-	switch group {
-	case "input":
+	switch ref.Kind {
+	case contract.RefConst:
+		var value any
+		err := json.Unmarshal(ref.Const, &value)
+		return value, err == nil
+	case contract.RefInput:
 		fields = v.inputs
-	case "row":
+	case contract.RefRow:
 		fields = row
-	case "steps":
-		step, k, _ := strings.Cut(path, ".")
-		if len(v.steps[step]) == 0 {
+	case contract.RefStep:
+		if len(v.steps[ref.Step]) == 0 {
 			return nil, false
 		}
-		fields = v.steps[step][0]
-		path = k
+		fields = v.steps[ref.Step][0]
 	}
-	value, ok := fields[path]
+	value, ok := fields[ref.Field]
 	return value, ok
 }
 

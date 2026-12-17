@@ -114,17 +114,12 @@ func (s *Service) checkAffectedWorkflows(ctx context.Context, c *store.Candidate
 }
 
 func affectedMappings(w *contract.WorkflowConfig, child string, changes []ContractChange) []WorkflowMappingChange {
-	refs := make(map[string]bool)
-	for _, expr := range w.Output {
-		refs[expr] = true
-	}
-	for _, step := range w.Steps {
-		for _, expr := range step.Params {
-			refs[expr] = true
-		}
-		if step.When != nil {
-			refs[step.When.Ref] = true
-		}
+	refs := w.Refs()
+	// reads reports whether the workflow reads field from the step's result.
+	reads := func(step, field string) bool {
+		return slices.ContainsFunc(refs, func(r contract.WorkflowRef) bool {
+			return r.Field == field && ((r.Kind == contract.RefStep && r.Step == step) || (r.Kind == contract.RefRow && w.RowsFrom == step))
+		})
 	}
 	var out []WorkflowMappingChange
 	for _, step := range w.Steps {
@@ -136,7 +131,7 @@ func affectedMappings(w *contract.WorkflowConfig, child string, changes []Contra
 				if _, supplied := step.Params[change.Subject]; supplied {
 					continue
 				}
-			} else if !refs["steps."+step.ID+"."+change.Field] && !(w.RowsFrom == step.ID && refs["row."+change.Field]) {
+			} else if !reads(step.ID, change.Field) {
 				continue
 			}
 			out = append(out, WorkflowMappingChange{StepID: step.ID, Code: change.Code, Subject: change.Subject})
