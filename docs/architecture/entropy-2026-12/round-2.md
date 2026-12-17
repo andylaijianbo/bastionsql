@@ -42,6 +42,17 @@
 | 2V | `dataPlaneBase`、`releaseRef`、`mcpInvokeCall` 收敛到 `api/releaseRequest.ts` | 完成 | `a701e90` |
 | — | ADR 0045：持久化词汇的唯一来源与前端镜像 | 完成 | 见 `docs/adr/0045` |
 | 2W | 独立复审修正：`--params` 重新拒绝尾随内容（2J 引入的回归）；`contract.DecodeStored` 收尾 6 处解码；剩余字面量；删除 `CanEditDraft`；架构测试补强（outcome、`smoke-*` 前缀、`=STATE` 查询串、AST 收集 `CapabilityKind`、api 叶子模块）；徽标空格 | 完成 | `72db1f5` |
+| 2X | `Notice` 类型替换 14 处内联通知类型（含 `StudioBanner`）；架构约束 | 完成 | `7be2195` |
+| 2Y | 前端 `text.ts splitCSV` 替换 5 处逗号切分；架构约束（`BindingsPanel` 输入中保留原样为例外） | 完成 | `72ee5eb` |
+| 2Z | `isNumericParamType` / `jsonSchemaType`、`isWorkflowStepCandidate`、`grantExpiryNoticeDays`（与导出的 `governance.GrantExpiryNoticeDays` 跨语言校验） | 完成 | `ab71a01` |
+| 2AA | `RunExample`、`DebugRunResult` 由 API 类型派生 | 完成 | `efb6238` |
+| 2AB | `api/queries.ts`（`queryOptions`）统一 6 组共享查询的键与请求，替换 24 处；架构约束 | 完成 | `c4e4313` |
+| 2AC | `affectedKeys` / `invalidateAreas`：领域事件与 5 处变更后刷新共用命名分组 | 完成 | `a5d54ff` |
+| 2AD | 导航分组移到 `components/app/navigation.tsx`；`App.tsx` 422 → 379 行 | 完成 | `3895220` |
+| 2AE | 目录页代码片段与 MCP schema 生成移为纯函数 `components/catalog/snippets.ts`；`CatalogView` 403 → 353 行 | 完成 | `155c1c5` |
+| 2AF | 前端 `candidateStates` / `accessRequestStates` 类型化状态，`isOpenCandidate`；Go 测试按前缀收集 `store/states.go` 常量比对。同时修复 `ab71a01` 漏掉的 `governance` 导入（该提交上架构测试包无法编译） | 完成 | `b06b9af` |
+| 2AG | CLI `context set` / `use` 支持 `-o json/yaml` | 完成 | `f73ca32` |
+| 2AH | 删除无调用的 `getCsrfToken`、`api.getReadyz`；`tableQueryDraft` 不再导出 | 完成 | `7ff7977` |
 
 ## 独立复审
 
@@ -52,9 +63,9 @@
 | 命令 | 结果 |
 | --- | --- |
 | `gofmt -l cmd internal` / `go vet ./...` | 无输出 |
-| `go test -p 2 -count=1 ./...` | 198 个测试、46 个包通过（基线 166 → 新增 32） |
+| `go test -p 2 -count=1 ./...` | 200 个测试、46 个包通过（截至 `7ff7977`） |
 | `CGO_ENABLED=1 go test -race`（engine、governance、store、app、httpcontrol、cli） | 16 个包通过，无数据竞争（gcc 15.2.0） |
-| `npm run typecheck` / `npx vitest run` / `npm run build` | 通过；39 个测试、10 个文件（基线 34） |
+| `npm run typecheck` / `npx vitest run` / `npm run build` | 通过；42 个测试、10 个文件（截至 `7ff7977`） |
 
 ## 合并说明
 
