@@ -343,7 +343,7 @@ func checkInvocationTrends(t *testing.T, rt *app.App) {
 		record(i, -2, i, "prod", "app", "allow", "")
 	}
 	record(121, -1, 500, "prod", "app", "denied", "BASTION_FORBIDDEN")
-	record(122, -8, 800, "prod", "app", "deny", "BASTION_RATE_LIMITED")
+	record(122, -8, 800, "prod", "app", "denied", "BASTION_RATE_LIMITED")
 	record(123, -1, 999, "dev", "app", "allow", "")
 	record(124, -1, 999, "prod", "other", "allow", "")
 	trend := func(days int) store.InvocationTrends {

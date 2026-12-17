@@ -148,7 +148,7 @@ func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 		mode, _ = inputParams["mode"].(string)
 	}
 	resp, err := h.execSvc.ExecuteConsume(r.Context(), engine.ConsumeRequest{
-		CredentialToken: token, ConsumerOverride: cons, APIID: route.APIID, Environment: env, Channel: "http",
+		CredentialToken: token, ConsumerOverride: cons, APIID: route.APIID, Environment: env, Channel: store.ChannelHTTP,
 		ExpectedRelease: r.Header.Get("X-Bastion-Expected-Release"), ExpectedConsumer: r.Header.Get("X-Bastion-Expected-Consumer"),
 		CompiledRouteOverride: route, Params: inputParams,
 		RequestedFields: requestedFields, DelegatedUserToken: r.Header.Get("X-Delegated-User-Token"),

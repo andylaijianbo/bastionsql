@@ -267,7 +267,7 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 func (h *Handler) invokeBoundAPI(ctx context.Context, consumer *store.ConsumerRecord, consumerToken, env, delegatedToken, sessionID, apiID string, rt *engine.CompiledRoute, paramsMap, metaArgs map[string]any) map[string]any {
 	str := func(k string) string { s, _ := metaArgs[k].(string); return s }
 	resp, err := h.execSvc.ExecuteConsume(ctx, engine.ConsumeRequest{
-		CredentialToken: consumerToken, ConsumerOverride: consumer, ClientIP: clientIPFromContext(ctx), APIID: apiID, Environment: env, Channel: "mcp",
+		CredentialToken: consumerToken, ConsumerOverride: consumer, ClientIP: clientIPFromContext(ctx), APIID: apiID, Environment: env, Channel: store.ChannelMCP,
 		CompiledRouteOverride: rt, Params: paramsMap, RequestedFields: mcptransport.StringSliceArg(metaArgs, "fields"), DelegatedUserToken: delegatedToken,
 		ExpectedRelease: str("expectedRelease"), ExpectedConsumer: str("expectedConsumer"),
 		IdempotencyKey: str("idempotencyKey"), ApprovalTicketID: str("approvalTicketId"), AgentSessionID: sessionID, Cursor: str("cursor"), Mode: str("mode"),
@@ -333,7 +333,7 @@ func (h *Handler) loadContracts(ctx context.Context, consumerID, env string) ([]
 }
 
 func (h *Handler) InvokeToolForAcceptance(ctx context.Context, req engine.ConsumeRequest) (bool, map[string]any, error) {
-	req.Channel = "mcp"
+	req.Channel = store.ChannelMCP
 	resp, err := h.execSvc.ExecuteConsume(ctx, req)
 	if err != nil {
 		return true, mcptransport.ToolError(err, true), nil

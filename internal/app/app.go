@@ -481,10 +481,10 @@ func (r *inProcessAcceptanceRunner) buildReq(env string, capIR *contract.Capabil
 	if err != nil {
 		return engine.ConsumeRequest{}, err
 	}
-	cons := &store.ConsumerRecord{ID: "acceptance-runner", Name: "Acceptance Runner", Kind: "agent", Status: "active"}
+	cons := &store.ConsumerRecord{ID: store.AcceptanceRunnerConsumerID, Name: "Acceptance Runner", Kind: "agent", Status: "active"}
 	mode := map[bool]string{true: "dry-run", false: "consume"}[dryRun]
 	return engine.ConsumeRequest{
-		ConsumerOverride: cons, BindingOverride: &store.AccessBindingRecord{ID: "acceptance-binding", ConsumerID: cons.ID, APIID: capIR.APIID, Environment: env, RateLimitPerMin: 1000, ApprovedBy: "acceptance"},
+		ConsumerOverride: cons, BindingOverride: &store.AccessBindingRecord{ID: store.AcceptanceBindingID, ConsumerID: cons.ID, APIID: capIR.APIID, Environment: env, RateLimitPerMin: 1000, ApprovedBy: "acceptance"},
 		ReleaseOverride:    &store.ReleaseRecord{APIID: capIR.APIID, ReleaseNo: 0, Environment: env, DefinitionJSON: defBytes},
 		OBOAccountOverride: obo, APIID: capIR.APIID, Environment: env, Channel: ch, Params: params, RequestedFields: fields,
 		IdempotencyKey: fmt.Sprintf("accept_%s_%s_%s", capIR.APIID, ch, ids.Hex(6)), Mode: mode,
@@ -492,7 +492,7 @@ func (r *inProcessAcceptanceRunner) buildReq(env string, capIR *contract.Capabil
 }
 
 func (r *inProcessAcceptanceRunner) InvokeHTTP(ctx context.Context, env string, capIR *contract.CapabilityIR, params map[string]any, fields []string, obo *store.AccountRecord, dryRun bool) (int, map[string]any, error) {
-	req, err := r.buildReq(env, capIR, params, fields, obo, dryRun, "http")
+	req, err := r.buildReq(env, capIR, params, fields, obo, dryRun, store.ChannelHTTP)
 	if err != nil {
 		return 500, nil, err
 	}
@@ -510,7 +510,7 @@ func (r *inProcessAcceptanceRunner) InvokeHTTP(ctx context.Context, env string, 
 }
 
 func (r *inProcessAcceptanceRunner) InvokeMCP(ctx context.Context, env string, capIR *contract.CapabilityIR, params map[string]any, fields []string, obo *store.AccountRecord, dryRun bool) (bool, map[string]any, error) {
-	req, err := r.buildReq(env, capIR, params, fields, obo, dryRun, "mcp")
+	req, err := r.buildReq(env, capIR, params, fields, obo, dryRun, store.ChannelMCP)
 	if err != nil {
 		return true, nil, err
 	}

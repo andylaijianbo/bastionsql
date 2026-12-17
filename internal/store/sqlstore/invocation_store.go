@@ -11,6 +11,14 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
+// Invocation traffic filters. Authoring calls (Studio workflow debug and
+// candidate acceptance steps) never represent consumer traffic. Smoke calls do
+// reach real bindings, but they prove a release works, not that it is used.
+const (
+	sqlExcludeAuthoringChannels = "channel NOT IN ('" + store.ChannelWorkflowDebug + "','" + store.ChannelAcceptanceStep + "')"
+	sqlExcludeSmokeChannels     = "channel NOT LIKE '" + store.SmokeChannelPrefix + "%'"
+)
+
 func (s *Store) RecordInvocation(ctx context.Context, inv store.InvocationRecord) error {
 	return s.RecordInvocationsBatch(ctx, []store.InvocationRecord{inv})
 }
@@ -70,7 +78,7 @@ func (s *Store) ListInvocations(ctx context.Context, apiID string, limit int) ([
 }
 
 func (s *Store) ListRecentConsumers(ctx context.Context, apiID, env string, since time.Time) ([]string, error) {
-	const q = `SELECT DISTINCT consumer_id FROM invocations WHERE api_id = ? AND environment = ? AND created_at >= ? AND release_no > 0 AND channel NOT IN ('workflow-debug','acceptance-step') AND consumer_id IS NOT NULL ORDER BY consumer_id`
+	const q = `SELECT DISTINCT consumer_id FROM invocations WHERE api_id = ? AND environment = ? AND created_at >= ? AND release_no > 0 AND ` + sqlExcludeAuthoringChannels + ` AND consumer_id IS NOT NULL ORDER BY consumer_id`
 	return queryAll(ctx, s.ro(), s.q(q), func(r rowScanner) (string, error) {
 		var id string
 		err := r.Scan(&id)

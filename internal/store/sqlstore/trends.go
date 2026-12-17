@@ -14,8 +14,8 @@ func (s *Store) InvocationTrends(ctx context.Context, start, end time.Time, env,
 	if s.dialect.IsPG() {
 		day = "to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD')"
 	}
-	where := "environment=? AND created_at>=? AND created_at<? AND channel NOT IN ('workflow-debug','acceptance-step') AND (consumer_id IS NULL OR consumer_id<>? OR release_no>0)"
-	args := []any{env, s.timeArg(start), s.timeArg(end), "acceptance-runner"}
+	where := "environment=? AND created_at>=? AND created_at<? AND " + sqlExcludeAuthoringChannels + " AND (consumer_id IS NULL OR consumer_id<>? OR release_no>0)"
+	args := []any{env, s.timeArg(start), s.timeArg(end), store.AcceptanceRunnerConsumerID}
 	if apiID != "" {
 		where += " AND api_id=?"
 		args = append(args, apiID)
@@ -27,9 +27,9 @@ func (s *Store) InvocationTrends(ctx context.Context, start, end time.Time, env,
 	q := "WITH sample AS (SELECT " + day + " AS day,duration_ms,lower(outcome) AS outcome,error_code FROM invocations WHERE " + where + `),
  ranked AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY day ORDER BY duration_ms) AS ix,COUNT(*) OVER(PARTITION BY day) AS n,
  ROW_NUMBER() OVER(ORDER BY duration_ms) AS total_ix,COUNT(*) OVER() AS total_n FROM sample)
- SELECT 'day',day,COUNT(*),SUM(CASE WHEN outcome='allow' THEN 0 ELSE 1 END),MAX(CASE WHEN ix=(95*n+99)/100 THEN duration_ms END) FROM ranked GROUP BY day
- UNION ALL SELECT 'total','',COUNT(*),COALESCE(SUM(CASE WHEN outcome='allow' THEN 0 ELSE 1 END),0),MAX(CASE WHEN total_ix=(95*total_n+99)/100 THEN duration_ms END) FROM ranked
- UNION ALL SELECT 'denial',COALESCE(NULLIF(error_code,''),'unknown'),COUNT(*),0,NULL FROM sample WHERE outcome IN ('deny','denied') GROUP BY COALESCE(NULLIF(error_code,''),'unknown')`
+ SELECT 'day',day,COUNT(*),SUM(CASE WHEN outcome='` + store.OutcomeAllow + `' THEN 0 ELSE 1 END),MAX(CASE WHEN ix=(95*n+99)/100 THEN duration_ms END) FROM ranked GROUP BY day
+ UNION ALL SELECT 'total','',COUNT(*),COALESCE(SUM(CASE WHEN outcome='` + store.OutcomeAllow + `' THEN 0 ELSE 1 END),0),MAX(CASE WHEN total_ix=(95*total_n+99)/100 THEN duration_ms END) FROM ranked
+ UNION ALL SELECT 'denial',COALESCE(NULLIF(error_code,''),'unknown'),COUNT(*),0,NULL FROM sample WHERE outcome='` + store.OutcomeDenied + `' GROUP BY COALESCE(NULLIF(error_code,''),'unknown')`
 	incomplete, err := s.InvocationWindowIncomplete(ctx, env, start, end)
 	if err != nil {
 		return nil, err

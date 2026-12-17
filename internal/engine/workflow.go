@@ -123,13 +123,13 @@ func (s *ExecutionService) workflowChild(ctx context.Context, parent ConsumeRequ
 		ConsumerOverride: consumer, ClientIP: parent.ClientIP, AgentSessionID: parent.AgentSessionID,
 		DelegatedUserToken: parent.DelegatedUserToken, OBOAccountOverride: parent.OBOAccountOverride, MaxResponseBytes: 256 * 1024}
 	if parent.Mode == "smoke" {
-		child.Channel = "workflow-step"
+		child.Channel = store.ChannelWorkflowStep
 	}
 	// Only authoring-plane acceptance/debug calls receive an internal binding.
 	if parent.BindingOverride != nil && parent.ReleaseOverride != nil {
-		child.Channel = "acceptance-step"
-		if parent.Channel == "debug" {
-			child.Channel = "workflow-debug"
+		child.Channel = store.ChannelAcceptanceStep
+		if parent.Channel == store.ChannelDebug {
+			child.Channel = store.ChannelWorkflowDebug
 		}
 		child.BindingOverride = &store.AccessBindingRecord{ID: parent.BindingOverride.ID, ConsumerID: consumer.ID, APIID: step.APIID, Environment: parent.Environment, RateLimitPerMin: 1000}
 		child.ReleaseOverride = store.AcceptanceRelease(ctx, step.APIID, parent.Environment)

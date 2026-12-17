@@ -75,10 +75,10 @@ func (s *Service) RecordApplicationSmoke(ctx context.Context, actor *store.Accou
 		return nil, berr.New(berr.CodeApprovalStale, "The published release does not match the candidate")
 	}
 	out := &ApplicationSmoke{ConsumerID: in.ConsumerID, Environment: c.Environment, ReleaseNo: rel.ReleaseNo, DefinitionHash: rel.DefinitionHash, ExpectedFields: slices.Compact(fields)}
-	if out.HTTP, err = s.checkSmokeTrace(ctx, rel, in.ConsumerID, "http", in.HTTPTraceID, out.ExpectedFields); err != nil {
+	if out.HTTP, err = s.checkSmokeTrace(ctx, rel, in.ConsumerID, store.ChannelHTTP, in.HTTPTraceID, out.ExpectedFields); err != nil {
 		return nil, err
 	}
-	if out.MCP, err = s.checkSmokeTrace(ctx, rel, in.ConsumerID, "mcp", in.MCPTraceID, out.ExpectedFields); err != nil {
+	if out.MCP, err = s.checkSmokeTrace(ctx, rel, in.ConsumerID, store.ChannelMCP, in.MCPTraceID, out.ExpectedFields); err != nil {
 		return nil, err
 	}
 	out.Passed = out.HTTP.Passed && out.MCP.Passed
@@ -101,7 +101,7 @@ func (s *Service) checkSmokeTrace(ctx context.Context, rel *store.ReleaseRecord,
 		return out, berr.New(berr.CodeNotFound, fmt.Sprintf("%s smoke trace has not been recorded", channel))
 	}
 	call := rows[0]
-	if len(rows) != 1 || call.Channel != "smoke-"+channel || call.ConsumerID != app || call.ReleaseNo != rel.ReleaseNo || call.Environment != rel.Environment {
+	if len(rows) != 1 || call.Channel != store.SmokeChannel(channel) || call.ConsumerID != app || call.ReleaseNo != rel.ReleaseNo || call.Environment != rel.Environment {
 		return out, berr.New(berr.CodeValidationFailed, fmt.Sprintf("%s trace does not identify one smoke call for this application and release", channel))
 	}
 	fields := slices.Clone(call.ReturnedFields)

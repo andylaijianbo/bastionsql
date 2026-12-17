@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Store) LastBindingActivity(ctx context.Context, env string) (map[string]time.Time, error) {
-	rows, err := s.ro().QueryContext(ctx, s.q("SELECT binding_id,MAX(created_at) FROM invocations WHERE environment=? AND binding_id IS NOT NULL AND outcome='allow' AND channel NOT IN ('smoke-http','smoke-mcp','smoke-workflow-step') GROUP BY binding_id"), env)
+	rows, err := s.ro().QueryContext(ctx, s.q("SELECT binding_id,MAX(created_at) FROM invocations WHERE environment=? AND binding_id IS NOT NULL AND outcome='"+store.OutcomeAllow+"' AND "+sqlExcludeSmokeChannels+" GROUP BY binding_id"), env)
 	if err != nil {
 		return nil, err
 	}

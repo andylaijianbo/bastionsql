@@ -381,16 +381,16 @@ func (s *ExecutionService) AuthenticateConsumer(ctx context.Context, bearerToken
 
 func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeRequest) (ConsumeResponse, error) {
 	started, traceID := time.Now(), observability.FromContext(ctx).TraceID
-	env, channel := environment.Default(req.Environment), text.FirstNonEmpty(req.Channel, "http")
+	env, channel := environment.Default(req.Environment), text.FirstNonEmpty(req.Channel, store.ChannelHTTP)
 	smoke := req.Mode == "smoke"
 	if smoke {
-		channel = "smoke-" + channel
+		channel = store.SmokeChannel(channel)
 	}
 
 	consumer, err := s.resolveConsumerAndCheckCIDR(ctx, req)
 	if err != nil {
 		if be, ok := berr.AsBastionError(err); ok && be.Code == berr.CodeForbidden && consumer != nil {
-			s.recordInvocation(consumer.ID, "", req.APIID, 0, env, channel, "denied", berr.CodeForbidden, started, 0, nil, "", traceID)
+			s.recordInvocation(consumer.ID, "", req.APIID, 0, env, channel, store.OutcomeDenied, berr.CodeForbidden, started, 0, nil, "", traceID)
 		}
 		return ConsumeResponse{}, err
 	}
@@ -412,22 +412,22 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		return ConsumeResponse{}, err
 	}
 	if binding == nil || binding.RevokedAt != nil {
-		s.recordInvocation(consumer.ID, "", req.APIID, rel.ReleaseNo, env, channel, "denied", berr.CodeForbidden, started, 0, nil, "", traceID)
+		s.recordInvocation(consumer.ID, "", req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeForbidden, started, 0, nil, "", traceID)
 		return ConsumeResponse{}, berr.New(berr.CodeForbidden, fmt.Sprintf("Consumer %q is not authorized to invoke API %q in environment %q", consumer.ID, req.APIID, env)).
 			WithRemediation("request_access", "Ask an API administrator to grant an Access Binding for this API and environment.", false)
 	}
 	if binding.ExpiresAt != nil && binding.ExpiresAt.Before(time.Now().UTC()) {
-		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "denied", berr.CodeForbidden, started, 0, nil, "", traceID)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeForbidden, started, 0, nil, "", traceID)
 		return ConsumeResponse{}, berr.New(berr.CodeForbidden, "Consumer access binding has expired")
 	}
 	quota, err := s.rateLimiter.AllowWithInfo(ctx, binding.ID, binding.RateLimitPerMin)
 	if err != nil {
-		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "denied", berr.CodeRateLimited, started, 0, nil, "", traceID)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeRateLimited, started, 0, nil, "", traceID)
 		return ConsumeResponse{}, err
 	}
 	paramHash := s.computeLoopKey(env, req)
 	if err := s.loopBreaker.Check(ctx, consumer.ID, req.AgentSessionID, req.APIID, paramHash); err != nil {
-		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "denied", berr.CodeLoopDetected, started, 0, nil, paramHash, traceID)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeLoopDetected, started, 0, nil, paramHash, traceID)
 		return ConsumeResponse{}, err
 	}
 	if err := guardrails.RejectSpoofedActorParams(req.Params); err != nil {
@@ -443,7 +443,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	eff := contract.ProjectEffectiveFields(ir, env, binding.AllowedFields, binding.RateLimitPerMin)
 	obo, err := s.resolveOBO(ctx, req, ir)
 	if err != nil {
-		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "denied", errCodeOr(err, berr.CodeOBORequired), started, 0, nil, paramHash, traceID)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, errCodeOr(err, berr.CodeOBORequired), started, 0, nil, paramHash, traceID)
 		return ConsumeResponse{}, err
 	}
 	coercedParams, err := params.CoerceAndValidate(ir.Params, req.Params)
@@ -451,7 +451,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		return ConsumeResponse{}, err
 	}
 	if _, err := guardrails.ValidateRequestedFields(eff, req.RequestedFields); err != nil {
-		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "denied", errCodeOr(err, berr.CodeForbidden), started, 0, nil, paramHash, traceID)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, errCodeOr(err, berr.CodeForbidden), started, 0, nil, paramHash, traceID)
 		return ConsumeResponse{}, err
 	}
 
@@ -529,7 +529,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		var ageSec int
 		resp, hit, ageSec, err = s.respCache.DoContext(ctx, cKey, req.APIID, ttl, ir.Cache.MaxEntries, runExec)
 		if err != nil {
-			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "error", errCodeOr(err, berr.CodeExecutionFailed), started, 0, nil, paramHash, traceID)
+			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeExecutionFailed), started, 0, nil, paramHash, traceID)
 			return ConsumeResponse{}, err
 		}
 		resp.Meta.TraceID = traceID
@@ -543,7 +543,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	} else {
 		resp, err = runExec()
 		if err != nil {
-			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "error", errCodeOr(err, berr.CodeExecutionFailed), started, 0, nil, paramHash, traceID)
+			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeExecutionFailed), started, 0, nil, paramHash, traceID)
 			return ConsumeResponse{}, err
 		}
 	}
@@ -557,7 +557,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	if smoke {
 		fields = uniformRowFields(resp.Data)
 	}
-	s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "allow", "", started, resp.Meta.RowCount, fields, paramHash, traceID)
+	s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeAllow, "", started, resp.Meta.RowCount, fields, paramHash, traceID)
 	return resp, nil
 }
 
@@ -633,8 +633,8 @@ func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (
 		if err != nil {
 			return ConsumeResponse{}, err
 		}
-		consumer := &store.ConsumerRecord{ID: "workflow-debug", Status: "active"}
-		parent := ConsumeRequest{Environment: env, Channel: "debug", Mode: "debug", ReleaseOverride: &store.ReleaseRecord{}, BindingOverride: &store.AccessBindingRecord{ID: "workflow-debug"}, OBOAccountOverride: actor}
+		consumer := &store.ConsumerRecord{ID: store.WorkflowDebugIdentityID, Status: "active"}
+		parent := ConsumeRequest{Environment: env, Channel: store.ChannelDebug, Mode: "debug", ReleaseOverride: &store.ReleaseRecord{}, BindingOverride: &store.AccessBindingRecord{ID: store.WorkflowDebugIdentityID}, OBOAccountOverride: actor}
 		outcome, err = s.executeWorkflow(ctx, parent, consumer, ir, coercedParams)
 		if err != nil {
 			return ConsumeResponse{}, err
