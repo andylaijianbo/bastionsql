@@ -10,20 +10,21 @@ import {
   type DatasourceItem,
   type FieldDef,
   type ParamDef,
+  type ReleaseEnvironment,
 } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import { mergeComponentIntoDraft } from "../views/studio/mergeComponent";
-import type { StudioBanner, StudioEnv } from "../views/studio/types";
+import type { StudioBanner } from "../views/studio/types";
 
 type APIDetail = Awaited<ReturnType<typeof api.getAPI>>;
 type DraftRemoval = { apiId: string; index: number } & (
   { kind: "field"; item: FieldDef } | { kind: "param"; item: ParamDef }
 );
-type DraftSubmission = { id: string; env: StudioEnv; definition: APIDefinitionPayload };
+type DraftSubmission = { id: string; env: ReleaseEnvironment; definition: APIDefinitionPayload };
 
 export interface UseDraftEditorArgs {
   activeId: string;
-  env: StudioEnv;
+  env: ReleaseEnvironment;
   apis: APIListItem[];
   datasources: DatasourceItem[];
   localDrafts: Map<string, APIDefinitionPayload>;

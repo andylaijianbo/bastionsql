@@ -1,7 +1,7 @@
 import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Download, KeyRound, Play } from "lucide-react";
-import type { APIExecutionMeta, PublishedAPIItem } from "../../api/client";
+import type { APIExecutionMeta, PublishedAPIItem, ReleaseEnvironment } from "../../api/client";
 import { Badge, CopyButton, MethodBadge, btnPrimaryCls, btnSecondaryCls } from "../ui";
 
 interface CatalogHeroCardProps {
@@ -11,7 +11,7 @@ interface CatalogHeroCardProps {
   accessLabel?: string;
   grantAction?: string;
   onGrantAction: () => void;
-  environment: "prod" | "dev" | "test";
+  environment: ReleaseEnvironment;
   fullSvcUrl: string;
   canRequest: boolean;
   canRun: boolean;

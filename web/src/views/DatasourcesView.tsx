@@ -2,7 +2,8 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, Database, KeyRound, Plus, Search, Table2, XCircle } from "lucide-react";
-import { api, errorMessage, type ReleaseEnvironment, type SchemaIntrospection } from "../api/client";
+import { api, errorMessage, isReleaseEnvironment, type ReleaseEnvironment, type SchemaIntrospection } from "../api/client";
+import { EnvironmentOptions } from "../components/EnvironmentSelect";
 import { queryKeys } from "../api/queryKeys";
 import {
   Badge,
@@ -188,9 +189,7 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
                 <div>
                   <label htmlFor="ds-env" className={fieldLabelCls}>{t("datasources.envLabel")}</label>
                   <select id="ds-env" value={env} onChange={(e) => setEnv(e.target.value)} className={`${selectCls} w-full`}>
-                    <option value="prod">prod</option>
-                    <option value="dev">dev</option>
-                    <option value="test">test</option>
+                    <EnvironmentOptions />
                   </select>
                 </div>
               </div>
@@ -271,7 +270,7 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
                       ))}
                     </div>
                     {selectedDS && <ColumnImpact dsId={selectedDS.id} env={selectedDS.environment as ReleaseEnvironment} schema={tbl.schema} table={tbl.name} columns={tbl.columns.map(c => c.name)} />}
-                    {canEdit && selectedDS && ["dev","test","prod"].includes(selectedDS.environment) && <button type="button" className={`${btnSecondaryCls} m-2`}
+                    {canEdit && selectedDS && isReleaseEnvironment(selectedDS.environment) && <button type="button" className={`${btnSecondaryCls} m-2`}
                       onClick={() => setEditingTable(JSON.stringify([tbl.schema, tbl.name]))}>{t("schema.create")}</button>}
                     </>}
                   </div>

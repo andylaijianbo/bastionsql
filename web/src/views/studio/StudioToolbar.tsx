@@ -1,19 +1,19 @@
 import { useTranslation } from "react-i18next";
 import { Lock, Play, Save, Send, Unlock } from "lucide-react";
-import type { APIDefinitionPayload, EditLock } from "../../api/client";
+import type { APIDefinitionPayload, EditLock, ReleaseEnvironment } from "../../api/client";
+import { EnvironmentOptions } from "../../components/EnvironmentSelect";
 import { Badge, MethodBadge, btnPrimaryCls, btnSecondaryCls, btnSuccessCls, selectCls } from "../../components/ui";
-import type { StudioEnv } from "./types";
 
 export interface StudioToolbarProps {
   draftDef: APIDefinitionPayload;
   lock: EditLock | null | undefined;
-  env: StudioEnv;
+  env: ReleaseEnvironment;
   busy: boolean;
   dirty: boolean;
   saving: boolean;
   releaseNo?: number;
   jsonParamsValid: boolean;
-  onEnvChange: (env: StudioEnv) => void;
+  onEnvChange: (env: ReleaseEnvironment) => void;
   onAcquireLock: () => void;
   onReleaseLock: () => void;
   onSave: () => void;
@@ -69,13 +69,11 @@ export function StudioToolbar({
       <div className="flex flex-wrap items-center gap-2">
         <select
           value={env}
-          onChange={(e) => onEnvChange(e.target.value as StudioEnv)}
+          onChange={(e) => onEnvChange(e.target.value as ReleaseEnvironment)}
           aria-label={t("common.environment")}
           className={selectCls}
         >
-          <option value="prod">prod</option>
-          <option value="dev">dev</option>
-          <option value="test">test</option>
+          <EnvironmentOptions />
         </select>
 
         {!lock ? (

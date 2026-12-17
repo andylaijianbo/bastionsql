@@ -3,7 +3,10 @@
 // helpers so casing, whitespace and the legacy empty default never diverge.
 package environment
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 const (
 	Dev  = "dev"
@@ -26,12 +29,14 @@ func Default(raw string) string {
 	return Prod
 }
 
+// All returns the allowed environments in promotion order. The web client
+// mirrors this list as releaseEnvironments; internal/architecture keeps the
+// two equal.
+func All() []string {
+	return []string{Dev, Test, Prod}
+}
+
 // Valid reports whether the name is one of the allowed environments.
 func Valid(raw string) bool {
-	switch Normalize(raw) {
-	case Dev, Test, Prod:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(All(), Normalize(raw))
 }

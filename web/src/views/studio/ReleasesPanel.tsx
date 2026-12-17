@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "../../api/queryKeys";
 import { useCan } from "../../components/permissions";
 import QueryError from "../../components/QueryError";
-import { api, errorMessage, type DatasourceItem, type APIDefinitionPayload, type ReleaseItem } from "../../api/client";
+import { api, errorMessage, isPromotionSource, type DatasourceItem, type APIDefinitionPayload, type ReleaseItem } from "../../api/client";
 import { Badge, CopyButton, EmptyState, Panel, NoticeBanner, btnPrimaryCls, btnSecondaryCls, inputCls, selectCls } from "../../components/ui";
 
 export interface ReleasesPanelProps {
@@ -233,7 +233,7 @@ export function ReleasesPanel({ releases, draft, datasources, busy, onRollback }
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  {canPropose && rel.definition && (rel.environment === "dev" || rel.environment === "test") &&
+                  {canPropose && rel.definition && isPromotionSource(rel.environment) &&
                     <button type="button" className={btnSecondaryCls} disabled={busy} onClick={() => setSelected(rel)}>{t("promotion.open")}</button>}
                   <CopyButton value={rel.definitionHash} label={t("common.copy")} copiedLabel={t("common.copied")} />
                   <button

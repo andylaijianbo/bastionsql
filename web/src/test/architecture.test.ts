@@ -28,21 +28,16 @@ function productionFiles(): string[] {
 
 describe("frontend architecture constraints", () => {
   it("routes unknown error normalization through errorMessage", () => {
-    const duplicate = "err instanceof Error ? err.message : String(err)";
-    const offenders = productionFiles()
-      .filter((file) => readFileSync(file, "utf8").includes(duplicate))
-      .map((file) => relative(srcRoot, file).replaceAll("\\", "/"));
-
-    expect(offenders).toEqual([]);
+    expect(offenders(/(\w+) instanceof Error \? \1\.message : String\(\1\)/)).toEqual([]);
   });
 
   it("declares query cache keys only in api/queryKeys", () => {
-    const literalKey = /queryKey: \[|setQueryData\(\[/;
-    const offenders = productionFiles()
-      .filter((file) => literalKey.test(readFileSync(file, "utf8")))
-      .map((file) => relative(srcRoot, file).replaceAll("\\", "/"));
+    expect(offenders(/queryKey:\s*\[|[gs]etQueryData\(\s*\[/)).toEqual([]);
+  });
 
-    expect(offenders).toEqual([]);
+  it("derives release environments from api/client releaseEnvironments", () => {
+    const envLiteral = /<option[^>]*>\s*(dev|test|prod)\s*<\/option>|<option value="(dev|test|prod)"|["'](dev|test)["']\s*\||\|\s*["'](dev|test)["']|===?\s*["'](dev|test)["']|\[\s*["']dev["']\s*,/;
+    expect(offenders(envLiteral)).toEqual([]);
   });
 
   it("keeps en and zh translation keys in sync", () => {
@@ -53,6 +48,12 @@ describe("frontend architecture constraints", () => {
     expect(en.filter((key) => !zh.includes(key))).toEqual([]);
   });
 });
+
+function offenders(pattern: RegExp): string[] {
+  return productionFiles()
+    .filter((file) => pattern.test(readFileSync(file, "utf8")))
+    .map((file) => relative(srcRoot, file).replaceAll("\\", "/"));
+}
 
 function translationKeys(bundle: unknown, prefix = ""): string[] {
   if (bundle === null || typeof bundle !== "object") return [];

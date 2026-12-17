@@ -1,13 +1,13 @@
 import type { FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Send, Terminal } from "lucide-react";
-import type { PublishedAPIItem } from "../../api/client";
+import type { PublishedAPIItem, ReleaseEnvironment } from "../../api/client";
 import { BindingFieldScope, useBindingPreview } from "../BindingFieldScope";
 import { CopyButton, Panel, btnPrimaryCls, btnSecondaryCls, inputCls } from "../ui";
 
 interface CatalogRequestFormProps {
   release: PublishedAPIItem;
-  environment: "prod" | "dev" | "test";
+  environment: ReleaseEnvironment;
   consumerId: string;
   rateLimit: number;
   selectedFields: string[];

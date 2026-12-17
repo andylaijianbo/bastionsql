@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Code2, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { api, type APIDefinitionPayload } from "../api/client";
+import { api, type APIDefinitionPayload, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import type { ThemeMode } from "../theme";
 import { EmptyState, NoticeBanner, btnSecondaryCls } from "../components/ui";
@@ -21,12 +21,12 @@ import { ParamsPanel } from "./studio/ParamsPanel";
 import { ReleasesPanel } from "./studio/ReleasesPanel";
 import { SqlPanel } from "./studio/SqlPanel";
 import { StudioToolbar } from "./studio/StudioToolbar";
-import type { ContractTab, NewApiFormState, StudioEnv } from "./studio/types";
+import type { ContractTab, NewApiFormState } from "./studio/types";
 
 interface StudioViewProps {
   initialApiId?: string;
-  initialEnv?: StudioEnv;
-  onTargetChange?: (id: string, env: StudioEnv, automatic?: boolean) => void;
+  initialEnv?: ReleaseEnvironment;
+  onTargetChange?: (id: string, env: ReleaseEnvironment, automatic?: boolean) => void;
   theme?: ThemeMode;
   localDrafts?: Map<string, APIDefinitionPayload>;
 }
@@ -54,7 +54,7 @@ export default function StudioView({ initialApiId, initialEnv = "prod", onTarget
 
   const [selectedId, setSelectedId] = useState<string>(initialApiId || "");
   const [apiFilter, setApiFilter] = useState("");
-  const [localEnv, setEnv] = useState<StudioEnv>(initialEnv);
+  const [localEnv, setEnv] = useState<ReleaseEnvironment>(initialEnv);
   const env = onTargetChange ? initialEnv : localEnv;
   const [contractTab, setContractTab] = useState<ContractTab>("fields");
   const activeId = (onTargetChange ? initialApiId : selectedId) || apis[0]?.id || "";

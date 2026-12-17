@@ -207,7 +207,22 @@ export interface APIDefinitionPayload {
 
 export type APIExecutionMeta = APIDefinitionPayload["api"];
 
-export type ReleaseEnvironment = "dev" | "test" | "prod";
+// Mirrors internal/kernel/environment; internal/architecture checks that they stay equal.
+export const releaseEnvironments = ["dev", "test", "prod"] as const;
+export type ReleaseEnvironment = (typeof releaseEnvironments)[number];
+
+export function isReleaseEnvironment(value: string | null | undefined): value is ReleaseEnvironment {
+  return releaseEnvironments.includes(value as ReleaseEnvironment);
+}
+
+// Promotion always targets prod, so every other environment can be a source.
+export const promotionSourceEnvironments = releaseEnvironments.filter(
+  (env): env is Exclude<ReleaseEnvironment, "prod"> => env !== "prod",
+);
+
+export function isPromotionSource(value: string | null | undefined): boolean {
+  return isReleaseEnvironment(value) && value !== "prod";
+}
 
 export type CatalogField = Pick<FieldDef, "name" | "type" | "permission" | "mask"> & { maskExample?: string };
 

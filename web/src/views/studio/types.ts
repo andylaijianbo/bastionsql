@@ -1,7 +1,5 @@
 import type { APIDefinitionPayload } from "../../api/client";
 
-export type StudioEnv = "prod" | "dev" | "test";
-
 export type StudioBanner = { kind: "ok" | "err"; text: string; retrySave?: boolean };
 
 export type ContractTab = "fields" | "params" | "orchestration" | "releases";

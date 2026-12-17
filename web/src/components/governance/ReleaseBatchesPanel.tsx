@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { api, errorMessage, type ReleaseEnvironment } from "../../api/client";
+import { api, errorMessage, promotionSourceEnvironments, type ReleaseEnvironment } from "../../api/client";
+import { EnvironmentOptions } from "../EnvironmentSelect";
 import { workbench, type BatchRequest, type ReleaseBatch } from "../../api/workbench";
 import { queryKeys } from "../../api/queryKeys";
 import QueryError from "../QueryError";
@@ -64,7 +65,7 @@ function BatchForm({ previous, onCreated }: {previous: ReleaseBatch[]; onCreated
   return <fieldset disabled={busy} className="space-y-3 rounded-lg border border-[var(--border-subtle)] p-3 text-xs">
     <div className="flex flex-wrap items-end gap-3"><label>{t("ops.batchName")}<input className={inputCls} value={name} maxLength={160} onChange={e => setName(e.target.value)} /></label>
       <label>{t("ops.sourceEnv")}<select className={selectCls} value={source} onChange={e => {setSelection([]); setMappings({}); setSource(e.target.value as ReleaseEnvironment);}}>
-        <option>dev</option><option>test</option></select></label></div>
+        <EnvironmentOptions only={promotionSourceEnvironments} /></select></label></div>
     <QueryError queries={[catalog, prod, data, ...details]} />
     <p>{t("ops.chooseAPIs")}</p>
     <div className="flex flex-wrap gap-3">{catalog.data?.items.map(a => <label key={a.id} className="flex gap-1.5">
