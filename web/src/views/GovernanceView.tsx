@@ -1,3 +1,4 @@
+import { queries } from "../api/queries";
 import type { Notice } from "../components/ui";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,7 +23,7 @@ export default function GovernanceView() {
   const { canAny } = usePermissions();
   const [panel, setPanel] = useState<"batches" | "reviews" | null>(null);
 
-  const candsQ = useQuery({ queryKey: queryKeys.candidates, queryFn: () => api.listCandidates() });
+  const candsQ = useQuery(queries.candidates());
   const reqsQ = useQuery({ queryKey: queryKeys.accessRequests, queryFn: () => api.listAccessRequests() });
   const [queueTab, setQueueTab] = useState<QueueTab>("candidates");
   const [commentById, setCommentById] = useState<Record<string, string>>({});

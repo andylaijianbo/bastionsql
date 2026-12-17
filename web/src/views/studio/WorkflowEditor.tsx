@@ -1,7 +1,7 @@
+import { queries } from "../../api/queries";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { api, type ReleaseEnvironment, type Workflow, type WorkflowStep } from "../../api/client";
-import { queryKeys } from "../../api/queryKeys";
+import type { ReleaseEnvironment, Workflow, WorkflowStep } from "../../api/client";
 import { isWorkflowStepCandidate } from "../../api/releaseRequest";
 import QueryError from "../../components/QueryError";
 import { btnSecondaryCls, inputCls, selectCls } from "../../components/ui";
@@ -29,7 +29,7 @@ function conditionValue(text:string):unknown {
 
 export default function WorkflowEditor({value, apiId, env, onChange}: {value:Workflow; apiId:string; env:ReleaseEnvironment; onChange:(value:Workflow)=>void}) {
   const { t } = useTranslation();
-  const q = useQuery({queryKey:queryKeys.publishedAPIs(env), queryFn:() => api.listPublishedAPIs(env)});
+  const q = useQuery(queries.publishedAPIs(env));
   const options = (q.data?.items || []).filter(a => a.id !== apiId && isWorkflowStepCandidate(a));
   const change = (i:number, patch:Partial<WorkflowStep>) => onChange({...value,steps:value.steps.map((s,j) => j === i ? {...s,...patch} : s)});
   const add = () => {

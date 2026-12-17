@@ -1,9 +1,9 @@
+import { queries } from "../api/queries";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Code2, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { api, type APIDefinitionPayload, type ReleaseEnvironment } from "../api/client";
-import { queryKeys } from "../api/queryKeys";
+import type { APIDefinitionPayload, ReleaseEnvironment } from "../api/client";
 import { isWorkflowStepCandidate } from "../api/releaseRequest";
 import type { ThemeMode } from "../theme";
 import { EmptyState, NoticeBanner, btnSecondaryCls } from "../components/ui";
@@ -46,9 +46,9 @@ export default function StudioView({ initialApiId, initialEnv = "prod", onTarget
   const { t } = useTranslation();
   const canSaveCase = useCan("api:edit");
 
-  const apisQ = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs });
-  const dsQ = useQuery({ queryKey: queryKeys.datasources, queryFn: api.listDatasources });
-  const compsQ = useQuery({ queryKey: queryKeys.components, queryFn: () => api.listComponents() });
+  const apisQ = useQuery(queries.apis());
+  const dsQ = useQuery(queries.datasources());
+  const compsQ = useQuery(queries.components());
   const apis = apisQ.data?.items || [];
   const datasources = dsQ.data?.items || [];
   const components = compsQ.data?.items || [];
@@ -116,7 +116,7 @@ export default function StudioView({ initialApiId, initialEnv = "prod", onTarget
     }
   }, [datasources, newApi.datasourceId]);
 
-  const childrenQ = useQuery({queryKey:queryKeys.publishedAPIs(env), queryFn:() => api.listPublishedAPIs(env), enabled:showNewModal && newApi.kind === "workflow"});
+  const childrenQ = useQuery({...queries.publishedAPIs(env), enabled:showNewModal && newApi.kind === "workflow"});
   const childrenAPIs = (childrenQ.data?.items || []).filter(isWorkflowStepCandidate);
   const handleNewApiChange = (patch: Partial<NewApiFormState>) => {
     setNewApi((prev) => ({ ...prev, ...patch }));

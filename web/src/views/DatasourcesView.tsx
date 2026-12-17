@@ -1,3 +1,4 @@
+import { queries } from "../api/queries";
 import type { Notice } from "../components/ui";
 import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -30,7 +31,7 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
   const { t } = useTranslation();
   const qc = useQueryClient();
 
-  const dsQ = useQuery({ queryKey: queryKeys.datasources, queryFn: api.listDatasources });
+  const dsQ = useQuery(queries.datasources());
   const datasources = dsQ.data?.items || [];
 
   const [name, setName] = useState("");

@@ -1,3 +1,4 @@
+import { queries } from "../../api/queries";
 import type { Notice } from "../ui";
 import { useRef, useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,9 +32,9 @@ function BatchForm({ previous, onCreated }: {previous: ReleaseBatch[]; onCreated
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const lastRequest = useRef({signature:"", id:""});
-  const catalog = useQuery({queryKey:queryKeys.publishedAPIs(source), queryFn:() => api.listPublishedAPIs(source)});
-  const prod = useQuery({queryKey:queryKeys.publishedAPIs("prod"), queryFn:() => api.listPublishedAPIs("prod")});
-  const data = useQuery({queryKey:queryKeys.datasources, queryFn:api.listDatasources});
+  const catalog = useQuery(queries.publishedAPIs(source));
+  const prod = useQuery(queries.publishedAPIs("prod"));
+  const data = useQuery(queries.datasources());
   const details = useQueries({queries: selection.map(a => ({queryKey:queryKeys.apiDetail(a.apiId,source), queryFn:() => api.getAPI(a.apiId, source)}))});
   const targets = productionTargets(data.data?.items || []);
   const releases = details.map(detail => detail.data?.releases?.filter(r => r.environment === source) || []);

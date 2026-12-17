@@ -1,3 +1,4 @@
+import { queries } from "../api/queries";
 import type { Notice } from "../components/ui";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -62,7 +63,7 @@ export default function MyAppsView({ environment, selectedApp, selectedApi, onSe
   const { t } = useTranslation();
   const fmt = useFormatDate();
   const apps = useQuery({queryKey: queryKeys.myApps(environment), queryFn: () => api.listMyApps(environment)});
-  const catalog = useQuery({queryKey: queryKeys.publishedAPIs(environment), queryFn: () => api.listPublishedAPIs(environment)});
+  const catalog = useQuery(queries.publishedAPIs(environment));
   const items = apps.data?.items || [];
   const selected = selectedApp ? items.find((a) => a.id === selectedApp) : items[0];
   return <div className="space-y-5">

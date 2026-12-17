@@ -1,3 +1,4 @@
+import { queries } from "../api/queries";
 import type { Notice } from "../components/ui";
 import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -63,7 +64,7 @@ const STARTER_SPECS: Record<ComponentKind, Record<string, unknown>> = {
 export default function ComponentsView() {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const compsQ = useQuery({ queryKey: queryKeys.components, queryFn: () => api.listComponents() });
+  const compsQ = useQuery(queries.components());
   const items = compsQ.data?.items || [];
 
   const [kindFilter, setKindFilter] = useState<string>("all");

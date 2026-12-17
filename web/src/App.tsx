@@ -1,3 +1,4 @@
+import { queries } from "./api/queries";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -170,16 +171,16 @@ function AuthenticatedShell({
     typeof window !== "undefined" && window.location.pathname === "/auth/device"
   );
 
-  const sysQ = useQuery({ queryKey: queryKeys.systemInfo, queryFn: api.getSystemInfo });
-  const candsQ = useQuery({ queryKey: queryKeys.candidates, queryFn: () => api.listCandidates() });
+  const sysQ = useQuery(queries.systemInfo());
+  const candsQ = useQuery(queries.candidates());
   const reqsQ = useQuery({
     queryKey: queryKeys.pendingAccessRequests,
     queryFn: () => api.listAccessRequests("PENDING"),
     enabled: canViewGovernanceQueue,
   });
   const canEdit = usePermissions().can("api:edit");
-  const paletteAPIs = useQuery({ queryKey: queryKeys.publishedAPIs(""), queryFn: () => api.listPublishedAPIs(""), enabled: paletteOpen });
-  const drafts = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs, enabled: paletteOpen && canEdit });
+  const paletteAPIs = useQuery({ ...queries.publishedAPIs(""), enabled: paletteOpen });
+  const drafts = useQuery({ ...queries.apis(), enabled: paletteOpen && canEdit });
 
   useEffect(() => {
     const desktop = window.matchMedia?.("(min-width: 64rem)");

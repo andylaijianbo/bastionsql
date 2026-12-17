@@ -1,3 +1,4 @@
+import { queries } from "../api/queries";
 import { splitCSV } from "../text";
 import type { Notice } from "../components/ui";
 import { useState, type FormEvent } from "react";
@@ -38,8 +39,8 @@ export default function ConsumersView({ initialApiId, env, onEnvChange, applicat
   const manage = activeTask === "manage";
   const consQ = useQuery({ queryKey: queryKeys.consumers, queryFn: api.listConsumers, enabled: canRead && manage });
   const bindQ = useQuery({ queryKey: queryKeys.bindings, queryFn: api.listBindings, enabled: canRead && manage });
-  const apisQ = useQuery({ queryKey: queryKeys.publishedAPIs(env), queryFn: () => api.listPublishedAPIs(env) });
-  const sysQ = useQuery({ queryKey: queryKeys.systemInfo, queryFn: api.getSystemInfo });
+  const apisQ = useQuery(queries.publishedAPIs(env));
+  const sysQ = useQuery(queries.systemInfo());
   // Undefined until system info loads, so the sandbox waits for the real data plane.
   const base = sysQ.data && dataPlaneBase(sysQ.data.dataPlaneUrl);
 

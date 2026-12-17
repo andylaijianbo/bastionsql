@@ -1,3 +1,4 @@
+import { queries } from "../api/queries";
 import type { Notice } from "../components/ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -53,10 +54,10 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
   const { can, canAny } = usePermissions();
   const canReadAccess = canAny(...consumerReadPermissions);
   const canReadCalls = canAny(...observabilityReadPermissions);
-  const apisQ = useQuery({ queryKey: queryKeys.publishedAPIs(env), queryFn: () => api.listPublishedAPIs(env) });
+  const apisQ = useQuery(queries.publishedAPIs(env));
   const appsQ = useQuery({ queryKey: queryKeys.myApps(env), queryFn: () => api.listMyApps(env), enabled: canReadAccess });
   const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations, enabled: canReadCalls });
-  const sysQ = useQuery({ queryKey: queryKeys.systemInfo, queryFn: api.getSystemInfo });
+  const sysQ = useQuery(queries.systemInfo());
 
   const apis = apisQ.data?.items || [];
   const applications = (appsQ.data?.items || []).filter((app) => app.status === "active");

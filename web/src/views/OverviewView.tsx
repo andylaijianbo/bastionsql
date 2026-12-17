@@ -1,3 +1,4 @@
+import { queries } from "../api/queries";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Activity, ArrowRight, Cpu, Database, FileCheck2, ShieldCheck, Users } from "lucide-react";
@@ -21,13 +22,13 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
   const canReadConsumers = canAny(...consumerReadPermissions);
   const canReadCalls = canAny(...observabilityReadPermissions);
   const apiTab = canAny("api:edit", "api:approve", "api:activate") ? "studio" : "catalog";
-  const sysQ = useQuery({ queryKey: queryKeys.systemInfo, queryFn: api.getSystemInfo });
-  const apisQ = useQuery({ queryKey: queryKeys.publishedAPIs("prod"), queryFn: () => api.listPublishedAPIs("prod") });
+  const sysQ = useQuery(queries.systemInfo());
+  const apisQ = useQuery(queries.publishedAPIs("prod"));
   const reviewer = canAny("api:approve", "api:activate");
   const author = can("api:edit");
-  const candsQ = useQuery({ queryKey: queryKeys.candidates, queryFn: () => api.listCandidates(), enabled: reviewer });
+  const candsQ = useQuery({ ...queries.candidates(), enabled: reviewer });
   const appsQ = useQuery({ queryKey: queryKeys.myApps("prod"), queryFn: () => api.listMyApps("prod"), enabled: canReadConsumers });
-  const draftsQ = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs, enabled: author });
+  const draftsQ = useQuery({ ...queries.apis(), enabled: author });
   const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations, enabled: canReadCalls });
   const audQ = useQuery({ queryKey: queryKeys.audit, queryFn: api.listAudit, enabled: canReadCalls });
 

@@ -31,6 +31,13 @@ describe("frontend architecture constraints", () => {
     expect(offenders(/(\w+) instanceof Error \? \1\.message : String\(\1\)/)).toEqual([]);
   });
 
+  it("fetches shared queries through api/queries", () => {
+    // These keys must always be filled by the same request.
+    const shared = /queryKey:\s*queryKeys\.(systemInfo|apis|publishedAPIs|candidates|datasources|components)\b[^}]*queryFn/;
+    const queriesFile = join(srcRoot, "api", "queries.ts");
+    expect(offenders(shared).filter((file) => join(srcRoot, file) !== queriesFile)).toEqual([]);
+  });
+
   it("declares query cache keys only in api/queryKeys", () => {
     expect(offenders(/queryKey:\s*\[|[gs]etQueryData\(\s*\[/)).toEqual([]);
   });
