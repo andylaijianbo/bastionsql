@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"runtime"
 	rmetrics "runtime/metrics"
@@ -142,7 +143,9 @@ func Mount(r chi.Router, info ReadinessInfo, metrics ...*Metrics) {
 			err := info.Ping(pCtx)
 			cancel()
 			if err != nil {
-				httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready", "service": "bastionsql", "error": err.Error()})
+				// /readyz is unauthenticated; the driver error stays in the server log.
+				slog.Warn("readiness check: store ping failed", "error", err)
+				httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready", "service": "bastionsql", "error": "store unavailable"})
 				return
 			}
 		}

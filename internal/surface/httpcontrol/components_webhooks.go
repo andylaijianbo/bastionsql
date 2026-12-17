@@ -109,12 +109,22 @@ func (h *Handler) upsertWebhook(r *http.Request, actor *store.AccountRecord, bod
 	if err := h.store.UpsertWebhook(r.Context(), rec); err != nil {
 		return nil, err
 	}
-	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "webhook.upserted", ResourceType: "webhook", ResourceID: id, Summary: fmt.Sprintf("Configured webhook %s -> %s", id, rec.URL)})
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "webhook.upserted", ResourceType: "webhook", ResourceID: id, Summary: fmt.Sprintf("Configured webhook %s -> %s", id, webhookOrigin(rec.URL))})
 	saved, err := h.store.GetWebhook(r.Context(), id)
 	if saved != nil {
 		saved.Secret = ""
 	}
 	return saved, err
+}
+
+// webhookOrigin keeps only scheme and host for the audit chain, which is
+// immutable: hosted webhook URLs often carry their secret in the path or query.
+func webhookOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "(invalid URL)"
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 func (h *Handler) deleteWebhook(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {

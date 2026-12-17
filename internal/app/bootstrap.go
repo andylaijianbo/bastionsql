@@ -69,6 +69,6 @@ func bootstrapFirstAdmin(ctx context.Context, st store.Store, cfg config.Config)
 		ActorID: "system", Action: "account.bootstrapped", ResourceType: "account", ResourceID: username,
 		Summary: "Created the first platform administrator from bootstrap configuration",
 	})
-	slog.Info("bootstrap admin created; remove BASTION_BOOTSTRAP_ADMIN_PASSWORD after first start", "accountId", username)
+	slog.Info("bootstrap admin created; remove BASTION_BOOTSTRAP_ADMIN_PASSWORD after first start", "account_id", username)
 	return nil
 }

@@ -43,7 +43,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	be, ok := berr.AsBastionError(err)
 	if !ok {
 		if r != nil {
-			slog.Error("unhandled server error", "traceId", observability.FromContext(r.Context()).TraceID, "method", r.Method, "path", r.URL.Path, "error", err)
+			slog.Error("unhandled server error", "trace_id", observability.FromContext(r.Context()).TraceID, "method", r.Method, "path", r.URL.Path, "error", err)
 		}
 		be = berr.New(berr.CodeExecutionFailed, "Internal server error")
 	}
