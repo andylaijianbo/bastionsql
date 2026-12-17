@@ -48,10 +48,6 @@ func (s *Store) PutAPIDraft(ctx context.Context, a store.APIRecord, createOnly b
 	return rec, err
 }
 
-func (s *Store) SetAPIActiveRelease(ctx context.Context, apiID string, releaseNo int) error {
-	return s.execBump(ctx, "api.upserted", apiID, "", "", `UPDATE apis SET active_release_no=?, updated_at=? WHERE id=?`, releaseNo, s.timeArg(time.Now().UTC()), apiID)
-}
-
 // Append without a read/replace race with another author or a normal draft save.
 func (s *Store) AppendAcceptanceCase(ctx context.Context, apiID, name string, testCase json.RawMessage) (bool, error) {
 	q := `UPDATE apis SET acceptance_cases_json=json_insert(COALESCE(NULLIF(acceptance_cases_json,'null'),'[]'), '$[#]', json(?)), updated_at=?

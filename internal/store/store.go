@@ -380,7 +380,6 @@ type Store interface {
 	UpsertAPI(ctx context.Context, api APIRecord) error
 	PutAPIDraft(ctx context.Context, api APIRecord, createOnly bool) (*APIRecord, error)
 	AppendAcceptanceCase(ctx context.Context, apiID, name string, testCase json.RawMessage) (bool, error)
-	SetAPIActiveRelease(ctx context.Context, apiID string, releaseNo int) error
 	SaveAPIDraft(ctx context.Context, apiID string, def json.RawMessage, updatedBy string) error
 	GetAPI(ctx context.Context, id string) (*APIRecord, error)
 	ListAPIs(ctx context.Context) ([]APIRecord, error)

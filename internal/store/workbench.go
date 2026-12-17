@@ -2,10 +2,10 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"time"
+
+	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 )
 
 type ReleaseBatch struct {
@@ -44,7 +44,7 @@ func GrantFingerprint(b AccessBindingRecord, releaseNo int) string {
 		Binding AccessBindingRecord
 		Release int
 	}{b, releaseNo})
-	return fmt.Sprintf("%x", sha256.Sum256(raw))
+	return hash.SHA256Hex(raw)
 }
 
 type GrantNotice struct {

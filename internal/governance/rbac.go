@@ -26,17 +26,10 @@ func isActiveHuman(acc *store.AccountRecord) bool {
 func CanEditDraft(acc *store.AccountRecord) bool {
 	return HasAnyRole(acc, rbac.RoleAuthor, rbac.RoleDeveloper, rbac.RoleAPIAdmin)
 }
-func CanPropose(acc *store.AccountRecord) bool { return CanEditDraft(acc) }
-func CanActivateOrRollback(acc *store.AccountRecord) bool {
-	return isActiveHuman(acc) && HasAnyRole(acc, rbac.RoleReviewer, rbac.RoleAPIAdmin)
-}
 func CanManageIAM(acc *store.AccountRecord) bool {
 	return isActiveHuman(acc) && HasAnyRole(acc)
 }
 func CanRequestAccess(acc *store.AccountRecord) bool { return isActiveHuman(acc) }
-func CanReviewAccessRequest(acc *store.AccountRecord) bool {
-	return isActiveHuman(acc) && HasAnyRole(acc, rbac.RoleReviewer, rbac.RoleAPIAdmin)
-}
 func CanApprove(acc *store.AccountRecord, requiredRole string) bool {
 	if !isActiveHuman(acc) {
 		return false
@@ -53,10 +46,6 @@ func CanApprove(acc *store.AccountRecord, requiredRole string) bool {
 	default:
 		return false
 	}
-}
-
-func CanManageComponents(acc *store.AccountRecord) bool {
-	return isActiveHuman(acc) && (CanEditDraft(acc) || CanManageIAM(acc))
 }
 
 type PermissionSpec struct {

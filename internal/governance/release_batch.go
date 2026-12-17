@@ -2,8 +2,9 @@ package governance
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"maps"
+
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
@@ -84,12 +85,21 @@ func (s *Service) CreateBatch(ctx context.Context, actor *store.AccountRecord, r
 	return s.matchingBatch(ctx, req.ID, actor.ID, fingerprint)
 }
 
+// batchItemError prefixes the failing API so a batch error names its item,
+// keeping the original code, remediation, details and cause.
 func batchItemError(apiID string, err error) error {
-	var be *berr.BastionError
-	if errors.As(err, &be) {
-		return berr.New(be.Code, apiID+": "+be.Message, map[string]any{"apiId": apiID})
+	be, ok := berr.AsBastionError(err)
+	if !ok {
+		return fmt.Errorf("%s: %w", apiID, err)
 	}
-	return fmt.Errorf("%s: %w", apiID, err)
+	details := maps.Clone(be.Details)
+	if details == nil {
+		details = map[string]any{}
+	}
+	details["apiId"] = apiID
+	out := *be
+	out.Message, out.Details, out.Cause = apiID+": "+be.Message, details, err
+	return &out
 }
 
 func (s *Service) ActivateBatch(ctx context.Context, actor *store.AccountRecord, id string) (*store.ReleaseBatch, error) {
