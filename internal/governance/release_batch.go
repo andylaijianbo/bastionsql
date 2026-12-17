@@ -116,7 +116,7 @@ func (s *Service) ActivateBatch(ctx context.Context, actor *store.AccountRecord,
 	b := batches[0]
 	allActive := true
 	for _, item := range b.Items {
-		if item.State != "ACTIVATED" {
+		if item.State != store.CandidateActivated {
 			allActive = false
 			break
 		}

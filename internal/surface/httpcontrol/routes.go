@@ -293,10 +293,10 @@ func (h *Handler) Mount(r chi.Router) {
 			return map[string]any{"candidate": c, "acceptance": rep}, err
 		}))
 		api.Post("/candidates/{id}/approve", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) {
-			h.decideCandidate(w, r, a, "Approved")
+			h.decideCandidate(w, r, a, store.DecisionApproved)
 		}))
 		api.Post("/candidates/{id}/reject", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) {
-			h.decideCandidate(w, r, a, "ChangesRequested")
+			h.decideCandidate(w, r, a, store.DecisionChangesRequested)
 		}))
 		api.Post("/candidates/{id}/activate", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {
 			rel, err := h.gov.ActivateCandidate(r.Context(), a, governance.ViaHTTP, chi.URLParam(r, "id"))
@@ -348,10 +348,10 @@ func (h *Handler) Mount(r chi.Router) {
 			return h.gov.SubmitAccessRequest(r.Context(), a, b.ConsumerID, b.APIID, environment.Default(b.Environment), b.RequestedFields, b.RateLimitPerMin, b.Reason)
 		}))
 		api.Post("/access-requests/{id}/approve", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) {
-			h.decideAccessRequest(w, r, a, "Approved")
+			h.decideAccessRequest(w, r, a, "approve")
 		}))
 		api.Post("/access-requests/{id}/reject", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) {
-			h.decideAccessRequest(w, r, a, "Rejected")
+			h.decideAccessRequest(w, r, a, "reject")
 		}))
 		api.Get("/write-tickets", h.requireAnyPerm("Insufficient permissions to view write approval tickets", func(w http.ResponseWriter, r *http.Request) {
 			q := r.URL.Query()

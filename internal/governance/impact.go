@@ -49,7 +49,7 @@ func (s *Service) CandidateImpact(ctx context.Context, id string) (*ImpactReport
 	now := time.Now().UTC()
 	out := &ImpactReport{CandidateID: id, APIID: cand.APIID, Environment: cand.Environment, BaseRelease: cand.BaseReleaseNo, ObservedSince: now.AddDate(0, 0, -30),
 		Compatibility: []ContractChange{}, Permissions: []ContractChange{}, Bindings: []ConsumerImpact{}}
-	if cand.State == "ACTIVATED" {
+	if cand.State == store.CandidateActivated {
 		events, err := s.store.ListResourceAudit(ctx, "candidate", id, applicationSmokeAction, 20)
 		if err != nil {
 			return nil, err

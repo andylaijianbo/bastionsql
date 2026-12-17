@@ -98,7 +98,7 @@ func scanAccessReq(r rowScanner) (store.AccessRequestRecord, error) {
 	return ar, err
 }
 func (s *Store) CreateAccessRequest(ctx context.Context, ar store.AccessRequestRecord) error {
-	env, rate, state := environment.Default(ar.Environment), ar.RateLimitPerMin, defStr(ar.State, "PENDING")
+	env, rate, state := environment.Default(ar.Environment), ar.RateLimitPerMin, defStr(ar.State, store.AccessRequestPending)
 	if rate <= 0 {
 		rate = 120
 	}
@@ -135,13 +135,13 @@ func (s *Store) DecideAccessRequest(ctx context.Context, id, state, reviewer, co
 	if err != nil {
 		return nil, nil, err
 	}
-	changed := req.State == "PENDING"
+	changed := req.State == store.AccessRequestPending
 	if !changed && (req.State != state || req.ReviewedBy != reviewer || req.ReviewComment != comment) {
 		return nil, nil, berr.New(berr.CodeApprovalStale, "The access request already has a different decision")
 	}
 	now := time.Now().UTC()
 	if changed {
-		if state == "APPROVED" {
+		if state == store.AccessRequestApproved {
 			if req.RequestedExpiresAt != nil {
 				if !req.RequestedExpiresAt.After(now) {
 					return nil, nil, berr.New(berr.CodeApprovalStale, "The requested expiry has passed")
@@ -165,7 +165,7 @@ func (s *Store) DecideAccessRequest(ctx context.Context, id, state, reviewer, co
 				}
 			}
 		}
-		res, err := tx.ExecContext(ctx, s.q("UPDATE access_requests SET state=?,reviewed_by=?,review_comment=?,binding_id=?,reviewed_at=?,updated_at=? WHERE id=? AND state='PENDING'"), state, reviewer, comment, nullStr(req.BindingID), s.timeArg(now), s.timeArg(now), id)
+		res, err := tx.ExecContext(ctx, s.q("UPDATE access_requests SET state=?,reviewed_by=?,review_comment=?,binding_id=?,reviewed_at=?,updated_at=? WHERE id=? AND state='"+store.AccessRequestPending+"'"), state, reviewer, comment, nullStr(req.BindingID), s.timeArg(now), s.timeArg(now), id)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -182,7 +182,7 @@ func (s *Store) DecideAccessRequest(ctx context.Context, id, state, reviewer, co
 		}
 	}
 	var binding *store.AccessBindingRecord
-	if state == "APPROVED" {
+	if state == store.AccessRequestApproved {
 		b, err := scanBinding(tx.QueryRowContext(ctx, s.q("SELECT "+s.bindCols()+" FROM access_bindings WHERE id=?"), req.BindingID))
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, nil, err
@@ -195,7 +195,7 @@ func (s *Store) DecideAccessRequest(ctx context.Context, id, state, reviewer, co
 		return nil, nil, err
 	}
 	if changed {
-		if state == "APPROVED" {
+		if state == store.AccessRequestApproved {
 			s.bump(ctx, "binding.upserted", req.APIID, req.ConsumerID, req.Environment)
 		}
 		s.bumpEvent(ctx, store.DomainEvent{Type: "access_request." + strings.ToLower(state), APIID: req.APIID, ConsumerID: req.ConsumerID, Environment: req.Environment, Payload: map[string]any{"requestId": id, "state": state, "bindingId": req.BindingID}})

@@ -59,7 +59,7 @@ func (s *Service) MyApplications(ctx context.Context, actor *store.AccountRecord
 			out[i].Bindings = append(out[i].Bindings, b)
 		}
 	}
-	reqs, err := s.store.ListAccessRequests(ctx, "PENDING")
+	reqs, err := s.store.ListAccessRequests(ctx, store.AccessRequestPending)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func (s *Service) RequestRenewal(ctx context.Context, actor *store.AccountRecord
 	if b == nil || b.ExpiresAt == nil || !expires.After(*b.ExpiresAt) {
 		return nil, berr.New(berr.CodeValidationFailed, "Choose an expiry later than the current grant expiry")
 	}
-	req := store.AccessRequestRecord{ID: ids.New("areq_", 16), ConsumerID: c.ID, APIID: apiID, Environment: env, State: "PENDING",
+	req := store.AccessRequestRecord{ID: ids.New("areq_", 16), ConsumerID: c.ID, APIID: apiID, Environment: env, State: store.AccessRequestPending,
 		RequestedBy: actor.ID, RequestedFields: b.AllowedFields, RateLimitPerMin: b.RateLimitPerMin, BindingID: b.ID, RequestedExpiresAt: &expires}
 	if err := s.store.CreateAccessRequest(ctx, req); err != nil {
 		if strings.Contains(err.Error(), "idx_access_pending_renewal") || strings.Contains(err.Error(), "access_requests.binding_id") {

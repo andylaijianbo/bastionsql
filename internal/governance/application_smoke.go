@@ -64,7 +64,7 @@ func (s *Service) RecordApplicationSmoke(ctx context.Context, actor *store.Accou
 	if err != nil {
 		return nil, err
 	}
-	if c.State != "ACTIVATED" {
+	if c.State != store.CandidateActivated {
 		return nil, berr.New(berr.CodeValidationFailed, "Publish the candidate before verifying application calls")
 	}
 	rel, err := s.store.GetReleaseVersion(ctx, c.APIID, c.Environment, c.BaseReleaseNo+1)

@@ -234,11 +234,11 @@ func (s *Store) deleteByID(ctx context.Context, table, evType, id string) error 
 // Reconcile business rows, including older records, independently of chain verification.
 // Seed releases without a governance candidate are outside the publication workflow.
 func (s *Store) MissingGovernanceAudit(ctx context.Context) ([]store.MissingAudit, error) {
-	const q = `WITH changes(kind,action,resource) AS (
+	q := `WITH changes(kind,action,resource) AS (
  SELECT 'release', CASE WHEN candidate_id LIKE 'rollback-from-v%' THEN 'release.rolled_back' ELSE 'release.activated' END,
  api_id || '@' || environment || '#v' || CAST(release_no AS TEXT)
  FROM releases r WHERE candidate_id LIKE 'rollback-from-v%' OR EXISTS (SELECT 1 FROM candidates c WHERE c.id=r.candidate_id)
- UNION ALL SELECT 'access_request','access_request.' || lower(state),id FROM access_requests WHERE state IN ('APPROVED','REJECTED')
+ UNION ALL SELECT 'access_request','access_request.' || lower(state),id FROM access_requests WHERE state IN ('` + store.AccessRequestApproved + `','` + store.AccessRequestRejected + `')
  UNION ALL SELECT 'approval', 'candidate.review', id FROM approvals
  UNION ALL SELECT 'binding','binding.revoked',id FROM access_bindings WHERE revoked_at IS NOT NULL
  UNION ALL SELECT 'grant_review','grant.reviewed',id FROM grant_reviews

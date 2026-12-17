@@ -32,7 +32,7 @@ func (s *Service) ApproveCandidate(ctx context.Context, actor *store.AccountReco
 	if !s.allowSelfApproval && actor.ID == cand.ProposedBy {
 		return nil, berr.New(berr.CodeForbidden, "Separation of duties violation: proposer cannot self-approve this candidate")
 	}
-	if cand.State != "PROPOSED" {
+	if cand.State != store.CandidateProposed {
 		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Candidate %q in state %q cannot be reviewed", candID, cand.State))
 	}
 	normDecision, _, err := normalizeReviewDecision(decision)
@@ -40,7 +40,7 @@ func (s *Service) ApproveCandidate(ctx context.Context, actor *store.AccountReco
 		return nil, err
 	}
 	polHash := s.policyHash()
-	if cand.PolicyHash != "" && polHash != "" && cand.PolicyHash != polHash && normDecision == "Approved" {
+	if cand.PolicyHash != "" && polHash != "" && cand.PolicyHash != polHash && normDecision == store.DecisionApproved {
 		return nil, berr.New(berr.CodeApprovalStale, "Approval policy changed since candidate proposal; re-propose candidate against current policy")
 	}
 	nextState, err := s.store.ReviewCandidate(ctx, store.ApprovalRecord{
@@ -57,9 +57,9 @@ func (s *Service) ApproveCandidate(ctx context.Context, actor *store.AccountReco
 func normalizeReviewDecision(decision string) (string, string, error) {
 	switch strings.ToLower(strings.TrimSpace(decision)) {
 	case "", "approved", "approve":
-		return "Approved", "APPROVED", nil
+		return store.DecisionApproved, store.CandidateApproved, nil
 	case "changesrequested", "changes_requested", "rejected", "reject":
-		return "ChangesRequested", "REJECTED", nil
+		return store.DecisionChangesRequested, store.CandidateRejected, nil
 	default:
 		return "", "", berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported review decision %q", decision))
 	}
@@ -78,10 +78,10 @@ func (s *Service) validatedCandidate(ctx context.Context, actor *store.AccountRe
 	if risk.BatchID != batchID {
 		return nil, berr.New(berr.CodeValidationFailed, "Activate this candidate through its release batch")
 	}
-	if cand.State == "ACTIVATED" {
+	if cand.State == store.CandidateActivated {
 		return cand, nil
 	}
-	if cand.State != "APPROVED" {
+	if cand.State != store.CandidateApproved {
 		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Candidate %q must be APPROVED before activation (current state: %s)", candID, cand.State))
 	}
 	if risk.Acceptance == nil || !risk.Acceptance.Passed {
@@ -105,10 +105,10 @@ func (s *Service) validatedCandidate(ctx context.Context, actor *store.AccountRe
 	}
 	validReviewers := map[string]bool{}
 	for _, a := range approvals {
-		if a.Decision == "ChangesRequested" && a.DefinitionHash == cand.DefinitionHash {
+		if a.Decision == store.DecisionChangesRequested && a.DefinitionHash == cand.DefinitionHash {
 			return nil, berr.New(berr.CodeApprovalStale, "Candidate has a ChangesRequested review")
 		}
-		if a.Decision == "Approved" && a.DefinitionHash == cand.DefinitionHash && a.BaseReleaseNo == cand.BaseReleaseNo &&
+		if a.Decision == store.DecisionApproved && a.DefinitionHash == cand.DefinitionHash && a.BaseReleaseNo == cand.BaseReleaseNo &&
 			(polHash == "" || a.PolicyHash == polHash) && (s.allowSelfApproval || a.ReviewerID != cand.ProposedBy) {
 			validReviewers[a.ReviewerID] = true
 		}

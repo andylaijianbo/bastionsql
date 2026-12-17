@@ -34,7 +34,7 @@ func (s *Store) ActivateCandidates(ctx context.Context, candidates []store.Candi
 			if err := tx.QueryRowContext(ctx, s.q("SELECT state FROM candidates WHERE id=?"), c.ID).Scan(&state); err != nil {
 				return err
 			}
-			if state == "ACTIVATED" {
+			if state == store.CandidateActivated {
 				continue
 			}
 		}
@@ -42,7 +42,7 @@ func (s *Store) ActivateCandidates(ctx context.Context, candidates []store.Candi
 		if published {
 			expectedBase = no
 		} // Complete a partial activation from an earlier installation.
-		res, err := tx.ExecContext(ctx, s.q("UPDATE candidates SET state='ACTIVATED',updated_at=? WHERE id=? AND state='APPROVED' AND definition_hash=? AND risk_json="+s.jsonCast("?")+" AND ?=(SELECT COALESCE(MAX(release_no),0) FROM releases WHERE api_id=? AND environment=?)"), s.timeArg(time.Now()), c.ID, c.DefinitionHash, string(c.RiskJSON), expectedBase, c.APIID, c.Environment)
+		res, err := tx.ExecContext(ctx, s.q("UPDATE candidates SET state='"+store.CandidateActivated+"',updated_at=? WHERE id=? AND state='"+store.CandidateApproved+"' AND definition_hash=? AND risk_json="+s.jsonCast("?")+" AND ?=(SELECT COALESCE(MAX(release_no),0) FROM releases WHERE api_id=? AND environment=?)"), s.timeArg(time.Now()), c.ID, c.DefinitionHash, string(c.RiskJSON), expectedBase, c.APIID, c.Environment)
 		if err != nil {
 			return err
 		}

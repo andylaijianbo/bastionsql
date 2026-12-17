@@ -204,7 +204,7 @@ func (s *Store) ListCandidates(ctx context.Context, apiID string) ([]store.Candi
 func (s *Store) UpdateCandidateState(ctx context.Context, id, state string, riskJSON json.RawMessage) error {
 	now := s.timeArg(time.Now().UTC())
 	if len(riskJSON) > 0 {
-		res, err := s.db.ExecContext(ctx, s.q(`UPDATE candidates SET risk_json = `+s.jsonCast("?")+`, updated_at = ? WHERE id = ? AND state IN ('PROPOSED','APPROVED')`), string(riskJSON), now, id)
+		res, err := s.db.ExecContext(ctx, s.q(`UPDATE candidates SET risk_json = `+s.jsonCast("?")+`, updated_at = ? WHERE id = ? AND state IN ('`+store.CandidateProposed+`','`+store.CandidateApproved+`')`), string(riskJSON), now, id)
 		if err != nil {
 			return err
 		}
@@ -229,12 +229,12 @@ func (s *Store) ReviewCandidate(ctx context.Context, a store.ApprovalRecord, req
 	if err = tx.QueryRowContext(ctx, s.q("SELECT state FROM candidates WHERE id=?"), a.CandidateID).Scan(&state); err != nil {
 		return "", err
 	}
-	if state != "PROPOSED" {
+	if state != store.CandidateProposed {
 		return "", berr.New(berr.CodeApprovalStale, "Candidate is no longer open for review")
 	}
-	if a.Decision == "Approved" {
+	if a.Decision == store.DecisionApproved {
 		var duplicate, votes int
-		err = tx.QueryRowContext(ctx, s.q("SELECT COUNT(DISTINCT reviewer_id), COUNT(CASE WHEN reviewer_id=? THEN 1 END) FROM approvals WHERE candidate_id=? AND decision='Approved' AND definition_hash=? AND policy_hash=? AND base_release_no=?"), a.ReviewerID, a.CandidateID, a.DefinitionHash, a.PolicyHash, a.BaseReleaseNo).Scan(&votes, &duplicate)
+		err = tx.QueryRowContext(ctx, s.q("SELECT COUNT(DISTINCT reviewer_id), COUNT(CASE WHEN reviewer_id=? THEN 1 END) FROM approvals WHERE candidate_id=? AND decision='"+store.DecisionApproved+"' AND definition_hash=? AND policy_hash=? AND base_release_no=?"), a.ReviewerID, a.CandidateID, a.DefinitionHash, a.PolicyHash, a.BaseReleaseNo).Scan(&votes, &duplicate)
 		if err != nil {
 			return "", err
 		}
@@ -242,10 +242,10 @@ func (s *Store) ReviewCandidate(ctx context.Context, a store.ApprovalRecord, req
 			return "", berr.New(berr.CodeValidationFailed, "Reviewer has already approved this candidate version")
 		}
 		if votes+1 >= max(1, required) {
-			state = "APPROVED"
+			state = store.CandidateApproved
 		}
 	} else {
-		state = "REJECTED"
+		state = store.CandidateRejected
 	}
 	now := s.timeArg(time.Now())
 	_, err = tx.ExecContext(ctx, s.q("INSERT INTO approvals(id,candidate_id,api_id,environment,definition_hash,policy_hash,base_release_no,reviewer_id,decision,comment,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)"), a.ID, a.CandidateID, a.APIID, a.Environment, a.DefinitionHash, a.PolicyHash, a.BaseReleaseNo, a.ReviewerID, a.Decision, a.Comment, now)

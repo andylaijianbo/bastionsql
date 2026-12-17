@@ -193,7 +193,7 @@ func (s *Service) propose(ctx context.Context, actor *store.AccountRecord, via, 
 		return nil, nil, err
 	}
 	cand := store.CandidateRecord{
-		ID: ids.New("cand_", 16), APIID: apiID, Environment: env, BaseReleaseNo: baseNo, State: "PROPOSED",
+		ID: ids.New("cand_", 16), APIID: apiID, Environment: env, BaseReleaseNo: baseNo, State: store.CandidateProposed,
 		ProposedBy: actor.ID, ProposedVia: via, DefinitionJSON: defBytes, DefinitionHash: defHash, PolicyHash: s.policyHash(),
 		AcceptanceCases: string(casesBytes),
 	}
@@ -220,7 +220,7 @@ func (s *Service) RunCandidateAcceptance(ctx context.Context, actor *store.Accou
 	if err != nil {
 		return nil, nil, err
 	}
-	if cand.State != "PROPOSED" && cand.State != "APPROVED" {
+	if cand.State != store.CandidateProposed && cand.State != store.CandidateApproved {
 		return nil, nil, berr.New(berr.CodeApprovalStale, "Acceptance is frozen for a closed candidate")
 	}
 	var risk CandidateRiskBundle

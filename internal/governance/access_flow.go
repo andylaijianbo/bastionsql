@@ -76,7 +76,7 @@ func (s *Service) SubmitAccessRequest(ctx context.Context, actor *store.AccountR
 	req := store.AccessRequestRecord{
 		ID: ids.New("areq_", 16), ConsumerID: consumerID, APIID: apiID, Environment: env,
 		RequestedFields: cleanFields, RateLimitPerMin: rateLimitPerMin, Reason: strings.TrimSpace(reason),
-		State: "PENDING", RequestedBy: actor.ID,
+		State: store.AccessRequestPending, RequestedBy: actor.ID,
 	}
 	if err := s.store.CreateAccessRequest(ctx, req); err != nil {
 		return nil, err
@@ -105,9 +105,9 @@ func (s *Service) ReviewAccessRequest(ctx context.Context, actor *store.AccountR
 	var nextState string
 	switch norm {
 	case "", "approve", "approved":
-		nextState = "APPROVED"
+		nextState = store.AccessRequestApproved
 	case "reject", "rejected":
-		nextState = "REJECTED"
+		nextState = store.AccessRequestRejected
 	default:
 		return nil, nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported access request decision %q", decision))
 	}
