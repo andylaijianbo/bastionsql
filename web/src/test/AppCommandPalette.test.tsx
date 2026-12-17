@@ -32,6 +32,7 @@ function mockShellApi(): void {
       url === "/api/v1/candidates" ||
       url === "/api/v1/consumers" ||
       url === "/api/v1/apis" ||
+      url === "/api/v1/apis?published=true&view=catalog&env=prod" ||
       url === "/api/v1/access-requests?state=PENDING" ||
       url === "/api/v1/invocations?limit=100"
     ) {

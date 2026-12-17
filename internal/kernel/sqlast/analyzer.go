@@ -24,6 +24,7 @@ const (
 )
 
 type Analysis struct {
+	sources             sourceReferences
 	IsValid             bool           `json:"isValid"`
 	IsMultiple          bool           `json:"isMultiple"`
 	IsReadOnly          bool           `json:"isReadOnly"`
@@ -315,6 +316,7 @@ func (a *Analyzer) analyzeWithPgQuery(pgSyntaxSQL, driverSQL string, bindings []
 	res := Analysis{IsValid: true, StatementType: classifyPgStmt(rawStmt), DriverSQL: driverSQL, Bindings: bindings, HasWhere: pgTopLevelHasWhere(rawStmt)}
 	tableSet, cteNames, sideEffectSet := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	walkPgProto(tree.ProtoReflect(), func(m protoreflect.Message) {
+		res.sources.visitPG(m)
 		switch node := m.Interface().(type) {
 		case *pg_query_go.RangeVar:
 			if node.Relname != "" {
@@ -441,7 +443,7 @@ func (a *Analyzer) analyzeMySQL(rawSQL string) Analysis {
 	return Analysis{
 		IsValid: true, StatementType: stmtType, DriverSQL: driverSQL, Bindings: bindings, HasWhere: hasWhere,
 		HasLockingClause: v.hasLocking, HasSelectInto: v.hasSelectInto, HasDataModifyingCTE: v.hasModifyingCTE,
-		Tables: sortedKeys(v.tables), SideEffectFunctions: sideEffects,
+		Tables: sortedKeys(v.tables), sources: v.sources, SideEffectFunctions: sideEffects,
 		IsReadOnly: stmtType == "SELECT" && !v.hasLocking && !v.hasSelectInto && !v.hasModifyingCTE && !v.hasSessionMut && len(sideEffects) == 0,
 	}
 }
@@ -474,11 +476,13 @@ func classifyMySQLStmt(stmt ast.StmtNode) (string, bool) {
 }
 
 type mysqlVisitor struct {
+	sources                                                   sourceReferences
 	tables, cteNames, sideEffects                             map[string]bool
 	hasLocking, hasSelectInto, hasModifyingCTE, hasSessionMut bool
 }
 
 func (v *mysqlVisitor) Enter(n ast.Node) (ast.Node, bool) {
+	v.sources.visitMySQL(n)
 	switch node := n.(type) {
 	case *ast.TableName:
 		if node.Name.O != "" {

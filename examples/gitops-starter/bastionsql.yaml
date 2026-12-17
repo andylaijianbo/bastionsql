@@ -1,0 +1,7 @@
+version: bastionsql/v1
+project: commerce
+defaultEnvironment: prod
+contracts:
+  - apis/*.yaml
+components:
+  - components/*.yaml

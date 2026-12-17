@@ -29,12 +29,16 @@ func newCatalogCmd(opts *cliOpts) *cobra.Command {
 				Name            string                 `json:"name"`
 				Environment     string                 `json:"environment"`
 				ActiveReleaseNo int                    `json:"activeReleaseNo"`
-				Definition      contract.APIDefinition `json:"definition"`
+				Method          string                 `json:"method"`
+				Path            string                 `json:"path"`
+				Toolset         string                 `json:"toolset"`
+				OBO             bool                   `json:"obo"`
+				Definition      contract.APIDefinition `json:"definition,omitempty"`
 			}
 			var res struct {
 				Items []catalogItem `json:"items"`
 			}
-			if _, err := c.do(cmd.Context(), http.MethodGet, "/api/v1/apis", nil, &res); err != nil {
+			if _, err := c.do(cmd.Context(), http.MethodGet, "/api/v1/apis?published=true&env="+url.QueryEscape(lsEnv), nil, &res); err != nil {
 				return err
 			}
 			filtered := make([]catalogItem, 0, len(res.Items))
@@ -50,12 +54,8 @@ func newCatalogCmd(opts *cliOpts) *cobra.Command {
 			return c.render(cmd, map[string]any{"items": filtered}, func(w *tabwriter.Writer) {
 				fmt.Fprintln(w, "API_ID\tMETHOD\tPATH\tTOOLSET\tENV\tRELEASE\tOBO")
 				for _, it := range filtered {
-					obo := "false"
-					if it.Definition.API.Agentic != nil && it.Definition.API.Agentic.OBOEnabled {
-						obo = "true"
-					}
-					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\tv%d\t%s\n",
-						it.ID, it.Definition.API.Method, it.Definition.API.Path, it.Definition.API.Toolset, it.Environment, it.ActiveReleaseNo, obo)
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\tv%d\t%t\n",
+						it.ID, it.Method, it.Path, it.Toolset, it.Environment, it.ActiveReleaseNo, it.OBO)
 				}
 			})
 		},
@@ -291,11 +291,20 @@ func newReviewCmd(opts *cliOpts) *cobra.Command {
 			if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/candidates/"+url.PathEscape(args[0])+"/acceptance", map[string]any{}, &res); err != nil {
 				return err
 			}
-			return c.render(cmd, res, func(w *tabwriter.Writer) {
-				cand, _ := res["candidate"].(map[string]any)
-				acc, _ := res["acceptance"].(map[string]any)
-				fmt.Fprintf(w, "Candidate %s state=%v acceptance=%v\n", args[0], cand["state"], acc["passed"])
-			})
+			acceptance, _ := res["acceptance"].(map[string]any)
+			passed, _ := acceptance["passed"].(bool)
+			if err := c.render(cmd, res, func(w *tabwriter.Writer) {
+				fmt.Fprintf(w, "Candidate %s acceptance=%t\n", args[0], passed)
+				if reason, _ := acceptance["error"].(string); reason != "" {
+					fmt.Fprintln(w, reason)
+				}
+			}); err != nil {
+				return err
+			}
+			if !passed {
+				return errors.New("candidate acceptance failed")
+			}
+			return nil
 		},
 	}
 
@@ -351,6 +360,6 @@ func newReviewCmd(opts *cliOpts) *cobra.Command {
 	}
 	rejectAccCmd.Flags().StringVar(&rejComment, "comment", "", "Rejection reason")
 
-	cmd.AddCommand(lsCmd, acceptanceCmd, approveCmd, rejectCandCmd, activateCmd, approveAccCmd, rejectAccCmd)
+	cmd.AddCommand(lsCmd, newImpactCmd(opts), acceptanceCmd, approveCmd, rejectCandCmd, activateCmd, approveAccCmd, rejectAccCmd)
 	return cmd
 }

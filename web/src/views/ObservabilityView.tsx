@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Activity, Download, Search, ShieldAlert, ShieldCheck, Upload } from "lucide-react";
 import { api, errorMessage } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
-import { useCan } from "../components/permissions";
+import { observabilityReadPermissions, usePermissions } from "../components/permissions";
 import {
   Badge,
   CopyButton,
@@ -16,15 +16,25 @@ import {
   inputCls,
   selectCls,
 } from "../components/ui";
+import InvocationTrendsPanel from "../components/InvocationTrendsPanel";
 import QueryError from "../components/QueryError";
 
-export default function ObservabilityView() {
+export default function ObservabilityView({ trace, onTraceChange }: { trace?: string; onTraceChange?: (id?: string) => void } = {}) {
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
-  const canManageIAM = useCan("iam:manage");
-  const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations });
-  const audQ = useQuery({ queryKey: queryKeys.audit, queryFn: api.listAudit });
+  const { can, canAny } = usePermissions();
+  const canManageIAM = can("iam:manage");
+  const canRead = canAny(...observabilityReadPermissions);
+  const [showTrends, setShowTrends] = useState(false);
+  const [lookup, setLookup] = useState(trace || "");
+  const [localTrace, setLocalTrace] = useState("");
+  const exact = trace ?? localTrace;
+  const changeTrace = (id: string) => { setLookup(id); if (onTraceChange) onTraceChange(id || undefined); else setLocalTrace(id); };
+  const traceQ = useQuery({queryKey:queryKeys.traceInvocations(exact), queryFn:() => api.findInvocations(exact), enabled:canRead && !!exact});
+  const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations, enabled: canRead });
+  const audQ = useQuery({ queryKey: queryKeys.audit, queryFn: api.listAudit, enabled: canRead });
 
+  const reconciliation = useQuery({ queryKey: queryKeys.auditReconciliation, queryFn: api.reconcileAudit, enabled: false });
   const [outcomeFilter, setOutcomeFilter] = useState("ALL");
   const [channelFilter, setChannelFilter] = useState("ALL");
   const [search, setSearch] = useState("");
@@ -78,34 +88,36 @@ export default function ObservabilityView() {
   const stats = useMemo(() => {
     const total = invItems.length;
     const allowed = invItems.filter((i) => i.outcome === "allow").length;
-    const allowRate = total > 0 ? Math.round((allowed / total) * 100) : 100;
+    const allowRate = total > 0 ? Math.round((allowed / total) * 100) : null;
     const avgMs = total > 0 ? Math.round(invItems.reduce((acc, i) => acc + (i.durationMs || 0), 0) / total) : 0;
     return { total, allowRate, avgMs };
   }, [invItems]);
 
   const filteredInv = useMemo(() => {
     const q = search.trim().toLowerCase();
+    if (exact) return traceQ.data?.items || [];
     return invItems.filter((inv) => {
-      if (outcomeFilter !== "ALL" && inv.outcome !== outcomeFilter) return false;
+      const outcome = inv.outcome === "denied" ? "deny" : inv.outcome;
+      if (outcomeFilter !== "ALL" && outcome !== outcomeFilter) return false;
       if (channelFilter !== "ALL" && inv.channel !== channelFilter) return false;
       if (!q) return true;
       return inv.apiId.toLowerCase().includes(q) || inv.traceId.toLowerCase().includes(q);
     });
-  }, [invItems, outcomeFilter, channelFilter, search]);
+  }, [invItems, outcomeFilter, channelFilter, search, traceQ.data, exact]);
 
   return (
     <div className="space-y-6">
-      <QueryError queries={[invQ, audQ]} />
+      <QueryError queries={[invQ, audQ, traceQ]} />
 
       <PageHeader
         title={t("observability.title")}
         subtitle={t("observability.subtitle")}
         actions={
           <>
-            <Badge tone={verified ? "success" : "danger"} className="px-3 py-1.5 text-xs">
+            {audQ.isSuccess && <Badge tone={verified ? "success" : "danger"} className="px-3 py-1.5 text-xs">
               {verified ? <ShieldCheck className="h-3.5 w-3.5" /> : <ShieldAlert className="h-3.5 w-3.5" />}
               {verified ? t("observability.chainVerified") : t("observability.chainTampered")}
-            </Badge>
+            </Badge>}
             {canManageIAM && (
               <>
                 <input
@@ -139,18 +151,26 @@ export default function ObservabilityView() {
         }
       />
 
+      {canRead && <div className="space-y-3"><button type="button" aria-expanded={showTrends} className={btnSecondaryCls} onClick={() => setShowTrends(!showTrends)}>{t("ops.trends")}</button>
+        {showTrends && <InvocationTrendsPanel />}
+      </div>}
       {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
 
       {/* Telemetry Summary Strip */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile label={t("observability.totalCalls")} value={String(stats.total)} />
-        <StatTile label={t("observability.allowRate")} value={`${stats.allowRate}%`} />
+        <StatTile label={t("observability.allowRate")} value={stats.allowRate === null ? t("workbench.noCalls") : `${stats.allowRate}%`} />
         <StatTile label={t("observability.avgLatency")} value={`${stats.avgMs} ms`} />
         <StatTile label={t("observability.auditEntries")} value={String(auditItems.length)} />
       </div>
 
+      {canRead && <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (lookup.trim()) changeTrace(lookup.trim()); }}>
+        <label className="text-xs">{t("diagnostics.trace")}<input value={lookup} onChange={(e) => setLookup(e.target.value)} className={inputCls} /></label>
+        <button type="submit" disabled={!lookup.trim()} className={btnSecondaryCls}>{t("diagnostics.find")}</button>
+        {exact && <button type="button" className={btnSecondaryCls} onClick={() => changeTrace("")}>{t("diagnostics.recent")}</button>}
+      </form>}
       {/* Filter Bar */}
-      <div className="flex flex-wrap items-center gap-3">
+      {!exact && <div className="flex flex-wrap items-center gap-3">
         <select value={outcomeFilter} onChange={(e) => setOutcomeFilter(e.target.value)} className={selectCls}>
           <option value="ALL">{t("observability.outcomeAll")}</option>
           <option value="allow">allow</option>
@@ -171,11 +191,11 @@ export default function ObservabilityView() {
             className={`${inputCls} pl-8`}
           />
         </div>
-      </div>
+      </div>}
 
       <div className="grid gap-6 xl:grid-cols-2">
         {/* Invocations Table */}
-        <Panel title={`${t("observability.invocationsTitle")} (${filteredInv.length})`} noPad>
+        <Panel title={`${exact ? t("diagnostics.results", {trace:exact}) : t("observability.invocationsTitle")} (${filteredInv.length})`} noPad>
           {filteredInv.length > 0 ? (
             <div className="max-h-[440px] overflow-auto">
               <table className="w-full border-collapse text-left font-mono text-xs">
@@ -195,7 +215,7 @@ export default function ObservabilityView() {
                     >
                       <td className="px-3.5 py-2">
                         <div className="font-semibold text-[var(--text-primary)]">{inv.apiId}</div>
-                        <div className="text-xs text-[var(--text-muted)]">{`${inv.channel} | ${inv.environment}`}</div>
+                        <div className="text-xs text-[var(--text-muted)]">{`${inv.channel} | ${inv.environment} v${inv.releaseNo}`}{inv.consumerId && ` · ${inv.consumerId}`}</div>
                       </td>
                       <td className="px-3.5 py-2">
                         <Badge tone={inv.outcome === "allow" ? "success" : "danger"}>
@@ -218,13 +238,21 @@ export default function ObservabilityView() {
             </div>
           ) : (
             <div className="p-4">
-              <EmptyState icon={<Activity className="h-5 w-5" />} title={t("common.noData")} />
+              <EmptyState icon={<Activity className="h-5 w-5" />} title={t(exact && traceQ.isLoading ? "common.loading" : exact ? "diagnostics.noTrace" : "common.noData")} />
             </div>
           )}
         </Panel>
 
         {/* Audit Hash Chain Ledger */}
         <Panel title={`${t("observability.auditTitle")} (${auditItems.length})`}>
+          {canRead && <div className="mb-3 space-y-2 text-xs">
+            <button type="button" className={btnSecondaryCls} disabled={reconciliation.isFetching} onClick={() => void reconciliation.refetch()}>{t("ops.reconcile")}</button>
+            <QueryError queries={[reconciliation]} />
+            {reconciliation.isSuccess && <div role="status">
+              {t("ops.auditGaps", { count: reconciliation.data.missingGovernanceAudit.length })} · {new Date(reconciliation.data.verifiedAt).toLocaleString(i18n.language)}
+              <ul>{reconciliation.data.missingGovernanceAudit.map(row => <li key={row.action + row.resource}>{row.action} · {row.resource}</li>)}</ul>
+            </div>}
+          </div>}
           {auditItems.length > 0 ? (
             <div className="max-h-[416px] space-y-2.5 overflow-y-auto pr-1 font-mono text-xs">
               {auditItems.map((ev) => (

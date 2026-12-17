@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine"
@@ -148,6 +149,7 @@ func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := h.execSvc.ExecuteConsume(r.Context(), engine.ConsumeRequest{
 		CredentialToken: token, ConsumerOverride: cons, APIID: route.APIID, Environment: env, Channel: "http",
+		ExpectedRelease: r.Header.Get("X-Bastion-Expected-Release"), ExpectedConsumer: r.Header.Get("X-Bastion-Expected-Consumer"),
 		CompiledRouteOverride: route, Params: inputParams,
 		RequestedFields: requestedFields, DelegatedUserToken: r.Header.Get("X-Delegated-User-Token"),
 		IdempotencyKey: r.Header.Get("Idempotency-Key"), ApprovalTicketID: r.Header.Get("X-Approval-Ticket"),
@@ -218,7 +220,7 @@ func (h *Handler) filterBoundContracts(ctx context.Context, consumerID string, r
 		if rt.IR == nil {
 			continue
 		}
-		if b, err := h.execSvc.Catalog().GetBindingCached(ctx, consumerID, rt.APIID, rt.Environment); err == nil && b != nil && b.RevokedAt == nil {
+		if b, err := h.execSvc.Catalog().GetBindingCached(ctx, consumerID, rt.APIID, rt.Environment); err == nil && b.ActiveAt(time.Now()) {
 			out = append(out, contract.ProjectEffectiveFields(rt.IR, rt.Environment, b.AllowedFields, b.RateLimitPerMin))
 		}
 	}

@@ -7,12 +7,13 @@ export interface ApiCatalogRailProps {
   apis: APIListItem[];
   activeId: string;
   filter: string;
+  emptyMessage: string;
   onFilterChange: (value: string) => void;
   onSelect: (id: string) => void;
   onNewDraft: () => void;
 }
 
-export function ApiCatalogRail({ apis, activeId, filter, onFilterChange, onSelect, onNewDraft }: ApiCatalogRailProps) {
+export function ApiCatalogRail({ apis, activeId, filter, emptyMessage, onFilterChange, onSelect, onNewDraft }: ApiCatalogRailProps) {
   const { t } = useTranslation();
 
   return (
@@ -39,6 +40,7 @@ export function ApiCatalogRail({ apis, activeId, filter, onFilterChange, onSelec
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
             value={filter}
+            aria-label={t("studio.searchApis")}
             onChange={(e) => onFilterChange(e.target.value)}
             placeholder={t("studio.searchApis")}
             className={`${inputCls} py-1.5 pl-8`}
@@ -52,6 +54,7 @@ export function ApiCatalogRail({ apis, activeId, filter, onFilterChange, onSelec
           return (
             <button
               key={item.id}
+              aria-pressed={active}
               type="button"
               onClick={() => onSelect(item.id)}
               className={`flex w-full flex-col rounded-lg px-3 py-2.5 text-left transition ${
@@ -82,7 +85,7 @@ export function ApiCatalogRail({ apis, activeId, filter, onFilterChange, onSelec
           );
         })}
         {apis.length === 0 && (
-          <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">{t("common.noData")}</div>
+          <p role="status" className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">{emptyMessage}</p>
         )}
       </div>
     </aside>

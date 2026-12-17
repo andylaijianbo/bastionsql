@@ -59,7 +59,7 @@ func setupBenchApp(b *testing.B) (*app.App, func()) {
 	_ = rt.Store.EventBus().Publish(ctx, store.DomainEvent{Type: "binding.changed"})
 
 	return rt, func() {
-		_ = seeded.BusinessDB.Close()
+		_ = seeded.Close()
 		_ = rt.Close()
 	}
 }

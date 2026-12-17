@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { BookOpen, FileJson2, Shield, Terminal } from "lucide-react";
-import type { APIExecutionMeta, APIDefinitionPayload } from "../../api/client";
-import { Badge, CopyButton, Panel } from "../ui";
+import type { APIExecutionMeta, PublishedAPIItem } from "../../api/client";
+import { Badge, CopyButton, Panel, TabButton } from "../ui";
 
 export type DocTab = "http" | "mcp" | "examples" | "openapi";
 
@@ -15,12 +15,13 @@ interface CodeSnippets {
 interface CatalogDocumentationProps {
   docTab: DocTab;
   meta: APIExecutionMeta;
-  definition: APIDefinitionPayload;
+  definition: PublishedAPIItem["contract"];
   mcpSchema: Record<string, unknown>;
   toolName: string;
-  dataPlaneBase: string;
+  mcpUrl: string;
   codeSnippets: CodeSnippets;
   openApiData?: Record<string, unknown> | null;
+  openApiFailed: boolean;
   onDocTabChange: (tab: DocTab) => void;
 }
 
@@ -30,9 +31,10 @@ export default function CatalogDocumentation({
   definition,
   mcpSchema,
   toolName,
-  dataPlaneBase,
+  mcpUrl,
   codeSnippets,
   openApiData,
+  openApiFailed,
   onDocTabChange,
 }: CatalogDocumentationProps) {
   const { t } = useTranslation();
@@ -54,11 +56,9 @@ export default function CatalogDocumentation({
         ).map((item) => {
           const active = docTab === item.id;
           return (
-            <button
+            <TabButton
               key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
+              selected={active}
               onClick={() => onDocTabChange(item.id)}
               className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                 active
@@ -68,7 +68,7 @@ export default function CatalogDocumentation({
             >
               {item.icon}
               <span>{item.label}</span>
-            </button>
+            </TabButton>
           );
         })}
       </div>
@@ -176,7 +176,7 @@ export default function CatalogDocumentation({
                   </tbody>
                 </table>
               ) : (
-                <div className="p-4 text-xs text-[var(--text-muted)]">{t("catalog.noFieldsDesc")}</div>
+                <div className="p-4 text-xs text-[var(--text-muted)]">{t(definition.explicitFields ? "workbench.noVisibleFields" : "workbench.dynamicFields")}</div>
               )}
             </Panel>
           </div>
@@ -199,7 +199,7 @@ export default function CatalogDocumentation({
               <span className="text-[var(--text-muted)]">{t("catalog.mcpToolName")}:</span>
               <Badge tone="accent">{toolName}</Badge>
               <span className="text-[var(--text-muted)]">{t("catalog.mcpEndpoint")}:</span>
-              <code className="font-mono text-[var(--text-primary)]">{`${dataPlaneBase}/mcp`}</code>
+              <code className="font-mono text-[var(--text-primary)]">{mcpUrl}</code>
             </div>
             <pre className="max-h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs text-[var(--accent-fg)]">
               {JSON.stringify(mcpSchema, null, 2)}
@@ -252,7 +252,7 @@ export default function CatalogDocumentation({
           }
         >
           <pre className="max-h-[420px] overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs text-[var(--accent-fg)]">
-            {openApiData ? JSON.stringify(openApiData, null, 2) : t("common.loading")}
+            {openApiData ? JSON.stringify(openApiData, null, 2) : t(openApiFailed ? "common.loadFailed" : "common.loading")}
           </pre>
         </Panel>
       )}

@@ -14,6 +14,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
+	"github.com/bastionsql/bastionsql/internal/observability"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/bastionsql/bastionsql/internal/surface/mcptransport"
@@ -195,7 +196,8 @@ func (h *Handler) listTools(ctx context.Context, consumerID, env, mode string) (
 			"properties": map[string]any{
 				"apiId": map[string]any{"type": "string"}, "params": map[string]any{"type": "object"},
 				"fields": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "cursor": map[string]any{"type": "string"},
-				"mode": map[string]any{"type": "string", "enum": []string{"consume", "dry-run"}}, "idempotencyKey": map[string]any{"type": "string"}, "approvalTicketId": map[string]any{"type": "string"},
+				"expectedRelease": map[string]any{"type": "string"}, "expectedConsumer": map[string]any{"type": "string"},
+				"mode": map[string]any{"type": "string", "enum": []string{"consume", "dry-run", "smoke"}}, "idempotencyKey": map[string]any{"type": "string"}, "approvalTicketId": map[string]any{"type": "string"},
 			},
 		}},
 	}, nil
@@ -223,9 +225,9 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 			return mcptransport.ToolError(err, true)
 		}
 		if rt != nil && rt.IR != nil {
-			if b, bErr := h.execSvc.Catalog().GetBindingCached(ctx, consumer.ID, rt.APIID, env); bErr == nil && b != nil && b.RevokedAt == nil && (b.ExpiresAt == nil || !b.ExpiresAt.Before(time.Now().UTC())) {
+			if b, bErr := h.execSvc.Catalog().GetBindingCached(ctx, consumer.ID, rt.APIID, env); bErr == nil && b.ActiveAt(time.Now()) {
 				eff := contract.ProjectEffectiveFields(rt.IR, env, b.AllowedFields, b.RateLimitPerMin)
-				return mcptransport.ToolOK(map[string]any{"apiId": rt.IR.APIID, "toolName": rt.IR.ToolName, "kind": rt.IR.Kind, "params": rt.IR.Params, "effectiveFields": eff.EffectiveFields, "limits": rt.IR.Limits, "agentic": rt.IR.Agentic})
+				return mcptransport.ToolOK(toConsumerContractDTO(eff))
 			}
 		}
 		return mcptransport.ToolError(berr.New(berr.CodeForbidden, fmt.Sprintf("API %q is not authorized or does not exist", apiID)), true)
@@ -254,7 +256,11 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 			}
 			p[k] = v
 		}
-		return h.invokeBoundAPI(ctx, consumer, consumerToken, env, delegatedToken, sessionID, apiID, rt, p, args)
+		meta := map[string]any{}
+		for _, k := range []string{"fields", "cursor", "mode", "idempotencyKey", "approvalTicketId"} {
+			meta[k] = args[k]
+		}
+		return h.invokeBoundAPI(ctx, consumer, consumerToken, env, delegatedToken, sessionID, apiID, rt, p, meta)
 	}
 }
 
@@ -263,10 +269,13 @@ func (h *Handler) invokeBoundAPI(ctx context.Context, consumer *store.ConsumerRe
 	resp, err := h.execSvc.ExecuteConsume(ctx, engine.ConsumeRequest{
 		CredentialToken: consumerToken, ConsumerOverride: consumer, ClientIP: clientIPFromContext(ctx), APIID: apiID, Environment: env, Channel: "mcp",
 		CompiledRouteOverride: rt, Params: paramsMap, RequestedFields: mcptransport.StringSliceArg(metaArgs, "fields"), DelegatedUserToken: delegatedToken,
+		ExpectedRelease: str("expectedRelease"), ExpectedConsumer: str("expectedConsumer"),
 		IdempotencyKey: str("idempotencyKey"), ApprovalTicketID: str("approvalTicketId"), AgentSessionID: sessionID, Cursor: str("cursor"), Mode: str("mode"),
 	})
 	if err != nil {
-		return mcptransport.ToolError(err, true)
+		result := mcptransport.ToolError(err, true)
+		result["traceId"] = observability.FromContext(ctx).TraceID
+		return result
 	}
 	return mcptransport.ToolOK(resp)
 }
@@ -316,7 +325,7 @@ func (h *Handler) loadContracts(ctx context.Context, consumerID, env string) ([]
 		if rt.IR == nil {
 			continue
 		}
-		if b, err := h.execSvc.Catalog().GetBindingCached(ctx, consumerID, rt.APIID, env); err == nil && b != nil && b.RevokedAt == nil {
+		if b, err := h.execSvc.Catalog().GetBindingCached(ctx, consumerID, rt.APIID, env); err == nil && b.ActiveAt(time.Now()) {
 			out = append(out, contract.ProjectEffectiveFields(rt.IR, env, b.AllowedFields, b.RateLimitPerMin))
 		}
 	}

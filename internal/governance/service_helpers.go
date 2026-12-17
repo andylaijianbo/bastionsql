@@ -3,6 +3,7 @@ package governance
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -15,6 +16,14 @@ import (
 
 func (s *Service) runAcceptance(ctx context.Context, env string, capIR *contract.CapabilityIR, cases []AcceptanceCase) AcceptanceReport {
 	rep := AcceptanceReport{ExecutedAt: time.Now().UTC(), Passed: true, Cases: make([]AcceptanceCaseResult, 0, len(cases))}
+	if capIR.Workflow != nil {
+		var err error
+		ctx, rep.Dependencies, err = s.pinWorkflowDependencies(ctx, capIR.Workflow, env)
+		if err != nil {
+			rep.Passed, rep.Error = false, err.Error()
+			return rep
+		}
+	}
 	if len(cases) == 0 {
 		rep.Passed = false
 		rep.Error = "no acceptance cases configured; add at least one case before proposing or activating"
@@ -35,7 +44,7 @@ func (s *Service) runAcceptance(ctx context.Context, env string, capIR *contract
 		if c.OBOUserID != "" {
 			oboUser, _ = s.store.GetAccount(ctx, c.OBOUserID)
 		}
-		dryRun := c.DryRun || capIR.Kind == contract.KindSQLWrite
+		dryRun := c.DryRun || capIR.Kind == contract.KindSQLWrite || capIR.Kind == contract.KindHTTPUpstream
 		httpStatus, httpPayload, httpErr := runner.InvokeHTTP(ctx, env, capIR, c.Params, c.Fields, oboUser, dryRun)
 		httpOK := httpErr == nil && httpStatus >= 200 && httpStatus < 300
 		if httpErr == nil && httpPayload != nil {
@@ -64,7 +73,7 @@ func (s *Service) runAcceptance(ctx context.Context, env string, capIR *contract
 		if !mcpPass {
 			errs = append(errs, "mcp: "+mcpMsg)
 		}
-		rep.Cases = append(rep.Cases, AcceptanceCaseResult{Name: c.Name, Passed: casePass, HTTPStatus: httpStatus, HTTPOK: httpOK, MCPOK: mcpOK, Error: strings.Join(errs, "; ")})
+		rep.Cases = append(rep.Cases, AcceptanceCaseResult{Name: c.Name, Passed: casePass, HTTPPassed: &httpPass, MCPPassed: &mcpPass, HTTPStatus: httpStatus, HTTPOK: httpOK, MCPOK: mcpOK, Error: strings.Join(errs, "; ")})
 	}
 	return rep
 }
@@ -92,7 +101,10 @@ func dedupeStrings(in []string) []string {
 }
 func (s *Service) appendAudit(ctx context.Context, actorID, action, resType, resID, summary string, meta map[string]any) {
 	metaBytes, _ := json.Marshal(meta)
-	_, _ = s.store.AppendAudit(ctx, audit.Event{EventID: ids.New("evt_", 16), ActorID: actorID, Action: action, ResourceType: resType, ResourceID: resID, Summary: summary, MetadataJSON: string(metaBytes)})
+	_, err := s.store.AppendAudit(ctx, audit.Event{EventID: ids.New("evt_", 16), ActorID: actorID, Action: action, ResourceType: resType, ResourceID: resID, Summary: summary, MetadataJSON: string(metaBytes)})
+	if err != nil {
+		slog.Error("Append governance audit event", "action", action, "resource", resID, "error", err)
+	}
 }
 func (s *Service) auditPublish(ctx context.Context, actorID, action, resType, resID, summary string, auditMeta map[string]any, evType, apiID, env string, evPayload map[string]any) {
 	s.appendAudit(ctx, actorID, action, resType, resID, summary, auditMeta)

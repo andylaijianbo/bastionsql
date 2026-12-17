@@ -1,207 +1,147 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Moon, Search, Sun } from "lucide-react";
-import type { APIListItem } from "../../api/client";
+import { Search } from "lucide-react";
+import type { APIListItem, PublishedAPIItem, ReleaseEnvironment } from "../../api/client";
 import type { SupportedLocale } from "../../i18n";
 import type { ThemeMode } from "../../theme";
-import type { TabId } from "../../App";
-import { btnSecondaryCls } from "../ui";
+import type { TabId, WorkbenchRoute } from "./route";
 import type { NavItem } from "./types";
+import QueryError from "../QueryError";
 
 interface CommandPaletteProps {
-  open: boolean;
+  route: WorkbenchRoute;
   navItems: NavItem[];
-  apis: APIListItem[];
+  apis: PublishedAPIItem[];
+  editableApis?: APIListItem[];
+  loading: boolean;
+  queries: Parameters<typeof QueryError>[0]["queries"];
   theme: ThemeMode;
   locale: SupportedLocale;
   onClose: () => void;
-  onNavigate: (tab: TabId, apiId?: string) => void;
+  onNavigate: (tab: TabId, apiId?: string, env?: ReleaseEnvironment) => void;
   onToggleTheme: () => void;
   onToggleLanguage: () => void;
 }
 
+interface Command {
+  id: string;
+  label: string;
+  detail?: string;
+  icon?: ReactNode;
+  run: () => void;
+}
+
+function parseCommand(input: string) {
+  const text = input.trim().toLowerCase();
+  const match = /^(?:(try|sandbox|edit|docs)(?:\s+|$)|(试调|编辑|文档)\s*)/.exec(text);
+  const verb = match?.[1] || match?.[2];
+  const action = verb === "edit" || verb === "编辑" ? "edit" : verb === "docs" || verb === "文档" ? "docs" : verb ? "try" : undefined;
+  return { action, term: match ? text.slice(match[0].length).trim() : text };
+}
+
 export default function CommandPalette({
-  open,
-  navItems,
-  apis,
-  theme,
-  locale,
-  onClose,
-  onNavigate,
-  onToggleTheme,
-  onToggleLanguage,
+  route, navItems, apis, editableApis, loading, queries, theme, locale, onClose, onNavigate, onToggleTheme, onToggleLanguage,
 }: CommandPaletteProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (open) setQuery("");
-  }, [open]);
-
-  const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const views = navItems.filter((item) => !q || item.label.toLowerCase().includes(q) || item.id.includes(q));
-    const matchedApis = apis.filter(
-      (a) =>
-        !q ||
-        a.id.toLowerCase().includes(q) ||
-        (a.name || "").toLowerCase().includes(q) ||
-        (a.definition?.api.path || "").toLowerCase().includes(q)
-    );
-    return { views, apis: matchedApis.slice(0, 8) };
-  }, [query, navItems, apis]);
-
-  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "Tab") {
-      return;
-    }
-    const root = dialogRef.current;
-    if (!root) {
-      return;
-    }
-    const focusables = Array.from(
-      root.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-      )
-    );
-    if (focusables.length === 0) {
-      e.preventDefault();
-      return;
-    }
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    const active = document.activeElement;
-    if (e.shiftKey) {
-      if (active === first || !root.contains(active)) {
-        e.preventDefault();
-        last.focus();
-      }
-      return;
-    }
-    if (active === last || !root.contains(active)) {
-      e.preventDefault();
-      first.focus();
-    }
-  };
-
-  if (!open) {
-    return null;
+  const dialog = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const { action, term } = parseCommand(query);
+  const env = route.env || "prod";
+  const matches = (...values: (string | undefined)[]) => values.some((v) => v?.toLowerCase().includes(term));
+  const release = apis.find((api) => api.id === route.apiId && api.environment === env);
+  const currentCommands: Command[] = [];
+  const openSandbox = (item: PublishedAPIItem): Command => ({
+    id: `try-${item.id}@${item.environment}`, label: t("interaction.tryApi", { name: item.name || item.id }),
+    detail: `${item.environment} · v${item.activeReleaseNo}`, run: () => onNavigate("consumers", item.id, item.environment),
+  });
+  const editDraft = (item: APIListItem): Command => ({
+    id: `edit-${item.id}`, label: t("directory.edit", { name: item.name || item.id }), detail: env,
+    run: () => onNavigate("studio", item.id, env),
+  });
+  if (!query.trim() && route.apiId) {
+    if (release && route.tab !== "consumers" && (!route.version || Number(route.version) === release.activeReleaseNo)) currentCommands.push(openSandbox(release));
+    if (release && route.tab !== "catalog") currentCommands.push({
+      id: "current-docs", label: t("interaction.openDocs", { name: release.name || release.id }), detail: env,
+      run: () => onNavigate("catalog", release.id, env),
+    });
+    const draft = editableApis?.find((api) => api.id === route.apiId);
+    if (draft && route.tab !== "studio") currentCommands.push(editDraft(draft));
   }
 
+  const published = (action === "edit" ? [] : apis)
+    .filter((api) => matches(api.id, api.name, api.contract.api.path, api.environment, `${api.id}@${api.environment}`))
+    .sort((a, b) => Number(b.environment === env) - Number(a.environment === env))
+    .slice(0, 12);
+  const themeLabel = t(theme === "dark" ? "themeLight" : "themeDark");
+  const languageLabel = t("interaction.switchLanguage");
+  const groups: { title: string; commands: Command[] }[] = [
+    { title: t("interaction.currentApi"), commands: currentCommands },
+    { title: t("commandPalette.apisHeading"), commands: published.map((api) => action === "try" ? openSandbox(api) : ({
+      id: `docs-${api.id}@${api.environment}`, label: api.name || api.id, detail: `${api.contract.api.path} · ${api.environment}`,
+      run: () => onNavigate("catalog", api.id, api.environment),
+    })) },
+    { title: t("nav.studio"), commands: (action === "edit" || (!action && term) ? editableApis || [] : [])
+      .filter((api) => matches(api.id, api.name, api.draftDefinition?.api.path, api.definition?.api.path)).slice(0, 8).map(editDraft) },
+    { title: t("commandPalette.viewsHeading"), commands: (action ? [] : navItems)
+      .filter((item) => matches(item.label, item.id)).map((item) => ({ id: item.id, label: item.label, icon: item.icon, run: () => onNavigate(item.id) })) },
+    { title: t("commandPalette.actionsHeading"), commands: action ? [] : [
+      { id: "theme", label: themeLabel, terms: ["theme", "主题"], run: onToggleTheme },
+      { id: "language", label: languageLabel, terms: ["language", "语言", locale === "en" ? "中文" : "English"], run: onToggleLanguage },
+    ].filter((item) => matches(item.label, ...item.terms)).map((item) => ({ ...item, run: () => { item.run(); onClose(); } })) },
+  ];
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || !dialog.current) return;
+    const buttons = Array.from(dialog.current.querySelectorAll<HTMLButtonElement>("button[data-command]"));
+    const current = document.activeElement;
+    const index = buttons.findIndex((button) => button === current);
+    if (event.key === "Enter" && current === search.current) {
+      event.preventDefault();
+      buttons[0]?.click();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (event.key === "ArrowDown") (buttons[index + 1] || search.current)?.focus();
+      else (index === -1 ? buttons.at(-1) : buttons[index - 1] || search.current)?.focus();
+    } else if (event.key === "Tab") {
+      const stops = dialog.current.querySelectorAll<HTMLElement>("input, button:not([disabled])");
+      const first = stops[0], last = stops[stops.length - 1];
+      if (event.shiftKey && current === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && current === last) { event.preventDefault(); first?.focus(); }
+    }
+  };
+  const empty = groups.every((group) => !group.commands.length);
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-4 pt-20 backdrop-blur-xs"
-      onClick={onClose}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("commandPalette.trigger")}
-        onKeyDown={handleKeyDown}
-        style={{ boxShadow: "var(--shadow-card)" }}
-        className="w-full max-w-lg overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
-          <Search className="h-4 w-4 text-[var(--text-muted)]" />
-          <input
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("commandPalette.placeholder")}
-            className="w-full bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-          />
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-muted)]"
-          >
-            ESC
-          </button>
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-3 pt-[min(10vh,5rem)]" onClick={onClose}>
+      <div ref={dialog} role="dialog" aria-modal="true" aria-label={t("commandPalette.trigger")} onKeyDown={handleKeyDown}
+        className="flex max-h-[82dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl"
+        onClick={(event) => event.stopPropagation()}>
+        <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
+          <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+          <input ref={search} autoFocus value={query} onChange={(event) => setQuery(event.target.value)}
+            aria-label={t("commandPalette.trigger")} aria-describedby="command-usage" placeholder={t("commandPalette.placeholder")}
+            className="min-w-0 flex-1 bg-transparent p-1.5 text-sm text-[var(--text-primary)]" />
+          <button type="button" aria-label={t("common.close")} onClick={onClose}
+            className="rounded border border-[var(--border-subtle)] px-2 py-1 font-mono text-xs text-[var(--text-muted)]">Esc</button>
         </div>
-        <div className="max-h-80 space-y-3 overflow-y-auto p-2.5">
-          {matches.views.length > 0 && (
-            <div>
-              <div className="px-2 py-1 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                {t("commandPalette.viewsHeading")}
-              </div>
-              <div className="space-y-0.5">
-                {matches.views.map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => onNavigate(v.id)}
-                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                  >
-                    <span className="flex items-center gap-2">
-                      {v.icon}
-                      <span>{v.label}</span>
-                    </span>
-                    <span className="font-mono text-xs text-[var(--text-muted)]">#{v.id}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {matches.apis.length > 0 && (
-            <div>
-              <div className="px-2 py-1 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                {t("commandPalette.apisHeading")}
-              </div>
-              <div className="space-y-0.5">
-                {matches.apis.map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    onClick={() => onNavigate("studio", a.id)}
-                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                  >
-                    <span className="truncate font-medium">{a.name || a.id}</span>
-                    <span className="ml-2 shrink-0 font-mono text-xs text-[var(--accent-fg)]">
-                      {a.definition?.api.path || a.id}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div>
-            <div className="px-2 py-1 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              {t("commandPalette.actionsHeading")}
-            </div>
-            <div className="grid grid-cols-2 gap-1.5 px-1">
-              <button
-                type="button"
-                onClick={() => {
-                  onToggleTheme();
-                  onClose();
-                }}
-                className={`${btnSecondaryCls} justify-start`}
-              >
-                {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-                {theme === "dark" ? t("themeLight") : t("themeDark")}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onToggleLanguage();
-                  onClose();
-                }}
-                className={`${btnSecondaryCls} justify-start`}
-              >
-                {locale === "en" ? "Switch to 中文" : "Switch to EN"}
-              </button>
-            </div>
-          </div>
-
-          {matches.views.length === 0 && matches.apis.length === 0 && (
-            <div className="py-4 text-center text-xs text-[var(--text-muted)]">{t("commandPalette.noMatches")}</div>
-          )}
+        <div className="min-h-0 space-y-3 overflow-y-auto p-2">
+          <QueryError queries={queries} />
+          {groups.filter((group) => group.commands.length).map((group) => (
+            <section key={group.title} aria-label={group.title}>
+              <h3 className="px-2 py-1 text-xs font-semibold text-[var(--text-muted)]">{group.title}</h3>
+              {group.commands.map((command) => (
+                <button key={command.id} data-command type="button" onClick={command.run}
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--accent-soft)]">
+                  <span className="flex min-w-0 items-center gap-2">{command.icon}<span className="break-words">{command.label}</span></span>
+                  {command.detail && <span className="max-w-[48%] truncate font-mono text-[var(--text-secondary)]" title={command.detail}>{command.detail}</span>}
+                </button>
+              ))}
+            </section>
+          ))}
+          {loading && <p role="status" className="px-2 py-1 text-xs">{t("common.loading")}</p>}
+          {empty && !loading && !queries.some((q) => q.isError) && <p role="status" className="px-2 py-3 text-xs">{t("commandPalette.noMatches")}</p>}
         </div>
+        <p id="command-usage" className="border-t border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--text-secondary)]">{t("interaction.commandsHint")}</p>
       </div>
     </div>
   );

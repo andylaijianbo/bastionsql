@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { FileCheck2, KeyRound } from "lucide-react";
 import type { QueueTab } from "./types";
+import { TabButton } from "../ui";
 
 interface GovernanceQueueTabsProps {
   queueTab: QueueTab;
@@ -30,21 +31,17 @@ export default function GovernanceQueueTabs({
       aria-label={t("governance.queueTypeLabel")}
       className="flex w-fit flex-wrap gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
     >
-      <button
-        type="button"
-        role="tab"
-        aria-selected={queueTab === "candidates"}
+      <TabButton
+        selected={queueTab === "candidates"}
         onClick={() => onQueueTabChange("candidates")}
         className={tabClass(queueTab === "candidates")}
       >
         <FileCheck2 className="h-3.5 w-3.5" />
         <span>{t("governance.tabCandidates")}</span>
         <span className="tabular-nums font-mono text-xs opacity-80">{candidateCount}</span>
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={queueTab === "requests"}
+      </TabButton>
+      <TabButton
+        selected={queueTab === "requests"}
         onClick={() => onQueueTabChange("requests")}
         className={tabClass(queueTab === "requests")}
       >
@@ -55,7 +52,7 @@ export default function GovernanceQueueTabs({
             {pendingAccessCount}
           </span>
         )}
-      </button>
+      </TabButton>
     </div>
   );
 }

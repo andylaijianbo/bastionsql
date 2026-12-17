@@ -84,12 +84,16 @@ func isDataPlaneEvent(evType string) bool {
 }
 
 func (s *Store) bump(ctx context.Context, evType, apiID, consID, env string) {
+	s.bumpEvent(ctx, store.DomainEvent{Type: evType, APIID: apiID, ConsumerID: consID, Environment: env})
+}
+func (s *Store) bumpEvent(ctx context.Context, event store.DomainEvent) {
 	s.mutSeq.Add(1)
-	if isDataPlaneEvent(evType) {
+	if isDataPlaneEvent(event.Type) {
 		s.dataSeq.Add(1)
 	}
 	if s.bus != nil {
-		_ = s.bus.Publish(ctx, store.DomainEvent{Type: evType, APIID: apiID, ConsumerID: consID, Environment: env, EmittedAt: time.Now().UTC()})
+		event.EmittedAt = time.Now().UTC()
+		_ = s.bus.Publish(ctx, event)
 	}
 }
 func (s *Store) execBump(ctx context.Context, evType, apiID, consID, env, q string, args ...any) error {

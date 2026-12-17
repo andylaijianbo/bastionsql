@@ -1,7 +1,31 @@
-import { useState, type ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { AlertTriangle, Check, CheckCircle2, Copy, XCircle } from "lucide-react";
 
 export type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger" | "violet";
+
+function moveBetweenTabs(event: KeyboardEvent<HTMLButtonElement>) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing ||
+      !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  const list = event.currentTarget.closest('[role="tablist"]');
+  if (!list) return;
+  const tabs = Array.from(list.querySelectorAll<HTMLButtonElement>('button[role="tab"]:enabled'));
+  const index = tabs.indexOf(event.currentTarget);
+  if (index === -1) return;
+  let next = 0;
+  if (event.key === "End") next = tabs.length - 1;
+  if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+  if (event.key === "ArrowLeft") next = (index + tabs.length - 1) % tabs.length;
+  event.preventDefault();
+  tabs[next].focus();
+  tabs[next].click();
+}
+
+export function TabButton({ selected, onClick, className, children }: {
+  selected: boolean; onClick: () => void; className: string; children: ReactNode;
+}) {
+  return <button type="button" role="tab" aria-selected={selected} tabIndex={selected ? 0 : -1}
+    onKeyDown={moveBetweenTabs} onClick={onClick} className={className}>{children}</button>;
+}
 
 const badgeToneStyle: Record<BadgeTone, string> = {
   neutral:

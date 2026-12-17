@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Search } from "lucide-react";
-import { inputCls } from "../ui";
+import { TabButton, inputCls } from "../ui";
 import type { FilterState, QueueTab } from "./types";
 
 const FILTER_STATES: FilterState[] = ["ALL", "PROPOSED", "APPROVED", "ACTIVATED", "REJECTED"];
@@ -35,11 +35,9 @@ export default function GovernanceFilterBar({
           {FILTER_STATES.map((state) => {
             const active = stateFilter === state;
             return (
-              <button
+              <TabButton
                 key={state}
-                type="button"
-                role="tab"
-                aria-selected={active}
+                selected={active}
                 onClick={() => onStateFilterChange(state)}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                   active
@@ -49,7 +47,7 @@ export default function GovernanceFilterBar({
               >
                 <span>{state === "ALL" ? t("common.all") : state}</span>
                 <span className="tabular-nums font-mono text-xs opacity-75">{counts[state]}</span>
-              </button>
+              </TabButton>
             );
           })}
         </div>

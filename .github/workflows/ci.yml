@@ -69,6 +69,9 @@ jobs:
             exit 1
           fi
 
+      - name: Verify the CLI publishing and consumer workflow
+        run: python3 scripts/acceptance/cli-workflow.py ./bastionsql
+
       - name: Verify standalone binary in empty temp directory
         run: |
           set -euo pipefail

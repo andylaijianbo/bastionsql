@@ -210,7 +210,7 @@ func TestCLIVersionInitAndDiff(t *testing.T) {
 		t.Fatalf("init failed: err=%v out=%s", err, out)
 	}
 	ordersPath := filepath.Join(projDir, "apis", "orders.yaml")
-	if out, err := runCLI(t, "api", "lint", ordersPath, "--dialect", "sqlite"); err != nil || !strings.Contains(out, "LINT PASS: commerce-orders") {
+	if out, err := runCLI(t, "api", "lint", ordersPath, "--dialect", "sqlite"); err != nil || !strings.Contains(out, "LINT PASS: starter-orders") {
 		t.Fatalf("starter orders.yaml failed api lint: err=%v out=%s", err, out)
 	}
 

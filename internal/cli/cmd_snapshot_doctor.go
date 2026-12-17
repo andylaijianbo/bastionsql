@@ -91,8 +91,8 @@ func newDoctorCmd(opts *cliOpts) *cobra.Command {
 			var checks []checkItem
 			failed := false
 
-			cfgPath, _ := configFilePath()
-			cliCfg := loadCLIConfig()
+			cfgPath, _ := contextPath(opts.Context)
+			cliCfg := opts.profile
 			if cliCfg.Server != "" || cliCfg.Token != "" {
 				checks = append(checks, checkItem{Check: "cli_config", Status: "PASS", Detail: fmt.Sprintf("%s (server=%s, account=%s)", cfgPath, cliCfg.Server, cliCfg.Account)})
 			} else {

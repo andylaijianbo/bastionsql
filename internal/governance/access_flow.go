@@ -98,41 +98,18 @@ func (s *Service) ReviewAccessRequest(ctx context.Context, actor *store.AccountR
 	if req == nil {
 		return nil, nil, berr.New(berr.CodeNotFound, fmt.Sprintf("Access request %q not found", reqID))
 	}
-	if req.State != "PENDING" {
-		return nil, nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Access request %q in state %q has already been reviewed", reqID, req.State))
-	}
 	if !s.allowSelfApproval && actor.ID == req.RequestedBy {
 		return nil, nil, berr.New(berr.CodeForbidden, "Separation of duties violation: requester cannot self-approve this access request")
 	}
 	norm := strings.ToLower(strings.TrimSpace(decision))
-	var nextState, evType string
+	var nextState string
 	switch norm {
 	case "", "approve", "approved":
-		nextState, evType = "APPROVED", "access_request.approved"
+		nextState = "APPROVED"
 	case "reject", "rejected":
-		nextState, evType = "REJECTED", "access_request.rejected"
+		nextState = "REJECTED"
 	default:
 		return nil, nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported access request decision %q", decision))
 	}
-	var binding *store.AccessBindingRecord
-	var bindingID string
-	if nextState == "APPROVED" {
-		b := store.AccessBindingRecord{
-			ID: ids.New("bind_", 16), ConsumerID: req.ConsumerID, APIID: req.APIID, Environment: req.Environment,
-			AllowedFields: req.RequestedFields, RateLimitPerMin: req.RateLimitPerMin, ApprovedBy: actor.ID,
-		}
-		if err := s.store.UpsertBinding(ctx, b); err != nil {
-			return nil, nil, err
-		}
-		bindingID = b.ID
-		binding, _ = s.store.GetBinding(ctx, req.ConsumerID, req.APIID, req.Environment)
-	}
-	if err := s.store.ReviewAccessRequest(ctx, req.ID, nextState, actor.ID, strings.TrimSpace(comment), bindingID); err != nil {
-		return nil, nil, err
-	}
-	s.auditPublish(ctx, actor.ID, evType, "access_request", req.ID, "Consumer access request "+strings.ToLower(nextState),
-		map[string]any{"consumerId": req.ConsumerID, "apiId": req.APIID, "environment": req.Environment, "bindingId": bindingID, "comment": comment},
-		evType, req.APIID, req.Environment, map[string]any{"requestId": req.ID, "state": nextState, "bindingId": bindingID})
-	updated, err := s.store.GetAccessRequest(ctx, req.ID)
-	return updated, binding, err
+	return s.store.DecideAccessRequest(ctx, req.ID, nextState, actor.ID, strings.TrimSpace(comment))
 }

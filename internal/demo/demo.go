@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
@@ -27,29 +28,52 @@ const (
 	DemoBobOBOToken       = "bsql_a_demo_bob_01"
 	DemoAdminToken        = "bsql_a_demo_admin_01"
 	DemoDatasourceID      = "demo-commerce"
+	devDatasourceID       = "demo-commerce-dev"
 )
 
 type SeededInfo struct {
 	BusinessDB              *sql.DB
+	devBusinessDB           *sql.DB
 	Datasource, PendingCand string
 }
 
-func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*SeededInfo, error) {
+// Close releases the connections keeping each environment's in-memory database alive.
+func (s *SeededInfo) Close() error {
+	return errors.Join(s.BusinessDB.Close(), s.devBusinessDB.Close())
+}
+
+func seedBusinessDatasource(ctx context.Context, st store.Store, id, name, env string) (*sql.DB, error) {
 	bizDSN := fmt.Sprintf("file:bastion_demo_biz_%s?mode=memory&cache=shared", ids.Hex(6))
 	bizDB, err := sql.Open("sqlite", bizDSN)
 	if err != nil {
 		return nil, fmt.Errorf("open demo business sqlite: %w", err)
 	}
 	bizDB.SetMaxOpenConns(1)
-	fail := func(err error) (*SeededInfo, error) { _ = bizDB.Close(); return nil, err }
 	if err := initBusinessTables(ctx, bizDB); err != nil {
-		return fail(err)
+		_ = bizDB.Close()
+		return nil, err
 	}
 	if err := st.UpsertDatasource(ctx, store.DatasourceRecord{
-		ID: DemoDatasourceID, Name: "Commerce Demo SQLite", Dialect: "sqlite", Environment: "prod", Status: "healthy", OwnerTeam: "commerce",
+		ID: id, Name: name, Dialect: "sqlite", Environment: env, Status: "healthy", OwnerTeam: "commerce",
 	}, store.DatasourceConnection{RawPath: bizDSN}); err != nil {
-		return fail(err)
+		_ = bizDB.Close()
+		return nil, err
 	}
+	return bizDB, nil
+}
+
+func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*SeededInfo, error) {
+	prodDB, err := seedBusinessDatasource(ctx, st, DemoDatasourceID, "Commerce Demo SQLite", "prod")
+	if err != nil {
+		return nil, err
+	}
+	devDB, err := seedBusinessDatasource(ctx, st, devDatasourceID, "Commerce Dev SQLite", "dev")
+	if err != nil {
+		_ = prodDB.Close()
+		return nil, err
+	}
+	seeded := &SeededInfo{BusinessDB: prodDB, devBusinessDB: devDB, Datasource: DemoDatasourceID}
+	fail := func(err error) (*SeededInfo, error) { _ = seeded.Close(); return nil, err }
 	pwHash, err := authn.HashPassword(DemoPassword)
 	if err != nil {
 		return fail(err)
@@ -93,14 +117,24 @@ func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*Seeded
 	}
 	defs := demoAPIDefinitions()
 	for _, item := range defs {
-		defBytes, _ := json.Marshal(item.Def)
-		defHash, _ := hash.DefinitionHash(item.Def)
 		if err := st.UpsertAPI(ctx, store.APIRecord{
 			ID: item.Def.API.ID, Name: item.Def.API.Name, OwnerTeam: "commerce", OwnerID: "author", ActiveReleaseNo: 1, AcceptanceCases: item.AcceptanceJSON,
 		}); err != nil {
 			return fail(err)
 		}
 		for _, env := range []string{"dev", "prod"} {
+			def := item.Def
+			if env == "dev" {
+				def.API.DataSource = devDatasourceID
+			}
+			defBytes, err := json.Marshal(def)
+			if err != nil {
+				return fail(err)
+			}
+			defHash, err := hash.DefinitionHash(def)
+			if err != nil {
+				return fail(err)
+			}
 			if err := st.CreateRelease(ctx, store.ReleaseRecord{
 				APIID: item.Def.API.ID, ReleaseNo: 1, Environment: env, DefinitionJSON: defBytes, DefinitionHash: defHash, CreatedBy: "admin",
 			}); err != nil {
@@ -120,7 +154,6 @@ func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*Seeded
 			return fail(err)
 		}
 	}
-	pendingCandID := ""
 	if gov != nil {
 		authorAcc, _ := st.GetAccount(ctx, "author")
 		v2 := defs[2].Def
@@ -130,7 +163,7 @@ func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*Seeded
 		}
 		v2.SQL = "SELECT id, name, email, phone, region FROM customers WHERE region = COALESCE(:region, region) ORDER BY id ASC"
 		if cand, _, pErr := gov.ProposeCandidate(ctx, authorAcc, governance.ViaHTTP, "customer-profiles", "prod", v2, nil); pErr == nil && cand != nil {
-			pendingCandID = cand.ID
+			seeded.PendingCand = cand.ID
 		}
 		if bobAcc, _ := st.GetAccount(ctx, "bob"); bobAcc != nil {
 			_, _ = gov.SubmitAccessRequest(ctx, bobAcc, "demo-orders-reader", "regional-orders", "prod",
@@ -138,12 +171,12 @@ func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*Seeded
 		}
 		for _, comp := range demoComponents() {
 			if cErr := st.UpsertComponent(ctx, comp); cErr != nil {
-				return nil, fmt.Errorf("seed demo component %s: %w", comp.ID, cErr)
+				return fail(fmt.Errorf("seed demo component %s: %w", comp.ID, cErr))
 			}
 		}
 	}
 	_ = st.EventBus().Publish(ctx, store.DomainEvent{Type: "release.activated"})
-	return &SeededInfo{BusinessDB: bizDB, Datasource: DemoDatasourceID, PendingCand: pendingCandID}, nil
+	return seeded, nil
 }
 
 func demoComponents() []store.ComponentRecord {
@@ -232,32 +265,32 @@ func demoAPIDefinitions() []demoAPIItem {
 			Def: contract.APIDefinition{
 				API: contract.APIMeta{
 					ID: "commerce-orders", Name: "Commerce Orders Query", Description: "List paid or shipped commerce orders with masked customer emails and keyset pagination.",
-					Kind: contract.KindSQLRead, Toolset: "commerce", Method: "GET", Path: "/commerce/orders", DataSource: DemoDatasourceID, Limits: lim,
+					Kind: contract.KindSQLRead, BusinessDomain: "Orders", Toolset: "commerce", Method: "GET", Path: "/commerce/orders", DataSource: DemoDatasourceID, Limits: lim,
 					Pagination: &contract.PaginationConfig{Mode: "keyset", DefaultPageSize: 3, MaxPageSize: 50, OrderBy: []contract.OrderBySpec{{Column: "id", Direction: "ASC"}}},
 				},
 				SQL:    `SELECT id, order_no, customer_email, status, total_cents, region, created_at FROM orders WHERE (:status = '' OR status = :status)`,
 				Params: []params.ParamDef{{Name: "status", Type: "STRING", Required: false, Default: ""}},
 				Fields: []contract.FieldDef{fld("id", "INTEGER"), fld("order_no", "TEXT"), masked("customer_email", "email"), fld("status", "TEXT"), fld("total_cents", "INTEGER"), fld("region", "TEXT"), fld("created_at", "TEXT")},
 			},
-			AcceptanceJSON: `[{"name":"list-paid-orders","params":{"status":"paid"},"expectMinRows":1}]`,
+			AcceptanceJSON: `[{"name":"list-paid-orders","params":{"status":"paid"},"expectMinRows":1,"expectValues":{"status":"paid"},"expectTypes":{"id":"integer"},"expectMasked":{"customer_email":"email"}}]`,
 		},
 		{
 			Def: contract.APIDefinition{
 				API: contract.APIMeta{
 					ID: "regional-orders", Name: "Regional Orders (OBO Row-Scoped)", Description: "Requires human OBO delegation token and automatically filters orders by caller region/department.",
-					Kind: contract.KindSQLRead, Toolset: "commerce", Method: "GET", Path: "/commerce/regional-orders", DataSource: DemoDatasourceID, Limits: lim,
+					Kind: contract.KindSQLRead, BusinessDomain: "Orders", Toolset: "commerce", Method: "GET", Path: "/commerce/regional-orders", DataSource: DemoDatasourceID, Limits: lim,
 					Agentic: &contract.AgenticConfig{OBOEnabled: true, OBORequired: true, RowScope: &contract.RowScopeSpec{RegionColumn: "region"}},
 				},
 				SQL:    `SELECT id, order_no, status, total_cents, region, department FROM orders ORDER BY id ASC`,
 				Fields: []contract.FieldDef{fld("id", "INTEGER"), fld("order_no", "TEXT"), fld("status", "TEXT"), fld("total_cents", "INTEGER"), fld("region", "TEXT"), fld("department", "TEXT")},
 			},
-			AcceptanceJSON: `[{"name":"alice-cn-east-scope","oboUserId":"alice","expectMinRows":1}]`,
+			AcceptanceJSON: `[{"name":"alice-cn-east-scope","oboUserId":"alice","expectMinRows":1,"expectValues":{"region":"cn-east"}},{"name":"delegation-required","expectOk":false,"expectErrorCode":"BASTION_OBO_REQUIRED"}]`,
 		},
 		{
 			Def: contract.APIDefinition{
 				API: contract.APIMeta{
 					ID: "customer-profiles", Name: "Customer Profiles", Description: "Fetch governed customer records with email/phone masking and denied SSN digits.",
-					Kind: contract.KindSQLRead, Toolset: "crm", Method: "GET", Path: "/crm/customers", DataSource: DemoDatasourceID, Limits: lim,
+					Kind: contract.KindSQLRead, BusinessDomain: "Customers", Toolset: "crm", Method: "GET", Path: "/crm/customers", DataSource: DemoDatasourceID, Limits: lim,
 				},
 				SQL:    `SELECT id, name, email, phone, tier, region FROM customers WHERE (:region = '' OR region = :region) ORDER BY id ASC`,
 				Params: []params.ParamDef{{Name: "region", Type: "STRING", Required: false, Default: ""}},
@@ -269,7 +302,7 @@ func demoAPIDefinitions() []demoAPIItem {
 			Def: contract.APIDefinition{
 				API: contract.APIMeta{
 					ID: "inventory-restock", Name: "Inventory Restock (Governed Write)", Description: "Bounded transactional inventory stock adjustment with dry-run, batch threshold, and idempotency.",
-					Kind: contract.KindSQLWrite, Toolset: "inventory", Method: "POST", Path: "/inventory/restock", DataSource: DemoDatasourceID,
+					Kind: contract.KindSQLWrite, BusinessDomain: "Inventory", Toolset: "inventory", Method: "POST", Path: "/inventory/restock", DataSource: DemoDatasourceID,
 					Limits: contract.LimitsConfig{TimeoutMs: 3000, MaxRows: 50, BatchThreshold: 5},
 				},
 				SQL:    `UPDATE inventory SET stock_qty = stock_qty + :delta WHERE sku = :sku`,

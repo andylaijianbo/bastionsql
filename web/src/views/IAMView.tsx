@@ -8,7 +8,7 @@ import IAMPolicyPanel from "../components/iam/IAMPolicyPanel";
 import IAMUsersPanel from "../components/iam/IAMUsersPanel";
 import IAMWebhooksPanel from "../components/iam/IAMWebhooksPanel";
 import { useCan } from "../components/permissions";
-import { NoticeBanner, PageHeader } from "../components/ui";
+import { NoticeBanner, PageHeader, TabButton } from "../components/ui";
 import QueryError from "../components/QueryError";
 
 export default function IAMView({ currentAccountId }: { currentAccountId: string }) {
@@ -143,7 +143,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
         title={t("iam.title")}
         subtitle={t("iam.subtitle")}
         actions={
-          <div role="tablist" className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-1">
+          <div role="tablist" aria-label={t("iam.title")} className="inline-flex flex-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-1">
             {(
               [
                 { id: "users", label: t("iam.tabUsers") },
@@ -152,11 +152,9 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
                 { id: "policy", label: t("iam.tabPolicy") },
               ] as const
             ).map((item) => (
-              <button
+              <TabButton
                 key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === item.id}
+                selected={tab === item.id}
                 onClick={() => setTab(item.id)}
                 className={`rounded-md px-3 py-1 text-xs font-medium transition ${
                   tab === item.id
@@ -165,7 +163,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
                 }`}
               >
                 {item.label}
-              </button>
+              </TabButton>
             ))}
           </div>
         }

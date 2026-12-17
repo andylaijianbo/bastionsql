@@ -38,9 +38,13 @@ func (s *Store) RecordInvocationsBatch(ctx context.Context, batch []store.Invoca
 			if err != nil {
 				return err
 			}
-			args = append(args, inv.ID, nullStr(inv.ConsumerID), nullStr(inv.BindingID), inv.APIID, inv.ReleaseNo, environment.Default(inv.Environment), inv.Channel, inv.Outcome, nullStr(inv.ErrorCode), inv.DurationMs, inv.RowCount, fj, inv.ParamHash, inv.TraceID, now)
+			created := now
+			if !inv.CreatedAt.IsZero() {
+				created = s.timeArg(inv.CreatedAt)
+			}
+			args = append(args, inv.ID, nullStr(inv.ConsumerID), nullStr(inv.BindingID), inv.APIID, inv.ReleaseNo, environment.Default(inv.Environment), inv.Channel, inv.Outcome, nullStr(inv.ErrorCode), inv.DurationMs, inv.RowCount, fj, inv.ParamHash, inv.TraceID, created)
 		}
-		_, err := dbOrTx.ExecContext(ctx, s.q(sb.String()), args...)
+		_, err := dbOrTx.ExecContext(ctx, s.q(sb.String()+" ON CONFLICT(id) DO NOTHING"), args...)
 		return err
 	}
 
@@ -62,9 +66,29 @@ func (s *Store) RecordInvocationsBatch(ctx context.Context, batch []store.Invoca
 	return tx.Commit()
 }
 func (s *Store) ListInvocations(ctx context.Context, apiID string, limit int) ([]store.InvocationRecord, error) {
+	return s.ListInvocationsByTrace(ctx, "", apiID, limit)
+}
+
+func (s *Store) ListRecentConsumers(ctx context.Context, apiID, env string, since time.Time) ([]string, error) {
+	const q = `SELECT DISTINCT consumer_id FROM invocations WHERE api_id = ? AND environment = ? AND created_at >= ? AND release_no > 0 AND channel NOT IN ('workflow-debug','acceptance-step') AND consumer_id IS NOT NULL ORDER BY consumer_id`
+	return queryAll(ctx, s.ro(), s.q(q), func(r rowScanner) (string, error) {
+		var id string
+		err := r.Scan(&id)
+		return id, err
+	}, apiID, environment.Default(env), s.timeArg(since))
+}
+
+func (s *Store) ListInvocationsByTrace(ctx context.Context, traceID, apiID string, limit int) ([]store.InvocationRecord, error) {
 	q, args := `SELECT id, consumer_id, binding_id, api_id, release_no, environment, channel, outcome, error_code, duration_ms, row_count, `+s.textCast("returned_fields_json")+`, param_hash, trace_id, created_at FROM invocations`, []any(nil)
+	var filters []string
 	if apiID != "" {
-		q, args = q+` WHERE api_id = ?`, append(args, apiID)
+		filters, args = append(filters, "api_id = ?"), append(args, apiID)
+	}
+	if traceID != "" {
+		filters, args = append(filters, "trace_id = ?"), append(args, traceID)
+	}
+	if len(filters) > 0 {
+		q += " WHERE " + strings.Join(filters, " AND ")
 	}
 	q += ` ORDER BY created_at DESC`
 	if limit > 0 {
@@ -119,10 +143,33 @@ func (s *Store) PurgeInvocations(ctx context.Context, before time.Time, batch in
 		placeholders[i] = "?"
 		args[i] = id
 	}
-	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM invocations WHERE id IN (`+strings.Join(placeholders, ",")+`)`), args...)
+	tx, err := s.dialect.BeginWriteTx(ctx, s.db)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, s.q(`DELETE FROM invocations WHERE id IN (`+strings.Join(placeholders, ",")+`)`), args...)
 	if err != nil {
 		return 0, err
 	}
 	deleted, _ := res.RowsAffected()
-	return int(deleted), nil
+	if err = s.upsertGap(ctx, tx, "*", "retention", time.Unix(0, 0), before); err != nil {
+		return 0, err
+	}
+	return int(deleted), tx.Commit()
+}
+
+func (s *Store) RecordInvocationGap(ctx context.Context, env string, first, last time.Time) error {
+	return s.upsertGap(ctx, s.db, env, first.UTC().Format(time.DateOnly), first, last)
+}
+func (s *Store) upsertGap(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, env, bucket string, first, last time.Time) error {
+	_, err := db.ExecContext(ctx, s.q("INSERT INTO invocation_gaps(environment,bucket,first_at,last_at) VALUES(?,?,?,?) ON CONFLICT(environment,bucket) DO UPDATE SET first_at=CASE WHEN excluded.first_at<invocation_gaps.first_at THEN excluded.first_at ELSE invocation_gaps.first_at END,last_at=CASE WHEN excluded.last_at>invocation_gaps.last_at THEN excluded.last_at ELSE invocation_gaps.last_at END"), env, bucket, s.timeArg(first), s.timeArg(last))
+	return err
+}
+func (s *Store) InvocationWindowIncomplete(ctx context.Context, env string, start, end time.Time) (bool, error) {
+	var incomplete bool
+	err := s.db.QueryRowContext(ctx, s.q("SELECT EXISTS(SELECT 1 FROM invocation_gaps WHERE environment IN (?, '*') AND last_at>=? AND first_at<?)"), env, s.timeArg(start), s.timeArg(end)).Scan(&incomplete)
+	return incomplete, err
 }

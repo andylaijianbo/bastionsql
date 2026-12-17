@@ -11,6 +11,41 @@
 
 ---
 
+## Install the CLI and publish your first API
+
+Choose the release archive for your OS (`linux`, `darwin`, or `windows`) and CPU (`amd64` or `arm64`). Compare its SHA-256 digest with the matching filename in `checksums.txt`, extract the archive, and put `bastionsql` or `bastionsql.exe` on your PATH. Use `sha256sum` on Linux, `shasum -a 256` on macOS, or `Get-FileHash -Algorithm SHA256` in PowerShell. Run `bastionsql version` to confirm the installation. [Release downloads](https://github.com/andylaijianbo/bastionsql/releases)
+
+Start a local demo in one terminal and leave it running:
+
+```sh
+bastionsql demo --host 127.0.0.1 --port 4174
+```
+
+In a second terminal, use Bash and `jq` to publish a new orders API. The author, reviewer, administrator and consumer below are separate demo identities.
+
+```bash
+export BASTION_SERVER=http://127.0.0.1:4174 BASTION_DATA_SERVER=http://127.0.0.1:4174
+bastionsql init orders-project
+cd orders-project
+bastionsql project lint
+export BASTION_TOKEN=bsql_a_demo_author_01
+bastionsql api apply -f apis/orders.yaml
+bastionsql api debug starter-orders --env prod
+candidate=$(bastionsql api propose starter-orders --env prod -o json | jq -er '.candidate.id')
+bastionsql review acceptance "$candidate"
+export BASTION_TOKEN=bsql_a_demo_reviewer_01
+bastionsql review impact "$candidate"
+bastionsql review approve "$candidate"
+bastionsql review activate "$candidate"
+BASTION_TOKEN=bsql_a_demo_admin_01 bastionsql consumer binding create --consumer demo-orders-reader --api starter-orders --env prod --fields id,status
+export BASTION_CONSUMER_TOKEN=bsql_c_demo_orders_reader_01
+bastionsql discover --env prod
+bastionsql describe starter-orders --env prod
+bastionsql call starter-orders --env prod --params '{"status":"paid"}'
+```
+
+The consumer receives only `id` and `status`. The reviewer can run `bastionsql trace get <meta.traceId>` using the ID in the response. For batch changes in Git, run `project plan` and `project apply` from the manifest directory. [GitOps starter](./examples/gitops-starter/README.md)
+
 ## Architecture Overview
 
 BastionSQL compiles every authored capability into a canonical **CapabilityIR** single source of truth that simultaneously drives **Data Plane HTTP (`/svc/*`)**, **OpenAPI 3.1 (`/svc/_openapi`)**, **Consumer MCP (`/mcp`)**, and **Dual-Channel Acceptance Verification**. Control Plane and Data Plane run together (`--role=all`) or independently (`--role=control` / `--role=data`) backed by SQLite or PostgreSQL 16 (`LISTEN/NOTIFY`).
@@ -43,7 +78,7 @@ flowchart LR
 
 ---
 
-## Quickstart (Zero Config Demo)
+## Build from source and open the Workbench
 
 Build and start BastionSQL in interactive demo mode (embedded SQLite metadata store + seeded Commerce business database + 4 governed APIs + pending approval candidate):
 
@@ -112,6 +147,8 @@ curl -s "http://127.0.0.1:4174/svc/commerce/orders?env=prod&status=paid" \
 # Bootstrap & GitOps workflow
 bastionsql version [--output json]
 bastionsql init my-api-repo
+bastionsql context set|use|ls
+bastionsql project lint|plan|apply
 bastionsql api lint my-api-repo/apis/orders.yaml --dialect sqlite
 bastionsql api diff -f my-api-repo/apis --env prod --exit-code
 
@@ -123,7 +160,11 @@ bastionsql datasource ls|create|test|schema
 bastionsql api ls|get|apply|debug|propose|rollback|cache purge
 bastionsql catalog ls|openapi|request-access
 bastionsql component ls|apply|delete
-bastionsql review ls|acceptance|approve|reject|activate|approve-access|reject-access
+bastionsql review ls|acceptance|impact|approve|reject|activate|approve-access|reject-access
+bastionsql discover [--env prod]
+bastionsql describe <api-id>
+bastionsql call <api-id>
+bastionsql trace get <trace-id>
 bastionsql user ls|create|enable|disable
 bastionsql user token ls|issue|revoke
 bastionsql role ls|create|delete

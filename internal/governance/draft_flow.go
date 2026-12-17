@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
@@ -19,6 +18,14 @@ import (
 )
 
 func (s *Service) SaveAPIDraft(ctx context.Context, actor *store.AccountRecord, via, apiID string, def contract.APIDefinition, acceptanceCases []AcceptanceCase) (*store.APIRecord, *contract.CapabilityIR, error) {
+	return s.putDraft(ctx, actor, via, apiID, def, acceptanceCases, false)
+}
+
+func (s *Service) CreateAPIDraft(ctx context.Context, actor *store.AccountRecord, via, apiID string, def contract.APIDefinition, acceptanceCases []AcceptanceCase) (*store.APIRecord, *contract.CapabilityIR, error) {
+	return s.putDraft(ctx, actor, via, apiID, def, acceptanceCases, true)
+}
+
+func (s *Service) putDraft(ctx context.Context, actor *store.AccountRecord, via, apiID string, def contract.APIDefinition, acceptanceCases []AcceptanceCase, createOnly bool) (*store.APIRecord, *contract.CapabilityIR, error) {
 	if !s.HasPermission(ctx, actor, rbac.PermAPIEdit) {
 		return nil, nil, berr.New(berr.CodeForbidden, "Account does not have api:edit permission")
 	}
@@ -33,30 +40,16 @@ func (s *Service) SaveAPIDraft(ctx context.Context, actor *store.AccountRecord, 
 	if err != nil {
 		return nil, nil, err
 	}
-	existing, err := s.store.GetAPI(ctx, apiID)
-	if err != nil {
+	if err := s.checkEditLock(ctx, apiID, actor.ID); err != nil {
 		return nil, nil, err
 	}
-	if existing != nil {
-		if err := s.checkEditLock(ctx, apiID, actor.ID); err != nil {
+	var casesStr string
+	if acceptanceCases != nil {
+		b, err := json.Marshal(acceptanceCases)
+		if err != nil {
 			return nil, nil, err
 		}
-	}
-	casesStr, activeNo, ownerTeam, ownerID := "[]", 0, actor.Team, actor.ID
-	if acceptanceCases != nil {
-		b, _ := json.Marshal(acceptanceCases)
 		casesStr = string(b)
-	} else if existing != nil && existing.AcceptanceCases != "" {
-		casesStr = existing.AcceptanceCases
-	}
-	if existing != nil {
-		activeNo = existing.ActiveReleaseNo
-		if existing.OwnerTeam != "" {
-			ownerTeam = existing.OwnerTeam
-		}
-		if existing.OwnerID != "" {
-			ownerID = existing.OwnerID
-		}
 	}
 	name := strings.TrimSpace(def.API.Name)
 	if name == "" {
@@ -66,19 +59,18 @@ func (s *Service) SaveAPIDraft(ctx context.Context, actor *store.AccountRecord, 
 	if err != nil {
 		return nil, nil, err
 	}
-	now := time.Now().UTC()
-	rec := store.APIRecord{
-		ID: apiID, Name: name, OwnerTeam: ownerTeam, OwnerID: ownerID, ActiveReleaseNo: activeNo,
-		AcceptanceCases: casesStr, DraftDefinitionJSON: defBytes, DraftUpdatedBy: actor.ID, DraftUpdatedAt: &now,
-	}
-	if err := s.store.UpsertAPI(ctx, rec); err != nil {
+	rec, err := s.store.PutAPIDraft(ctx, store.APIRecord{
+		ID: apiID, Name: name, OwnerTeam: actor.Team, OwnerID: actor.ID,
+		AcceptanceCases: casesStr, DraftDefinitionJSON: defBytes, DraftUpdatedBy: actor.ID,
+	}, createOnly)
+	if err != nil {
 		return nil, nil, err
 	}
-	if err := s.store.SaveAPIDraft(ctx, apiID, defBytes, actor.ID); err != nil {
-		return nil, nil, fmt.Errorf("persist API draft: %w", err)
+	if rec == nil {
+		return nil, nil, berr.New(berr.CodeValidationFailed, "This API ID already exists. Choose a new ID.")
 	}
 	s.appendAudit(ctx, actor.ID, "api.draft_saved", "api", apiID, "API draft saved", map[string]any{"via": via, "compiledKind": capIR.Kind})
-	return &rec, capIR, nil
+	return rec, capIR, nil
 }
 
 func (s *Service) AcquireEditLock(ctx context.Context, actor *store.AccountRecord, apiID string) (*store.EditLockRecord, error) {
@@ -117,6 +109,10 @@ func (s *Service) ProposeCandidate(ctx context.Context, actor *store.AccountReco
 	if !s.HasPermission(ctx, actor, rbac.PermAPIPropose) {
 		return nil, nil, berr.New(berr.CodeForbidden, "Account does not have api:propose permission")
 	}
+	return s.propose(ctx, actor, via, apiID, env, def, extraCases, nil, nil, "")
+}
+
+func (s *Service) propose(ctx context.Context, actor *store.AccountRecord, via, apiID, env string, def contract.APIDefinition, extraCases []AcceptanceCase, source *PromotionSource, expectedBase *int, batchID string) (*store.CandidateRecord, *CandidateRiskBundle, error) {
 	env = environment.Normalize(text.FirstNonEmpty(env, environment.Dev))
 	def.API.ID = apiID
 	capIR, err := contract.CompileCapabilityIR(apiID, def)
@@ -156,6 +152,9 @@ func (s *Service) ProposeCandidate(ctx context.Context, actor *store.AccountReco
 			baseDef = &parsed
 		}
 	}
+	if expectedBase != nil && baseNo != *expectedBase {
+		return nil, nil, berr.New(berr.CodeApprovalStale, "The production release changed. Review the updated comparison before submitting.")
+	}
 	risk, err := s.evaluateImpact(env, baseDef, &def)
 	if err != nil {
 		return nil, nil, err
@@ -166,18 +165,43 @@ func (s *Service) ProposeCandidate(ctx context.Context, actor *store.AccountReco
 			return nil, nil, berr.New(berr.CodeValidationFailed, err.Error())
 		}
 	}
-	cases = append(cases, extraCases...)
-	rep := s.runAcceptance(ctx, env, capIR, cases)
-	risk.Acceptance = &rep
+	// Keep the saved checks when a file also supplies candidate-specific checks.
+	if len(extraCases) > 0 {
+		seen := make(map[string]bool, len(cases))
+		for _, c := range cases {
+			raw, err := json.Marshal(c)
+			if err != nil {
+				return nil, nil, err
+			}
+			seen[string(raw)] = true
+		}
+		for _, c := range extraCases {
+			raw, err := json.Marshal(c)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !seen[string(raw)] {
+				cases = append(cases, c)
+				seen[string(raw)] = true
+			}
+		}
+	}
+	risk.Source = source
+	risk.BatchID = batchID
 	casesBytes, err := json.Marshal(cases)
 	if err != nil {
 		return nil, nil, err
 	}
-	riskBytes, _ := json.Marshal(risk)
 	cand := store.CandidateRecord{
 		ID: ids.New("cand_", 16), APIID: apiID, Environment: env, BaseReleaseNo: baseNo, State: "PROPOSED",
 		ProposedBy: actor.ID, ProposedVia: via, DefinitionJSON: defBytes, DefinitionHash: defHash, PolicyHash: s.policyHash(),
-		RiskJSON: riskBytes, AcceptanceCases: string(casesBytes),
+		AcceptanceCases: string(casesBytes),
+	}
+	if batchID != "" {
+		return &cand, &risk, nil
+	}
+	if err := s.checkCandidateContracts(ctx, &cand, &risk, capIR, cases); err != nil {
+		return nil, nil, err
 	}
 	if err := s.store.CreateCandidate(ctx, cand); err != nil {
 		return nil, nil, err
@@ -196,26 +220,67 @@ func (s *Service) RunCandidateAcceptance(ctx context.Context, actor *store.Accou
 	if err != nil {
 		return nil, nil, err
 	}
+	if cand.State != "PROPOSED" && cand.State != "APPROVED" {
+		return nil, nil, berr.New(berr.CodeApprovalStale, "Acceptance is frozen for a closed candidate")
+	}
+	var risk CandidateRiskBundle
+	if err := json.Unmarshal(cand.RiskJSON, &risk); err != nil {
+		return nil, nil, err
+	}
+	if risk.BatchID != "" {
+		batches, err := s.store.ReleaseBatches(ctx, risk.BatchID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(batches) != 1 {
+			return nil, nil, berr.New(berr.CodeNotFound, "Release batch not found")
+		}
+		items := make([]store.CandidateRecord, 0, len(batches[0].Items))
+		for _, item := range batches[0].Items {
+			sibling, err := s.getCandidateOrErr(ctx, item.CandidateID)
+			if err != nil {
+				return nil, nil, err
+			}
+			items = append(items, *sibling)
+		}
+		ctx = store.WithAcceptanceReleases(ctx, items)
+	}
+	rep, err := s.checkFrozenCandidate(ctx, cand, &risk)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.store.UpdateCandidateState(ctx, cand.ID, cand.State, cand.RiskJSON); err != nil {
+		return nil, nil, err
+	}
+	cand, err = s.getCandidateOrErr(ctx, cand.ID)
+	return cand, rep, err
+}
+
+func (s *Service) checkFrozenCandidate(ctx context.Context, cand *store.CandidateRecord, risk *CandidateRiskBundle) (*AcceptanceReport, error) {
 	var def contract.APIDefinition
 	if err := json.Unmarshal(cand.DefinitionJSON, &def); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	capIR, err := contract.CompileCapabilityIR(cand.APIID, def)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	cases, err := parseAcceptanceCases(cand.AcceptanceCases)
 	if err != nil {
-		return nil, nil, berr.New(berr.CodeValidationFailed, err.Error())
+		return nil, berr.New(berr.CodeValidationFailed, err.Error())
 	}
-	rep := s.runAcceptance(ctx, cand.Environment, capIR, cases)
-	var risk CandidateRiskBundle
-	_ = json.Unmarshal(cand.RiskJSON, &risk)
+	err = s.checkCandidateContracts(ctx, cand, risk, capIR, cases)
+	return risk.Acceptance, err
+}
+
+func (s *Service) checkCandidateContracts(ctx context.Context, cand *store.CandidateRecord, risk *CandidateRiskBundle, ir *contract.CapabilityIR, cases []AcceptanceCase) error {
+	rep := s.runAcceptance(ctx, cand.Environment, ir, cases)
 	risk.Acceptance = &rep
-	riskBytes, _ := json.Marshal(risk)
-	if err := s.store.UpdateCandidateState(ctx, cand.ID, cand.State, riskBytes); err != nil {
-		return nil, nil, err
+	workflows, err := s.checkAffectedWorkflows(ctx, cand, ir)
+	if err != nil {
+		return err
 	}
-	cand.RiskJSON = riskBytes
-	return cand, &rep, nil
+	risk.AffectedWorkflows = workflows
+	cand.RiskJSON, err = json.Marshal(risk)
+	return err
 }

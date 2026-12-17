@@ -20,8 +20,9 @@ const (
 )
 
 type Options struct {
-	AllowSelfApproval bool
-	EditLockTTL       time.Duration
+	InvocationRetentionDays int
+	AllowSelfApproval       bool
+	EditLockTTL             time.Duration
 }
 
 type ImpactDiff struct {
@@ -45,14 +46,25 @@ type RiskReason struct {
 	Text   string            `json:"text,omitempty"`
 }
 
+type PromotionSource struct {
+	Environment      string `json:"environment"`
+	ReleaseNo        int    `json:"releaseNo"`
+	DefinitionHash   string `json:"definitionHash"`
+	DataSource       string `json:"dataSource,omitempty"`
+	TargetDataSource string `json:"targetDataSource,omitempty"`
+}
+
 type CandidateRiskBundle struct {
-	RiskLevel     string            `json:"riskLevel"`
-	RequiredRole  string            `json:"requiredRole,omitempty"`
-	RequiredCount int               `json:"requiredCount,omitempty"`
-	RuleHits      []string          `json:"ruleHits,omitempty"`
-	Reasons       []RiskReason      `json:"reasons,omitempty"`
-	Diff          ImpactDiff        `json:"diff"`
-	Acceptance    *AcceptanceReport `json:"acceptance,omitempty"`
+	AffectedWorkflows []WorkflowImpact  `json:"affectedWorkflows,omitempty"`
+	BatchID           string            `json:"batchId,omitempty"`
+	Source            *PromotionSource  `json:"source,omitempty"`
+	RiskLevel         string            `json:"riskLevel"`
+	RequiredRole      string            `json:"requiredRole,omitempty"`
+	RequiredCount     int               `json:"requiredCount,omitempty"`
+	RuleHits          []string          `json:"ruleHits,omitempty"`
+	Reasons           []RiskReason      `json:"reasons,omitempty"`
+	Diff              ImpactDiff        `json:"diff"`
+	Acceptance        *AcceptanceReport `json:"acceptance,omitempty"`
 }
 
 func riskReason(code, text string, params ...string) RiskReason {
@@ -67,6 +79,7 @@ func riskReason(code, text string, params ...string) RiskReason {
 }
 
 type Service struct {
+	retentionDays     int
 	store             store.Store
 	policyMu          sync.RWMutex
 	policy            *policy.Policy
@@ -84,7 +97,7 @@ func NewService(st store.Store, pol *policy.Policy, opts Options) *Service {
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
-	return &Service{store: st, policy: pol, allowSelfApproval: opts.AllowSelfApproval, editLockTTL: ttl}
+	return &Service{retentionDays: opts.InvocationRetentionDays, store: st, policy: pol, allowSelfApproval: opts.AllowSelfApproval, editLockTTL: ttl}
 }
 
 func (s *Service) SetAcceptanceRunner(r AcceptanceChannelRunner) {

@@ -44,7 +44,7 @@ export function getCsrfToken(): string {
   return inMemoryCsrfToken;
 }
 
-export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
+export async function apiFetch<T>(url: string, init: RequestInit = {}, acceptedStatuses: readonly number[] = []): Promise<T> {
   const method = (init.method || "GET").toUpperCase();
   const headers = new Headers(init.headers || {});
   if (!headers.has("Accept")) {
@@ -76,7 +76,7 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
     }
   }
 
-  if (!res.ok) {
+  if (!res.ok && !acceptedStatuses.includes(res.status)) {
     if (res.status === 401 && !url.startsWith("/auth/")) {
       inMemoryCsrfToken = "";
       if (typeof window !== "undefined") {
@@ -177,13 +177,17 @@ export interface FieldDef {
   sensitive?: boolean;
 }
 
+import type { GrantNotice, Workflow } from "./workbench";
+
 export interface APIDefinitionPayload {
   api: {
     id: string;
     name: string;
     description?: string;
-    kind: "sql-read" | "sql-write" | "http-upstream";
+    kind: "sql-read" | "sql-write" | "http-upstream" | "python-transform" | "workflow";
+    workflow?: Workflow;
     toolset?: string;
+    businessDomain?: string;
     method: string;
     path: string;
     dataSource?: string;
@@ -194,6 +198,7 @@ export interface APIDefinitionPayload {
     sunsetAt?: string;
     agentic?: { oboEnabled: boolean; oboRequired: boolean; rowScope?: { regionColumn?: string; departmentColumn?: string } };
     upstream?: { url: string; method?: string; headers?: Record<string, string> };
+    python?: { script: string; maxMemoryMB?: number; timeoutMs?: number };
   };
   sql?: string;
   params?: ParamDef[];
@@ -201,6 +206,26 @@ export interface APIDefinitionPayload {
 }
 
 export type APIExecutionMeta = APIDefinitionPayload["api"];
+
+export type ReleaseEnvironment = "dev" | "test" | "prod";
+
+export type CatalogField = Pick<FieldDef, "name" | "type" | "permission" | "mask"> & { maskExample?: string };
+
+export interface PublishedAPIItem {
+  id: string;
+  name: string;
+  ownerTeam?: string;
+  ownerId?: string;
+  environment: ReleaseEnvironment;
+  activeReleaseNo: number;
+  contract: {
+    api: Pick<APIExecutionMeta, "id" | "name" | "description" | "kind" | "method" | "path" | "toolset" | "businessDomain" | "agentic" | "cache" | "pagination" | "deprecated" | "sunsetAt">;
+    params?: ParamDef[] | null;
+    fields: CatalogField[];
+    explicitFields: boolean;
+    sideEffect: "read" | "write";
+  };
+}
 
 export interface APIListItem {
   id: string;
@@ -240,7 +265,89 @@ export interface AcceptanceCaseResult {
   httpStatus: number;
   httpOk: boolean;
   mcpOk: boolean;
+  httpPassed?: boolean;
+  mcpPassed?: boolean;
   error?: string;
+}
+
+export interface PromotionRequest {
+  sourceEnvironment: string;
+  releaseNo: number;
+  baseReleaseNo: number;
+  targetDataSource?: string;
+  targetUpstream?: { url: string; headers?: Record<string, string> };
+}
+
+export interface SandboxCase {
+  draft?: boolean;
+  environment: string;
+  releaseNo: number;
+  name: string;
+  params: Record<string, unknown>;
+  expectMinRows: number;
+  expectFields: string[];
+  forbiddenFields: string[];
+  oboUserId?: string;
+  dryRun?: boolean;
+}
+
+export interface ContractChange {
+  code: string;
+  subject: string;
+  channel: string;
+  field?: string;
+}
+
+export interface CandidateImpact {
+  applicationSmoke?: ApplicationSmoke[];
+  compatibility: ContractChange[];
+  permissions: ContractChange[];
+  bindings: { consumerId: string; bindingId: string; changes: ContractChange[] }[];
+  observedConsumers: string[];
+}
+
+export interface WorkflowDependency {
+  stepId: string;
+  apiId: string;
+  releaseNo: number;
+  definitionHash: string;
+}
+
+export interface AcceptanceReport {
+  error?: string;
+  executedAt: string;
+  passed: boolean;
+  cases: AcceptanceCaseResult[];
+  dependencies?: WorkflowDependency[];
+}
+
+export interface WorkflowImpact {
+  apiId: string;
+  releaseNo: number;
+  definitionHash: string;
+  changes: { stepId: string; code: string; subject: string }[];
+  caseSource: "candidate" | "api";
+  acceptance: AcceptanceReport;
+}
+
+interface SmokeChannel {
+  traceId: string;
+  calledAt: string;
+  fields: string[] | null;
+  rows: number;
+  passed: boolean;
+  errorCode?: string;
+}
+
+export interface ApplicationSmoke {
+  consumerId: string;
+  environment: string;
+  releaseNo: number;
+  definitionHash: string;
+  expectedFields: string[];
+  passed: boolean;
+  http: SmokeChannel;
+  mcp: SmokeChannel;
 }
 
 export interface CandidateItem {
@@ -255,6 +362,8 @@ export interface CandidateItem {
   policyHash: string;
   definition?: APIDefinitionPayload;
   risk?: {
+    batchId?: string;
+    source?: { environment: string; releaseNo: number; definitionHash: string; dataSource?: string; targetDataSource?: string };
     riskLevel?: string;
     requiredRole?: string;
     ruleHits?: string[];
@@ -267,11 +376,8 @@ export interface CandidateItem {
       widenedFields?: string[];
       weakenedObo?: boolean;
     };
-    acceptance?: {
-      executedAt: string;
-      passed: boolean;
-      cases: AcceptanceCaseResult[];
-    };
+    acceptance?: AcceptanceReport;
+    affectedWorkflows?: WorkflowImpact[];
   };
   createdAt: string;
 }
@@ -312,6 +418,7 @@ export interface AccessBindingItem {
 }
 
 export interface AccessRequestItem {
+  requestedExpiresAt?: string;
   id: string;
   consumerId: string;
   apiId: string;
@@ -327,6 +434,12 @@ export interface AccessRequestItem {
   createdAt: string;
   updatedAt: string;
   reviewedAt?: string;
+}
+
+export interface ApplicationAccess extends Pick<ConsumerItem, "id" | "name" | "team" | "status"> {
+  bindings: AccessBindingItem[];
+  requests: AccessRequestItem[];
+  notices?: GrantNotice[];
 }
 
 export interface InvocationItem {
@@ -452,12 +565,14 @@ export const api = {
     apiFetch<SchemaIntrospection>(`/api/v1/datasources/${encodeURIComponent(id)}/schema`),
 
   listAPIs: () => apiFetch<{ items: APIListItem[] }>("/api/v1/apis"),
+  listPublishedAPIs: (env: ReleaseEnvironment | "") =>
+    apiFetch<{ items: PublishedAPIItem[] }>(`/api/v1/apis?published=true&view=catalog&env=${env}`),
   getAPI: (id: string, env = "") =>
     apiFetch<{ api: APIListItem; lock: EditLock | null; releases: ReleaseItem[]; candidates: CandidateItem[] }>(
       `/api/v1/apis/${encodeURIComponent(id)}${env ? `?env=${encodeURIComponent(env)}` : ""}`
     ),
-  saveDraft: (id: string, definition: APIDefinitionPayload) =>
-    apiFetch<{ api: APIListItem }>("/api/v1/apis", { method: "POST", body: JSON.stringify({ id, definition }) }),
+  saveDraft: (id: string, definition: APIDefinitionPayload, createOnly?: boolean) =>
+    apiFetch<{ api: APIListItem }>("/api/v1/apis", { method: "POST", body: JSON.stringify({ id, definition, createOnly }) }),
   acquireLock: (id: string) =>
     apiFetch<EditLock>(`/api/v1/apis/${encodeURIComponent(id)}/lock`, { method: "POST" }),
   releaseLock: (id: string) =>
@@ -483,6 +598,15 @@ export const api = {
     apiFetch<{ candidate: CandidateItem }>("/api/v1/candidates", {
       method: "POST",
       body: JSON.stringify({ apiId, environment, definition }),
+    }),
+  promoteRelease: (apiId: string, request: PromotionRequest) =>
+    apiFetch<{ candidate: CandidateItem }>(`/api/v1/apis/${encodeURIComponent(apiId)}/promotions`, {
+      method: "POST", body: JSON.stringify(request),
+    }),
+  getCandidateImpact: (id: string) => apiFetch<CandidateImpact>(`/api/v1/candidates/${encodeURIComponent(id)}/impact`),
+  saveSandboxCase: (apiId: string, testCase: SandboxCase) =>
+    apiFetch<{ saved: boolean }>(`/api/v1/apis/${encodeURIComponent(apiId)}/acceptance-cases`, {
+      method: "POST", body: JSON.stringify(testCase),
     }),
   runAcceptance: (candId: string) =>
     apiFetch<{ candidate: CandidateItem }>(`/api/v1/candidates/${encodeURIComponent(candId)}/acceptance`, { method: "POST" }),
@@ -514,14 +638,34 @@ export const api = {
     ),
 
   listBindings: () => apiFetch<{ items: AccessBindingItem[] }>("/api/v1/bindings"),
-  upsertBinding: (payload: { consumerId: string; apiId: string; environment: string; allowedFields?: string[]; rateLimitPerMin?: number }) =>
+  upsertBinding: (payload: { consumerId: string; apiId: string; environment: string; allowedFields?: string[]; rateLimitPerMin?: number; expiresAt?: string }) =>
     apiFetch<AccessBindingItem>("/api/v1/bindings", { method: "POST", body: JSON.stringify(payload) }),
 
-  getCatalogOpenAPI: (apiId = "", env = "prod") => {
+  listMyApps: (env: ReleaseEnvironment) =>
+    apiFetch<{ items: ApplicationAccess[] }>(`/api/v1/my-apps?env=${env}`),
+  requestRenewal: (app: string, apiId: string, environment: ReleaseEnvironment, expiresAt: string) =>
+    apiFetch<AccessRequestItem>(`/api/v1/my-apps/${encodeURIComponent(app)}/renewals`, {
+      method: "POST", body: JSON.stringify({ apiId, environment, expiresAt }),
+    }),
+  catalogMock: (path: string) => apiFetch<{ data?: Record<string, unknown>[]; error?: BastionApiErrorPayload; meta: { mock: true } }>(
+    path, {}, [429]),
+  catalogVersions: (apiId: string, env: ReleaseEnvironment) =>
+    apiFetch<{ versions: number[] }>(`/api/v1/catalog/releases?${new URLSearchParams({ apiId, env })}`),
+  catalogVersion: (apiId: string, env: ReleaseEnvironment, version: string) =>
+    apiFetch<Omit<PublishedAPIItem, "activeReleaseNo"> & { releaseNo: number }>(
+      `/api/v1/catalog/releases?${new URLSearchParams({ apiId, env, version })}`),
+  getCatalogOpenAPI: (apiId = "", env = "prod", version = "") => {
     const qs = new URLSearchParams();
     if (apiId) qs.set("apiId", apiId);
     if (env) qs.set("env", env);
+    if (version) qs.set("version", version);
     return apiFetch<Record<string, unknown>>(`/api/v1/catalog/openapi?${qs.toString()}`);
+  },
+
+  getFieldScope: (apiId: string, env: ReleaseEnvironment, fields: string[]) => {
+    const query = new URLSearchParams({ apiId, env });
+    for (const field of fields) query.append("field", field);
+    return apiFetch<{ fields: CatalogField[]; explicitFields: boolean; releaseNo: number }>(`/api/v1/catalog/field-scope?${query}`);
   },
   listAccessRequests: (state = "") =>
     apiFetch<{ items: AccessRequestItem[] }>(`/api/v1/access-requests${state ? `?state=${encodeURIComponent(state)}` : ""}`),
@@ -605,8 +749,11 @@ export const api = {
       body: JSON.stringify({ userCode, approve }),
     }),
 
+  findInvocations: (traceId: string) => apiFetch<{ items: InvocationItem[] }>(
+    `/api/v1/invocations?${new URLSearchParams({ traceId, limit: "500" })}`),
   listInvocations: () => apiFetch<{ items: InvocationItem[] }>("/api/v1/invocations?limit=100"),
-  listAudit: () => apiFetch<{ verified: boolean; count: number; items: AuditEventItem[]; verifyError?: string }>("/api/v1/audit"),
+  reconcileAudit: () => apiFetch<{ verified: boolean; verifiedAt: string; missingGovernanceAudit: {action: string; resource: string}[] }>("/api/v1/audit?full=true"),
+  listAudit: () => apiFetch<{ verified: boolean; verifiedAt?: string; count: number; items: AuditEventItem[]; verifyError?: string }>("/api/v1/audit"),
   exportSnapshot: () => apiFetch<Record<string, unknown>>("/api/v1/snapshot/export"),
   importSnapshot: (payload: Record<string, unknown>) =>
     apiFetch<Record<string, unknown>>("/api/v1/snapshot/import", {
@@ -638,9 +785,16 @@ export function useDomainEvents(enabled: boolean): void {
       if (!evType || evType.startsWith("api") || evType.startsWith("release") || evType.startsWith("candidate")) {
         void qc.invalidateQueries({ queryKey: queryKeys.apis });
         void qc.invalidateQueries({ queryKey: queryKeys.apiDetailAll });
+        void qc.invalidateQueries({ queryKey: queryKeys.catalogOpenAPIAll });
         void qc.invalidateQueries({ queryKey: queryKeys.candidates });
+        void qc.invalidateQueries({ queryKey: queryKeys.batches });
       }
-      if (!evType || evType.startsWith("consumer") || evType.startsWith("binding") || evType.startsWith("access_request")) {
+      if (!evType || /^(release|binding|consumer|datasource|grant)/.test(evType)) {
+        void qc.invalidateQueries({ queryKey: queryKeys.grantsAll });
+        void qc.invalidateQueries({ queryKey: queryKeys.downstreamAll });
+      }
+      if (!evType || evType.startsWith("consumer") || evType.startsWith("binding") || evType.startsWith("grant") || evType.startsWith("access_request")) {
+        void qc.invalidateQueries({ queryKey: queryKeys.myAppsAll });
         void qc.invalidateQueries({ queryKey: queryKeys.consumers });
         void qc.invalidateQueries({ queryKey: queryKeys.bindings });
         void qc.invalidateQueries({ queryKey: queryKeys.accessRequests });

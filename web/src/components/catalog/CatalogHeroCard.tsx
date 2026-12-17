@@ -1,17 +1,24 @@
+import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Download, KeyRound, Play } from "lucide-react";
-import type { APIExecutionMeta, APIListItem } from "../../api/client";
-import { Badge, CopyButton, MethodBadge, btnPrimaryCls, btnSecondaryCls, selectCls } from "../ui";
+import type { APIExecutionMeta, PublishedAPIItem } from "../../api/client";
+import { Badge, CopyButton, MethodBadge, btnPrimaryCls, btnSecondaryCls } from "../ui";
 
 interface CatalogHeroCardProps {
-  selectedApi: APIListItem;
+  selectedApi: PublishedAPIItem;
   meta: APIExecutionMeta;
-  telemetry: { total: number; allowRate: number };
+  telemetry: { total: number; allowRate: number | null } | null;
+  accessLabel?: string;
+  grantAction?: string;
+  onGrantAction: () => void;
   environment: "prod" | "dev" | "test";
   fullSvcUrl: string;
-  onEnvironmentChange: (env: "prod" | "dev" | "test") => void;
+  canRequest: boolean;
+  canRun: boolean;
+  canDownload: boolean;
   onToggleRequestForm: () => void;
   onOpenSandbox: () => void;
+  sandboxButtonRef: RefObject<HTMLButtonElement | null>;
   onDownloadOpenAPI: () => void;
 }
 
@@ -19,11 +26,15 @@ export default function CatalogHeroCard({
   selectedApi,
   meta,
   telemetry,
+  accessLabel, grantAction, onGrantAction,
   environment,
   fullSvcUrl,
-  onEnvironmentChange,
+  canRequest,
+  canRun,
+  canDownload,
   onToggleRequestForm,
   onOpenSandbox,
+  sandboxButtonRef,
   onDownloadOpenAPI,
 }: CatalogHeroCardProps) {
   const { t } = useTranslation();
@@ -37,10 +48,11 @@ export default function CatalogHeroCard({
         <div className="min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg font-semibold text-[var(--text-primary)]">{meta.name || selectedApi.id}</h2>
-            <Badge tone="neutral">{`v${selectedApi.activeReleaseNo}`}</Badge>
+            <Badge tone="accent">{environment} · v{selectedApi.activeReleaseNo}</Badge>
+            {accessLabel && <Badge tone={canRun ? "success" : "neutral"}>{accessLabel}</Badge>}
             {meta.toolset && <Badge tone="accent">{meta.toolset}</Badge>}
             {meta.agentic?.oboEnabled && <Badge tone="violet">{t("catalog.oboBadge")}</Badge>}
-            {meta.kind === "sql-write" && <Badge tone="warning">{t("catalog.writeBadge")}</Badge>}
+            {selectedApi.contract.sideEffect === "write" && <Badge tone="warning">{t("catalog.writeBadge")}</Badge>}
             {meta.pagination?.mode === "keyset" && <Badge tone="neutral">{t("catalog.keysetBadge")}</Badge>}
             {meta.cache?.enabled && (
               <Badge tone="accent">{`${t("catalogExt.cachedBadge")} (${meta.cache.ttlSeconds || 60}s)`}</Badge>
@@ -52,31 +64,30 @@ export default function CatalogHeroCard({
                   : t("catalogExt.deprecatedBadge")}
               </Badge>
             )}
-            <Badge tone="success">{`${t("catalogExt.calls24h")}: ${telemetry.total} | ${t("catalogExt.allowRate")}: ${telemetry.allowRate}%`}</Badge>
+            {telemetry && <span className="text-xs text-[var(--text-secondary)]">{telemetry.total
+              ? t("workbench.callSample", { count: telemetry.total, rate: telemetry.allowRate })
+              : t("workbench.noCalls")}</span>}
+          </div>
+          <div className="flex flex-wrap gap-x-4 text-xs text-[var(--text-secondary)]">
+            {meta.businessDomain && <span>{t("workbench.businessDomain")} · {meta.businessDomain}</span>}
+            {(selectedApi.ownerTeam || selectedApi.ownerId) && <span>
+              {t("workbench.owner")} · {[selectedApi.ownerTeam, selectedApi.ownerId].filter(Boolean).join(" / ")}
+            </span>}
           </div>
           {meta.description && <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{meta.description}</p>}
         </div>
 
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          <select
-            value={environment}
-            onChange={(e) => onEnvironmentChange(e.target.value as "prod" | "dev" | "test")}
-            aria-label={t("common.environment")}
-            className={selectCls}
-          >
-            <option value="prod">prod</option>
-            <option value="dev">dev</option>
-            <option value="test">test</option>
-          </select>
-          <button type="button" onClick={onToggleRequestForm} className={btnPrimaryCls}>
+          {canRequest && <button type="button" onClick={onToggleRequestForm} className={btnPrimaryCls}>
             <KeyRound className="h-3.5 w-3.5" />
             {t("catalog.requestAccessBtn")}
-          </button>
-          <button type="button" onClick={onOpenSandbox} className={btnSecondaryCls}>
+          </button>}
+          {grantAction && <button type="button" className={btnSecondaryCls} onClick={onGrantAction}>{grantAction}</button>}
+          {canRun && <button ref={sandboxButtonRef} type="button" onClick={onOpenSandbox} className={btnSecondaryCls}>
             <Play className="h-3.5 w-3.5" />
             {t("catalog.trySandboxBtn")}
-          </button>
-          <button type="button" onClick={onDownloadOpenAPI} className={btnSecondaryCls}>
+          </button>}
+          <button type="button" disabled={!canDownload} onClick={onDownloadOpenAPI} className={btnSecondaryCls}>
             <Download className="h-3.5 w-3.5" />
             {t("catalog.downloadOpenApiBtn")}
           </button>

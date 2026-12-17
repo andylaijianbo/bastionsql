@@ -1,28 +1,14 @@
 package governance
 
 import (
-	"context"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
-	"github.com/bastionsql/bastionsql/internal/store"
 )
-
-func (s *Service) publishRelease(ctx context.Context, actorID string, rel store.ReleaseRecord, eventType, summary string, auditMeta map[string]any) error {
-	if err := s.store.CreateRelease(ctx, rel); err != nil {
-		return err
-	}
-	if apiRec, _ := s.store.GetAPI(ctx, rel.APIID); apiRec != nil {
-		apiRec.ActiveReleaseNo = rel.ReleaseNo
-		_ = s.store.UpsertAPI(ctx, *apiRec)
-	}
-	s.auditPublish(ctx, actorID, eventType, "release", fmt.Sprintf("%s@%s#v%d", rel.APIID, rel.Environment, rel.ReleaseNo), summary, auditMeta,
-		eventType, rel.APIID, rel.Environment, map[string]any{"releaseNo": rel.ReleaseNo, "candidateId": rel.CandidateID})
-	return nil
-}
 
 func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition) (CandidateRiskBundle, error) {
 	diff := ImpactDiff{HasBaseRelease: base != nil, IsWriteEndpoint: cand.API.Kind == contract.KindSQLWrite}
@@ -39,6 +25,11 @@ func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition)
 		reasons = append(reasons, riskReason("RISK_INITIAL_RELEASE", "Initial release candidate for environment "+env, "environment", env))
 		ruleHits = append(ruleHits, "R2")
 	} else {
+		if !reflect.DeepEqual(base.API.Workflow, cand.API.Workflow) {
+			reasons = append(reasons, riskReason("RISK_WORKFLOW_CHANGED", "Workflow steps or output mapping changed"))
+			ruleHits = append(ruleHits, "R2")
+			riskLevel = "MEDIUM"
+		}
 		if strings.TrimSpace(base.SQL) != strings.TrimSpace(cand.SQL) {
 			reasons = append(reasons, riskReason("RISK_SQL_TEMPLATE_MODIFIED", "SQL template modified"))
 			diff.SQLChanged, ruleHits = true, append(ruleHits, "R2")

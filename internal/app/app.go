@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -212,7 +213,7 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 			HTTPClient:  oidcClient,
 		}))
 	}
-	govSvc := governance.NewService(st, pol, governance.Options{AllowSelfApproval: cfg.AllowSelfApproval, EditLockTTL: 5 * time.Minute})
+	govSvc := governance.NewService(st, pol, governance.Options{InvocationRetentionDays: cfg.InvocationRetentionDays, AllowSelfApproval: cfg.AllowSelfApproval, EditLockTTL: 5 * time.Minute})
 	whClient := &http.Client{
 		Transport:     &http.Transport{DialContext: netGuard.DialContext},
 		Timeout:       5 * time.Second,
@@ -258,7 +259,14 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	if p, ok := st.(interface{ Ping(context.Context) error }); ok {
 		pingFn = p.Ping
 	}
-	ops.Mount(r, ops.ReadinessInfo{Version: assets.Version, Mode: cfg.Mode, Role: cfg.Role, Dialect: st.Dialect(), WasmWarmupMs: a.wasmWarmupMs, Policy: pol, Store: migStatus, Ping: pingFn, DroppedInvocations: execSvc.DroppedInvocations}, a.Metrics)
+	info := ops.ReadinessInfo{Version: assets.Version, Mode: cfg.Mode, Role: cfg.Role, Dialect: st.Dialect(), WasmWarmupMs: a.wasmWarmupMs, Policy: pol, Store: migStatus, Ping: pingFn, InvocationWriteStats: execSvc.InvocationWriteStats, DroppedInvocations: execSvc.DroppedInvocations}
+	if pg, ok := st.(*postgres.Store); ok {
+		info.PGPoolWait = func() (int64, time.Duration) {
+			stats := pg.Pool().Stat()
+			return stats.EmptyAcquireCount(), stats.EmptyAcquireWaitTime()
+		}
+	}
+	ops.Mount(r, info, a.Metrics)
 
 	if cfg.Role == config.RoleAll || cfg.Role == config.RoleControl {
 		a.HTTPControl.Mount(r)
@@ -299,7 +307,7 @@ func (a *App) DataPlaneURL() string  { return a.Config.DataPlaneURL }
 // startInvocationRetention runs a daily batched purge of invocation history
 // older than the configured retention window. Audit events are not touched.
 func (a *App) startInvocationRetention(parent context.Context, days int) {
-	if days <= 0 || a.Store == nil || a.Config.Role == config.RoleData {
+	if a.Store == nil || a.Config.Role == config.RoleData {
 		return
 	}
 	ctx, cancel := context.WithCancel(parent)
@@ -310,7 +318,12 @@ func (a *App) startInvocationRetention(parent context.Context, days int) {
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
 		for {
-			purgeInvocations(ctx, a.Store, days)
+			if err := a.Governance.NotifyExpiringGrants(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
+				slog.Warn("Grant expiry reminders", "error", err)
+			}
+			if days > 0 {
+				purgeInvocations(ctx, a.Store, days)
+			}
 			// Delivery receipts only need to outlive webhook retries.
 			_, _ = a.Store.PruneWebhookDeliveries(ctx, time.Now().UTC().AddDate(0, 0, -7))
 			select {
@@ -461,7 +474,7 @@ func (r *inProcessAcceptanceRunner) buildReq(env string, capIR *contract.Capabil
 	defBytes, err := json.Marshal(contract.APIDefinition{
 		API: contract.APIMeta{
 			ID: capIR.APIID, Name: capIR.Name, Description: capIR.Desc, Kind: capIR.Kind, Toolset: capIR.Toolset,
-			Method: capIR.Method, Path: capIR.Path, DataSource: capIR.DataSource, Pagination: capIR.Pagination, Agentic: capIR.Agentic, Limits: capIR.Limits,
+			Method: capIR.Method, Path: capIR.Path, DataSource: capIR.DataSource, Pagination: capIR.Pagination, Agentic: capIR.Agentic, Limits: capIR.Limits, Upstream: capIR.Upstream, Python: capIR.Python, Cache: capIR.Cache, Workflow: capIR.Workflow, Deprecated: capIR.Deprecated, SunsetAt: capIR.SunsetAt,
 		},
 		SQL: capIR.SQL, Params: capIR.Params, Fields: capIR.Fields,
 	})

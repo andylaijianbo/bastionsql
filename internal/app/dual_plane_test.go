@@ -37,7 +37,6 @@ func testAssets() app.Assets {
 
 func buildSeededTestApp(t *testing.T, role string, dsn string) (*app.App, *demo.SeededInfo) {
 	t.Helper()
-	ctx := context.Background()
 	cfg := bconfig.Config{
 		Mode:           "test",
 		Role:           role,
@@ -50,9 +49,15 @@ func buildSeededTestApp(t *testing.T, role string, dsn string) (*app.App, *demo.
 		ParamHashKey:   "test-param-key-0123456789abcdef",
 		AllowPrivateIP: true,
 	}
+	return seedConfiguredTestApp(t, cfg)
+}
+
+func seedConfiguredTestApp(t *testing.T, cfg bconfig.Config) (*app.App, *demo.SeededInfo) {
+	t.Helper()
+	ctx := context.Background()
 	rt, err := app.Build(ctx, cfg, testAssets())
 	if err != nil {
-		t.Fatalf("app.Build(role=%s): %v", role, err)
+		t.Fatalf("app.Build(role=%s): %v", cfg.Role, err)
 	}
 	t.Cleanup(func() { _ = rt.Close() })
 
@@ -60,7 +65,7 @@ func buildSeededTestApp(t *testing.T, role string, dsn string) (*app.App, *demo.
 	if err != nil {
 		t.Fatalf("demo.Seed: %v", err)
 	}
-	t.Cleanup(func() { _ = seeded.BusinessDB.Close() })
+	t.Cleanup(func() { _ = seeded.Close() })
 	rt.Datasources.RegisterSQLiteDB(seeded.Datasource, seeded.BusinessDB)
 	if rt.HTTPConsumer != nil {
 		_ = rt.HTTPConsumer.ReloadRoutes(ctx)

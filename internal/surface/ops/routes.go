@@ -24,6 +24,8 @@ type ReadinessInfo struct {
 	Store                        store.MigrationStatus
 	Ping                         func(context.Context) error
 	DroppedInvocations           func() uint64
+	InvocationWriteStats         func() (failed, recovered, lost uint64)
+	PGPoolWait                   func() (int64, time.Duration)
 }
 
 var (
@@ -189,6 +191,15 @@ func Mount(r chi.Router, info ReadinessInfo, metrics ...*Metrics) {
 			dropped = info.DroppedInvocations()
 		}
 		fmt.Fprintf(&b, "# TYPE bastionsql_invocations_dropped_total counter\nbastionsql_invocations_dropped_total %d\n", dropped)
+		if info.InvocationWriteStats != nil {
+			failed, recovered, lost := info.InvocationWriteStats()
+			fmt.Fprintf(&b, "# TYPE bastionsql_invocation_write_failures_total counter\nbastionsql_invocation_write_failures_total %d\n# TYPE bastionsql_invocations_recovered_total counter\nbastionsql_invocations_recovered_total %d\n# TYPE bastionsql_invocations_lost_total counter\nbastionsql_invocations_lost_total %d\n", failed, recovered, lost)
+		}
+		if info.PGPoolWait != nil {
+			count, waited := info.PGPoolWait()
+			fmt.Fprintf(&b, "# HELP bastionsql_pg_pool_wait_seconds_total Time spent successfully acquiring a connection when the metadata pool was empty.\n# TYPE bastionsql_pg_pool_wait_seconds_total counter\nbastionsql_pg_pool_wait_seconds_total %g\n", waited.Seconds())
+			fmt.Fprintf(&b, "# TYPE bastionsql_pg_pool_wait_count_total counter\nbastionsql_pg_pool_wait_count_total %d\n", count)
+		}
 		samples := []rmetrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
 		rmetrics.Read(samples)
 		var heapBytes uint64

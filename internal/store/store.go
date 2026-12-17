@@ -217,22 +217,27 @@ type AccessBindingRecord struct {
 	CreatedAt       time.Time  `json:"createdAt"`
 }
 
+func (b *AccessBindingRecord) ActiveAt(now time.Time) bool {
+	return b != nil && b.RevokedAt == nil && (b.ExpiresAt == nil || now.Before(*b.ExpiresAt))
+}
+
 type AccessRequestRecord struct {
-	ID              string     `json:"id"`
-	ConsumerID      string     `json:"consumerId"`
-	APIID           string     `json:"apiId"`
-	Environment     string     `json:"environment"`
-	RequestedFields []string   `json:"requestedFields"`
-	RateLimitPerMin int        `json:"rateLimitPerMin"`
-	Reason          string     `json:"reason,omitempty"`
-	State           string     `json:"state"`
-	RequestedBy     string     `json:"requestedBy"`
-	ReviewedBy      string     `json:"reviewedBy,omitempty"`
-	ReviewComment   string     `json:"reviewComment,omitempty"`
-	BindingID       string     `json:"bindingId,omitempty"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	UpdatedAt       time.Time  `json:"updatedAt"`
-	ReviewedAt      *time.Time `json:"reviewedAt,omitempty"`
+	RequestedExpiresAt *time.Time `json:"requestedExpiresAt,omitempty"`
+	ID                 string     `json:"id"`
+	ConsumerID         string     `json:"consumerId"`
+	APIID              string     `json:"apiId"`
+	Environment        string     `json:"environment"`
+	RequestedFields    []string   `json:"requestedFields"`
+	RateLimitPerMin    int        `json:"rateLimitPerMin"`
+	Reason             string     `json:"reason,omitempty"`
+	State              string     `json:"state"`
+	RequestedBy        string     `json:"requestedBy"`
+	ReviewedBy         string     `json:"reviewedBy,omitempty"`
+	ReviewComment      string     `json:"reviewComment,omitempty"`
+	BindingID          string     `json:"bindingId,omitempty"`
+	CreatedAt          time.Time  `json:"createdAt"`
+	UpdatedAt          time.Time  `json:"updatedAt"`
+	ReviewedAt         *time.Time `json:"reviewedAt,omitempty"`
 }
 
 type BindingFilter struct{ ConsumerID, APIID, Environment string }
@@ -364,6 +369,7 @@ type SessionRecord struct {
 }
 
 type Store interface {
+	WorkbenchStore
 	Dialect() string
 	Ping(ctx context.Context) error
 	Close() error
@@ -372,6 +378,9 @@ type Store interface {
 	ListDatasources(ctx context.Context) ([]DatasourceRecord, error)
 	ReEncryptAllDatasources(ctx context.Context) (int, error)
 	UpsertAPI(ctx context.Context, api APIRecord) error
+	PutAPIDraft(ctx context.Context, api APIRecord, createOnly bool) (*APIRecord, error)
+	AppendAcceptanceCase(ctx context.Context, apiID, name string, testCase json.RawMessage) (bool, error)
+	SetAPIActiveRelease(ctx context.Context, apiID string, releaseNo int) error
 	SaveAPIDraft(ctx context.Context, apiID string, def json.RawMessage, updatedBy string) error
 	GetAPI(ctx context.Context, id string) (*APIRecord, error)
 	ListAPIs(ctx context.Context) ([]APIRecord, error)
@@ -384,7 +393,7 @@ type Store interface {
 	GetCandidate(ctx context.Context, id string) (*CandidateRecord, error)
 	ListCandidates(ctx context.Context, apiID string) ([]CandidateRecord, error)
 	UpdateCandidateState(ctx context.Context, id, state string, riskJSON json.RawMessage) error
-	CreateApproval(ctx context.Context, app ApprovalRecord) error
+	ReviewCandidate(ctx context.Context, approval ApprovalRecord, required int) (string, error)
 	ListApprovals(ctx context.Context, candidateID string) ([]ApprovalRecord, error)
 	AcquireEditLock(ctx context.Context, apiID, holderID, holderName string, ttl time.Duration) (*EditLockRecord, error)
 	GetEditLock(ctx context.Context, apiID string) (*EditLockRecord, error)
@@ -394,14 +403,14 @@ type Store interface {
 	ListConsumers(ctx context.Context) ([]ConsumerRecord, error)
 	CreateConsumerCredential(ctx context.Context, cred ConsumerCredentialRecord) error
 	ListConsumerCredentials(ctx context.Context, consumerID string) ([]ConsumerCredentialRecord, error)
-	RevokeConsumerCredential(ctx context.Context, id string) error
+	RevokeConsumerCredential(ctx context.Context, id, actor string) error
 	AuthenticateConsumerBySecretHash(ctx context.Context, secretHash string) (*ConsumerRecord, error)
 	UpsertAccount(ctx context.Context, acc AccountRecord) error
 	GetAccount(ctx context.Context, id string) (*AccountRecord, error)
 	ListAccounts(ctx context.Context) ([]AccountRecord, error)
 	CreateAuthorToken(ctx context.Context, tok AuthorTokenRecord) error
 	ListAuthorTokens(ctx context.Context, accountID string) ([]AuthorTokenRecord, error)
-	RevokeAuthorToken(ctx context.Context, id string) error
+	RevokeAuthorToken(ctx context.Context, id, actor string) error
 	AuthenticateAuthorByTokenHash(ctx context.Context, tokenHash string) (*AccountRecord, error)
 	CreateSession(ctx context.Context, sess SessionRecord) error
 	GetSession(ctx context.Context, id string) (*SessionRecord, error)
@@ -409,7 +418,7 @@ type Store interface {
 	UpsertBinding(ctx context.Context, b AccessBindingRecord) error
 	GetBinding(ctx context.Context, consumerID, apiID, env string) (*AccessBindingRecord, error)
 	ListBindings(ctx context.Context, filter BindingFilter) ([]AccessBindingRecord, error)
-	RevokeBinding(ctx context.Context, id string) error
+	RevokeBinding(ctx context.Context, id, actor string) error
 	UpsertRole(ctx context.Context, r RoleRecord) error
 	ListRoles(ctx context.Context) ([]RoleRecord, error)
 	DeleteRole(ctx context.Context, id string) error
@@ -430,7 +439,7 @@ type Store interface {
 	CreateAccessRequest(ctx context.Context, req AccessRequestRecord) error
 	GetAccessRequest(ctx context.Context, id string) (*AccessRequestRecord, error)
 	ListAccessRequests(ctx context.Context, state string) ([]AccessRequestRecord, error)
-	ReviewAccessRequest(ctx context.Context, id, state, reviewerID, comment, bindingID string) error
+	DecideAccessRequest(ctx context.Context, id, state, reviewer, comment string) (*AccessRequestRecord, *AccessBindingRecord, error)
 	CreateWriteTicket(ctx context.Context, ticket WriteTicketRecord) error
 	GetWriteTicket(ctx context.Context, id string) (*WriteTicketRecord, error)
 	ListWriteTickets(ctx context.Context, filter WriteTicketFilter) ([]WriteTicketRecord, error)
@@ -439,6 +448,8 @@ type Store interface {
 	ConsumeWriteTicket(ctx context.Context, id string) error
 	RecordInvocation(ctx context.Context, inv InvocationRecord) error
 	ListInvocations(ctx context.Context, apiID string, limit int) ([]InvocationRecord, error)
+	ListInvocationsByTrace(ctx context.Context, traceID, apiID string, limit int) ([]InvocationRecord, error)
+	ListRecentConsumers(ctx context.Context, apiID, env string, since time.Time) ([]string, error)
 	// PurgeInvocations deletes at most batch invocation rows older than before
 	// and returns the number removed. Audit events are retained separately.
 	PurgeInvocations(ctx context.Context, before time.Time, batch int) (int, error)
@@ -457,6 +468,7 @@ type Store interface {
 	VerifyBundle(ctx context.Context, payload []byte, signature string) error
 	AppendAudit(ctx context.Context, ev audit.Event) (audit.Event, error)
 	ListAuditEvents(ctx context.Context, limit int) ([]audit.Event, error)
+	ListResourceAudit(ctx context.Context, kind, resourceID, action string, limit int) ([]audit.Event, error)
 	GetAuditEvent(ctx context.Context, seq int64) (*audit.Event, error)
 	VerifyAuditChain(ctx context.Context) error
 	EventBus() EventBus

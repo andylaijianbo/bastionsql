@@ -9,6 +9,9 @@ export interface StudioToolbarProps {
   lock: EditLock | null | undefined;
   env: StudioEnv;
   busy: boolean;
+  dirty: boolean;
+  saving: boolean;
+  releaseNo?: number;
   jsonParamsValid: boolean;
   onEnvChange: (env: StudioEnv) => void;
   onAcquireLock: () => void;
@@ -23,6 +26,9 @@ export function StudioToolbar({
   lock,
   env,
   busy,
+  dirty,
+  saving,
+  releaseNo,
   jsonParamsValid,
   onEnvChange,
   onAcquireLock,
@@ -47,6 +53,8 @@ export function StudioToolbar({
           <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-0.5 font-mono text-xs text-[var(--accent-fg)]">
             /svc{draftDef.api.path}
           </span>
+          <Badge tone="neutral">{releaseNo ? `${env} · v${releaseNo}` : t("workbench.unpublished", { env })}</Badge>
+          <Badge tone={dirty ? "warning" : "neutral"}>{t(saving ? "interaction.saving" : dirty ? "workbench.dirty" : "workbench.clean")}</Badge>
           {lock ? (
             <Badge tone="warning">
               <Lock className="h-3 w-3" />
@@ -87,7 +95,7 @@ export function StudioToolbar({
           </button>
         )}
 
-        <button type="button" disabled={busy} onClick={onSave} className={btnSecondaryCls}>
+        <button type="button" aria-keyshortcuts="Control+S Meta+S" disabled={busy} onClick={onSave} className={btnSecondaryCls}>
           <Save className="h-3.5 w-3.5" />
           {t("studio.saveDraft")}
         </button>
@@ -95,6 +103,7 @@ export function StudioToolbar({
         <button
           type="button"
           disabled={busy || draftDef.api.kind === "sql-write" || !jsonParamsValid}
+          aria-keyshortcuts="Control+Enter Meta+Enter"
           onClick={onDebug}
           className={btnPrimaryCls}
         >

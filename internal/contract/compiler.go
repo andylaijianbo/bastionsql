@@ -47,6 +47,10 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 	sideEffect := "read"
 	switch kind {
 	case KindSQLRead:
+	case KindWorkflow:
+		if err := validateWorkflow(id, def); err != nil {
+			return nil, berr.New(berr.CodeValidationFailed, err.Error())
+		}
 	case KindPythonTransform:
 		if def.API.Python == nil || strings.TrimSpace(def.API.Python.Script) == "" {
 			return nil, berr.New(berr.CodeValidationFailed, "python-transform APIs require python.script")
@@ -89,6 +93,9 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 		limits.BatchThreshold = 100
 	}
 
+	if kind == KindWorkflow && len(def.Fields) == 0 {
+		def.Fields = workflowOutputFields(def.API.Workflow)
+	}
 	fields := make([]FieldDef, len(def.Fields))
 	seen := make(map[string]bool, len(def.Fields))
 	for i, f := range def.Fields {
@@ -164,9 +171,10 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 		APIID: id, ToolName: strings.NewReplacer("-", "_", ".", "_", "/", "_", " ", "_").Replace(id),
 		Name: def.API.Name, Desc: def.API.Description, Kind: kind, SideEffect: sideEffect,
 		Method: method, Path: path, Toolset: def.API.Toolset, DataSource: def.API.DataSource,
-		SQL: def.SQL, Params: paramsCopy, Fields: fields, Limits: limits,
+		BusinessDomain: strings.TrimSpace(def.API.BusinessDomain),
+		SQL:            def.SQL, Params: paramsCopy, Fields: fields, Limits: limits,
 		Pagination: pagCopy, Agentic: agCopy, Upstream: upCopy, Python: pyCopy,
-		Cache: cacheCopy, Deprecated: def.API.Deprecated, SunsetAt: strings.TrimSpace(def.API.SunsetAt),
+		Workflow: cloneWorkflow(def.API.Workflow), Cache: cacheCopy, Deprecated: def.API.Deprecated, SunsetAt: strings.TrimSpace(def.API.SunsetAt),
 	}, nil
 }
 

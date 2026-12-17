@@ -1,7 +1,7 @@
-import { screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { APIDefinitionPayload, APIListItem, DatasourceItem } from "../api/client";
+import { api, type APIDefinitionPayload, type APIListItem, type DatasourceItem } from "../api/client";
 import StudioView from "../views/StudioView";
 import { jsonResponse, renderWithQueryClient, requestMethod, stubFetch, type FetchHandler } from "./helpers";
 
@@ -79,6 +79,51 @@ async function renderLoadedStudio() {
 }
 
 describe("StudioView draft save flow", () => {
+  it("retries the edited draft and preserves further edits made while that retry is saving", async () => {
+    stubFetch(createStudioHandler());
+    let committed = definition;
+    vi.spyOn(api, "getAPI").mockImplementation(async () => ({
+      api: { ...apiItem, draftDefinition: committed }, lock: null, releases: [], candidates: [],
+    }));
+    let finishRetry!: () => void;
+    const save = vi.spyOn(api, "saveDraft")
+      .mockRejectedValueOnce(new Error("Connection interrupted"))
+      .mockImplementationOnce((_id, draft) => new Promise((resolve) => {
+        finishRetry = () => {
+          committed = draft;
+          resolve({ api: { ...apiItem, draftDefinition: draft } });
+        };
+      }))
+      .mockImplementation(async (_id, draft) => {
+        committed = draft;
+        return { api: { ...apiItem, draftDefinition: draft } };
+      });
+    const user = userEvent.setup();
+    await renderLoadedStudio();
+    const sql = screen.getByTestId("sql-editor");
+    await user.clear(sql);
+    await user.type(sql, "SELECT 1");
+    await user.keyboard("{Control>}s{/Control}");
+    await screen.findByText("Connection interrupted");
+    expect(sql).toHaveValue("SELECT 1");
+    await user.type(sql, " AS id");
+    await user.click(screen.getByRole("button", { name: "Retry save" }));
+    await screen.findByText("Saving draft…");
+    await user.type(sql, ", 2 AS quantity");
+    await user.keyboard("{Control>}s{/Control}");
+    expect(save).toHaveBeenCalledTimes(2);
+    await act(async () => { finishRetry(); });
+    await screen.findByText("Earlier edits saved. Your latest edits are still in this draft.");
+    expect(committed.sql).toBe("SELECT 1 AS id");
+    expect(sql).toHaveValue("SELECT 1 AS id, 2 AS quantity");
+    await user.keyboard("{Control>}s{/Control}");
+    await screen.findByText("Draft saved");
+    expect(screen.getByText("No unsaved changes")).toBeInTheDocument();
+    expect(save.mock.calls.map(([, draft]) => draft.sql)).toEqual([
+      "SELECT 1", "SELECT 1 AS id", "SELECT 1 AS id, 2 AS quantity",
+    ]);
+  });
+
   it("posts the draft definition and shows a success banner", async () => {
     const fetchMock = stubFetch(createStudioHandler());
     const user = userEvent.setup();
@@ -86,7 +131,7 @@ describe("StudioView draft save flow", () => {
 
     await user.click(saveBtn);
 
-    expect(await screen.findByText("Save Draft: OK")).toBeInTheDocument();
+    expect(await screen.findByText("Draft saved")).toBeInTheDocument();
     const call = fetchMock.mock.calls.find(
       ([input, init]) => String(input) === "/api/v1/apis" && requestMethod(init ?? {}) === "POST"
     );
@@ -152,6 +197,26 @@ describe("StudioView debug run flow", () => {
 });
 
 describe("StudioView contract panels", () => {
+  it("undoes a removal with its masking rule and keeps fields added in the meantime", async () => {
+    stubFetch(createStudioHandler());
+    const user = userEvent.setup();
+    await renderLoadedStudio();
+    await user.selectOptions(screen.getByLabelText(/id Field permission/i), "Masked");
+    await user.selectOptions(screen.getByLabelText(/id Mask rule/i), "email");
+    const remove = { name: "Remove: id" };
+    await user.click(screen.getByRole("button", remove));
+    await screen.findByText("Removed field id from this draft.");
+    const newField = screen.getByRole("textbox", { name: "New field name" });
+    await user.type(newField, "quantity{Enter}");
+    await user.keyboard("{Control>}z{/Control}");
+    expect(screen.queryByRole("button", remove)).not.toBeInTheDocument();
+    screen.getByRole("button", { name: "Undo" }).focus();
+    await user.keyboard("{Control>}z{/Control}");
+    expect(screen.getByLabelText(/id Mask rule/i)).toHaveValue("email");
+    expect(screen.getByRole("button", { name: "Remove: quantity" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
   it("renders extracted field, params, and orchestration panels", async () => {
     stubFetch(createStudioHandler());
     const user = userEvent.setup();

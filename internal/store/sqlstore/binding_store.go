@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"strings"
 	"time"
 
@@ -12,20 +15,42 @@ import (
 )
 
 func (s *Store) UpsertBinding(ctx context.Context, b store.AccessBindingRecord) error {
+	tx, err := s.beginAuditTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	id, err := s.writeBinding(ctx, tx, b)
+	if err != nil {
+		return err
+	}
+	if err = s.auditChange(ctx, tx, b.ApprovedBy, "binding.upserted", "binding", id, "Access binding saved", map[string]any{"consumerId": b.ConsumerID, "apiId": b.APIID, "environment": environment.Default(b.Environment), "allowedFields": b.AllowedFields, "rateLimitPerMin": b.RateLimitPerMin}); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.bump(ctx, "binding.upserted", b.APIID, b.ConsumerID, environment.Default(b.Environment))
+	return nil
+}
+
+func (s *Store) writeBinding(ctx context.Context, tx *sql.Tx, b store.AccessBindingRecord) (string, error) {
 	env, rate := environment.Default(b.Environment), b.RateLimitPerMin
 	if rate <= 0 {
 		rate = 120
 	}
 	fieldsJSON, err := marshalSlice(b.AllowedFields)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return s.execBump(ctx, "binding.upserted", b.APIID, b.ConsumerID, env, `
+	var id string
+	err = tx.QueryRowContext(ctx, s.q(`
 		INSERT INTO access_bindings (id, consumer_id, api_id, environment, allowed_fields_json, rate_limit_per_min, approved_by, revoked_at, expires_at, created_at)
 		VALUES (?, ?, ?, ?, `+s.jsonCast("?")+`, ?, ?, ?, ?, ?)
 		ON CONFLICT(consumer_id, api_id, environment) DO UPDATE SET allowed_fields_json=excluded.allowed_fields_json,
-			rate_limit_per_min=excluded.rate_limit_per_min, approved_by=excluded.approved_by, revoked_at=excluded.revoked_at, expires_at=excluded.expires_at
-	`, b.ID, b.ConsumerID, b.APIID, env, fieldsJSON, rate, b.ApprovedBy, s.nullTimeArg(b.RevokedAt), s.nullTimeArg(b.ExpiresAt), s.timeArg(time.Now().UTC()))
+			rate_limit_per_min=excluded.rate_limit_per_min, approved_by=excluded.approved_by, revoked_at=excluded.revoked_at, expires_at=excluded.expires_at RETURNING id
+	`), b.ID, b.ConsumerID, b.APIID, env, fieldsJSON, rate, b.ApprovedBy, s.nullTimeArg(b.RevokedAt), s.nullTimeArg(b.ExpiresAt), s.timeArg(time.Now().UTC())).Scan(&id)
+	return id, err
 }
 func (s *Store) bindCols() string {
 	return `id, consumer_id, api_id, environment, ` + s.textCast("allowed_fields_json") + `, rate_limit_per_min, approved_by, revoked_at, expires_at, created_at`
@@ -59,16 +84,17 @@ func (s *Store) ListBindings(ctx context.Context, filter store.BindingFilter) ([
 }
 
 func (s *Store) accessReqCols() string {
-	return `id, consumer_id, api_id, environment, ` + s.textCast("requested_fields_json") + `, rate_limit_per_min, reason, state, requested_by, reviewed_by, review_comment, binding_id, created_at, updated_at, reviewed_at`
+	return `id, consumer_id, api_id, environment, ` + s.textCast("requested_fields_json") + `, rate_limit_per_min, reason, state, requested_by, reviewed_by, review_comment, binding_id, created_at, updated_at, reviewed_at, requested_expires_at`
 }
 func scanAccessReq(r rowScanner) (store.AccessRequestRecord, error) {
 	var ar store.AccessRequestRecord
 	var fieldsStr string
 	var revBy, revComment, bindID sql.NullString
-	var cAt, uAt, rAt flexTime
-	err := r.Scan(&ar.ID, &ar.ConsumerID, &ar.APIID, &ar.Environment, &fieldsStr, &ar.RateLimitPerMin, &ar.Reason, &ar.State, &ar.RequestedBy, &revBy, &revComment, &bindID, &cAt, &uAt, &rAt)
+	var cAt, uAt, rAt, expiry flexTime
+	err := r.Scan(&ar.ID, &ar.ConsumerID, &ar.APIID, &ar.Environment, &fieldsStr, &ar.RateLimitPerMin, &ar.Reason, &ar.State, &ar.RequestedBy, &revBy, &revComment, &bindID, &cAt, &uAt, &rAt, &expiry)
 	_ = json.Unmarshal([]byte(fieldsStr), &ar.RequestedFields)
 	ar.ReviewedBy, ar.ReviewComment, ar.BindingID, ar.CreatedAt, ar.UpdatedAt, ar.ReviewedAt = revBy.String, revComment.String, bindID.String, cAt.T, uAt.T, rAt.Ptr()
+	ar.RequestedExpiresAt = expiry.Ptr()
 	return ar, err
 }
 func (s *Store) CreateAccessRequest(ctx context.Context, ar store.AccessRequestRecord) error {
@@ -82,10 +108,11 @@ func (s *Store) CreateAccessRequest(ctx context.Context, ar store.AccessRequestR
 	}
 	now := s.timeArg(time.Now().UTC())
 	return s.execBump(ctx, "access_request.created", ar.APIID, ar.ConsumerID, env, `
-		INSERT INTO access_requests (id, consumer_id, api_id, environment, requested_fields_json, rate_limit_per_min, reason, state, requested_by, created_at, updated_at)
-		VALUES (?, ?, ?, ?, `+s.jsonCast("?")+`, ?, ?, ?, ?, ?, ?)
-	`, ar.ID, ar.ConsumerID, ar.APIID, env, fieldsJSON, rate, ar.Reason, state, ar.RequestedBy, now, now)
+		INSERT INTO access_requests (id, consumer_id, api_id, environment, requested_fields_json, rate_limit_per_min, reason, state, requested_by, created_at, updated_at, binding_id, requested_expires_at)
+		VALUES (?, ?, ?, ?, `+s.jsonCast("?")+`, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, ar.ID, ar.ConsumerID, ar.APIID, env, fieldsJSON, rate, ar.Reason, state, ar.RequestedBy, now, now, nullStr(ar.BindingID), s.nullTimeArg(ar.RequestedExpiresAt))
 }
+
 func (s *Store) GetAccessRequest(ctx context.Context, id string) (*store.AccessRequestRecord, error) {
 	return queryOne(ctx, s.db, s.q(`SELECT `+s.accessReqCols()+` FROM access_requests WHERE id = ?`), scanAccessReq, id)
 }
@@ -96,9 +123,82 @@ func (s *Store) ListAccessRequests(ctx context.Context, state string) ([]store.A
 	}
 	return queryAll(ctx, s.db, s.q(q+` ORDER BY created_at DESC`), scanAccessReq, args...)
 }
-func (s *Store) ReviewAccessRequest(ctx context.Context, id, state, reviewerID, comment, bindingID string) error {
-	now := s.timeArg(time.Now().UTC())
-	return s.execBump(ctx, "access_request.reviewed", "", "", "",
-		`UPDATE access_requests SET state = ?, reviewed_by = ?, review_comment = ?, binding_id = ?, reviewed_at = ?, updated_at = ? WHERE id = ?`,
-		state, reviewerID, comment, nullStr(bindingID), now, now, id)
+
+// DecideAccessRequest records exactly one decision together with its effective grant.
+func (s *Store) DecideAccessRequest(ctx context.Context, id, state, reviewer, comment string) (*store.AccessRequestRecord, *store.AccessBindingRecord, error) {
+	tx, err := s.beginAuditTx(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	req, err := scanAccessReq(tx.QueryRowContext(ctx, s.q("SELECT "+s.accessReqCols()+" FROM access_requests WHERE id=?"), id))
+	if err != nil {
+		return nil, nil, err
+	}
+	changed := req.State == "PENDING"
+	if !changed && (req.State != state || req.ReviewedBy != reviewer || req.ReviewComment != comment) {
+		return nil, nil, berr.New(berr.CodeApprovalStale, "The access request already has a different decision")
+	}
+	now := time.Now().UTC()
+	if changed {
+		if state == "APPROVED" {
+			if req.RequestedExpiresAt != nil {
+				if !req.RequestedExpiresAt.After(now) {
+					return nil, nil, berr.New(berr.CodeApprovalStale, "The requested expiry has passed")
+				}
+				exp := s.timeArg(*req.RequestedExpiresAt)
+				res, err := tx.ExecContext(ctx, s.q("UPDATE access_bindings SET expires_at=?,approved_by=? WHERE id=? AND consumer_id=? AND api_id=? AND environment=? AND revoked_at IS NULL AND expires_at<?"), exp, reviewer, req.BindingID, req.ConsumerID, req.APIID, req.Environment, exp)
+				if err != nil {
+					return nil, nil, err
+				}
+				n, err := res.RowsAffected()
+				if err != nil {
+					return nil, nil, err
+				}
+				if n != 1 {
+					return nil, nil, berr.New(berr.CodeApprovalStale, "The renewal or binding changed")
+				}
+			} else {
+				req.BindingID, err = s.writeBinding(ctx, tx, store.AccessBindingRecord{ID: ids.New("bind_", 16), ConsumerID: req.ConsumerID, APIID: req.APIID, Environment: req.Environment, AllowedFields: req.RequestedFields, RateLimitPerMin: req.RateLimitPerMin, ApprovedBy: reviewer})
+				if err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+		res, err := tx.ExecContext(ctx, s.q("UPDATE access_requests SET state=?,reviewed_by=?,review_comment=?,binding_id=?,reviewed_at=?,updated_at=? WHERE id=? AND state='PENDING'"), state, reviewer, comment, nullStr(req.BindingID), s.timeArg(now), s.timeArg(now), id)
+		if err != nil {
+			return nil, nil, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return nil, nil, err
+		}
+		if n != 1 {
+			return nil, nil, berr.New(berr.CodeApprovalStale, "Another reviewer already decided this request")
+		}
+		req.State, req.ReviewedBy, req.ReviewComment, req.UpdatedAt, req.ReviewedAt = state, reviewer, comment, now, &now
+		if err = s.auditChange(ctx, tx, reviewer, "access_request."+strings.ToLower(state), "access_request", id, "Consumer access decision", map[string]any{"bindingId": req.BindingID, "consumerId": req.ConsumerID, "apiId": req.APIID, "environment": req.Environment, "comment": comment}); err != nil {
+			return nil, nil, err
+		}
+	}
+	var binding *store.AccessBindingRecord
+	if state == "APPROVED" {
+		b, err := scanBinding(tx.QueryRowContext(ctx, s.q("SELECT "+s.bindCols()+" FROM access_bindings WHERE id=?"), req.BindingID))
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, err
+		}
+		if err == nil {
+			binding = &b
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, nil, err
+	}
+	if changed {
+		if state == "APPROVED" {
+			s.bump(ctx, "binding.upserted", req.APIID, req.ConsumerID, req.Environment)
+		}
+		s.bumpEvent(ctx, store.DomainEvent{Type: "access_request." + strings.ToLower(state), APIID: req.APIID, ConsumerID: req.ConsumerID, Environment: req.Environment, Payload: map[string]any{"requestId": id, "state": state, "bindingId": req.BindingID}})
+	}
+	return &req, binding, nil
 }

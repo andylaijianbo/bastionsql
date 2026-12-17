@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The CLI can publish a new API from a saved draft, run HTTP and MCP acceptance
+  cases from the contract file, and inspect consumer impact before activation.
+  `api debug` and `api propose` also support an explicit file or environment
+  release number. Both report the source and definition hash.
+- `context` selects a named control plane, data plane and default environment.
+  `project lint|plan|apply` operates on manifest-defined contracts and components.
+  `api diff --exit-code` and `project plan --exit-code` return 2 for drift and
+  1 for errors. A failed `review acceptance` now returns 1.
+- `discover`, `describe` and `call` use a dedicated consumer credential.
+  `catalog ls` lists published releases per environment and `trace get` looks
+  up retained invocations by exact ID. Migration 0011 adds a trace lookup index.
+- The CLI starter generates a checksum-verified, version-pinned install step
+  for GitHub Actions. Release archives cover Linux, macOS and Windows on
+  AMD64 and ARM64.
+- Candidate acceptance previews mutating HTTP upstream operations locally.
+  A dry run returns the method and `dispatched: false`. Response assertions for
+  real upstream writes need a dedicated integration environment.
+
 ### Security
 - Enforce control-plane read permissions and redact release/candidate
   definitions for actors without `api:edit`, `api:approve`, or

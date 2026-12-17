@@ -7,7 +7,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +32,7 @@ import (
 )
 
 type ConsumeRequest struct {
+	ExpectedRelease, ExpectedConsumer                  string
 	CredentialToken, APIID, Environment, Channel, Mode string
 	ConsumerOverride                                   *store.ConsumerRecord
 	BindingOverride                                    *store.AccessBindingRecord
@@ -87,17 +90,19 @@ func (r ConsumeResponse) MarshalJSON() ([]byte, error) {
 }
 
 type ResponseMeta struct {
-	API            string         `json:"api"`
-	Release        int            `json:"release"`
-	Environment    string         `json:"environment"`
-	RowCount       int            `json:"rowCount"`
-	Truncated      bool           `json:"truncated"`
-	OmittedFields  []string       `json:"omittedFields,omitempty"`
-	ReturnedFields []string       `json:"returnedFields,omitempty"`
-	NextCursor     string         `json:"nextCursor,omitempty"`
-	ByteLength     int            `json:"byteLength"`
-	TraceID        string         `json:"traceId"`
-	Metadata       map[string]any `json:"metadata,omitempty"`
+	ConsumerID      string         `json:"consumerId,omitempty"`
+	DelegatedUserID string         `json:"delegatedUserId,omitempty"`
+	API             string         `json:"api"`
+	Release         int            `json:"release"`
+	Environment     string         `json:"environment"`
+	RowCount        int            `json:"rowCount"`
+	Truncated       bool           `json:"truncated"`
+	OmittedFields   []string       `json:"omittedFields,omitempty"`
+	ReturnedFields  []string       `json:"returnedFields,omitempty"`
+	NextCursor      string         `json:"nextCursor,omitempty"`
+	ByteLength      int            `json:"byteLength"`
+	TraceID         string         `json:"traceId"`
+	Metadata        map[string]any `json:"metadata,omitempty"`
 }
 
 type batchInvocationStore interface {
@@ -105,21 +110,27 @@ type batchInvocationStore interface {
 }
 
 type ExecutionService struct {
-	store       store.Store
-	catalog     *CompiledCatalog
-	executors   *executor.Registry
-	rateLimiter *ratelimit.Limiter
-	loopBreaker *guardrails.LoopBreaker
-	respCache   *ResponseCache
-	oidc        *guardrails.OIDCVerifier
-	paramKey    []byte
-	invCh       chan store.InvocationRecord
-	flushReq    chan chan struct{}
-	stopCh      chan struct{}
-	stopOnce    sync.Once
-	closed      atomic.Bool
-	droppedInvs atomic.Uint64
-	workerWG    sync.WaitGroup
+	store         store.Store
+	catalog       *CompiledCatalog
+	executors     *executor.Registry
+	rateLimiter   *ratelimit.Limiter
+	loopBreaker   *guardrails.LoopBreaker
+	respCache     *ResponseCache
+	oidc          *guardrails.OIDCVerifier
+	paramKey      []byte
+	invCh         chan store.InvocationRecord
+	flushReq      chan chan struct{}
+	stopCh        chan struct{}
+	stopOnce      sync.Once
+	closed        atomic.Bool
+	droppedInvs   atomic.Uint64
+	workerWG      sync.WaitGroup
+	writeFailures atomic.Uint64
+	retriedInvs   atomic.Uint64
+	lostInvs      atomic.Uint64
+	gapMu         sync.Mutex
+	pendingGaps   map[string]invocationGap
+	gapErr        error
 }
 
 func NewExecutionService(st store.Store, executors *executor.Registry, limiter *ratelimit.Limiter, loopBreaker *guardrails.LoopBreaker, paramHashKey []byte) *ExecutionService {
@@ -165,6 +176,83 @@ func (s *ExecutionService) DroppedInvocations() uint64 {
 	return s.droppedInvs.Load()
 }
 
+type invocationGap struct{ first, last time.Time }
+
+func (s *ExecutionService) InvocationWriteStats() (failed, recovered, lost uint64) {
+	return s.writeFailures.Load(), s.retriedInvs.Load(), s.lostInvs.Load()
+}
+
+// Merge lost timestamps without blocking the request path on metadata storage.
+func (s *ExecutionService) rememberGap(env string, first, last time.Time) {
+	s.gapMu.Lock()
+	defer s.gapMu.Unlock()
+	if s.pendingGaps == nil {
+		s.pendingGaps = make(map[string]invocationGap)
+	}
+	prev, ok := s.pendingGaps[env]
+	if ok && prev.first.Before(first) {
+		first = prev.first
+	}
+	if ok && prev.last.After(last) {
+		last = prev.last
+	}
+	s.pendingGaps[env] = invocationGap{first, last}
+}
+
+func (s *ExecutionService) persistGaps() {
+	s.gapMu.Lock()
+	pending := s.pendingGaps
+	s.pendingGaps = nil
+	s.gapMu.Unlock()
+	s.gapErr = nil
+	for env, gap := range pending {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		err := s.store.RecordInvocationGap(ctx, env, gap.first, gap.last)
+		cancel()
+		if err != nil {
+			s.rememberGap(env, gap.first, gap.last)
+			s.gapErr = fmt.Errorf("persist invocation gap for %s (%s to %s): %w", env, gap.first, gap.last, err)
+			slog.Warn("Invocation gap pending", "error", s.gapErr)
+		}
+	}
+}
+func (s *ExecutionService) writeInvocationBatch(batch []store.InvocationRecord) {
+	outstanding := batch
+	for attempt := 0; attempt < 2; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		var err error
+		if bs, ok := s.store.(batchInvocationStore); ok {
+			err = bs.RecordInvocationsBatch(ctx, outstanding)
+		} else {
+			for len(outstanding) > 0 {
+				err = s.store.RecordInvocation(ctx, outstanding[0])
+				if err != nil {
+					break
+				}
+				outstanding = outstanding[1:]
+				if attempt > 0 {
+					s.retriedInvs.Add(1)
+				}
+			}
+		}
+		cancel()
+		if err == nil {
+			if attempt > 0 {
+				s.retriedInvs.Add(uint64(len(outstanding)))
+			}
+			return
+		}
+		s.writeFailures.Add(uint64(len(outstanding)))
+		if attempt == 0 {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	s.lostInvs.Add(uint64(len(outstanding)))
+	for _, r := range outstanding {
+		s.rememberGap(r.Environment, r.CreatedAt, r.CreatedAt)
+	}
+}
+
 func (s *ExecutionService) FlushInvocations() {
 	if s.store == nil || s.closed.Load() {
 		return
@@ -187,7 +275,7 @@ func (s *ExecutionService) Close() error {
 			err = s.catalog.Close()
 		}
 	})
-	return err
+	return errors.Join(err, s.gapErr)
 }
 
 func (s *ExecutionService) runInvocationFlusher() {
@@ -223,15 +311,7 @@ func (s *ExecutionService) runInvocationFlusher() {
 		if len(batch) == 0 {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if bs, ok := s.store.(batchInvocationStore); ok {
-			_ = bs.RecordInvocationsBatch(ctx, batch)
-		} else {
-			for i := range batch {
-				_ = s.store.RecordInvocation(ctx, batch[i])
-			}
-		}
-		cancel()
+		s.writeInvocationBatch(batch)
 		batch = batch[:0]
 	}
 	drain := func() {
@@ -244,8 +324,12 @@ func (s *ExecutionService) runInvocationFlusher() {
 			}
 		}
 	}
+	gapRetry := time.NewTicker(time.Second)
+	defer gapRetry.Stop()
 	for {
 		select {
+		case <-gapRetry.C:
+			s.persistGaps()
 		case rec := <-s.invCh:
 			batch = append(batch, rec)
 			drain()
@@ -264,12 +348,14 @@ func (s *ExecutionService) runInvocationFlusher() {
 				drain()
 				flush()
 			}
+			s.persistGaps()
 			close(done)
 		case <-s.stopCh:
 			for len(s.invCh) > 0 || len(batch) > 0 {
 				drain()
 				flush()
 			}
+			s.persistGaps()
 			return
 		}
 	}
@@ -296,6 +382,10 @@ func (s *ExecutionService) AuthenticateConsumer(ctx context.Context, bearerToken
 func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeRequest) (ConsumeResponse, error) {
 	started, traceID := time.Now(), observability.FromContext(ctx).TraceID
 	env, channel := environment.Default(req.Environment), text.FirstNonEmpty(req.Channel, "http")
+	smoke := req.Mode == "smoke"
+	if smoke {
+		channel = "smoke-" + channel
+	}
 
 	consumer, err := s.resolveConsumerAndCheckCIDR(ctx, req)
 	if err != nil {
@@ -311,15 +401,23 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	if rel == nil {
 		return ConsumeResponse{}, berr.New(berr.CodeNotFound, fmt.Sprintf("No active release for API %q in environment %q", req.APIID, env))
 	}
+	if req.ExpectedConsumer != "" && req.ExpectedConsumer != consumer.ID {
+		return ConsumeResponse{}, berr.New(berr.CodeForbidden, "Credential belongs to a different application")
+	}
+	if req.ExpectedRelease != "" && req.ExpectedRelease != fmt.Sprintf("%s@%s#v%d", rel.APIID, env, rel.ReleaseNo) {
+		return ConsumeResponse{}, berr.New(berr.CodeApprovalStale, "The published contract changed. Refresh and preview the active release.")
+	}
 	binding, err := s.resolveBinding(ctx, req, consumer.ID, env)
 	if err != nil {
 		return ConsumeResponse{}, err
 	}
 	if binding == nil || binding.RevokedAt != nil {
+		s.recordInvocation(consumer.ID, "", req.APIID, rel.ReleaseNo, env, channel, "denied", berr.CodeForbidden, started, 0, nil, "", traceID)
 		return ConsumeResponse{}, berr.New(berr.CodeForbidden, fmt.Sprintf("Consumer %q is not authorized to invoke API %q in environment %q", consumer.ID, req.APIID, env)).
 			WithRemediation("request_access", "Ask an API administrator to grant an Access Binding for this API and environment.", false)
 	}
 	if binding.ExpiresAt != nil && binding.ExpiresAt.Before(time.Now().UTC()) {
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "denied", berr.CodeForbidden, started, 0, nil, "", traceID)
 		return ConsumeResponse{}, berr.New(berr.CodeForbidden, "Consumer access binding has expired")
 	}
 	quota, err := s.rateLimiter.AllowWithInfo(ctx, binding.ID, binding.RateLimitPerMin)
@@ -339,6 +437,9 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	if err != nil {
 		return ConsumeResponse{}, err
 	}
+	if smoke && ir.SideEffect != "read" {
+		return ConsumeResponse{}, berr.New(berr.CodeValidationFailed, "Application smoke checks require a read-only release")
+	}
 	eff := contract.ProjectEffectiveFields(ir, env, binding.AllowedFields, binding.RateLimitPerMin)
 	obo, err := s.resolveOBO(ctx, req, ir)
 	if err != nil {
@@ -350,6 +451,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		return ConsumeResponse{}, err
 	}
 	if _, err := guardrails.ValidateRequestedFields(eff, req.RequestedFields); err != nil {
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "denied", errCodeOr(err, berr.CodeForbidden), started, 0, nil, paramHash, traceID)
 		return ConsumeResponse{}, err
 	}
 
@@ -385,11 +487,21 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		SQL: execSQL, Params: execParams, TimeoutMs: ir.Limits.TimeoutMs, MaxRows: maxRows,
 		IdempotencyKey: req.IdempotencyKey, ApprovalTicketID: req.ApprovalTicketID, Definition: &def,
 	}
+	if smoke {
+		execCtx.Mode = "consume"
+	}
 	if hasHint {
 		execCtx.Dialect, execCtx.DatasourceEnv = dialectHint, dsEnvHint
 	}
 	runExec := func() (ConsumeResponse, error) {
-		outcome, err := s.executors.Execute(ctx, execCtx)
+		var outcome executor.ExecutionOutcome
+		var err error
+		if ir.Kind == contract.KindWorkflow {
+			req.Environment = env
+			outcome, err = s.executeWorkflow(ctx, req, consumer, ir, coercedParams)
+		} else {
+			outcome, err = s.executors.Execute(ctx, execCtx)
+		}
 		if err != nil {
 			return ConsumeResponse{}, err
 		}
@@ -397,7 +509,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	}
 
 	var resp ConsumeResponse
-	cacheEligible := s.respCache != nil && ir.Cache != nil && ir.Cache.Enabled &&
+	cacheEligible := !smoke && ir.Kind != contract.KindWorkflow && req.ReleaseOverride == nil && s.respCache != nil && ir.Cache != nil && ir.Cache.Enabled &&
 		ir.SideEffect == "read" && req.Mode != "debug" && req.Mode != "dry-run"
 	if cacheEligible {
 		ttl := time.Duration(ir.Cache.TTLSeconds) * time.Second
@@ -435,10 +547,42 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 			return ConsumeResponse{}, err
 		}
 	}
+	if obo != nil {
+		resp.Meta.DelegatedUserID = obo.AccountID
+	}
+	resp.Meta.ConsumerID = consumer.ID
 	resp.RateLimit = &quota
 	resp.Deprecated, resp.SunsetAt = ir.Deprecated, ir.SunsetAt
-	s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "allow", "", started, resp.Meta.RowCount, resp.Meta.ReturnedFields, paramHash, traceID)
+	fields := resp.Meta.ReturnedFields
+	if smoke {
+		fields = uniformRowFields(resp.Data)
+	}
+	s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, "allow", "", started, resp.Meta.RowCount, fields, paramHash, traceID)
 	return resp, nil
+}
+
+// Smoke evidence must describe the rows actually sent, including missing or
+// unexpected keys. An empty or heterogeneous result cannot attest a field set.
+func uniformRowFields(rows []map[string]any) []string {
+	if len(rows) == 0 {
+		return nil
+	}
+	fields := make([]string, 0, len(rows[0]))
+	for name := range rows[0] {
+		fields = append(fields, name)
+	}
+	for _, row := range rows[1:] {
+		if len(row) != len(fields) {
+			return nil
+		}
+		for _, name := range fields {
+			if _, ok := row[name]; !ok {
+				return nil
+			}
+		}
+	}
+	sort.Strings(fields)
+	return fields
 }
 
 func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (ConsumeResponse, error) {
@@ -483,11 +627,25 @@ func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (
 	if hasHint {
 		execCtx.Dialect, execCtx.DatasourceEnv = dialectHint, dsEnvHint
 	}
-	outcome, err := s.executors.Execute(ctx, execCtx)
+	var outcome executor.ExecutionOutcome
+	if ir.Kind == contract.KindWorkflow {
+		actor, err := s.store.GetAccount(ctx, req.ActorID)
+		if err != nil {
+			return ConsumeResponse{}, err
+		}
+		consumer := &store.ConsumerRecord{ID: "workflow-debug", Status: "active"}
+		parent := ConsumeRequest{Environment: env, Channel: "debug", Mode: "debug", ReleaseOverride: &store.ReleaseRecord{}, BindingOverride: &store.AccessBindingRecord{ID: "workflow-debug"}, OBOAccountOverride: actor}
+		outcome, err = s.executeWorkflow(ctx, parent, consumer, ir, coercedParams)
+		if err != nil {
+			return ConsumeResponse{}, err
+		}
+	} else {
+		outcome, err = s.executors.Execute(ctx, execCtx)
+	}
 	if err != nil {
 		return ConsumeResponse{}, err
 	}
-	return s.finalizeResponse(outcome, eff, req.RequestedFields, 0, nil, &store.ReleaseRecord{ReleaseNo: releaseNo}, req.APIID, env, traceID, false)
+	return s.finalizeResponse(outcome, eff, req.RequestedFields, 0, nil, &store.ReleaseRecord{ReleaseNo: releaseNo}, req.APIID, env, traceID, ir.Kind == contract.KindWorkflow)
 }
 
 func (s *ExecutionService) finalizeResponse(outcome executor.ExecutionOutcome, eff contract.EffectiveContract, requestedFields []string, maxBytes int, pg *contract.PaginationConfig, rel *store.ReleaseRecord, apiID, env, traceID string, includeMeta bool) (ConsumeResponse, error) {
@@ -756,12 +914,15 @@ func (s *ExecutionService) recordInvocation(consumerID, bindingID, apiID string,
 	}
 	select {
 	case s.invCh <- store.InvocationRecord{
-		ID: ids.New("inv_", 8), ConsumerID: consumerID, BindingID: bindingID,
+		CreatedAt: time.Now().UTC(), ID: ids.New("inv_", 8), ConsumerID: consumerID, BindingID: bindingID,
 		APIID: apiID, ReleaseNo: releaseNo, Environment: env, Channel: channel, Outcome: outcome, ErrorCode: errorCode,
 		DurationMs: int(time.Since(started).Milliseconds()), RowCount: rowCount, ReturnedFields: returnedFields, ParamHash: paramHash, TraceID: traceID,
 	}:
 	default:
 		s.droppedInvs.Add(1)
+		s.lostInvs.Add(1)
+		now := time.Now().UTC()
+		s.rememberGap(env, now, now)
 	}
 }
 

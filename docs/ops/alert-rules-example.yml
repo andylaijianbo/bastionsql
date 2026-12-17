@@ -52,7 +52,14 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "BastionSQL dropped invocation records; the audit trail may be incomplete"
+          summary: "BastionSQL invocation queue overflowed; check the affected observation window"
+
+      - alert: BastionSQLInvocationPersistenceLoss
+        expr: increase(bastionsql_invocations_lost_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Invocation history is incomplete on {{ $labels.instance }}"
 
       - alert: BastionSQLWasmWarmupSlow
         expr: bastionsql_wasm_warmup_ms > 5000

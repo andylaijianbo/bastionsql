@@ -1,42 +1,53 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Activity, ArrowRight, Cpu, Database, FileCheck2, ShieldCheck, Users } from "lucide-react";
-import { api } from "../api/client";
+import { api, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import type { TabId } from "../App";
 import { Badge, CopyButton, EmptyState, MethodBadge, Panel } from "../components/ui";
 import QueryError from "../components/QueryError";
+import { consumerReadPermissions, observabilityReadPermissions, usePermissions } from "../components/permissions";
 
 interface OverviewViewProps {
-  onNavigate: (tab: TabId, apiId?: string) => void;
+  accountId: string;
+  onNavigate: (tab: TabId, apiId?: string, env?: ReleaseEnvironment, app?: string) => void;
 }
 
-export default function OverviewView({ onNavigate }: OverviewViewProps) {
-  const { t } = useTranslation();
+export default function OverviewView({ accountId, onNavigate }: OverviewViewProps) {
+  const { t, i18n } = useTranslation();
+  const { can, canAny } = usePermissions();
+  const canReadConsumers = canAny(...consumerReadPermissions);
+  const canReadCalls = canAny(...observabilityReadPermissions);
+  const apiTab = canAny("api:edit", "api:approve", "api:activate") ? "studio" : "catalog";
   const sysQ = useQuery({ queryKey: queryKeys.systemInfo, queryFn: api.getSystemInfo });
-  const apisQ = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs });
-  const candsQ = useQuery({ queryKey: queryKeys.candidates, queryFn: () => api.listCandidates() });
-  const consQ = useQuery({ queryKey: queryKeys.consumers, queryFn: api.listConsumers });
-  const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations });
-  const audQ = useQuery({ queryKey: queryKeys.audit, queryFn: api.listAudit });
+  const apisQ = useQuery({ queryKey: queryKeys.publishedAPIs("prod"), queryFn: () => api.listPublishedAPIs("prod") });
+  const reviewer = canAny("api:approve", "api:activate");
+  const author = can("api:edit");
+  const candsQ = useQuery({ queryKey: queryKeys.candidates, queryFn: () => api.listCandidates(), enabled: reviewer });
+  const appsQ = useQuery({ queryKey: queryKeys.myApps("prod"), queryFn: () => api.listMyApps("prod"), enabled: canReadConsumers });
+  const draftsQ = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs, enabled: author });
+  const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations, enabled: canReadCalls });
+  const audQ = useQuery({ queryKey: queryKeys.audit, queryFn: api.listAudit, enabled: canReadCalls });
 
   const sys = sysQ.data;
   const apis = apisQ.data?.items || [];
-  const pendingCount = (candsQ.data?.items || []).filter(
-    (c) => c.state === "PROPOSED" || c.state === "APPROVED"
-  ).length;
-  const consumersCount = consQ.data?.items.length ?? 0;
-  const auditVerified = audQ.data?.verified === true;
+  const candidates = candsQ.data?.items || [];
+  const applications = appsQ.data?.items || [];
+  const requests = applications.flatMap((app) => app.requests);
+  const drafts = (draftsQ.data?.items || []).filter((a) => a.draftUpdatedBy === accountId && a.draftDefinition &&
+    JSON.stringify(a.draftDefinition) !== JSON.stringify(a.definition));
+  const unknown = t("ops.unavailable");
+  const auditVerified = audQ.data?.verified;
   const invocations = (invQ.data?.items || []).slice(0, 6);
 
   const origin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:4174";
   const dataPlaneBase = (sys?.dataPlaneUrl || origin).replace(/\/+$/, "");
-  const samplePath = apis[0]?.definition?.api.path || "/commerce/orders";
-  const policyHash = sys?.approvalPolicyHash || "sha256:verified";
+  const samplePath = apis.find((a) => a.contract.api.method === "GET" && a.contract.sideEffect === "read")?.contract.api.path;
+  const policyHash = sys?.approvalPolicyHash;
 
   return (
     <div className="space-y-6">
-      <QueryError queries={[sysQ, apisQ, candsQ, consQ, invQ, audQ]} />
+      <QueryError queries={[sysQ, apisQ, candsQ, appsQ, draftsQ, invQ, audQ]} />
 
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">{t("overview.title")}</h1>
@@ -45,34 +56,27 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
 
       {/* Primary KPI Strip */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard
-          icon={<Activity className="h-4 w-4 text-[var(--accent-fg)]" />}
-          label={t("overview.apisCard")}
-          value={String(apis.length)}
-          meta="CapabilityIR HTTP + MCP"
-          onClick={() => onNavigate("studio")}
-        />
-        <KpiCard
-          icon={<FileCheck2 className="h-4 w-4 text-[var(--warning-fg)]" />}
-          label={t("overview.pendingCard")}
-          value={String(pendingCount)}
-          meta="PROPOSED / APPROVED"
-          onClick={() => onNavigate("governance")}
-        />
-        <KpiCard
-          icon={<Users className="h-4 w-4 text-[var(--success-fg)]" />}
-          label={t("overview.consumersCard")}
-          value={String(consumersCount)}
-          meta="Scoped bsql_c_* keys"
-          onClick={() => onNavigate("consumers")}
-        />
-        <KpiCard
+        {canReadConsumers && <KpiCard icon={<Users className="h-4 w-4" />} label={t("apps.title")}
+          value={appsQ.data ? String(applications.length) : unknown} meta="prod" onClick={() => onNavigate("my-apps", undefined, "prod")} />}
+        {canReadConsumers && <KpiCard icon={<FileCheck2 className="h-4 w-4" />} label={t("apps.pendingAccess")}
+          value={appsQ.data ? String(requests.length) : unknown} meta="prod"
+          onClick={() => onNavigate("my-apps", requests[0]?.apiId, "prod", requests[0]?.consumerId)} />}
+        {author && <KpiCard icon={<FileCheck2 className="h-4 w-4" />} label={t("apps.draftTasks")}
+          value={draftsQ.data ? String(drafts.length) : unknown} meta={drafts[0]?.name || ""}
+          onClick={() => onNavigate("studio", drafts[0]?.id)} />}
+        {reviewer && (["PROPOSED", "APPROVED"] as const).map((state) => <KpiCard key={state}
+          icon={<FileCheck2 className="h-4 w-4" />} label={t(state === "PROPOSED" ? "overview.pendingCard" : "apps.approvedTasks")}
+          value={candsQ.data ? String(candidates.filter((c) => c.state === state).length) : unknown} meta={state}
+          onClick={() => onNavigate("governance")} />)}
+        <KpiCard icon={<Activity className="h-4 w-4 text-[var(--accent-fg)]" />} label={t("overview.apisCard")}
+          value={apisQ.data ? String(apis.length) : unknown} meta="prod · HTTP / MCP" onClick={() => onNavigate(apiTab, undefined, "prod")} />
+        {canReadCalls && <KpiCard
           icon={<ShieldCheck className="h-4 w-4 text-[var(--success-fg)]" />}
           label={t("overview.auditCard")}
-          value={auditVerified ? "100%" : "CHECK"}
-          meta={auditVerified ? t("overview.auditHealthy") : t("overview.auditDegraded")}
+          value={auditVerified === undefined ? unknown : t(auditVerified ? "ops.verified" : "ops.verifyFailed")}
+          meta={audQ.data?.verifiedAt ? new Date(audQ.data.verifiedAt).toLocaleString(i18n.language) : unknown}
           onClick={() => onNavigate("observability")}
-        />
+        />}
       </div>
 
       {/* Runtime & Security Posture Bar */}
@@ -87,11 +91,11 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
               <span>{t("overview.policyCard")}</span>
             </div>
             <div className="mt-1.5 text-base font-semibold text-[var(--text-primary)]">
-              {sys?.approvalPolicyAdr ? `ADR-${sys.approvalPolicyAdr} v${sys.approvalPolicyVersion || "1"}` : "ADR-0031"}
+              {sys?.approvalPolicyAdr ? `ADR-${sys.approvalPolicyAdr} v${sys.approvalPolicyVersion || "—"}` : unknown}
             </div>
-            <div className="mt-0.5 truncate font-mono text-xs text-[var(--text-muted)]">{policyHash}</div>
+            <div className="mt-0.5 truncate font-mono text-xs text-[var(--text-muted)]">{policyHash || unknown}</div>
           </div>
-          <CopyButton value={policyHash} label={t("common.copy")} copiedLabel={t("common.copied")} />
+          {policyHash && <CopyButton value={policyHash} label={t("common.copy")} copiedLabel={t("common.copied")} />}
         </div>
 
         <div
@@ -104,13 +108,13 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
               <span>{t("overview.storeCard")}</span>
             </div>
             <div className="mt-1.5 text-base font-semibold text-[var(--text-primary)]">
-              {(sys?.storeDialect || "sqlite").toUpperCase()}
+              {sys?.storeDialect?.toUpperCase() || unknown}
             </div>
             <div className="mt-0.5 truncate font-mono text-xs text-[var(--text-muted)]">
-              {`schema=${sys?.schemaVersion || "0007"} | role=${sys?.role || "all"}`}
+              {`schema=${sys?.schemaVersion || "—"} | role=${sys?.role || "—"}`}
             </div>
           </div>
-          <Badge tone="neutral">{sys?.mode && sys.mode !== "demo" ? sys.mode : "embedded"}</Badge>
+          <Badge tone="neutral">{sys?.mode || unknown}</Badge>
         </div>
 
         <div
@@ -123,7 +127,7 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
               <span>{t("overview.wasmCard")}</span>
             </div>
             <div className="tabular-nums mt-1.5 text-base font-semibold text-[var(--text-primary)]">
-              {`${sys?.wasmWarmupMs ?? 0} ms`}
+              {sys?.wasmWarmupMs != null ? `${sys.wasmWarmupMs} ms` : unknown}
             </div>
             <div className="mt-0.5 truncate font-mono text-xs text-[var(--text-muted)]">
               pg_query WASM + TiDB MySQL AST
@@ -134,16 +138,16 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
       </div>
 
       {/* Operational Split: Active APIs & Recent Feed */}
-      <div className="grid gap-6 xl:grid-cols-[1.35fr_1fr]">
+      <div className={canReadCalls ? "grid gap-6 xl:grid-cols-[1.35fr_1fr]" : ""}>
         <Panel
           title={t("overview.activeApisTitle")}
           action={
             <button
               type="button"
-              onClick={() => onNavigate("studio")}
+              onClick={() => onNavigate(apiTab, undefined, "prod")}
               className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-fg)] hover:underline"
             >
-              <span>{t("overview.openInStudio")}</span>
+              <span>{t(apiTab === "studio" ? "overview.openInStudio" : "nav.catalog")}</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           }
@@ -165,11 +169,11 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
                     <tr
                       key={item.id}
                       tabIndex={0}
-                      onClick={() => onNavigate("studio", item.id)}
+                      onClick={() => onNavigate(apiTab, item.id, item.environment)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
-                          onNavigate("studio", item.id);
+                          onNavigate(apiTab, item.id, item.environment);
                         }
                       }}
                       className="cursor-pointer border-b border-[var(--border-subtle)]/70 transition last:border-b-0 hover:bg-[var(--bg-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)]"
@@ -180,17 +184,17 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
                       </td>
                       <td className="px-4 py-2.5">
                         <div className="flex items-center gap-2 font-mono text-xs text-[var(--text-secondary)]">
-                          <MethodBadge method={item.definition?.api.method || "GET"} />
-                          <span className="truncate">/svc{item.definition?.api.path || `/${item.id}`}</span>
+                          <MethodBadge method={item.contract.api.method} />
+                          <span className="truncate">/svc{item.contract.api.path}</span>
                         </div>
                       </td>
                       <td className="px-4 py-2.5">
                         <Badge tone="neutral" className="whitespace-nowrap">
-                          {item.definition?.api.kind || "sql-read"}
+                          {item.contract.api.kind}
                         </Badge>
                       </td>
                       <td className="tabular-nums px-4 py-2.5 text-right font-mono font-semibold text-[var(--text-primary)]">
-                        {`v${item.activeReleaseNo}`}
+                        {item.environment} · v{item.activeReleaseNo}
                       </td>
                     </tr>
                   ))}
@@ -204,7 +208,7 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
           )}
         </Panel>
 
-        <Panel
+        {canReadCalls && <Panel
           title={t("overview.recentFeedTitle")}
           action={
             <button
@@ -240,7 +244,7 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
           ) : (
             <EmptyState icon={<Activity className="h-5 w-5" />} title={t("common.noData")} />
           )}
-        </Panel>
+        </Panel>}
       </div>
 
       {/* Gateway Integration Reference */}
@@ -249,12 +253,12 @@ export default function OverviewView({ onNavigate }: OverviewViewProps) {
           {t("overview.integrationTitle")}
         </h2>
         <div className="grid gap-4 xl:grid-cols-3">
-          <SnippetCard
+          {samplePath && <SnippetCard
             title={t("overview.quickHttpTitle")}
             copyLabel={t("common.copy")}
             copiedLabel={t("common.copied")}
             code={`curl -H "Authorization: Bearer $BASTION_CONSUMER_TOKEN" \\\n  "${dataPlaneBase}/svc${samplePath}?env=prod"`}
-          />
+          />}
           <SnippetCard
             title={t("overview.quickMcpTitle")}
             copyLabel={t("common.copy")}

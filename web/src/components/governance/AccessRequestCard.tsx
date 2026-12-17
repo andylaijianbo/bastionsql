@@ -42,6 +42,7 @@ export default function AccessRequestCard({
             <span className="font-mono text-sm font-semibold text-[var(--accent-fg)]">{request.apiId}</span>
             <Badge tone="neutral">{request.environment}</Badge>
             <StateBadge state={request.state} />
+            {request.requestedExpiresAt && <Badge tone="accent">{t("apps.renewUntil", { date: new Date(request.requestedExpiresAt).toLocaleDateString() })}</Badge>}
             <Badge tone="neutral" className="tabular-nums">{`${request.rateLimitPerMin}/min`}</Badge>
           </div>
           <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-[var(--text-secondary)]">

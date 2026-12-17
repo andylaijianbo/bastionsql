@@ -26,6 +26,7 @@ export function ParamsPanel({
 }: ParamsPanelProps) {
   const { t } = useTranslation();
   const params = draftDef.params || [];
+  const duplicate = params.some((param) => param.name.toLowerCase() === newParamName.trim().toLowerCase());
 
   return (
     <Panel
@@ -48,15 +49,18 @@ export function ParamsPanel({
               ))}
           </select>
           <input
-            value={newParamName}
+            value={newParamName} aria-label={t("studioExt.paramNamePlaceholder")}
+            aria-invalid={duplicate || undefined} aria-describedby={duplicate ? "duplicate-param" : undefined}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); onAddParam(); } }}
             onChange={(e) => onNewParamNameChange(e.target.value)}
             placeholder={t("studioExt.paramNamePlaceholder")}
             className="w-28 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
           />
-          <button type="button" onClick={onAddParam} className={`${btnSecondaryCls} px-2 py-1 text-xs`}>
+          <button type="button" disabled={!newParamName.trim() || duplicate} onClick={onAddParam} className={`${btnSecondaryCls} px-2 py-1 text-xs`}>
             <Plus className="h-3 w-3" />
             {t("studioExt.addParamBtn")}
           </button>
+          {duplicate && <span id="duplicate-param" className="text-xs text-[var(--danger-fg)]">{t("interaction.duplicate")}</span>}
         </div>
       }
     >
@@ -65,11 +69,11 @@ export function ParamsPanel({
           {params.map((p, idx) => (
             <div
               key={p.name}
-              className="grid gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3 text-xs sm:grid-cols-[120px_110px_100px_auto_1fr_auto]"
+              className="grid gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3 text-xs grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))]"
             >
-              <span className="self-center font-mono font-semibold text-[var(--text-primary)]">:{p.name}</span>
+              <span className="self-center break-all font-mono font-semibold text-[var(--text-primary)]">:{p.name}</span>
               <select
-                value={p.type}
+                aria-label={t("interaction.paramType", { name: p.name })} value={p.type}
                 onChange={(e) => onParamChange(idx, { type: e.target.value })}
                 className={selectCls}
               >
@@ -80,7 +84,7 @@ export function ParamsPanel({
                 ))}
               </select>
               <select
-                value={p.source || "QUERY"}
+                aria-label={t("interaction.paramSource", { name: p.name })} value={p.source || "QUERY"}
                 onChange={(e) => onParamChange(idx, { source: e.target.value })}
                 className={selectCls}
               >
@@ -96,10 +100,10 @@ export function ParamsPanel({
                   checked={Boolean(p.required)}
                   onChange={(e) => onParamChange(idx, { required: e.target.checked })}
                 />
-                required
+                {t("interaction.requiredParam")}
               </label>
               <input
-                value={(p.enum || []).join(",")}
+                aria-label={t("interaction.paramEnum", { name: p.name })} value={(p.enum || []).join(",")}
                 onChange={(e) => {
                   const arr = e.target.value
                     .split(",")
@@ -112,7 +116,7 @@ export function ParamsPanel({
               />
               <button
                 type="button"
-                onClick={() => onRemoveParam(idx)}
+                aria-label={t("interaction.removeParam", { name: p.name })} onClick={() => onRemoveParam(idx)}
                 className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
               >
                 <Trash2 className="h-3.5 w-3.5" />

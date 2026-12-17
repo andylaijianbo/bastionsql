@@ -39,7 +39,7 @@ func runDemo(parentCtx context.Context, assets AssetsBundle, host string, port i
 	if err != nil {
 		return fmt.Errorf("seed demo environment: %w", err)
 	}
-	defer func() { _ = seeded.BusinessDB.Close() }()
+	defer func() { _ = seeded.Close() }()
 	rt.Datasources.RegisterSQLiteDB(seeded.Datasource, seeded.BusinessDB)
 	if rt.HTTPConsumer != nil {
 		_ = rt.HTTPConsumer.ReloadRoutes(parentCtx)

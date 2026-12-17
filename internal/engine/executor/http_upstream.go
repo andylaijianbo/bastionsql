@@ -79,6 +79,25 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 	if err := e.netGuard.ValidateHost(parsedURL.Hostname()); err != nil {
 		return ExecutionOutcome{}, err
 	}
+	method := strings.ToUpper(strings.TrimSpace(up.Method))
+	if method == "" {
+		method = strings.ToUpper(strings.TrimSpace(execCtx.Definition.API.Method))
+	}
+	if method == "" {
+		method = http.MethodGet
+	}
+	readOnly := method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+	if !readOnly {
+		switch execCtx.Mode {
+		case "dry-run":
+			return ExecutionOutcome{
+				Rows:     []map[string]any{},
+				Metadata: map[string]any{"dryRun": true, "dispatched": false, "method": method},
+			}, nil
+		case "debug":
+			return ExecutionOutcome{}, berr.New(berr.CodeValidationFailed, "use dry-run to preview a mutating HTTP upstream method")
+		}
+	}
 	cbKey := parsedURL.Scheme + "://" + parsedURL.Host
 	if err := e.cb.Allow(cbKey); err != nil {
 		return ExecutionOutcome{}, err
@@ -95,13 +114,6 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 	}
 	if maxRows == 0 {
 		maxRows = 100
-	}
-	method := strings.ToUpper(strings.TrimSpace(up.Method))
-	if method == "" {
-		method = strings.ToUpper(strings.TrimSpace(execCtx.Definition.API.Method))
-	}
-	if method == "" {
-		method = http.MethodGet
 	}
 	var bodyReader io.Reader
 	if method != http.MethodGet && method != http.MethodHead && execCtx.Params != nil {

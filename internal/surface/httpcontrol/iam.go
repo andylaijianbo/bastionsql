@@ -240,34 +240,31 @@ func (h *Handler) revokeAuthorToken(r *http.Request, actor *store.AccountRecord,
 			return nil, berr.New(berr.CodeForbidden, "Cannot revoke another user's author token")
 		}
 	}
-	if err := h.store.RevokeAuthorToken(r.Context(), id); err != nil {
+	if err := h.store.RevokeAuthorToken(r.Context(), id, actor.ID); err != nil {
 		return nil, mapNotFoundErr(err, "Author token not found")
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "account.token_revoked", ResourceType: "author_token", ResourceID: id, Summary: "Author token revoked"})
 	return map[string]any{"revoked": true, "id": id}, nil
 }
 
 func (h *Handler) revokeCredential(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
 	id := chi.URLParam(r, "id")
-	if err := h.store.RevokeConsumerCredential(r.Context(), id); err != nil {
+	if err := h.store.RevokeConsumerCredential(r.Context(), id, actor.ID); err != nil {
 		return nil, mapNotFoundErr(err, "Consumer credential not found")
 	}
 	if h.execSvc != nil {
 		h.execSvc.InvalidateCatalog()
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "consumer.credential_revoked", ResourceType: "consumer_credential", ResourceID: id, Summary: "Consumer API credential revoked"})
 	return map[string]any{"revoked": true, "id": id}, nil
 }
 
 func (h *Handler) revokeBinding(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
 	id := chi.URLParam(r, "id")
-	if err := h.store.RevokeBinding(r.Context(), id); err != nil {
+	if err := h.store.RevokeBinding(r.Context(), id, actor.ID); err != nil {
 		return nil, mapNotFoundErr(err, "Access binding not found")
 	}
 	if h.execSvc != nil {
 		h.execSvc.InvalidateCatalog()
 	}
-	_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "binding.revoked", ResourceType: "binding", ResourceID: id, Summary: "Access binding revoked"})
 	return map[string]any{"revoked": true, "id": id}, nil
 }
 

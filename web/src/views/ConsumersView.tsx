@@ -1,8 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { api, errorMessage } from "../api/client";
+import { api, errorMessage, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
+import EnvironmentSelect from "../components/EnvironmentSelect";
+import { consumerReadPermissions, usePermissions } from "../components/permissions";
 import BindingsPanel from "../components/consumers/BindingsPanel";
 import ConsumerListPanel from "../components/consumers/ConsumerListPanel";
 import DataPlaneSandbox from "../components/consumers/DataPlaneSandbox";
@@ -11,17 +13,31 @@ import QueryError from "../components/QueryError";
 
 interface ConsumersViewProps {
   initialApiId?: string;
+  task?: "sandbox" | "manage";
+  onTaskChange?: (task: "sandbox" | "manage") => void;
+  onSelectApi?: (apiId: string) => void;
+  onDocs?: (apiId: string) => void;
+  application?: string;
+  env: ReleaseEnvironment;
+  onEnvChange: (env: ReleaseEnvironment) => void;
 }
 
-export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
+export default function ConsumersView({ initialApiId, env, onEnvChange, application, task, onTaskChange, onSelectApi, onDocs }: ConsumersViewProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
 
-  const consQ = useQuery({ queryKey: queryKeys.consumers, queryFn: api.listConsumers });
-  const bindQ = useQuery({ queryKey: queryKeys.bindings, queryFn: api.listBindings });
-  const apisQ = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs });
+  const { can, canAny } = usePermissions();
+  const canManage = can("consumer:manage");
+  const canRead = !application && canAny(...consumerReadPermissions);
+  const [localTask, setLocalTask] = useState<"sandbox" | "manage">(() => initialApiId ? "sandbox" : "manage");
+  const activeTask = !canRead ? "sandbox" : onTaskChange ? task || (initialApiId ? "sandbox" : "manage") : localTask;
+  const chooseTask = onTaskChange || setLocalTask;
+  const manage = activeTask === "manage";
+  const consQ = useQuery({ queryKey: queryKeys.consumers, queryFn: api.listConsumers, enabled: canRead && manage });
+  const bindQ = useQuery({ queryKey: queryKeys.bindings, queryFn: api.listBindings, enabled: canRead && manage });
+  const apisQ = useQuery({ queryKey: queryKeys.publishedAPIs(env), queryFn: () => api.listPublishedAPIs(env) });
   const sysQ = useQuery({ queryKey: queryKeys.systemInfo, queryFn: api.getSystemInfo });
-  const dataPlaneBase = (sysQ.data?.dataPlaneUrl || "").replace(/\/+$/, "");
+  const dataPlaneBase = sysQ.data && (sysQ.data.dataPlaneUrl || window.location.origin).replace(/\/+$/, "");
 
   const consumers = consQ.data?.items || [];
   const bindings = bindQ.data?.items || [];
@@ -34,23 +50,7 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
   const [issuedSecret, setIssuedSecret] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
-  const [bindConsumer, setBindConsumer] = useState("");
-  const [bindApi, setBindApi] = useState("");
-  const [bindFields, setBindFields] = useState("");
-
   const [sandboxToken, setSandboxToken] = useState("");
-
-  useEffect(() => {
-    if (!bindConsumer && consumers.length > 0) {
-      setBindConsumer(consumers[0].id);
-    }
-  }, [consumers, bindConsumer]);
-
-  useEffect(() => {
-    if (!bindApi && apis.length > 0) {
-      setBindApi(apis[0].id);
-    }
-  }, [apis, bindApi]);
 
   const handleCreateConsumer = async (e: FormEvent) => {
     e.preventDefault();
@@ -120,24 +120,12 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
     }
   };
 
-  const handleSaveBinding = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!bindConsumer || !bindApi) return;
+  const handleSaveBinding = async (payload: Parameters<typeof api.upsertBinding>[0]) => {
     setNotice(null);
     try {
-      const allowedFields = bindFields
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      await api.upsertBinding({
-        consumerId: bindConsumer,
-        apiId: bindApi,
-        environment: "prod",
-        allowedFields,
-        rateLimitPerMin: 120,
-      });
-      setBindFields("");
+      await api.upsertBinding(payload);
       await qc.invalidateQueries({ queryKey: queryKeys.bindings });
+      setNotice({ kind: "ok", text: t("workbench.grantSaved", { consumer: payload.consumerId, api: payload.apiId, env: payload.environment }) });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     }
@@ -145,13 +133,24 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t("consumers.title")} subtitle={t("consumers.subtitle")} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PageHeader title={t(manage ? "consumers.title" : "interaction.sandboxTask")} subtitle={manage ? t("consumers.subtitle") : undefined} />
+        <EnvironmentSelect value={env} onChange={onEnvChange} />
+      </div>
 
-      <QueryError queries={[consQ, bindQ, apisQ, sysQ]} />
+      {canRead && <div className="flex flex-wrap gap-2" role="group" aria-label={t("nav.consumers")}>
+        {(["manage", "sandbox"] as const).map((value) => <button type="button" key={value}
+          aria-pressed={activeTask === value} onClick={() => chooseTask(value)}
+          className={`${btnSecondaryCls} aria-pressed:border-[var(--accent-border)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-[var(--accent-fg)]`}>
+          {t(value === "sandbox" ? "interaction.sandboxTask" : "interaction.manageTask")}
+        </button>)}
+      </div>}
+      <QueryError queries={manage ? [consQ, bindQ, apisQ, sysQ] : [apisQ, sysQ]} />
 
+      {application && <p className="text-sm">{t("apps.sandboxCredential", { app: application })}</p>}
       {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
 
-      {issuedSecret && (
+      {issuedSecret && manage && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--warning-border)] bg-[var(--warning-soft)] p-4 text-xs text-[var(--warning-fg)]">
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="font-semibold">{t("consumers.issuedSecretBanner")}</div>
@@ -161,17 +160,18 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
           </div>
           <div className="flex items-center gap-2">
             <CopyButton value={issuedSecret} label={t("common.copy")} copiedLabel={t("common.copied")} />
-            <button type="button" onClick={() => setSandboxToken(issuedSecret)} className={btnSecondaryCls}>
+            <button type="button" onClick={() => { setSandboxToken(issuedSecret); chooseTask("sandbox"); }} className={btnSecondaryCls}>
               {t("consumers.useInSandbox")}
             </button>
           </div>
         </div>
       )}
 
-      <div className="grid gap-6 xl:grid-cols-[1.05fr_1fr] xl:items-start">
+      <div className={manage ? "" : "max-w-4xl"}>
         {/* Left: Consumers & Bindings */}
-        <div className="space-y-5">
+        {canRead && (manage || consQ.data) && <div hidden={!manage} className="min-w-0 space-y-5">
           <ConsumerListPanel
+            canManage={canManage}
             consumers={consumers}
             newName={newName}
             newKind={newKind}
@@ -188,29 +188,37 @@ export default function ConsumersView({ initialApiId }: ConsumersViewProps) {
           />
 
           <BindingsPanel
+            canManage={canManage}
             consumers={consumers}
             apis={apis}
-            bindings={bindings}
-            consumerId={bindConsumer}
-            apiId={bindApi}
-            fields={bindFields}
-            onConsumerChange={setBindConsumer}
-            onApiChange={setBindApi}
-            onFieldsChange={setBindFields}
+            key={env}
+            environment={env}
+            initialApiId={initialApiId}
+            bindings={bindings.filter((b) => b.environment === env)}
+            ready={Boolean(bindQ.data && consQ.data && apisQ.data)}
             onSave={handleSaveBinding}
             onRevoke={handleRevokeBinding}
           />
-        </div>
+        </div>}
 
         {/* Right: Live Data Plane Sandbox */}
+        <div hidden={manage}>
         <DataPlaneSandbox
+          onDocs={onDocs}
           apis={apis}
+          loading={apisQ.isLoading}
+          failed={apisQ.isError && !apisQ.data}
+          onSelectApi={onSelectApi}
           dataPlaneBase={dataPlaneBase}
           initialApiId={initialApiId}
+          key={env}
+          environment={env}
           token={sandboxToken}
-          systemMode={sysQ.data?.mode}
+          application={application}
+          systemMode={application ? undefined : sysQ.data?.mode}
           onTokenChange={setSandboxToken}
         />
+        </div>
       </div>
     </div>
   );

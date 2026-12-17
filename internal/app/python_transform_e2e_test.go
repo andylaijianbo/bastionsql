@@ -64,7 +64,7 @@ func TestPythonTransformServedOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("demo.Seed: %v", err)
 	}
-	t.Cleanup(func() { _ = seeded.BusinessDB.Close() })
+	t.Cleanup(func() { _ = seeded.Close() })
 	rt.Datasources.RegisterSQLiteDB(seeded.Datasource, seeded.BusinessDB)
 
 	var paid int

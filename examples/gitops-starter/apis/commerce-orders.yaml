@@ -48,3 +48,8 @@ fields:
   - name: created_at
     type: TEXT
     permission: Allowed
+acceptanceCases:
+  - name: paid-orders-have-an-id
+    params: {status: paid}
+    expectMinRows: 1
+    expectFields: [id, status]

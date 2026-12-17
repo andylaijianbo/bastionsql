@@ -1,5 +1,8 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 
+export const consumerReadPermissions = ["consumer:manage", "api:approve", "access:request", "api:edit"] as const;
+export const observabilityReadPermissions = ["api:edit", "api:approve", "iam:manage"] as const;
+
 interface PermissionState {
   permissions: Set<string>;
   roles: Set<string>;

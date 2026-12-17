@@ -25,6 +25,7 @@ export function OboPanel({ draftDef, components, onApplyComponent, onDraftChange
       action={
         <select
           value=""
+          aria-label={t("studioExt.applyRowScopeComponent")}
           onChange={(e) => onApplyComponent(components.find((c) => c.id === e.target.value))}
           className={selectCls}
         >

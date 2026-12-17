@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
+	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
@@ -77,6 +79,41 @@ func (h *Handler) handleListAPIs(w http.ResponseWriter, r *http.Request, actor *
 		httpx.WriteError(w, r, err)
 		return
 	}
+	if r.URL.Query().Get("published") == "true" {
+		env := environment.Normalize(r.URL.Query().Get("env"))
+		catalogView := r.URL.Query().Get("view") == "catalog"
+		owners := make(map[string]store.APIRecord, len(apis))
+		for _, a := range apis {
+			owners[a.ID] = a
+		}
+		items := make([]map[string]any, 0, len(releases))
+		for _, rel := range releases {
+			if env != "" && rel.Environment != env {
+				continue
+			}
+			var def contract.APIDefinition
+			if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
+				httpx.WriteError(w, r, err)
+				return
+			}
+			item := map[string]any{"id": rel.APIID, "name": def.API.Name, "environment": rel.Environment, "activeReleaseNo": rel.ReleaseNo,
+				"method": def.API.Method, "path": def.API.Path, "toolset": def.API.Toolset, "obo": def.API.Agentic != nil && def.API.Agentic.OBOEnabled}
+			if catalogView {
+				ir, err := contract.CompileCapabilityIR(rel.APIID, def)
+				if err != nil {
+					httpx.WriteError(w, r, err)
+					return
+				}
+				item["contract"] = publishedContract(ir, rel.Environment)
+				item["ownerTeam"], item["ownerId"] = owners[rel.APIID].OwnerTeam, owners[rel.APIID].OwnerID
+			} else if inspect {
+				item["definition"] = def
+			}
+			items = append(items, item)
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+		return
+	}
 	relByAPI := make(map[string]store.ReleaseRecord, len(releases))
 	for _, rel := range releases {
 		if cur, ok := relByAPI[rel.APIID]; !ok || rel.ReleaseNo > cur.ReleaseNo {
@@ -119,6 +156,129 @@ func (h *Handler) canInspectDefinitions(ctx context.Context, actor *store.Accoun
 	return h.hasAnyPerm(ctx, actor, rbac.PermAPIEdit, rbac.PermAPIApprove, rbac.PermAPIActivate)
 }
 
+// The catalog describes how to call a release. Build this projection explicitly
+// so executor configuration and authoring data never enter a catalog response.
+func publishedContract(ir *contract.CapabilityIR, env string) map[string]any {
+	meta := map[string]any{
+		"id": ir.APIID, "name": ir.Name, "description": ir.Desc, "kind": ir.Kind,
+		"path": ir.Path, "method": ir.Method, "toolset": ir.Toolset,
+		"deprecated": ir.Deprecated, "sunsetAt": ir.SunsetAt,
+	}
+	if ir.Agentic != nil {
+		meta["agentic"] = map[string]bool{"oboEnabled": ir.Agentic.OBOEnabled, "oboRequired": ir.Agentic.OBORequired}
+	}
+	if ir.BusinessDomain != "" {
+		meta["businessDomain"] = ir.BusinessDomain
+	}
+	if ir.Pagination != nil {
+		meta["pagination"] = map[string]string{"mode": ir.Pagination.Mode}
+	}
+	if ir.Cache != nil {
+		meta["cache"] = map[string]any{"enabled": ir.Cache.Enabled, "ttlSeconds": ir.Cache.TTLSeconds}
+	}
+	eff := contract.ProjectEffectiveFields(ir, env, nil, 0)
+	return map[string]any{"api": meta, "params": ir.Params, "fields": publicFields(eff), "explicitFields": eff.ExplicitFields, "sideEffect": ir.SideEffect}
+}
+
+type catalogField struct {
+	Name        string                   `json:"name"`
+	Type        string                   `json:"type"`
+	Permission  contract.FieldPermission `json:"permission"`
+	Mask        string                   `json:"mask,omitempty"`
+	MaskExample string                   `json:"maskExample,omitempty"`
+}
+
+func publicFields(eff contract.EffectiveContract) []catalogField {
+	fields := make([]catalogField, 0, len(eff.EffectiveFields))
+	for _, f := range eff.EffectiveFields {
+		field := catalogField{Name: f.Name, Type: f.Type, Permission: f.Permission}
+		if f.Permission == contract.FieldMasked {
+			field.Mask, field.MaskExample = guardrails.PreviewFieldMask(f)
+		}
+		fields = append(fields, field)
+	}
+	return fields
+}
+
+// catalogVersions returns only published records. Version browsing uses the
+// same public projection as the active catalog, including for author accounts.
+func (h *Handler) catalogVersion(r *http.Request) (*store.ReleaseRecord, error) {
+	q := r.URL.Query()
+	n, err := strconv.Atoi(q.Get("version"))
+	if err != nil || n <= 0 || strings.TrimSpace(q.Get("apiId")) == "" || !environment.Valid(q.Get("env")) {
+		return nil, berr.New(berr.CodeValidationFailed, "A valid apiId, env and positive version are required")
+	}
+	rel, err := h.store.GetReleaseVersion(r.Context(), q.Get("apiId"), q.Get("env"), n)
+	if err == nil && rel == nil {
+		return nil, berr.New(berr.CodeNotFound, "Published version not found")
+	}
+	return rel, err
+}
+
+func (h *Handler) handleCatalogReleases(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if !q.Has("version") {
+		if strings.TrimSpace(q.Get("apiId")) == "" || !environment.Valid(q.Get("env")) {
+			httpx.WriteError(w, r, berr.New(berr.CodeValidationFailed, "apiId and env are required"))
+			return
+		}
+		rels, err := h.store.ListReleases(r.Context(), q.Get("apiId"), q.Get("env"))
+		versions := make([]int, 0, len(rels))
+		for _, rel := range rels {
+			versions = append(versions, rel.ReleaseNo)
+		}
+		writeRes(w, r, map[string]any{"versions": versions}, err)
+		return
+	}
+	rel, err := h.catalogVersion(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	var def contract.APIDefinition
+	if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	ir, err := contract.CompileCapabilityIR(rel.APIID, def)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"id": rel.APIID, "name": ir.Name, "environment": rel.Environment,
+		"releaseNo": rel.ReleaseNo, "contract": publishedContract(ir, rel.Environment)})
+}
+
+func (h *Handler) handleCatalogFieldScope(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	apiID, env := strings.TrimSpace(q.Get("apiId")), environment.Normalize(q.Get("env"))
+	if apiID == "" || env == "" {
+		httpx.WriteError(w, r, berr.New(berr.CodeValidationFailed, "apiId and env are required"))
+		return
+	}
+	rel, err := h.store.GetActiveRelease(r.Context(), apiID, env)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if rel == nil {
+		httpx.WriteError(w, r, berr.New(berr.CodeNotFound, "No active release in this environment"))
+		return
+	}
+	var def contract.APIDefinition
+	if err := json.Unmarshal(rel.DefinitionJSON, &def); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	ir, err := contract.CompileCapabilityIR(apiID, def)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	eff := contract.ProjectEffectiveFields(ir, env, q["field"], 0)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"fields": publicFields(eff), "explicitFields": eff.ExplicitFields, "releaseNo": rel.ReleaseNo})
+}
+
 func redactReleaseDefinitions(rels []store.ReleaseRecord) []store.ReleaseRecord {
 	for i := range rels {
 		rels[i].DefinitionJSON = nil
@@ -129,6 +289,7 @@ func redactReleaseDefinitions(rels []store.ReleaseRecord) []store.ReleaseRecord 
 func redactCandidateDefinitions(cands []store.CandidateRecord) []store.CandidateRecord {
 	for i := range cands {
 		cands[i].DefinitionJSON = nil
+		cands[i].AcceptanceCases = ""
 	}
 	return cands
 }
@@ -144,15 +305,39 @@ func (h *Handler) handleGetAPI(w http.ResponseWriter, r *http.Request, actor *st
 		httpx.WriteError(w, r, berr.New(berr.CodeNotFound, fmt.Sprintf("API %q not found", id)))
 		return
 	}
-	lock, _ := h.store.GetEditLock(r.Context(), id)
-	rels, _ := h.store.ListReleases(r.Context(), id, r.URL.Query().Get("env"))
-	cands, _ := h.store.ListCandidates(r.Context(), id)
+	lock, err := h.store.GetEditLock(r.Context(), id)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	rels, err := h.store.ListReleases(r.Context(), id, r.URL.Query().Get("env"))
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if rels == nil {
+		rels = []store.ReleaseRecord{}
+	}
+	cands, err := h.store.ListCandidates(r.Context(), id)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
 	if !h.canInspectDefinitions(r.Context(), actor) {
 		apiRec.DraftDefinitionJSON, apiRec.DraftUpdatedBy, apiRec.DraftUpdatedAt = nil, "", nil
+		apiRec.AcceptanceCases = ""
 		rels = redactReleaseDefinitions(rels)
 		cands = redactCandidateDefinitions(cands)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"api": apiRec, "lock": lock, "releases": rels, "candidates": cands})
+}
+
+func (h *Handler) handleCandidateImpact(w http.ResponseWriter, r *http.Request) {
+	if h.execSvc != nil {
+		h.execSvc.FlushInvocations()
+	}
+	report, err := h.gov.CandidateImpact(r.Context(), chi.URLParam(r, "id"))
+	writeRes(w, r, report, err)
 }
 
 func (h *Handler) decideCandidate(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord, decision string) {
@@ -181,7 +366,17 @@ func (h *Handler) decideAccessRequest(w http.ResponseWriter, r *http.Request, ac
 }
 
 func (h *Handler) handleCatalogOpenAPI(w http.ResponseWriter, r *http.Request) {
-	releases, err := h.store.ListActiveReleases(r.Context())
+	var releases []store.ReleaseRecord
+	var err error
+	if r.URL.Query().Has("version") {
+		var rel *store.ReleaseRecord
+		rel, err = h.catalogVersion(r)
+		if err == nil {
+			releases = []store.ReleaseRecord{*rel}
+		}
+	} else {
+		releases, err = h.store.ListActiveReleases(r.Context())
+	}
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return

@@ -26,6 +26,7 @@ export function FieldsPanel({
 }: FieldsPanelProps) {
   const { t } = useTranslation();
   const fields = draftDef.fields || [];
+  const duplicate = fields.some((field) => field.name.toLowerCase() === newFieldName.trim().toLowerCase());
 
   return (
     <Panel
@@ -49,15 +50,18 @@ export function FieldsPanel({
           </select>
           <input
             value={newFieldName}
+            aria-invalid={duplicate || undefined} aria-describedby={duplicate ? "duplicate-field" : undefined}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); onAddField(); } }}
             onChange={(e) => onNewFieldNameChange(e.target.value)}
             placeholder={t("studio.fieldNamePlaceholder")}
             aria-label={t("studioExt.newFieldName")}
             className="w-36 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-1.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
           />
-          <button type="button" onClick={onAddField} className={`${btnSecondaryCls} px-2.5`}>
+          <button type="button" disabled={!newFieldName.trim() || duplicate} onClick={onAddField} className={`${btnSecondaryCls} px-2.5`}>
             <Plus className="h-3 w-3" />
             {t("studio.addFieldBtn")}
           </button>
+          {duplicate && <span id="duplicate-field" className="text-xs text-[var(--danger-fg)]">{t("interaction.duplicate")}</span>}
         </div>
       }
     >
@@ -69,7 +73,7 @@ export function FieldsPanel({
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 text-xs"
             >
               <div className="flex items-center gap-2">
-                <span className="font-mono font-medium text-[var(--text-primary)]">{f.name}</span>
+                <span className="break-all font-mono font-medium text-[var(--text-primary)]">{f.name}</span>
                 <Badge tone="neutral">{f.type || "STRING"}</Badge>
               </div>
               <div className="flex items-center gap-2">

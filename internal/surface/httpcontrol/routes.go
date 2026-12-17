@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine"
@@ -167,6 +168,7 @@ func (h *Handler) Mount(r chi.Router) {
 
 	r.Route("/api/v1", func(api chi.Router) {
 		api.Use(h.controlAuthMiddleware)
+		h.mountWorkbench(api)
 		api.Get("/system/info", h.requireAnyPerm("api:read permission required", h.handleSystemInfo, rbac.PermAPIRead))
 		api.Get("/whoami", h.requireActor(func(w http.ResponseWriter, r *http.Request, a *store.AccountRecord) {
 			httpx.WriteJSON(w, http.StatusOK, map[string]any{"account": h.accountPayload(r.Context(), a)})
@@ -184,10 +186,15 @@ func (h *Handler) Mount(r chi.Router) {
 		api.Get("/apis", h.requireAnyPermActor("api:read permission required", h.handleListAPIs, rbac.PermAPIRead))
 		api.Post("/apis", jsonEP(h, nil, "", 0, func(r *http.Request, actor *store.AccountRecord, req struct {
 			ID              string                      `json:"id"`
+			CreateOnly      bool                        `json:"createOnly"`
 			Definition      contract.APIDefinition      `json:"definition"`
 			AcceptanceCases []governance.AcceptanceCase `json:"acceptanceCases"`
 		}) (any, error) {
-			saved, ir, err := h.gov.SaveAPIDraft(r.Context(), actor, governance.ViaHTTP, text.FirstNonEmpty(req.ID, req.Definition.API.ID), req.Definition, req.AcceptanceCases)
+			save := h.gov.SaveAPIDraft
+			if req.CreateOnly {
+				save = h.gov.CreateAPIDraft
+			}
+			saved, ir, err := save(r.Context(), actor, governance.ViaHTTP, text.FirstNonEmpty(req.ID, req.Definition.API.ID), req.Definition, req.AcceptanceCases)
 			return map[string]any{"api": saved, "capability": ir}, err
 		}))
 		api.Get("/apis/{id}", h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
@@ -236,6 +243,13 @@ func (h *Handler) Mount(r chi.Router) {
 			_, _ = h.store.AppendAudit(r.Context(), audit.Event{ActorID: actor.ID, Action: "api.cache_purged", ResourceType: "api", ResourceID: apiID, Summary: fmt.Sprintf("Purged %d cached responses for %s", purged, apiID)})
 			return map[string]any{"purged": purged, "apiId": apiID}, nil
 		}))
+		api.Post("/apis/{id}/acceptance-cases", jsonEP(h, nil, "", 0, func(r *http.Request, actor *store.AccountRecord, req governance.SandboxCase) (any, error) {
+			return map[string]bool{"saved": true}, h.gov.SaveSandboxCase(r.Context(), actor, chi.URLParam(r, "id"), req)
+		}))
+		api.Post("/apis/{id}/promotions", jsonEP(h, nil, "", 0, func(r *http.Request, actor *store.AccountRecord, req governance.PromotionRequest) (any, error) {
+			cand, risk, err := h.gov.PromoteToProduction(r.Context(), actor, chi.URLParam(r, "id"), req)
+			return map[string]any{"candidate": cand, "risk": risk}, err
+		}))
 		api.Post("/apis/{id}/rollback", jsonEP(h, nil, "", 0, func(r *http.Request, a *store.AccountRecord, b struct {
 			TargetVersion int    `json:"targetVersion"`
 			Environment   string `json:"environment"`
@@ -267,6 +281,13 @@ func (h *Handler) Mount(r chi.Router) {
 			cand, risk, err := h.gov.ProposeCandidate(r.Context(), actor, governance.ViaHTTP, text.FirstNonEmpty(req.APIID, req.Definition.API.ID), environment.Normalize(text.FirstNonEmpty(req.Environment, environment.Dev)), req.Definition, req.AcceptanceCases)
 			return map[string]any{"candidate": cand, "risk": risk}, err
 		}))
+		api.Get("/candidates/{id}/impact", h.requireAnyPerm("api:approve permission required to inspect downstream impact", h.handleCandidateImpact, rbac.PermAPIApprove))
+		api.Post("/candidates/{id}/application-smoke", jsonEP(h, nil, "", 0, func(r *http.Request, a *store.AccountRecord, in governance.SmokeRequest) (any, error) {
+			if h.execSvc != nil {
+				h.execSvc.FlushInvocations()
+			}
+			return h.gov.RecordApplicationSmoke(r.Context(), a, chi.URLParam(r, "id"), in)
+		}))
 		api.Post("/candidates/{id}/acceptance", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {
 			c, rep, err := h.gov.RunCandidateAcceptance(r.Context(), a, chi.URLParam(r, "id"))
 			return map[string]any{"candidate": c, "acceptance": rep}, err
@@ -285,6 +306,17 @@ func (h *Handler) Mount(r chi.Router) {
 			return rel, err
 		}))
 
+		api.Get("/my-apps", h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
+			items, err := h.gov.MyApplications(r.Context(), actor, r.URL.Query().Get("env"))
+			writeRes(w, r, map[string]any{"items": items}, err)
+		}))
+		api.Post("/my-apps/{id}/renewals", jsonEP(h, nil, "", 0, func(r *http.Request, actor *store.AccountRecord, b struct {
+			APIID       string    `json:"apiId"`
+			Environment string    `json:"environment"`
+			ExpiresAt   time.Time `json:"expiresAt"`
+		}) (any, error) {
+			return h.gov.RequestRenewal(r.Context(), actor, chi.URLParam(r, "id"), b.APIID, b.Environment, b.ExpiresAt)
+		}))
 		api.Get("/consumers", h.requireAnyPerm("Insufficient permissions to view consumers", h.handleListConsumers, rbac.PermConsumerManage, rbac.PermAPIApprove, rbac.PermAccessRequest, rbac.PermAPIEdit))
 		api.Post("/consumers", jsonPermEP(h, rbac.PermConsumerManage, "consumer:manage permission required to manage consumers", 0, h.upsertConsumer))
 		api.Post("/consumers/{id}/status", jsonPermEP(h, rbac.PermConsumerManage, "consumer:manage permission required to update consumer status", 0, h.updateConsumerStatus))
@@ -297,7 +329,10 @@ func (h *Handler) Mount(r chi.Router) {
 		}, rbac.PermConsumerManage, rbac.PermAPIApprove, rbac.PermAccessRequest, rbac.PermAPIEdit))
 		api.Post("/bindings", jsonPermEP(h, rbac.PermConsumerManage, "consumer:manage permission required to manage bindings", 0, h.upsertBinding))
 		api.Delete("/bindings/{id}", jsonPermEP(h, rbac.PermConsumerManage, "consumer:manage permission required to revoke bindings", -1, h.revokeBinding))
+		api.Get("/catalog/mock", h.requireAnyPerm("api:read permission required", h.handleCatalogMock, rbac.PermAPIRead))
+		api.Get("/catalog/releases", h.requireAnyPerm("api:read permission required", h.handleCatalogReleases, rbac.PermAPIRead))
 		api.Get("/catalog/openapi", h.requireAnyPerm("api:read permission required", h.handleCatalogOpenAPI, rbac.PermAPIRead))
+		api.Get("/catalog/field-scope", h.requireAnyPerm("api:read permission required", h.handleCatalogFieldScope, rbac.PermAPIRead))
 		api.Get("/access-requests", h.requireAnyPerm("Insufficient permissions to view access requests", func(w http.ResponseWriter, r *http.Request) {
 			items, err := h.store.ListAccessRequests(r.Context(), r.URL.Query().Get("state"))
 			writeRes(w, r, map[string]any{"items": items}, err)

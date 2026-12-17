@@ -25,6 +25,8 @@ export function GuardrailPanel({
   const { t } = useTranslation();
   const limits = draftDef.api.limits;
   const pagination = draftDef.api.pagination;
+  const sqlWrite = draftDef.api.kind === "sql-write";
+  const sqlRead = draftDef.api.kind === "sql-read";
 
   return (
     <Panel
@@ -32,6 +34,7 @@ export function GuardrailPanel({
       action={
         <select
           value=""
+          aria-label={t("studioExt.applyGuardrailComponent")}
           onChange={(e) => onApplyComponent(components.find((c) => c.id === e.target.value))}
           className={selectCls}
         >
@@ -47,11 +50,12 @@ export function GuardrailPanel({
       }
     >
       <div className="space-y-3 text-xs">
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
           <div>
             <label className="mb-1 block text-xs text-[var(--text-muted)]">{t("studioExt.timeoutMs")}</label>
             <input
               type="number"
+              aria-label={t("studioExt.timeoutMs")}
               value={limits?.timeoutMs ?? 3000}
               onChange={(e) =>
                 onDraftChange({
@@ -66,6 +70,7 @@ export function GuardrailPanel({
             <label className="mb-1 block text-xs text-[var(--text-muted)]">{t("studioExt.maxRows")}</label>
             <input
               type="number"
+              aria-label={t("studioExt.maxRows")}
               value={limits?.maxRows ?? 100}
               onChange={(e) =>
                 onDraftChange({
@@ -76,12 +81,13 @@ export function GuardrailPanel({
               className={`${inputCls} font-mono`}
             />
           </div>
-          <div>
+          {sqlWrite && <div>
             <label className="mb-1 block text-xs text-[var(--text-muted)]">
               {t("studioExt.batchThreshold")}
             </label>
             <input
               type="number"
+              aria-label={t("studioExt.batchThreshold")}
               value={limits?.batchThreshold ?? 0}
               onChange={(e) =>
                 onDraftChange({
@@ -94,15 +100,16 @@ export function GuardrailPanel({
               }
               className={`${inputCls} font-mono`}
             />
-          </div>
+          </div>}
         </div>
 
-        <div className="border-t border-[var(--border-subtle)] pt-3">
+        {sqlRead && <div className="border-t border-[var(--border-subtle)] pt-3">
           <div className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">
             {t("studioExt.paginationTitle")}
           </div>
-          <div className="grid gap-2 sm:grid-cols-4">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-2 [&>input]:min-w-0 [&>select]:w-full">
             <select
+              aria-label={t("studioExt.paginationTitle")}
               value={pagination?.mode || ""}
               onChange={(e) =>
                 onDraftChange({
@@ -183,7 +190,7 @@ export function GuardrailPanel({
               <option value="DESC">DESC</option>
             </select>
           </div>
-        </div>
+        </div>}
 
         <CacheLifecycleSections
           draftDef={draftDef}

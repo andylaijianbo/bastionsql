@@ -227,7 +227,7 @@ func (h *Handler) approveDevice(ctx context.Context, acc *store.AccountRecord, u
 	}
 	ok, err := h.store.ResolveDeviceCode(ctx, target.UserCode, "approved", acc.ID, rawTok, now)
 	if err != nil || !ok {
-		_ = h.store.RevokeAuthorToken(ctx, tokRec.ID)
+		_ = h.store.RevokeAuthorToken(ctx, tokRec.ID, tokRec.AccountID)
 		if err != nil {
 			return nil, err
 		}

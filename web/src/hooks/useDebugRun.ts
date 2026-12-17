@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type APIDefinitionPayload } from "../api/client";
 import type { DebugRunResult, ResultView, RunAction, StudioEnv } from "../views/studio/types";
 
@@ -6,7 +6,6 @@ export interface UseDebugRunArgs {
   activeId: string;
   env: StudioEnv;
   draftDef: APIDefinitionPayload | null;
-  draftLoadSeq: number;
   runAction: RunAction;
 }
 
@@ -14,21 +13,23 @@ export interface UseDebugRunArgs {
  * Owns API Studio's debug state: parameter input, JSON validity, execution
  * results, and the result view toggle.
  */
-export function useDebugRun({ activeId, env, draftDef, draftLoadSeq, runAction }: UseDebugRunArgs) {
+export function useDebugRun({ activeId, env, draftDef, runAction }: UseDebugRunArgs) {
   const [paramsInput, setParamsInput] = useState("{}");
-  const [debugResult, setDebugResult] = useState<DebugRunResult | null>(null);
+  const [lastRun, setLastRun] = useState<{result: DebugRunResult; definition: APIDefinitionPayload; params: Record<string, unknown>} | null>(null);
   const [resultView, setResultView] = useState<ResultView>("table");
 
-  // Clear previous results as soon as a freshly loaded draft is committed,
-  // matching the original synchronous reset alongside the draft assignment.
+  const scope = `${activeId}:${env}`;
+  const currentScope = useRef(scope);
   useLayoutEffect(() => {
-    setDebugResult(null);
-  }, [draftLoadSeq]);
+    currentScope.current = scope;
+    setLastRun(null);
+    setParamsInput("{}");
+  }, [scope]);
 
   const jsonParamsState = useMemo(() => {
     try {
       const parsed = JSON.parse(paramsInput || "{}");
-      return { valid: true, value: parsed as Record<string, unknown> };
+      return { valid: Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed)), value: parsed as Record<string, unknown> };
     } catch {
       return { valid: false, value: null };
     }
@@ -37,19 +38,22 @@ export function useDebugRun({ activeId, env, draftDef, draftLoadSeq, runAction }
   const handleDebugRun = () => {
     if (!draftDef || !activeId || draftDef.api.kind === "sql-write" || !jsonParamsState.valid) return;
     void runAction(async () => {
+      setLastRun(null);
+      const params = jsonParamsState.value || {};
       const res = await api.debugRun(activeId, {
         environment: env,
-        params: jsonParamsState.value || {},
+        params,
         definition: draftDef,
       });
-      setDebugResult(res);
+      if (currentScope.current === scope) setLastRun({ result: res, definition: draftDef, params });
     });
   };
 
   return {
     paramsInput,
     setParamsInput,
-    debugResult,
+    debugResult: lastRun?.result,
+    lastRun,
     resultView,
     setResultView,
     jsonParamsState,

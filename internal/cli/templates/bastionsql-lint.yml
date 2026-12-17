@@ -1,0 +1,29 @@
+name: BastionSQL contract checks
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  BASTIONSQL_VERSION: "__VERSION__"
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned BastionSQL CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive="bastionsql_${BASTIONSQL_VERSION}_linux_amd64.tar.gz"
+          base="https://github.com/andylaijianbo/bastionsql/releases/download/v${BASTIONSQL_VERSION}"
+          curl -fsSLo "$archive" "$base/$archive"
+          curl -fsSLo checksums.txt "$base/checksums.txt"
+          awk -v file="$archive" '$2 == file {print; n++} END {exit n != 1}' checksums.txt > target.sha256
+          sha256sum --check --strict target.sha256
+          mkdir -p bastionsql-bin
+          tar -xzf "$archive" -C bastionsql-bin bastionsql
+          echo "$RUNNER_TEMP/bastionsql-bin" >> "$GITHUB_PATH"
+      - name: Validate the project
+        run: bastionsql project lint

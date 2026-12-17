@@ -11,6 +11,7 @@ import {
   NoticeBanner,
   PageHeader,
   Panel,
+  TabButton,
   btnDangerSmCls,
   btnPrimaryCls,
   btnSecondaryCls,
@@ -177,13 +178,11 @@ export default function ComponentsView() {
         title={t("components.title")}
         subtitle={t("components.subtitle")}
         actions={
-          <div role="tablist" className="inline-flex flex-wrap gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-1">
+          <div role="tablist" aria-label={t("components.title")} className="inline-flex flex-wrap gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-1">
             {tabs.map((tab) => (
-              <button
+              <TabButton
                 key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={kindFilter === tab.id}
+                selected={kindFilter === tab.id}
                 onClick={() => setKindFilter(tab.id)}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                   kindFilter === tab.id
@@ -192,7 +191,7 @@ export default function ComponentsView() {
                 }`}
               >
                 {tab.label}
-              </button>
+              </TabButton>
             ))}
           </div>
         }

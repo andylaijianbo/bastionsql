@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { TabButton } from "../../components/ui";
 import type { ContractTab } from "./types";
 
 export interface ContractTabsProps {
@@ -26,11 +27,9 @@ export function ContractTabs({ active, fieldCount, paramCount, releaseCount, onC
       className="flex w-fit flex-wrap gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
     >
       {tabs.map((item) => (
-        <button
+        <TabButton
           key={item.id}
-          type="button"
-          role="tab"
-          aria-selected={active === item.id}
+          selected={active === item.id}
           onClick={() => onChange(item.id)}
           className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
             active === item.id
@@ -39,7 +38,7 @@ export function ContractTabs({ active, fieldCount, paramCount, releaseCount, onC
           }`}
         >
           {item.label}
-        </button>
+        </TabButton>
       ))}
     </div>
   );

@@ -2,13 +2,13 @@ import type { APIDefinitionPayload } from "../../api/client";
 
 export type StudioEnv = "prod" | "dev" | "test";
 
-export type StudioBanner = { kind: "ok" | "err"; text: string };
+export type StudioBanner = { kind: "ok" | "err"; text: string; retrySave?: boolean };
 
 export type ContractTab = "fields" | "params" | "orchestration" | "releases";
 
 export type ResultView = "table" | "json";
 
-export type NewApiKind = "sql-read" | "sql-write" | "http-upstream";
+export type NewApiKind = "sql-read" | "sql-write" | "http-upstream" | "workflow";
 
 export interface NewApiFormState {
   apiId: string;
@@ -19,6 +19,8 @@ export interface NewApiFormState {
   datasourceId: string;
   upstreamUrl: string;
   upstreamMethod: string;
+  childId?: string;
+  returnField?: string;
 }
 
 export type DebugRunResult = {

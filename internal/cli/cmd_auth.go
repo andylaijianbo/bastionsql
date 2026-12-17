@@ -1,12 +1,14 @@
 package cli
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -21,9 +23,12 @@ import (
 func addPlatformCmds(root *cobra.Command, opts *cliOpts, assets AssetsBundle) {
 	root.AddCommand(
 		newVersionCmd(opts, assets),
-		newInitCmd(),
+		newInitCmd(assets.Version),
 		newLoginCmd(opts),
-		newLogoutCmd(),
+		newLogoutCmd(opts),
+		newContextCmd(opts),
+		newProjectCmd(opts),
+		newTraceCmd(opts),
 		newWhoamiCmd(opts),
 		newDoctorCmd(opts),
 		newDatasourceCmd(opts),
@@ -61,14 +66,27 @@ func newVersionCmd(opts *cliOpts, assets AssetsBundle) *cobra.Command {
 	}
 }
 
-func newInitCmd() *cobra.Command {
+//go:embed templates/bastionsql-lint.yml
+var starterWorkflow string
+
+var releaseVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$`)
+
+func newInitCmd(buildVersion string) *cobra.Command {
 	var force bool
-	var projName string
+	var projName, cliVersion string
+	buildVersion = strings.TrimPrefix(buildVersion, "v")
+	if !releaseVersion.MatchString(buildVersion) {
+		buildVersion = "1.1.0-rc.1"
+	}
 	cmd := &cobra.Command{
 		Use:   "init [directory]",
 		Short: "Scaffold a declarative GitOps BastionSQL API & component repository",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			cliVersion = strings.TrimPrefix(cliVersion, "v")
+			if !releaseVersion.MatchString(cliVersion) {
+				return fmt.Errorf("invalid CLI release version %q", cliVersion)
+			}
 			dir := "."
 			if len(args) == 1 && strings.TrimSpace(args[0]) != "" {
 				dir = strings.TrimSpace(args[0])
@@ -81,15 +99,15 @@ func newInitCmd() *cobra.Command {
 				projName = filepath.Base(absDir)
 			}
 			files := map[string]string{
-				"bastionsql.yaml": fmt.Sprintf("version: bastionsql/v1\nproject: %s\ndefaultEnvironment: prod\ncontracts:\n  - apis/*.yaml\ncomponents:\n  - components/*.yaml\n", projName),
+				"bastionsql.yaml": fmt.Sprintf("version: bastionsql/v1\nproject: %q\ndefaultEnvironment: prod\ncontracts:\n  - apis/*.yaml\ncomponents:\n  - components/*.yaml\n", projName),
 				filepath.Join("apis", "orders.yaml"): `api:
-  id: commerce-orders
+  id: starter-orders
   name: Commerce Orders Query
   description: Governed order lookup with masked customer email and keyset pagination.
   kind: sql-read
   toolset: commerce
   method: GET
-  path: /commerce/orders
+  path: /starter/orders
   dataSource: demo-commerce
   limits:
     timeoutMs: 3000
@@ -129,6 +147,11 @@ fields:
   - name: region
     type: TEXT
     permission: Allowed
+acceptanceCases:
+  - name: paid-orders-have-an-id
+    params: {status: paid}
+    expectMinRows: 1
+    expectFields: [id, status]
 `,
 				filepath.Join("components", "mask-pii.yaml"): `id: comp_mask_pii_starter
 kind: mask_profile
@@ -163,23 +186,7 @@ spec:
       - column: id
         direction: ASC
 `,
-				filepath.Join(".github", "workflows", "bastionsql-lint.yml"): `name: BastionSQL Contract Lint
-on:
-  pull_request:
-    paths:
-      - "apis/**"
-      - "components/**"
-jobs:
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Lint SQL contracts
-        run: |
-          for f in apis/*.yaml apis/*.json; do
-            [ -e "$f" ] && bastionsql api lint "$f" --dialect sqlite
-          done
-`,
+				filepath.Join(".github", "workflows", "bastionsql-lint.yml"): strings.ReplaceAll(starterWorkflow, "__VERSION__", cliVersion),
 			}
 			var written []string
 			for rel, content := range files {
@@ -201,11 +208,12 @@ jobs:
 			for _, w := range written {
 				fmt.Fprintf(cmd.OutOrStdout(), "Created %s\n", filepath.ToSlash(w))
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Initialized BastionSQL GitOps workspace in %s\nNext: bastionsql api lint %s\n", absDir, filepath.ToSlash(filepath.Join(dir, "apis", "orders.yaml")))
+			fmt.Fprintf(cmd.OutOrStdout(), "Initialized BastionSQL GitOps workspace in %s\nRun bastionsql project lint inside that directory. CI uses release v%s.\n", absDir, cliVersion)
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "Overwrite existing files if present")
+	cmd.Flags().StringVar(&cliVersion, "cli-version", buildVersion, "Exact release version to install in the generated CI workflow")
 	cmd.Flags().StringVar(&projName, "name", "", "Project name written to bastionsql.yaml")
 	return cmd
 }
@@ -229,7 +237,7 @@ func newLoginCmd(opts *cliOpts) *cobra.Command {
 				if _, err := c.do(cmd.Context(), http.MethodGet, "/api/v1/whoami", nil, &who); err != nil {
 					return err
 				}
-				if err := saveCLIConfig(cliConfig{Server: c.server, Token: tok, Account: who.Account.ID}); err != nil {
+				if err := opts.saveIdentity(c.server, tok, who.Account.ID); err != nil {
 					return err
 				}
 				return c.render(cmd, map[string]any{"server": c.server, "account": who.Account}, func(w *tabwriter.Writer) {
@@ -280,7 +288,7 @@ func newLoginCmd(opts *cliOpts) *cobra.Command {
 						} `json:"account"`
 					}
 					_, _ = c.do(cmd.Context(), http.MethodGet, "/api/v1/whoami", nil, &who)
-					if err := saveCLIConfig(cliConfig{Server: c.server, Token: poll.Token, Account: who.Account.ID}); err != nil {
+					if err := opts.saveIdentity(c.server, poll.Token, who.Account.ID); err != nil {
 						return err
 					}
 					return c.render(cmd, map[string]any{"server": c.server, "account": who.Account, "status": "approved"}, func(w *tabwriter.Writer) {
@@ -295,15 +303,15 @@ func newLoginCmd(opts *cliOpts) *cobra.Command {
 	return cmd
 }
 
-func newLogoutCmd() *cobra.Command {
+func newLogoutCmd(opts *cliOpts) *cobra.Command {
 	return &cobra.Command{
 		Use:   "logout",
 		Short: "Clear saved CLI credentials",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg := loadCLIConfig()
+			cfg := opts.profile
 			cfg.Token = ""
 			cfg.Account = ""
-			if err := saveCLIConfig(cfg); err != nil {
+			if err := saveContext(opts.Context, cfg); err != nil {
 				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "Cleared saved BastionSQL CLI credentials.")

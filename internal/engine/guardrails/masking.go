@@ -201,6 +201,27 @@ func resolveMaskKind(f contract.FieldDef) maskKind {
 	}
 }
 
+// PreviewFieldMask applies the runtime mask to a synthetic value for catalog documentation.
+func PreviewFieldMask(f contract.FieldDef) (string, string) {
+	kind := resolveMaskKind(f)
+	var name, sample string
+	switch kind {
+	case maskHash:
+		name, sample = "hash", "sample"
+	case maskPartial:
+		name, sample = "partial", "Sample"
+	case maskEmail:
+		name, sample = "email", "reader@example.org"
+	case maskPhone:
+		name, sample = "phone", "+1 202 555 0148"
+	case maskRedact:
+		name, sample = "redact", "sample"
+	default:
+		return "", ""
+	}
+	return name, fmt.Sprint(applyMaskPlan(sample, kind))
+}
+
 func applyMaskPlan(val any, kind maskKind) any {
 	if kind == maskNone || val == nil {
 		return val

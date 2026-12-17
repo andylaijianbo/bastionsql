@@ -19,10 +19,12 @@ export function CacheLifecycleSections({
 }: CacheLifecycleSectionsProps) {
   const { t } = useTranslation();
   const cache = draftDef.api.cache;
+  const readOnly = draftDef.api.kind !== "sql-write" && (draftDef.api.kind !== "http-upstream" ||
+    ["GET", "HEAD", "OPTIONS"].includes((draftDef.api.upstream?.method || draftDef.api.method).toUpperCase()));
 
   return (
     <>
-      <div className="border-t border-[var(--border-subtle)] pt-3">
+      {readOnly && <div className="border-t border-[var(--border-subtle)] pt-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[var(--text-secondary)]">{t("studioExt.cacheTitle")}</span>
           <button
@@ -103,11 +105,15 @@ export function CacheLifecycleSections({
             </div>
           </div>
         )}
-      </div>
+      </div>}
 
       <div className="border-t border-[var(--border-subtle)] pt-3">
         <div className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">{t("studioExt.lifecycleTitle")}</div>
         <div className="space-y-2.5">
+          <label className="block text-xs text-[var(--text-secondary)]">{t("workbench.businessDomain")}
+            <input className={`${inputCls} mt-1`} value={draftDef.api.businessDomain || ""}
+              onChange={(e) => onDraftChange({ ...draftDef, api: { ...draftDef.api, businessDomain: e.target.value || undefined } })} />
+          </label>
           <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
             <input
               type="checkbox"

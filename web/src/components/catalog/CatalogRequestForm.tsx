@@ -1,12 +1,12 @@
 import type { FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Lock, Send, Terminal } from "lucide-react";
-import type { ConsumerItem, FieldDef } from "../../api/client";
-import { Badge, CopyButton, Panel, btnPrimaryCls, btnSecondaryCls, inputCls, selectCls } from "../ui";
+import { Send, Terminal } from "lucide-react";
+import type { PublishedAPIItem } from "../../api/client";
+import { BindingFieldScope, useBindingPreview } from "../BindingFieldScope";
+import { CopyButton, Panel, btnPrimaryCls, btnSecondaryCls, inputCls } from "../ui";
 
 interface CatalogRequestFormProps {
-  consumers: ConsumerItem[];
-  fields: FieldDef[];
+  release: PublishedAPIItem;
   environment: "prod" | "dev" | "test";
   consumerId: string;
   rateLimit: number;
@@ -14,17 +14,15 @@ interface CatalogRequestFormProps {
   reason: string;
   cliSnippet: string;
   submitting: boolean;
-  onConsumerChange: (value: string) => void;
   onRateLimitChange: (value: number) => void;
-  onToggleField: (name: string) => void;
+  onFieldsChange: (names: string[]) => void;
   onReasonChange: (value: string) => void;
   onSubmit: (event: FormEvent) => void;
   onCancel: () => void;
 }
 
 export default function CatalogRequestForm({
-  consumers,
-  fields,
+  release,
   environment,
   consumerId,
   rateLimit,
@@ -32,14 +30,14 @@ export default function CatalogRequestForm({
   reason,
   cliSnippet,
   submitting,
-  onConsumerChange,
   onRateLimitChange,
-  onToggleField,
+  onFieldsChange,
   onReasonChange,
   onSubmit,
   onCancel,
 }: CatalogRequestFormProps) {
   const { t } = useTranslation();
+  const preview = useBindingPreview(release, selectedFields);
 
   return (
     <Panel title={t("catalog.requestFormTitle")}>
@@ -49,18 +47,7 @@ export default function CatalogRequestForm({
             <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
               {t("catalog.consumerSelect")}
             </label>
-            <select
-              value={consumerId}
-              onChange={(e) => onConsumerChange(e.target.value)}
-              className={`${selectCls} w-full`}
-              required
-            >
-              {consumers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.id})
-                </option>
-              ))}
-            </select>
+            <input value={consumerId} aria-label={t("catalog.consumerSelect")} readOnly className={inputCls} />
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
@@ -73,6 +60,7 @@ export default function CatalogRequestForm({
               {t("catalog.rateLimitInput")}
             </label>
             <input
+              aria-label={t("catalog.rateLimitInput")}
               type="number"
               min={1}
               max={10000}
@@ -83,48 +71,14 @@ export default function CatalogRequestForm({
           </div>
         </div>
 
-        {fields.length > 0 && (
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-              {t("catalog.fieldsScopeLabel")}
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {fields.map((field) => {
-                const isDenied = field.permission === "Denied";
-                const checked = selectedFields.includes(field.name);
-                return (
-                  <label
-                    key={field.name}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs transition ${
-                      isDenied
-                        ? "cursor-not-allowed border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-muted)] opacity-60"
-                        : checked
-                        ? "cursor-pointer border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-fg)]"
-                        : "cursor-pointer border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      disabled={isDenied}
-                      checked={checked}
-                      onChange={() => onToggleField(field.name)}
-                      className="accent-[var(--accent)]"
-                    />
-                    <span>{field.name}</span>
-                    {field.permission === "Masked" && <Badge tone="warning">{field.mask || "masked"}</Badge>}
-                    {isDenied && <Lock className="h-3 w-3 text-[var(--danger-fg)]" />}
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        <BindingFieldScope fields={release.contract.fields} selected={selectedFields} preview={preview} onChange={onFieldsChange} />
 
         <div>
           <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
             {t("catalog.reasonLabel")}
           </label>
           <input
+            aria-label={t("catalog.reasonLabel")}
             value={reason}
             onChange={(e) => onReasonChange(e.target.value)}
             placeholder={t("catalog.reasonPlaceholder")}
@@ -143,7 +97,7 @@ export default function CatalogRequestForm({
             <button type="button" onClick={onCancel} className={btnSecondaryCls}>
               {t("common.cancel")}
             </button>
-            <button type="submit" disabled={submitting} className={btnPrimaryCls}>
+            <button type="submit" disabled={submitting || !preview.ready || !consumerId} className={btnPrimaryCls}>
               <Send className="h-3.5 w-3.5" />
               {t("catalog.submitRequestBtn")}
             </button>

@@ -1,139 +1,185 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Code2 } from "lucide-react";
-import { api, errorMessage, type APIListItem } from "../api/client";
+import { Code2, List } from "lucide-react";
+import { api, errorMessage, type ReleaseEnvironment } from "../api/client";
+import { releaseRequest, sampleParameters } from "../api/releaseRequest";
 import { queryKeys } from "../api/queryKeys";
+import { consumerReadPermissions, observabilityReadPermissions, usePermissions } from "../components/permissions";
+import { GrantedFields, isActiveBinding } from "../components/BindingFieldScope";
+import EnvironmentSelect from "../components/EnvironmentSelect";
 import type { TabId } from "../App";
 import CatalogActivityPanels from "../components/catalog/CatalogActivityPanels";
-import CatalogDirectoryRail from "../components/catalog/CatalogDirectoryRail";
+import CatalogDirectoryRail, { emptyCatalogFilters, type CatalogFilters } from "../components/catalog/CatalogDirectoryRail";
 import CatalogDocumentation, { type DocTab } from "../components/catalog/CatalogDocumentation";
 import CatalogHeroCard from "../components/catalog/CatalogHeroCard";
 import CatalogRequestForm from "../components/catalog/CatalogRequestForm";
-import { EmptyState, NoticeBanner, PageHeader } from "../components/ui";
+import { EmptyState, NoticeBanner, PageHeader, selectCls, btnSecondaryCls } from "../components/ui";
 import QueryError from "../components/QueryError";
 
-interface CatalogViewProps {
-  onNavigate: (tab: TabId, apiId?: string) => void;
+export interface CatalogPreferences {
+  filters: CatalogFilters;
+  advanced: boolean;
+  docTab: DocTab;
+  sandboxOrigin?: { apiId: string; version: string; buttonTop: number; listScroll: number; listOpen: boolean };
 }
 
-export default function CatalogView({ onNavigate }: CatalogViewProps) {
+interface CatalogViewProps {
+  preferences?: Map<ReleaseEnvironment, CatalogPreferences>;
+  selectedId: string;
+  onSelect: (id: string, automatic?: boolean) => void;
+  version?: string;
+  onVersionChange?: (version?: string) => void;
+  env: ReleaseEnvironment;
+  selectedApp?: string;
+  onAppChange: (app: string, automatic?: boolean) => void;
+  onEnvChange: (env: ReleaseEnvironment, app?: string) => void;
+  onNavigate: (tab: TabId, apiId?: string, environment?: ReleaseEnvironment, app?: string) => void;
+}
+
+function shellArg(value: string) {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+function directoryOptions(values: (string | undefined)[]) {
+  return [...new Set(values.filter((value): value is string => Boolean(value)))].sort();
+}
+
+export default function CatalogView({ preferences, selectedApp, onAppChange, onNavigate, env, onEnvChange, selectedId, onSelect, version = "", onVersionChange }: CatalogViewProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
 
-  const apisQ = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs });
-  const consQ = useQuery({ queryKey: queryKeys.consumers, queryFn: api.listConsumers });
-  const bindQ = useQuery({ queryKey: queryKeys.bindings, queryFn: api.listBindings });
-  const reqsQ = useQuery({ queryKey: queryKeys.accessRequests, queryFn: () => api.listAccessRequests() });
-  const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations });
+  const { can, canAny } = usePermissions();
+  const canReadAccess = canAny(...consumerReadPermissions);
+  const canReadCalls = canAny(...observabilityReadPermissions);
+  const apisQ = useQuery({ queryKey: queryKeys.publishedAPIs(env), queryFn: () => api.listPublishedAPIs(env) });
+  const appsQ = useQuery({ queryKey: queryKeys.myApps(env), queryFn: () => api.listMyApps(env), enabled: canReadAccess });
+  const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations, enabled: canReadCalls });
   const sysQ = useQuery({ queryKey: queryKeys.systemInfo, queryFn: api.getSystemInfo });
 
   const apis = apisQ.data?.items || [];
-  const consumers = consQ.data?.items || [];
-  const bindings = bindQ.data?.items || [];
-  const accessRequests = reqsQ.data?.items || [];
+  const applications = (appsQ.data?.items || []).filter((app) => app.status === "active");
+  const application = selectedApp ? applications.find((item) => item.id === selectedApp) : applications[0];
+  const reqConsumer = application?.id || "";
+  const bindings = application?.bindings.filter(isActiveBinding) || [];
 
-  const [search, setSearch] = useState("");
-  const [toolsetFilter, setToolsetFilter] = useState("ALL");
-  const [kindFilter, setKindFilter] = useState("ALL");
-  const [selectedId, setSelectedId] = useState("");
-  const [env, setEnv] = useState<"prod" | "dev" | "test">("prod");
-  const [docTab, setDocTab] = useState<DocTab>("http");
+  const saved = preferences?.get(env);
+  const [filters, setFilters] = useState<CatalogFilters>(() => saved?.filters || emptyCatalogFilters);
+  const [advanced, setAdvanced] = useState(() => saved?.advanced ?? false);
+  const [docTab, setDocTab] = useState<DocTab>(() => saved?.docTab || "http");
+  const returnPosition = useRef(saved?.sandboxOrigin);
+  const [listOpen, setListOpen] = useState(() => {
+    const previous = saved?.sandboxOrigin;
+    return previous?.apiId === selectedId && previous.version === version ? previous.listOpen : !selectedId;
+  });
+  const listToggle = useRef<HTMLButtonElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const sandboxButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    preferences?.set(env, { filters, advanced, docTab });
+  }, [preferences, env, filters, advanced, docTab]);
 
   const [showRequestForm, setShowRequestForm] = useState(false);
-  const [reqConsumer, setReqConsumer] = useState("");
   const [reqFields, setReqFields] = useState<string[]>([]);
   const [reqRate, setReqRate] = useState(120);
   const [reqReason, setReqReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
-  const activeId = selectedId || apis[0]?.id || "";
-  const selectedApi: APIListItem | undefined = apis.find((a) => a.id === activeId) || apis[0];
-  const def = selectedApi?.definition;
+  const q = filters.search.trim().toLowerCase();
+  const directoryLoading = apisQ.isLoading || (filters.boundOnly && appsQ.isLoading);
+  const directoryFailed = (apisQ.isError && !apisQ.data) || (filters.boundOnly && appsQ.isError && !appsQ.data);
+  const filteredApis = apis.filter((a) => {
+    const meta = a.contract.api;
+    if (filters.toolset && meta.toolset !== filters.toolset) return false;
+    if (filters.kind && meta.kind !== filters.kind) return false;
+    if (filters.businessDomain && meta.businessDomain !== filters.businessDomain) return false;
+    if (filters.owner && a.ownerTeam !== filters.owner && a.ownerId !== filters.owner) return false;
+    if (filters.boundOnly && !bindings.some((b) => b.apiId === a.id)) return false;
+    return [a.id, meta.name, meta.path, meta.toolset, meta.businessDomain, a.ownerTeam, a.ownerId].some((v) => v?.toLowerCase().includes(q));
+  });
+  const active = selectedId ? apis.find((a) => a.id === selectedId) : filteredApis[0];
+  const activeId = selectedId || active?.id || "";
+  const versionsQ = useQuery({ queryKey: queryKeys.catalogVersions(activeId, env), queryFn: () => api.catalogVersions(activeId, env),
+    enabled: Boolean(activeId && onVersionChange) });
+  const pinnedQ = useQuery({ queryKey: queryKeys.catalogVersion(activeId, env, version), queryFn: () => api.catalogVersion(activeId, env, version),
+    enabled: Boolean(activeId && version) });
+  const selectedApi = !version ? active : pinnedQ.data && { ...active, ...pinnedQ.data, activeReleaseNo: pinnedQ.data.releaseNo };
+  const historical = Boolean(version && selectedApi && selectedApi.activeReleaseNo !== active?.activeReleaseNo);
+  const def = selectedApi?.contract;
   const meta = def?.api;
+  const selectedApiId = selectedApi?.id;
+
+  useLayoutEffect(() => {
+    const position = returnPosition.current;
+    const button = sandboxButton.current;
+    if (!position || !button || !selectedApiId || apisQ.isLoading) return;
+    returnPosition.current = undefined;
+    if (position.apiId !== selectedApiId || position.version !== version) return;
+    if (resultsRef.current) resultsRef.current.scrollTop = position.listScroll;
+    button.focus({ preventScroll: true });
+    const offset = button.getBoundingClientRect().top - position.buttonTop;
+    if (offset) window.scrollBy(0, offset);
+  }, [selectedApiId, version, apisQ.isLoading, application]);
+
+  const openSandbox = () => {
+    if (!selectedApiId || !sandboxButton.current) return;
+    preferences?.set(env, {
+      filters, advanced, docTab,
+      sandboxOrigin: {
+        apiId: selectedApiId, version, listOpen,
+        buttonTop: sandboxButton.current.getBoundingClientRect().top,
+        listScroll: resultsRef.current?.scrollTop || 0,
+      },
+    });
+    onNavigate("consumers", selectedApiId, env, reqConsumer);
+  };
+
+  useEffect(() => {
+    if (activeId && !selectedId) onSelect(activeId, true);
+    else if (reqConsumer && !selectedApp) onAppChange(reqConsumer, true);
+  }, [activeId, selectedId, onSelect, reqConsumer, selectedApp, onAppChange]);
 
   const openApiQ = useQuery({
-    queryKey: queryKeys.catalogOpenAPI(activeId, env),
-    queryFn: () => api.getCatalogOpenAPI(activeId, env),
-    enabled: Boolean(activeId),
+    queryKey: queryKeys.catalogOpenAPI(activeId, env, version),
+    queryFn: () => api.getCatalogOpenAPI(activeId, env, version),
+    enabled: Boolean(selectedApi),
   });
 
   const telemetry = useMemo(() => {
-    const items = (invQ.data?.items || []).filter((i) => i.apiId === activeId);
+    const items = (invQ.data?.items || []).filter((i) => i.apiId === activeId && i.environment === env);
     const total = items.length;
     const allowed = items.filter((i) => i.outcome.toLowerCase() === "allow").length;
-    const allowRate = total > 0 ? Math.round((allowed / total) * 100) : 100;
-    return { total, allowRate };
-  }, [invQ.data?.items, activeId]);
+    return canReadCalls && invQ.data ? { total, allowRate: total ? Math.round((allowed / total) * 100) : null } : null;
+  }, [invQ.data, activeId, env, canReadCalls]);
 
-  const cliAccessSnippet = useMemo(
-    () =>
-      `bastionsql catalog request-access --consumer ${reqConsumer || "demo-orders-reader"} --api ${activeId} --env ${env} --rate ${reqRate || 120}`,
-    [reqConsumer, activeId, env, reqRate]
-  );
-
-  useEffect(() => {
-    if (!reqConsumer && consumers.length > 0) {
-      setReqConsumer(consumers[0].id);
-    }
-  }, [consumers, reqConsumer]);
+  const cliAccessSnippet = [
+    "bastionsql catalog request-access", "--consumer", shellArg(reqConsumer), "--api", shellArg(activeId),
+    "--env", env, "--rate", reqRate,
+    ...(reqFields.length ? ["--fields", shellArg(reqFields.join(","))] : []),
+    ...(reqReason ? ["--reason", shellArg(reqReason)] : []),
+  ].join(" ");
 
   useEffect(() => {
     setReqFields([]);
+    setReqReason("");
+    setShowRequestForm(false);
     setNotice(null);
-  }, [activeId]);
+  }, [activeId, env, reqConsumer]);
 
-  const toolsets = useMemo(() => {
-    const set = new Set<string>();
-    for (const a of apis) {
-      const ts = a.definition?.api.toolset;
-      if (ts) set.add(ts);
-    }
-    return Array.from(set).sort();
-  }, [apis]);
-
-  const filteredApis = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return apis.filter((a) => {
-      const ts = a.definition?.api.toolset || "";
-      const kd = a.definition?.api.kind || "sql-read";
-      if (toolsetFilter !== "ALL" && ts !== toolsetFilter) return false;
-      if (kindFilter !== "ALL" && kd !== kindFilter) return false;
-      if (!q) return true;
-      return (
-        a.id.toLowerCase().includes(q) ||
-        (a.name || "").toLowerCase().includes(q) ||
-        (a.definition?.api.path || "").toLowerCase().includes(q)
-      );
-    });
-  }, [apis, search, toolsetFilter, kindFilter]);
-
-  const apiBindings = useMemo(
-    () => bindings.filter((b) => b.apiId === activeId && b.environment === env),
-    [bindings, activeId, env]
-  );
-  const apiRequests = useMemo(
-    () => accessRequests.filter((r) => r.apiId === activeId),
-    [accessRequests, activeId]
-  );
+  const grant = application?.bindings.find((b) => b.apiId === activeId);
+  const granted = Boolean(grant && isActiveBinding(grant));
+  const pending = application?.requests.some((r) => r.apiId === activeId && r.state === "PENDING");
+  const canRequest = Boolean(!historical && application && !grant && !pending && can("access:request"));
+  const manage = can("consumer:manage");
+  const accessLabel = !application ? undefined : t(granted ? "apps.active" : pending ? "apps.awaiting" : grant ? "workbench.expired" : "workbench.unbound");
 
   const origin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:4174";
   const dataPlaneBase = (sysQ.data?.dataPlaneUrl || origin).replace(/\/+$/, "");
   const fullSvcUrl = `${dataPlaneBase}/svc${meta?.path || `/${activeId}`}?env=${env}`;
   const toolName = activeId.replace(/[-. /]/g, "_");
 
-  const sampleParamsObj = useMemo(() => {
-    const out: Record<string, unknown> = {};
-    for (const p of def?.params || []) {
-      if (p.example) out[p.name] = p.example;
-      else if (p.default !== undefined && p.default !== "") out[p.name] = p.default;
-      else if (p.type === "INTEGER" || p.type === "NUMBER") out[p.name] = 1;
-      else if (p.type === "BOOLEAN") out[p.name] = true;
-      else out[p.name] = `<${p.name}>`;
-    }
-    return out;
-  }, [def?.params]);
+  const sampleParamsObj = useMemo(() => selectedApi ? sampleParameters(selectedApi) : {}, [selectedApi]);
 
   const mcpSchema = useMemo(() => {
     const props: Record<string, unknown> = {};
@@ -168,24 +214,23 @@ export default function CatalogView({ onNavigate }: CatalogViewProps) {
   }, [def?.params, toolName, activeId]);
 
   const codeSnippets = useMemo(() => {
-    const method = (meta?.method || "GET").toUpperCase();
+    if (!selectedApi) return { curl: "", ts: "", mcpRpc: "" };
+    const request = releaseRequest(selectedApi, sampleParamsObj);
+    const method = request.method;
+    const sampleUrl = `${dataPlaneBase}/svc${request.path}`;
     const oboHdr = meta?.agentic?.oboEnabled ? `\n  -H "X-Delegated-User-Token: $BASTION_USER_OBO_TOKEN" \\` : "";
     const idemHdr = meta?.kind === "sql-write" ? `\n  -H "Idempotency-Key: req-$(uuidgen)" \\` : "";
-    const qs =
-      method === "GET" && Object.keys(sampleParamsObj).length > 0
-        ? `&${new URLSearchParams(Object.entries(sampleParamsObj).map(([k, v]) => [k, String(v)])).toString()}`
-        : "";
     const bodyArg =
-      method !== "GET"
-        ? `\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(sampleParamsObj)}'`
+      request.body
+        ? `\n  -H "Content-Type: application/json" \\\n  -d ${shellArg(request.body)}`
         : "";
-    const curl = `curl -X ${method} \\${oboHdr}${idemHdr}\n  -H "Authorization: Bearer $BASTION_CONSUMER_TOKEN" \\\n  "${fullSvcUrl}${qs}"${bodyArg}`;
+    const curl = `curl -X ${method} \\${oboHdr}${idemHdr}\n  -H "Authorization: Bearer $BASTION_CONSUMER_TOKEN" \\\n  ${shellArg(sampleUrl)}${bodyArg}`;
 
-    const ts = `const res = await fetch("${fullSvcUrl}${qs}", {\n  method: "${method}",\n  headers: {\n    Authorization: \`Bearer \${process.env.BASTION_CONSUMER_TOKEN}\`,${
+    const ts = `const res = await fetch(${JSON.stringify(sampleUrl)}, {\n  method: "${method}",\n  headers: {\n    Authorization: \`Bearer \${process.env.BASTION_CONSUMER_TOKEN}\`,${
       meta?.agentic?.oboEnabled ? `\n    "X-Delegated-User-Token": process.env.BASTION_USER_OBO_TOKEN ?? "",` : ""
     }${meta?.kind === "sql-write" ? `\n    "Idempotency-Key": crypto.randomUUID(),` : ""}${
-      method !== "GET" ? `\n    "Content-Type": "application/json",` : ""
-    }\n  },${method !== "GET" ? `\n  body: JSON.stringify(${JSON.stringify(sampleParamsObj)}),` : ""}\n});\nconst payload = await res.json();`;
+      request.body ? `\n    "Content-Type": "application/json",` : ""
+    }\n  },${request.body ? `\n  body: ${JSON.stringify(request.body)},` : ""}\n});\nconst payload = await res.json();`;
 
     const mcpRpc = JSON.stringify(
       {
@@ -202,7 +247,7 @@ export default function CatalogView({ onNavigate }: CatalogViewProps) {
     );
 
     return { curl, ts, mcpRpc };
-  }, [meta, fullSvcUrl, sampleParamsObj, activeId]);
+  }, [selectedApi, dataPlaneBase, meta, sampleParamsObj, activeId]);
 
   const handleDownloadOpenAPI = () => {
     if (!openApiQ.data) return;
@@ -210,18 +255,14 @@ export default function CatalogView({ onNavigate }: CatalogViewProps) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${activeId}-${env}-openapi-3.1.json`;
+    a.download = `${activeId}-${env}${version ? "-v" + version : ""}-openapi-3.1.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  const toggleFieldSelection = (name: string) => {
-    setReqFields((prev) => (prev.includes(name) ? prev.filter((f) => f !== name) : [...prev, name]));
-  };
-
   const handleSubmitAccessRequest = async (e: FormEvent) => {
     e.preventDefault();
-    if (!reqConsumer || !activeId) return;
+    if (!canRequest || !selectedApi || submitting) return;
     setSubmitting(true);
     setNotice(null);
     try {
@@ -237,6 +278,7 @@ export default function CatalogView({ onNavigate }: CatalogViewProps) {
       setReqFields([]);
       setShowRequestForm(false);
       setNotice({ kind: "ok", text: t("catalog.requestSubmittedNotice") });
+      await qc.invalidateQueries({ queryKey: queryKeys.myAppsAll });
       await qc.invalidateQueries({ queryKey: queryKeys.accessRequests });
       await qc.invalidateQueries({ queryKey: queryKeys.audit });
     } catch (err) {
@@ -248,26 +290,66 @@ export default function CatalogView({ onNavigate }: CatalogViewProps) {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t("catalog.title")} subtitle={t("catalog.subtitle")} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PageHeader title={t("catalog.title")} subtitle={t("catalog.subtitle")} />
+        <div className="flex flex-wrap items-center gap-3">
+          {canReadAccess && <label className="text-xs">{t("apps.application")}
+            <select className={selectCls} value={reqConsumer} onChange={(e) => onAppChange(e.target.value)} disabled={!applications.length}>
+              {!application && <option value="">{t(appsQ.isLoading ? "common.loading" : applications.length ? "apps.application" : "apps.empty")}</option>}
+              {applications.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.id})</option>)}
+            </select>
+          </label>}
+          <EnvironmentSelect value={env} onChange={(next) => onEnvChange(next, reqConsumer || selectedApp)} />
+        </div>
+      </div>
 
-      <QueryError queries={[apisQ, consQ, bindQ, reqsQ, invQ, sysQ, openApiQ]} />
+      <QueryError queries={[apisQ, sysQ, openApiQ, versionsQ, pinnedQ, ...(canReadAccess ? [appsQ] : []), ...(canReadCalls ? [invQ] : [])]} />
 
-      <div className="grid gap-6 lg:grid-cols-[310px_1fr] lg:items-start">
-        <CatalogDirectoryRail
-          apis={filteredApis}
-          bindings={bindings}
-          toolsets={toolsets}
-          activeId={activeId}
-          search={search}
-          toolsetFilter={toolsetFilter}
-          kindFilter={kindFilter}
-          onSearchChange={setSearch}
-          onToolsetFilterChange={setToolsetFilter}
-          onKindFilterChange={setKindFilter}
-          onSelect={setSelectedId}
-        />
+      <div className="grid gap-6 lg:grid-cols-[minmax(15rem,19rem)_minmax(0,1fr)] lg:items-start">
+        <div className="min-w-0">
+          <div className="lg:hidden">
+            <button ref={listToggle} type="button" aria-controls="catalog-api-list" aria-expanded={listOpen}
+              className={btnSecondaryCls} onClick={() => setListOpen(!listOpen)}>
+              <List aria-hidden="true" className="h-4 w-4" />
+              {t(listOpen ? "workbench.collapseRail" : "workbench.expandRail")}
+            </button>
+          </div>
+          <div id="catalog-api-list" className={listOpen ? "mt-2 lg:mt-0" : "hidden lg:block"}>
+            <CatalogDirectoryRail
+              resultsRef={resultsRef}
+              apis={filteredApis}
+              loading={directoryLoading}
+              failed={directoryFailed}
+              advanced={advanced}
+              onAdvancedChange={setAdvanced}
+              onClear={() => { setFilters(emptyCatalogFilters); onSelect("", true); }}
+              bindings={application ? bindings : undefined}
+              toolsets={directoryOptions(apis.map((a) => a.contract.api.toolset))}
+              domains={directoryOptions(apis.map((a) => a.contract.api.businessDomain))}
+              owners={directoryOptions(apis.flatMap((a) => [a.ownerTeam, a.ownerId]))}
+              activeId={activeId}
+              filters={filters}
+              onFilterChange={(patch) => { setFilters((current) => ({ ...current, ...patch })); onSelect("", true); }}
+              canReadBindings={canReadAccess}
+              onSelect={(id) => {
+                if (listToggle.current?.getClientRects().length) {
+                  setListOpen(false);
+                  listToggle.current.focus();
+                }
+                onSelect(id);
+              }}
+            />
+          </div>
+        </div>
 
         <div className="min-w-0 space-y-5">
+          {onVersionChange && (active || version) && <label className="inline-flex items-center gap-2 text-xs">{t("directory.version")}
+            <select className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2" value={version} onChange={(e) => onVersionChange(e.target.value || undefined)}>
+              <option value="">{t("directory.current")}</option>
+              {[...new Set([...(versionsQ.data?.versions || []).map(String), ...(version ? [version] : [])])].map((v) => <option key={v} value={v}>v{v}</option>)}
+            </select>
+          </label>}
+          {historical && <p className="text-xs text-[var(--warning-fg)]">{t("directory.historical")}</p>}
           {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
 
           {selectedApi && def && meta ? (
@@ -276,18 +358,28 @@ export default function CatalogView({ onNavigate }: CatalogViewProps) {
                 selectedApi={selectedApi}
                 meta={meta}
                 telemetry={telemetry}
+                accessLabel={accessLabel}
+                grantAction={historical ? undefined : pending ? t("apps.progress") : grant && !granted && can("access:request") ? t("apps.renew") : undefined}
+                onGrantAction={() => onNavigate("my-apps", activeId, env, reqConsumer)}
                 environment={env}
                 fullSvcUrl={fullSvcUrl}
-                onEnvironmentChange={setEnv}
+                canRequest={canRequest}
+                canRun={!historical && granted}
+                canDownload={Boolean(openApiQ.data)}
                 onToggleRequestForm={() => setShowRequestForm((v) => !v)}
-                onOpenSandbox={() => onNavigate("consumers", selectedApi.id)}
+                sandboxButtonRef={sandboxButton}
+                onOpenSandbox={openSandbox}
                 onDownloadOpenAPI={handleDownloadOpenAPI}
               />
 
-              {showRequestForm && (
+              {granted && grant && !historical && <section aria-live="polite" className="space-y-1 text-xs">
+                <h3 className="font-semibold">{t("apps.visibleFields", { app: application?.name })}</h3>
+                <GrantedFields release={selectedApi} binding={grant} />
+              </section>}
+
+              {showRequestForm && canRequest && (
                 <CatalogRequestForm
-                  consumers={consumers}
-                  fields={def.fields || []}
+                  release={selectedApi}
                   environment={env}
                   consumerId={reqConsumer}
                   rateLimit={reqRate}
@@ -295,9 +387,8 @@ export default function CatalogView({ onNavigate }: CatalogViewProps) {
                   reason={reqReason}
                   cliSnippet={cliAccessSnippet}
                   submitting={submitting}
-                  onConsumerChange={setReqConsumer}
                   onRateLimitChange={setReqRate}
-                  onToggleField={toggleFieldSelection}
+                  onFieldsChange={setReqFields}
                   onReasonChange={setReqReason}
                   onSubmit={handleSubmitAccessRequest}
                   onCancel={() => setShowRequestForm(false)}
@@ -310,16 +401,20 @@ export default function CatalogView({ onNavigate }: CatalogViewProps) {
                 definition={def}
                 mcpSchema={mcpSchema}
                 toolName={toolName}
-                dataPlaneBase={dataPlaneBase}
+                mcpUrl={`${dataPlaneBase}/mcp?env=${env}`}
                 codeSnippets={codeSnippets}
                 openApiData={openApiQ.data}
+                openApiFailed={openApiQ.isError}
                 onDocTabChange={setDocTab}
               />
 
-              <CatalogActivityPanels bindings={apiBindings} requests={apiRequests} />
+              {manage && appsQ.data && <details><summary className="cursor-pointer text-sm">{t("apps.manageDetail")}</summary>
+                <CatalogActivityPanels bindings={appsQ.data.items.flatMap((a) => a.bindings.filter((b) => b.apiId === activeId && isActiveBinding(b)))}
+                  requests={appsQ.data.items.flatMap((a) => a.requests.filter((r) => r.apiId === activeId))} />
+              </details>}
             </>
           ) : (
-            <EmptyState icon={<Code2 className="h-5 w-5" />} title={t("common.noData")} />
+            <EmptyState icon={<Code2 className="h-5 w-5" />} title={directoryLoading || (version && pinnedQ.isLoading) ? t("common.loading") : directoryFailed || pinnedQ.isError ? t("common.loadFailed") : selectedId ? t("directory.unavailable", { id: selectedId, env }) : apis.length ? t("workbench.noMatches") : t("workbench.noPublished", { env })} />
           )}
         </div>
       </div>

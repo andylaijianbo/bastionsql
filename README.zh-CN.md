@@ -11,6 +11,45 @@
 
 ---
 
+## 用 CLI 发布并调用第一个 API
+
+选择与系统（`windows`、`linux`、`darwin`）和处理器（`amd64`、`arm64`）匹配的发行包。用 PowerShell 的 `Get-FileHash -Algorithm SHA256`、Linux 的 `sha256sum` 或 macOS 的 `shasum -a 256` 计算压缩包摘要，与同版 `checksums.txt` 中对应文件的值核对。解压后把可执行文件放进 PATH，运行 `bastionsql version` 即可确认安装。[发行下载页](https://github.com/andylaijianbo/bastionsql/releases)
+
+在第一个终端启动内置演示服务，保持运行。
+
+```sh
+bastionsql demo --host 127.0.0.1 --port 4174
+```
+
+在第二个 PowerShell 终端执行下面的命令。作者提交新建的订单 API 并运行验收，审核人批准发布，管理员为消费者授权。
+
+```powershell
+$env:BASTION_SERVER = 'http://127.0.0.1:4174'
+$env:BASTION_DATA_SERVER = $env:BASTION_SERVER
+bastionsql init orders-project
+Set-Location orders-project
+bastionsql project lint
+$env:BASTION_TOKEN = 'bsql_a_demo_author_01'
+bastionsql api apply -f apis/orders.yaml
+bastionsql api debug starter-orders --env prod
+$candidate = (bastionsql api propose starter-orders --env prod -o json | ConvertFrom-Json).candidate.id
+bastionsql review acceptance $candidate
+$env:BASTION_TOKEN = 'bsql_a_demo_reviewer_01'
+bastionsql review impact $candidate
+bastionsql review approve $candidate
+bastionsql review activate $candidate
+$env:BASTION_TOKEN = 'bsql_a_demo_admin_01'
+bastionsql consumer binding create --consumer demo-orders-reader --api starter-orders --env prod --fields id,status
+$env:BASTION_CONSUMER_TOKEN = 'bsql_c_demo_orders_reader_01'
+bastionsql discover --env prod
+bastionsql describe starter-orders --env prod
+$result = bastionsql call starter-orders --env prod -o json | ConvertFrom-Json
+$result.data
+bastionsql trace get $result.meta.traceId
+```
+
+消费者看到的每行只有 `id`、`status` 两个获准字段。最后一条命令会查出这次调用的消费者、环境和发布版本。项目包含多个 API 和组件时，可以在清单目录运行 `project plan` 预览变更，再用 `project apply` 保存草稿。[GitOps 项目示例](./examples/gitops-starter/README.md)
+
 ## 系统架构
 
 BastionSQL 将每一项 API 定义编译为统一真值源 **CapabilityIR**，同时驱动 **数据面 HTTP (`/svc/*`)**、**OpenAPI 3.1 (`/svc/_openapi`)**、**消费端 MCP (`/mcp`)** 与 **双通道自动验收**。支持单节点全功能（`--role=all`）或控制面/数据面分离部署（`--role=control` / `--role=data`），底层支持零配置 SQLite 与 PostgreSQL 16（`LISTEN/NOTIFY`）。
@@ -43,7 +82,7 @@ flowchart LR
 
 ---
 
-## 快速体验（零配置交互 Demo）
+## 从源码构建并打开工作台
 
 构建前端并编译单一零 CGO 二进制，即可一键拉起内嵌 SQLite、演示业务表、4 个受控 API 与待审批候选版本：
 
@@ -111,6 +150,8 @@ curl -s "http://127.0.0.1:4174/svc/commerce/orders?env=prod&status=paid" \
 # 初始化与 GitOps 流水线
 bastionsql version [--output json]
 bastionsql init my-api-repo
+bastionsql context set|use|ls
+bastionsql project lint|plan|apply
 bastionsql api lint my-api-repo/apis/orders.yaml --dialect sqlite
 bastionsql api diff -f my-api-repo/apis --env prod --exit-code
 
@@ -122,7 +163,11 @@ bastionsql datasource ls|create|test|schema
 bastionsql api ls|get|apply|debug|propose|rollback|cache purge
 bastionsql catalog ls|openapi|request-access
 bastionsql component ls|apply|delete
-bastionsql review ls|acceptance|approve|reject|activate|approve-access|reject-access
+bastionsql review ls|acceptance|impact|approve|reject|activate|approve-access|reject-access
+bastionsql discover [--env prod]
+bastionsql describe <api-id>
+bastionsql call <api-id>
+bastionsql trace get <trace-id>
 bastionsql user ls|create|enable|disable
 bastionsql user token ls|issue|revoke
 bastionsql role ls|create|delete

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,8 +15,7 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/params"
-	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
+	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/spf13/cobra"
@@ -95,24 +93,9 @@ func newAPICmd(opts *cliOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ir, err := contract.CompileCapabilityIR(def.API.ID, def)
+			ir, analysis, err := lintDefinition(def, lintDialect)
 			if err != nil {
-				return fmt.Errorf("contract compile failed: %w", err)
-			}
-			var analysis sqlast.Analysis
-			if def.API.Kind != contract.KindHTTPUpstream {
-				az, err := sqlast.NewAnalyzer(64, 2)
-				if err != nil {
-					return err
-				}
-				if def.API.Kind == contract.KindSQLWrite {
-					analysis, err = az.ValidateSingleWrite(def.SQL, lintDialect)
-				} else {
-					analysis, err = az.ValidateReadOnly(def.SQL, lintDialect)
-				}
-				if err != nil {
-					return fmt.Errorf("SQL AST lint failed (%s): %w", lintDialect, err)
-				}
+				return err
 			}
 			c := newAPIClient(opts)
 			payload := map[string]any{"valid": true, "dialect": lintDialect, "capability": ir, "analysis": analysis}
@@ -133,24 +116,14 @@ func newAPICmd(opts *cliOpts) *cobra.Command {
 			if applyFile == "" {
 				return errors.New("--file (-f) is required")
 			}
-			def, err := loadAPIDefinitionFile(applyFile)
+			doc, err := readContract(applyFile)
 			if err != nil {
 				return err
 			}
-			if def.API.ID == "" {
-				return errors.New("contract file must specify api.id")
-			}
+			def := doc.Definition
 			c := newAPIClient(opts)
-			if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/apis/"+url.PathEscape(def.API.ID)+"/lock", struct{}{}, nil); err != nil {
-				return fmt.Errorf("acquire lock: %w", err)
-			}
-			if !keepLock {
-				defer func() {
-					_, _ = c.do(context.Background(), http.MethodDelete, "/api/v1/apis/"+url.PathEscape(def.API.ID)+"/lock", nil, nil)
-				}()
-			}
-			var saved map[string]any
-			if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/apis", map[string]any{"id": def.API.ID, "definition": def}, &saved); err != nil {
+			saved, err := c.saveDraft(cmd.Context(), doc, keepLock)
+			if err != nil {
 				return err
 			}
 			return c.render(cmd, saved, func(w *tabwriter.Writer) {
@@ -161,7 +134,8 @@ func newAPICmd(opts *cliOpts) *cobra.Command {
 	applyCmd.Flags().StringVarP(&applyFile, "file", "f", "", "API contract JSON or YAML file")
 	applyCmd.Flags().BoolVar(&keepLock, "keep-lock", false, "Retain edit lock after saving draft")
 
-	var dbgEnv, dbgParams, dbgFields string
+	var dbgEnv, dbgParams, dbgFields, dbgFile string
+	var dbgRelease int
 	var dbgMaxRows int
 	debugCmd := &cobra.Command{
 		Use:   "debug <api-id>",
@@ -181,21 +155,36 @@ func newAPICmd(opts *cliOpts) *cobra.Command {
 				"maxRows":     dbgMaxRows,
 			}
 			c := newAPIClient(opts)
+			doc, source, err := c.selectDefinition(cmd.Context(), args[0], dbgEnv, dbgFile, dbgRelease)
+			if err != nil {
+				return err
+			}
+			defHash, err := hash.DefinitionHash(doc.Definition)
+			if err != nil {
+				return err
+			}
+			req["definition"] = doc.Definition
 			var res map[string]any
 			if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/apis/"+url.PathEscape(args[0])+"/debug-run", req, &res); err != nil {
 				return err
 			}
+			res["source"], res["environment"], res["definitionHash"] = source, dbgEnv, defHash
 			return c.render(cmd, res, func(w *tabwriter.Writer) {
-				fmt.Fprintf(w, "Debug Run %s (%s) rowCount=%v durationMs=%v\n", args[0], dbgEnv, res["rowCount"], res["durationMs"])
+				meta, _ := res["meta"].(map[string]any)
+				fmt.Fprintf(w, "Debug Run %s (%s) source=%s hash=%s rowCount=%v traceId=%v\n", args[0], dbgEnv, source, defHash, meta["rowCount"], meta["traceId"])
 			})
 		},
 	}
+	debugCmd.Flags().StringVarP(&dbgFile, "file", "f", "", "Debug the definition in this file")
+	debugCmd.Flags().IntVar(&dbgRelease, "release", 0, "Debug this release number in the target environment")
+	debugCmd.MarkFlagsMutuallyExclusive("file", "release")
 	debugCmd.Flags().StringVar(&dbgEnv, "env", "dev", "Target environment (dev|test|prod)")
 	debugCmd.Flags().StringVar(&dbgParams, "params", "{}", "JSON object of request parameters")
 	debugCmd.Flags().StringVar(&dbgFields, "fields", "", "Comma-separated projected field list")
 	debugCmd.Flags().IntVar(&dbgMaxRows, "max-rows", 20, "Row limit override for debug preview")
 
 	var proposeFile, proposeEnv string
+	var proposeRelease int
 	proposeCmd := &cobra.Command{
 		Use:   "propose <api-id>",
 		Short: "Propose a release candidate into the human approval queue",
@@ -203,59 +192,28 @@ func newAPICmd(opts *cliOpts) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			apiID := args[0]
 			c := newAPIClient(opts)
-			var def contract.APIDefinition
-			if proposeFile != "" {
-				var err error
-				def, err = loadAPIDefinitionFile(proposeFile)
-				if err != nil {
-					return err
-				}
-			} else {
-				var info struct {
-					Releases []store.ReleaseRecord `json:"releases"`
-				}
-				if _, err := c.do(cmd.Context(), http.MethodGet, "/api/v1/apis/"+url.PathEscape(apiID), nil, &info); err != nil {
-					return err
-				}
-				if len(info.Releases) == 0 {
-					return fmt.Errorf("API %s has no release to clone; supply --file", apiID)
-				}
-				var picked *store.ReleaseRecord
-				for i := range info.Releases {
-					rel := &info.Releases[i]
-					if rel.Environment != proposeEnv {
-						continue
-					}
-					if picked == nil || rel.ReleaseNo > picked.ReleaseNo {
-						picked = rel
-					}
-				}
-				if picked == nil {
-					for i := range info.Releases {
-						rel := &info.Releases[i]
-						if picked == nil || rel.ReleaseNo > picked.ReleaseNo {
-							picked = rel
-						}
-					}
-				}
-				if picked == nil {
-					return fmt.Errorf("API %s has no release to clone; supply --file", apiID)
-				}
-				if err := json.Unmarshal(picked.DefinitionJSON, &def); err != nil {
-					return err
-				}
-			}
-			var res map[string]any
-			if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/candidates", map[string]any{"apiId": apiID, "environment": proposeEnv, "definition": def}, &res); err != nil {
+			doc, source, err := c.selectDefinition(cmd.Context(), apiID, proposeEnv, proposeFile, proposeRelease)
+			if err != nil {
 				return err
 			}
+			body := map[string]any{"apiId": apiID, "environment": proposeEnv, "definition": doc.Definition}
+			if doc.Cases != nil {
+				body["acceptanceCases"] = doc.Cases
+			}
+			var res map[string]any
+			if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/candidates", body, &res); err != nil {
+				return err
+			}
+			res["source"] = source
 			return c.render(cmd, res, func(w *tabwriter.Writer) {
 				cand, _ := res["candidate"].(map[string]any)
-				fmt.Fprintf(w, "Proposed candidate %v for %s (%s) state=%v\n", cand["id"], apiID, proposeEnv, cand["state"])
+				fmt.Fprintf(w, "Proposed candidate %v for %s (%s) state=%v source=%s hash=%v\n", cand["id"], apiID, proposeEnv, cand["state"], source, cand["definitionHash"])
 			})
 		},
 	}
 	proposeCmd.Flags().StringVarP(&proposeFile, "file", "f", "", "Optional contract JSON/YAML file")
+	proposeCmd.Flags().IntVar(&proposeRelease, "release", 0, "Propose this release number in the target environment")
+	proposeCmd.MarkFlagsMutuallyExclusive("file", "release")
 	proposeCmd.Flags().StringVar(&proposeEnv, "env", defaultProjectEnv("prod"), "Target environment")
 
 	var rbVersion int
@@ -365,14 +323,14 @@ func newAPICmd(opts *cliOpts) *cobra.Command {
 				return err
 			}
 			if diffExitCode && driftCount > 0 {
-				return fmt.Errorf("detected contract drift in %d API(s)", driftCount)
+				return fmt.Errorf("%w in %d API(s)", errDrift, driftCount)
 			}
 			return nil
 		},
 	}
 	diffCmd.Flags().StringVarP(&diffFile, "file", "f", "", "API contract file or directory")
 	diffCmd.Flags().StringVar(&diffEnv, "env", defaultProjectEnv("prod"), "Target environment")
-	diffCmd.Flags().BoolVar(&diffExitCode, "exit-code", false, "Exit non-zero when contract drift is detected")
+	diffCmd.Flags().BoolVar(&diffExitCode, "exit-code", false, "Exit 0 for no changes, 2 for drift, 1 for errors")
 
 	cacheCmd := &cobra.Command{Use: "cache", Short: "Manage per-API response cache"}
 	cachePurgeCmd := &cobra.Command{
@@ -397,21 +355,6 @@ func newAPICmd(opts *cliOpts) *cobra.Command {
 
 	cmd.AddCommand(lsCmd, getCmd, lintCmd, diffCmd, applyCmd, debugCmd, proposeCmd, rollbackCmd, cacheCmd)
 	return cmd
-}
-
-func loadAPIDefinitionFile(path string) (contract.APIDefinition, error) {
-	var rawMap map[string]json.RawMessage
-	if err := readStructuredFile(path, &rawMap); err != nil {
-		return contract.APIDefinition{}, err
-	}
-	if defRaw, ok := rawMap["definition"]; ok && len(defRaw) > 0 {
-		var def contract.APIDefinition
-		err := json.Unmarshal(defRaw, &def)
-		return def, err
-	}
-	var def contract.APIDefinition
-	err := readStructuredFile(path, &def)
-	return def, err
 }
 
 func collectContractFiles(target string) ([]string, error) {
@@ -443,45 +386,52 @@ func collectContractFiles(target string) ([]string, error) {
 	return files, nil
 }
 
-func normalizeParamsForDiff(ps []params.ParamDef) []map[string]any {
-	out := make([]map[string]any, len(ps))
-	for i, p := range ps {
-		src := strings.ToUpper(strings.TrimSpace(p.Source))
-		if src == "" {
-			src = "QUERY"
-		}
-		out[i] = map[string]any{
-			"name": p.Name, "type": strings.ToUpper(p.Type), "source": src,
-			"required": p.Required, "default": p.Default, "pattern": p.Pattern, "enum": p.Enum,
-		}
-	}
-	return out
-}
-
+// Compare the full wire definition so future contract fields participate automatically.
 func computeContractDiff(local, live contract.APIDefinition) []string {
+	tree := func(def contract.APIDefinition) map[string]any {
+		def.SQL = strings.TrimSpace(def.SQL)
+		def.API.Method = strings.ToUpper(def.API.Method)
+		def.API.Path = strings.TrimRight(def.API.Path, "/")
+		def.Params = append(def.Params[:0:0], def.Params...)
+		defaultSource := "QUERY"
+		if def.API.Method != "" && def.API.Method != "GET" && def.API.Method != "HEAD" && def.API.Method != "DELETE" {
+			defaultSource = "BODY"
+		}
+		for i := range def.Params {
+			p := &def.Params[i]
+			p.Type = strings.ToUpper(p.Type)
+			p.Source = strings.ToUpper(text.FirstNonEmpty(p.Source, defaultSource))
+		}
+		raw, _ := json.Marshal(def)
+		var m map[string]any
+		dec := json.NewDecoder(strings.NewReader(string(raw)))
+		dec.UseNumber()
+		_ = dec.Decode(&m)
+		return m
+	}
 	var changes []string
-	if strings.TrimSpace(local.SQL) != strings.TrimSpace(live.SQL) {
-		changes = append(changes, "sql")
+	var walk func(string, map[string]any, map[string]any)
+	walk = func(prefix string, a, b map[string]any) {
+		for k, va := range a {
+			vb, exists := b[k]
+			if exists && reflect.DeepEqual(va, vb) {
+				continue
+			}
+			ma, aObject := va.(map[string]any)
+			mb, bObject := vb.(map[string]any)
+			if aObject && bObject {
+				walk(prefix+k+".", ma, mb)
+			} else {
+				changes = append(changes, prefix+k)
+			}
+		}
+		for k := range b {
+			if _, ok := a[k]; !ok {
+				changes = append(changes, prefix+k)
+			}
+		}
 	}
-	if local.API.Kind != live.API.Kind || !strings.EqualFold(local.API.Method, live.API.Method) ||
-		strings.TrimRight(local.API.Path, "/") != strings.TrimRight(live.API.Path, "/") ||
-		local.API.Toolset != live.API.Toolset || local.API.DataSource != live.API.DataSource {
-		changes = append(changes, "meta")
-	}
-	if !reflect.DeepEqual(normalizeParamsForDiff(local.Params), normalizeParamsForDiff(live.Params)) {
-		changes = append(changes, "params")
-	}
-	if !reflect.DeepEqual(local.Fields, live.Fields) {
-		changes = append(changes, "fields")
-	}
-	if !reflect.DeepEqual(local.API.Limits, live.API.Limits) {
-		changes = append(changes, "limits")
-	}
-	if !reflect.DeepEqual(local.API.Pagination, live.API.Pagination) {
-		changes = append(changes, "pagination")
-	}
-	if !reflect.DeepEqual(local.API.Agentic, live.API.Agentic) {
-		changes = append(changes, "agentic")
-	}
+	walk("", tree(local), tree(live))
+	sort.Strings(changes)
 	return changes
 }

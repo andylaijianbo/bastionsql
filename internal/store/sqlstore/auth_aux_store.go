@@ -2,7 +2,9 @@ package sqlstore
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/store"
@@ -24,16 +26,41 @@ func (s *Store) ListAuthorTokens(ctx context.Context, accountID string) ([]store
 	}, args...)
 }
 
-func (s *Store) RevokeAuthorToken(ctx context.Context, id string) error {
-	return s.revokeByID(ctx, "author_tokens", "account.token_revoked", id)
+func (s *Store) RevokeAuthorToken(ctx context.Context, id, actor string) error {
+	return s.revokeByID(ctx, "author_tokens", "author_token", "account.token_revoked", id, actor)
 }
 
-func (s *Store) RevokeConsumerCredential(ctx context.Context, id string) error {
-	return s.revokeByID(ctx, "consumer_credentials", "consumer.credential_revoked", id)
+func (s *Store) RevokeConsumerCredential(ctx context.Context, id, actor string) error {
+	return s.revokeByID(ctx, "consumer_credentials", "consumer_credential", "consumer.credential_revoked", id, actor)
 }
 
-func (s *Store) RevokeBinding(ctx context.Context, id string) error {
-	return s.revokeByID(ctx, "access_bindings", "binding.revoked", id)
+func (s *Store) RevokeBinding(ctx context.Context, id, actor string) error {
+	tx, err := s.beginAuditTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	b, err := scanBinding(tx.QueryRowContext(ctx, s.q("SELECT "+s.bindCols()+" FROM access_bindings WHERE id=?"), id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if b.RevokedAt != nil {
+		return nil
+	}
+	if _, err = tx.ExecContext(ctx, s.q("UPDATE access_bindings SET revoked_at=? WHERE id=?"), s.timeArg(time.Now()), id); err != nil {
+		return err
+	}
+	if err = s.auditChange(ctx, tx, actor, "binding.revoked", "binding", id, "Access binding revoked", map[string]any{"apiId": b.APIID, "consumerId": b.ConsumerID, "environment": b.Environment}); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.bump(ctx, "binding.revoked", b.APIID, b.ConsumerID, b.Environment)
+	return nil
 }
 
 func (s *Store) UpsertRole(ctx context.Context, r store.RoleRecord) error {

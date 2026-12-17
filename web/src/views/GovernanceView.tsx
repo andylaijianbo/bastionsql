@@ -4,17 +4,22 @@ import { useTranslation } from "react-i18next";
 import { FileCheck2, KeyRound } from "lucide-react";
 import { api, errorMessage } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
+import ReleaseBatchesPanel from "../components/governance/ReleaseBatchesPanel";
+import GrantReviewPanel from "../components/governance/GrantReviewPanel";
+import { usePermissions } from "../components/permissions";
 import AccessRequestCard from "../components/governance/AccessRequestCard";
 import CandidateCard from "../components/governance/CandidateCard";
 import GovernanceFilterBar from "../components/governance/GovernanceFilterBar";
 import GovernanceQueueTabs from "../components/governance/GovernanceQueueTabs";
 import type { FilterState, QueueTab } from "../components/governance/types";
-import { EmptyState, NoticeBanner, PageHeader } from "../components/ui";
+import { EmptyState, NoticeBanner, PageHeader, btnSecondaryCls } from "../components/ui";
 import QueryError from "../components/QueryError";
 
 export default function GovernanceView() {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const { canAny } = usePermissions();
+  const [panel, setPanel] = useState<"batches" | "reviews" | null>(null);
 
   const candsQ = useQuery({ queryKey: queryKeys.candidates, queryFn: () => api.listCandidates() });
   const reqsQ = useQuery({ queryKey: queryKeys.accessRequests, queryFn: () => api.listAccessRequests() });
@@ -32,7 +37,9 @@ export default function GovernanceView() {
       await fn();
       await qc.invalidateQueries({ queryKey: queryKeys.candidates });
       await qc.invalidateQueries({ queryKey: queryKeys.accessRequests });
+      await qc.invalidateQueries({ queryKey: queryKeys.batches });
       await qc.invalidateQueries({ queryKey: queryKeys.bindings });
+      await qc.invalidateQueries({ queryKey: queryKeys.myAppsAll });
       await qc.invalidateQueries({ queryKey: queryKeys.apis });
       await qc.invalidateQueries({ queryKey: queryKeys.audit });
     } catch (err) {
@@ -91,6 +98,13 @@ export default function GovernanceView() {
       <PageHeader title={t("governance.title")} subtitle={t("governance.subtitle")} />
 
       <QueryError queries={[candsQ, reqsQ]} />
+
+      <div className="flex flex-wrap gap-2">
+        {canAny("api:propose","api:approve","api:activate") && <button type="button" className={btnSecondaryCls} aria-expanded={panel === "batches"} onClick={() => setPanel(panel === "batches" ? null : "batches")}>{t("ops.batches")}</button>}
+        {canAny("api:approve","consumer:manage") && <button type="button" className={btnSecondaryCls} aria-expanded={panel === "reviews"} onClick={() => setPanel(panel === "reviews" ? null : "reviews")}>{t("ops.reviews")}</button>}
+      </div>
+      {panel === "batches" && <ReleaseBatchesPanel onReview={id => {setPanel(null); setSearch(id); setStateFilter("ALL"); setQueueTab("candidates");}} />}
+      {panel === "reviews" && <GrantReviewPanel />}
 
       <GovernanceQueueTabs
         queueTab={queueTab}

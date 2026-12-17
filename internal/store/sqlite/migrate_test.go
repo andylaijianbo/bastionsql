@@ -20,11 +20,11 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first migrate failed: %v", err)
 	}
-	if st1.MigrationsApplied < 10 {
-		t.Fatalf("expected >= 10 applied migrations, got %d", st1.MigrationsApplied)
+	if st1.MigrationsApplied < 14 {
+		t.Fatalf("expected >= 14 applied migrations, got %d", st1.MigrationsApplied)
 	}
-	if st1.LatestVersion != "0010_draft_and_acceptance_snapshots" {
-		t.Fatalf("expected latest version 0010_draft_and_acceptance_snapshots, got %q", st1.LatestVersion)
+	if st1.LatestVersion != "0014_observation_windows" {
+		t.Fatalf("expected latest version 0014_observation_windows, got %q", st1.LatestVersion)
 	}
 
 	st2, err := sqlite.Migrate(ctx, db, migrations.FS)
@@ -41,5 +41,8 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("expected write_idempotency table to exist")
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='invocations' AND name='idx_invocations_trace_created'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected invocation trace index, count=%d, err=%v", count, err)
 	}
 }

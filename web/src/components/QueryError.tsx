@@ -5,6 +5,7 @@ import { btnSecondaryCls } from "./ui";
 
 interface QueryLike {
   isError: boolean;
+  isFetching?: boolean;
   error: unknown;
   refetch: () => unknown;
 }
@@ -18,6 +19,7 @@ export default function QueryError({ queries }: { queries: readonly QueryLike[] 
   const failed = queries.find((q) => q.isError);
   if (!failed) return null;
 
+  const retrying = queries.some((q) => q.isError && q.isFetching);
   const traceId = failed.error instanceof BastionApiError ? failed.error.traceId : undefined;
   return (
     <div
@@ -33,6 +35,7 @@ export default function QueryError({ queries }: { queries: readonly QueryLike[] 
       </div>
       <button
         type="button"
+        disabled={retrying}
         onClick={() => {
           for (const query of queries) {
             if (query.isError) void query.refetch();
@@ -41,7 +44,7 @@ export default function QueryError({ queries }: { queries: readonly QueryLike[] 
         className={btnSecondaryCls}
       >
         <RotateCcw className="h-3.5 w-3.5" />
-        {t("common.retry")}
+        {t(retrying ? "interaction.retrying" : "common.retry")}
       </button>
     </div>
   );

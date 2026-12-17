@@ -19,15 +19,20 @@ import (
 )
 
 type cliOpts struct {
-	Server string
-	Token  string
-	Output string
+	Context string
+	profile cliConfig
+	Server  string
+	Token   string
+	Output  string
 }
 
 type cliConfig struct {
-	Server  string `json:"server"`
-	Token   string `json:"token,omitempty"`
-	Account string `json:"account,omitempty"`
+	DataServer       string `json:"dataServer,omitempty"`
+	ConsumerTokenEnv string `json:"consumerTokenEnv,omitempty"`
+	Environment      string `json:"environment,omitempty"`
+	Server           string `json:"server"`
+	Token            string `json:"token,omitempty"`
+	Account          string `json:"account,omitempty"`
 }
 
 type projectConfig struct {
@@ -49,9 +54,8 @@ func loadProjectConfig() (projectConfig, string) {
 		cand := filepath.Join(dir, "bastionsql.yaml")
 		if raw, rErr := os.ReadFile(cand); rErr == nil {
 			var pc projectConfig
-			if yaml.Unmarshal(raw, &pc) == nil {
-				return pc, cand
-			}
+			_ = yaml.Unmarshal(raw, &pc)
+			return pc, cand
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -78,47 +82,23 @@ func configFilePath() (string, error) {
 	return filepath.Join(home, ".bastionsql", "config.json"), nil
 }
 
-func loadCLIConfig() cliConfig {
-	p, err := configFilePath()
-	if err != nil {
-		return cliConfig{}
-	}
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		return cliConfig{}
-	}
-	var cfg cliConfig
-	_ = json.Unmarshal(raw, &cfg)
-	return cfg
-}
-
-func saveCLIConfig(cfg cliConfig) error {
-	p, err := configFilePath()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
-	raw, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(p, raw, 0o600)
-}
-
 type apiClient struct {
-	server string
-	token  string
-	output string
-	http   *http.Client
+	headers http.Header
+	server  string
+	token   string
+	output  string
+	http    *http.Client
 }
 
 func newAPIClient(opts *cliOpts) *apiClient {
-	cfg := loadCLIConfig()
+	cfg := opts.profile
 	proj, _ := loadProjectConfig()
 	srv := text.FirstNonEmpty(opts.Server, os.Getenv("BASTION_SERVER"), cfg.Server, proj.Server, "http://127.0.0.1:4174")
-	tok := text.FirstNonEmpty(opts.Token, os.Getenv("BASTION_TOKEN"), cfg.Token)
+	savedToken := cfg.Token
+	if strings.TrimRight(srv, "/") != strings.TrimRight(cfg.Server, "/") {
+		savedToken = ""
+	}
+	tok := text.FirstNonEmpty(opts.Token, os.Getenv("BASTION_TOKEN"), savedToken)
 	out := strings.ToLower(text.FirstNonEmpty(opts.Output, "table"))
 	return &apiClient{
 		server: strings.TrimRight(srv, "/"),
@@ -160,6 +140,11 @@ func (c *apiClient) do(ctx context.Context, method, path string, reqBody, dst an
 	req, err := http.NewRequestWithContext(ctx, method, c.server+path, bodyReader)
 	if err != nil {
 		return nil, err
+	}
+	for k, values := range c.headers {
+		for _, v := range values {
+			req.Header.Add(k, v)
+		}
 	}
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")

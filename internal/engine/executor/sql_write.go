@@ -148,6 +148,7 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 			replayed.Metadata = map[string]any{}
 		}
 		replayed.Metadata["replayed"] = true
+		replayed.Metadata["affectedRows"] = replayed.RowCount
 		e.recordAuditSafe(ctx, "write.idempotency.replayed", execCtx.APIID, fmt.Sprintf("Replayed completed write for key %s", idemKey))
 		return replayed, nil
 	}
@@ -183,7 +184,7 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 	}
 	outcome := ExecutionOutcome{
 		Rows: wRes.Rows, RowCount: wRes.RowCount, Truncated: wRes.Truncated, DriverSQL: wRes.DriverSQL,
-		Metadata: map[string]any{"idempotencyKey": idemKey, "approvalTicketId": ticketID, "replayed": false},
+		Metadata: map[string]any{"affectedRows": wRes.RowCount, "idempotencyKey": idemKey, "approvalTicketId": ticketID, "replayed": false},
 	}
 	if e.onAfterCommit != nil {
 		if hookErr := e.onAfterCommit(); hookErr != nil {

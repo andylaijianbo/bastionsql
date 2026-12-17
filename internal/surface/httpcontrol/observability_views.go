@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/bastionsql/bastionsql/internal/store"
 	"net/http"
 	"strconv"
 	"time"
@@ -19,7 +20,7 @@ func (h *Handler) handleListInvocations(w http.ResponseWriter, r *http.Request) 
 	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 500 {
 		limit = n
 	}
-	items, err := h.store.ListInvocations(r.Context(), r.URL.Query().Get("apiId"), limit)
+	items, err := h.store.ListInvocationsByTrace(r.Context(), r.URL.Query().Get("traceId"), r.URL.Query().Get("apiId"), limit)
 	writeRes(w, r, map[string]any{"items": items}, err)
 }
 
@@ -40,7 +41,18 @@ func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
 	} else {
 		verifyErr = h.store.VerifyAuditChain(r.Context())
 	}
-	resp := map[string]any{"verified": verifyErr == nil, "count": len(items), "items": items}
+	resp := map[string]any{"verifiedAt": time.Now().UTC(), "verified": verifyErr == nil, "count": len(items), "items": items}
+	if r.URL.Query().Get("full") == "true" {
+		missing, err := h.store.MissingGovernanceAudit(r.Context())
+		if err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+		if missing == nil {
+			missing = []store.MissingAudit{}
+		}
+		resp["missingGovernanceAudit"] = missing
+	}
 	if verifyErr != nil {
 		resp["verifyError"] = verifyErr.Error()
 	}

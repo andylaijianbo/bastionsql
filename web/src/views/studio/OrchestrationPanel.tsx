@@ -14,7 +14,7 @@ export interface OrchestrationPanelProps {
 
 export function OrchestrationPanel(props: OrchestrationPanelProps) {
   return (
-    <div className="grid gap-5 xl:grid-cols-2">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))] items-start gap-5">
       <OboPanel
         draftDef={props.draftDef}
         components={props.components}

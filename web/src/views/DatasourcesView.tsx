@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, Database, KeyRound, Plus, Search, Table2, XCircle } from "lucide-react";
-import { api, errorMessage, type SchemaIntrospection } from "../api/client";
+import { api, errorMessage, type ReleaseEnvironment, type SchemaIntrospection } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import {
   Badge,
@@ -18,7 +18,13 @@ import {
 } from "../components/ui";
 import QueryError from "../components/QueryError";
 
-export default function DatasourcesView() {
+import { useCan } from "../components/permissions";
+import ColumnImpact from "../components/ColumnImpact";
+import SchemaQueryDraft from "./studio/SchemaQueryDraft";
+
+export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: string, env: ReleaseEnvironment) => void }) {
+  const canEdit = useCan("api:edit");
+  const [editingTable, setEditingTable] = useState("");
   const { t } = useTranslation();
   const qc = useQueryClient();
 
@@ -30,6 +36,7 @@ export default function DatasourcesView() {
   const [dsn, setDsn] = useState("");
   const [env, setEnv] = useState("prod");
   const [schemaData, setSchemaData] = useState<SchemaIntrospection | null>(null);
+  const selectedDS = datasources.find((ds) => ds.id === schemaData?.datasourceId);
   const [schemaFilter, setSchemaFilter] = useState("");
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; latencyMs: number; error?: string }>>({});
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
@@ -65,6 +72,7 @@ export default function DatasourcesView() {
     try {
       const schema = await api.introspectDatasource(id);
       setSchemaData(schema);
+      setEditingTable("");
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     }
@@ -234,7 +242,7 @@ export default function DatasourcesView() {
               <div className="max-h-[62vh] space-y-3 overflow-y-auto pr-1">
                 {filteredTables.map((tbl) => (
                   <div
-                    key={`${tbl.schema}.${tbl.name}`}
+                    key={JSON.stringify([schemaData.datasourceId, tbl.schema, tbl.name])}
                     className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)]"
                   >
                     <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-medium text-[var(--text-primary)]">
@@ -246,7 +254,9 @@ export default function DatasourcesView() {
                         {tbl.columns.length} {t("datasources.columnsCount")}
                       </span>
                     </div>
-                    <div className="divide-y divide-[var(--border-subtle)]/50 font-mono text-xs">
+                    {editingTable === JSON.stringify([tbl.schema, tbl.name]) && selectedDS
+                      ? <SchemaQueryDraft table={tbl} ds={selectedDS} onOpen={onOpenDraft} onCancel={() => setEditingTable("")} />
+                      : <><div className="divide-y divide-[var(--border-subtle)]/50 font-mono text-xs">
                       {tbl.columns.map((c) => (
                         <div key={c.name} className="flex items-center justify-between gap-2 px-3 py-1.5">
                           <span className="flex items-center gap-1.5 text-[var(--text-primary)]">
@@ -260,6 +270,10 @@ export default function DatasourcesView() {
                         </div>
                       ))}
                     </div>
+                    {selectedDS && <ColumnImpact dsId={selectedDS.id} env={selectedDS.environment as ReleaseEnvironment} schema={tbl.schema} table={tbl.name} columns={tbl.columns.map(c => c.name)} />}
+                    {canEdit && selectedDS && ["dev","test","prod"].includes(selectedDS.environment) && <button type="button" className={`${btnSecondaryCls} m-2`}
+                      onClick={() => setEditingTable(JSON.stringify([tbl.schema, tbl.name]))}>{t("schema.create")}</button>}
+                    </>}
                   </div>
                 ))}
                 {filteredTables.length === 0 && (

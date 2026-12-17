@@ -5,6 +5,7 @@ import type { ConsumerItem } from "../../api/client";
 import { Badge, EmptyState, Panel, btnDangerSmCls, btnPrimaryCls, btnSecondaryCls, fieldLabelCls, inputCls, selectCls } from "../ui";
 
 interface ConsumerListPanelProps {
+  canManage: boolean;
   consumers: ConsumerItem[];
   newName: string;
   newKind: string;
@@ -21,6 +22,7 @@ interface ConsumerListPanelProps {
 }
 
 export default function ConsumerListPanel({
+  canManage,
   consumers,
   newName,
   newKind,
@@ -39,7 +41,7 @@ export default function ConsumerListPanel({
 
   return (
     <Panel title={t("nav.consumers")}>
-      <form onSubmit={onCreate} className="mb-4 space-y-2.5">
+      {canManage && <form onSubmit={onCreate} className="mb-4 space-y-2.5">
         <div className="grid gap-2 sm:grid-cols-[1fr_110px_1fr_auto] sm:items-end">
           <div>
             <label htmlFor="consumer-name" className={fieldLabelCls}>{t("consumers.nameLabel")}</label>
@@ -84,7 +86,7 @@ export default function ConsumerListPanel({
             className={`${inputCls} font-mono text-xs`}
           />
         </div>
-      </form>
+      </form>}
 
       {consumers.length > 0 ? (
         <div className="space-y-2">
@@ -110,7 +112,7 @@ export default function ConsumerListPanel({
                     {`${consumer.id} | ${consumer.credentials?.length || 0} ${t("consumers.keysCount")}`}
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
+                {canManage && <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => onToggleStatus(consumer.id, consumer.status)}
@@ -122,7 +124,7 @@ export default function ConsumerListPanel({
                     <Key className="h-3 w-3" />
                     {t("consumers.issueKeyBtn")}
                   </button>
-                </div>
+                </div>}
               </div>
               {(consumer.credentials || []).length > 0 && (
                 <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2">
@@ -137,7 +139,7 @@ export default function ConsumerListPanel({
                           {credential.revokedAt ? t("consumersExt.revoked") : t("consumersExt.active")}
                         </Badge>
                       </div>
-                      {!credential.revokedAt && (
+                      {canManage && !credential.revokedAt && (
                         <button
                           type="button"
                           onClick={() => onRevokeKey(credential.id)}

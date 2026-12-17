@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
+  AppWindow,
   Blocks,
   BookOpen,
   Code2,
@@ -13,10 +14,11 @@ import {
   UserCog,
   Users,
 } from "lucide-react";
-import { api, setCsrfToken, useDomainEvents, type AccountInfo } from "./api/client";
+import { api, setCsrfToken, useDomainEvents, type AccountInfo, type ReleaseEnvironment, type APIDefinitionPayload } from "./api/client";
 import { queryKeys } from "./api/queryKeys";
 import { persistLocale, type SupportedLocale } from "./i18n";
 import { applyTheme, detectInitialTheme, type ThemeMode } from "./theme";
+import type { CatalogPreferences } from "./views/CatalogView";
 import CommandPalette from "./components/app/CommandPalette";
 import DeviceAuthCard from "./components/app/DeviceAuthCard";
 import Sidebar from "./components/app/Sidebar";
@@ -24,8 +26,12 @@ import TopBar from "./components/app/TopBar";
 import ViewErrorBoundary from "./components/app/ViewErrorBoundary";
 import type { NavGroup } from "./components/app/types";
 import LoginView from "./components/LoginView";
-import { PermissionProvider, useCan } from "./components/permissions";
+import { consumerReadPermissions, PermissionProvider, usePermissions } from "./components/permissions";
 
+import { readRoute, routeHash, type TabId, type WorkbenchRoute } from "./components/app/route";
+export type { TabId } from "./components/app/route";
+
+const MyAppsView = lazy(() => import("./views/MyAppsView"));
 const OverviewView = lazy(() => import("./views/OverviewView"));
 const CatalogView = lazy(() => import("./views/CatalogView"));
 const StudioView = lazy(() => import("./views/StudioView"));
@@ -35,35 +41,6 @@ const DatasourcesView = lazy(() => import("./views/DatasourcesView"));
 const ConsumersView = lazy(() => import("./views/ConsumersView"));
 const IAMView = lazy(() => import("./views/IAMView"));
 const ObservabilityView = lazy(() => import("./views/ObservabilityView"));
-
-export type TabId =
-  | "overview"
-  | "catalog"
-  | "studio"
-  | "components"
-  | "governance"
-  | "datasources"
-  | "consumers"
-  | "iam"
-  | "observability";
-
-const VALID_TABS: Set<TabId> = new Set([
-  "overview",
-  "catalog",
-  "studio",
-  "components",
-  "governance",
-  "datasources",
-  "consumers",
-  "iam",
-  "observability",
-]);
-
-function readTabFromHash(): TabId {
-  if (typeof window === "undefined") return "overview";
-  const raw = window.location.hash.replace(/^#\/?/, "").split("?")[0] as TabId;
-  return VALID_TABS.has(raw) ? raw : "overview";
-}
 
 export default function App() {
   const { t, i18n } = useTranslation();
@@ -134,7 +111,7 @@ export default function App() {
 
   return (
     <PermissionProvider permissions={account.permissions || []} roles={account.roles || []}>
-      <AuthenticatedShell
+      <AuthenticatedShell key={account.id}
         account={account}
         locale={locale}
         theme={theme}
@@ -160,14 +137,34 @@ function AuthenticatedShell({
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const canViewGovernanceQueue =
-    useCan("consumer:manage") || useCan("api:approve") || useCan("access:request") || useCan("api:edit");
+  const canViewGovernanceQueue = usePermissions().canAny(...consumerReadPermissions);
 
-  const [activeTab, setActiveTab] = useState<TabId>(() => readTabFromHash());
-  const [studioApiId, setStudioApiId] = useState<string>("");
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [localDrafts] = useState(() => new Map<string, APIDefinitionPayload>());
+  useEffect(() => {
+    const warnAboutDrafts = (event: BeforeUnloadEvent) => {
+      if (localDrafts.size) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", warnAboutDrafts);
+    return () => window.removeEventListener("beforeunload", warnAboutDrafts);
+  }, [localDrafts]);
+
+  const [route, setRoute] = useState(() => readRoute(window.location.hash));
+  const activeTab = route.tab;
+  const catalogEnv = route.env ?? "prod";
+  const catalogApiId = route.apiId ?? "";
+  const [catalogPreferences] = useState(() => new Map<ReleaseEnvironment, CatalogPreferences>());
+  const lastStudio = useRef<WorkbenchRoute>({ tab: "studio" });
+  if (activeTab === "studio") lastStudio.current = route;
+  const lastCatalog = useRef<WorkbenchRoute>({ tab: "catalog", env: "prod" });
+  if (activeTab === "catalog") lastCatalog.current = route;
+  const mobileDrawer = useRef<HTMLDialogElement>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const paletteTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const focusAfterPalette = useRef<HTMLElement | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const paletteWasOpenRef = useRef(false);
   const [deviceRoute, setDeviceRoute] = useState<boolean>(() =>
     typeof window !== "undefined" && window.location.pathname === "/auth/device"
@@ -176,27 +173,40 @@ function AuthenticatedShell({
   const sysQ = useQuery({ queryKey: queryKeys.systemInfo, queryFn: api.getSystemInfo });
   const candsQ = useQuery({ queryKey: queryKeys.candidates, queryFn: () => api.listCandidates() });
   const reqsQ = useQuery({
-    queryKey: queryKeys.accessRequests,
+    queryKey: queryKeys.pendingAccessRequests,
     queryFn: () => api.listAccessRequests("PENDING"),
     enabled: canViewGovernanceQueue,
   });
-  const apisQ = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs });
+  const canEdit = usePermissions().can("api:edit");
+  const paletteAPIs = useQuery({ queryKey: queryKeys.publishedAPIs(""), queryFn: () => api.listPublishedAPIs(""), enabled: paletteOpen });
+  const drafts = useQuery({ queryKey: queryKeys.apis, queryFn: api.listAPIs, enabled: paletteOpen && canEdit });
 
   useEffect(() => {
+    const desktop = window.matchMedia?.("(min-width: 64rem)");
+    const closeDrawerOnDesktop = () => {
+      if (desktop?.matches && mobileDrawer.current?.open) mobileDrawer.current.close();
+    };
     const onHashChange = () => {
-      setActiveTab(readTabFromHash());
+      if (mobileDrawer.current?.open) mobileDrawer.current.close();
+      setPaletteOpen(false);
+      setRoute(readRoute(window.location.hash));
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        if (mobileDrawer.current?.open) mobileDrawer.current.close();
+        if (!document.querySelector('[aria-modal="true"]')) focusAfterPalette.current = document.activeElement as HTMLElement;
         e.preventDefault();
         setPaletteOpen((v) => !v);
       } else if (e.key === "Escape") {
         setPaletteOpen(false);
       }
     };
+    desktop?.addEventListener("change", closeDrawerOnDesktop);
     window.addEventListener("hashchange", onHashChange);
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      desktop?.removeEventListener("change", closeDrawerOnDesktop);
       window.removeEventListener("hashchange", onHashChange);
       window.removeEventListener("keydown", onKeyDown);
     };
@@ -209,20 +219,37 @@ function AuthenticatedShell({
     }
     if (paletteWasOpenRef.current) {
       paletteWasOpenRef.current = false;
-      paletteTriggerRef.current?.focus();
+      const origin = focusAfterPalette.current;
+      (origin?.isConnected && origin !== document.body ? origin : paletteTriggerRef.current)?.focus({ preventScroll: true });
+      focusAfterPalette.current = null;
     }
   }, [paletteOpen]);
 
-  const navigate = (tab: TabId, apiId?: string) => {
-    if (apiId) {
-      setStudioApiId(apiId);
+  const go = (next: WorkbenchRoute, replace = false) => {
+    const hash = routeHash(next);
+    if (window.location.hash !== hash) {
+      if (replace) window.history.replaceState(null, "", hash);
+      else window.history.pushState(null, "", hash);
     }
-    setActiveTab(tab);
-    setMobileNavOpen(false);
-    setPaletteOpen(false);
-    if (typeof window !== "undefined" && window.location.hash !== `#${tab}`) {
-      window.history.replaceState(null, "", `#${tab}`);
+    setRoute(next);
+    if (!replace) {
+      if (paletteOpen) focusAfterPalette.current = mainRef.current;
+      if (mobileDrawer.current?.open) {
+        mobileDrawer.current.close();
+        mainRef.current?.focus({ preventScroll: true });
+      }
+      if (next.tab !== activeTab && window.scrollY) window.scrollTo(0, 0);
+      setPaletteOpen(false);
     }
+  };
+  const navigate = (tab: TabId, apiId?: string, env?: ReleaseEnvironment, app?: string) => {
+    if (tab === "catalog" && !apiId && !env) go(lastCatalog.current);
+    else if (tab === "catalog" && apiId) go({ tab, apiId, env, app: app || route.app });
+    else if (tab === "studio" && !apiId && !env) go(lastStudio.current);
+    else if (tab === "consumers" && apiId) {
+      go({ tab, apiId, env, app: app || route.app, task: "sandbox" });
+    }
+    else go({ tab, apiId, env, app });
   };
 
   const pendingCount =
@@ -249,6 +276,7 @@ function AuthenticatedShell({
       group: t("navGroupInfra"),
       items: [
         { id: "datasources", label: t("nav.datasources"), icon: <Database className="h-4 w-4" /> },
+        ...(canViewGovernanceQueue ? [{ id: "my-apps" as const, label: t("apps.title"), icon: <AppWindow className="h-4 w-4" /> }] : []),
         { id: "consumers", label: t("nav.consumers"), icon: <Users className="h-4 w-4" /> },
       ],
     },
@@ -279,6 +307,8 @@ function AuthenticatedShell({
 
   return (
     <div className="flex min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <a href="#workspace-main" onClick={(e) => { e.preventDefault(); mainRef.current?.focus(); }}
+        className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-[var(--bg-surface)] focus:p-3">{t("interaction.skip")}</a>
       {/* Desktop Left Sidebar */}
       <aside className="hidden w-64 shrink-0 border-r border-[var(--border-subtle)] lg:sticky lg:top-0 lg:block lg:h-screen">
         <Sidebar
@@ -287,28 +317,25 @@ function AuthenticatedShell({
           account={account}
           role={sysQ.data?.role || "all"}
           onNavigate={navigate}
-          onCloseMobile={() => setMobileNavOpen(false)}
+          onCloseMobile={() => mobileDrawer.current?.close()}
           onLogout={() => void handleLogout()}
         />
       </aside>
 
       {/* Mobile Drawer Sidebar */}
-      {mobileNavOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-xs" onClick={() => setMobileNavOpen(false)} />
-          <aside className="relative z-50 h-full w-64 border-r border-[var(--border-subtle)]">
-            <Sidebar
-              navGroups={navGroups}
-              activeTab={activeTab}
-              account={account}
-              role={sysQ.data?.role || "all"}
-              onNavigate={navigate}
-              onCloseMobile={() => setMobileNavOpen(false)}
-              onLogout={() => void handleLogout()}
-            />
-          </aside>
-        </div>
-      )}
+      <dialog ref={mobileDrawer} id="mobile-navigation" aria-label={t("common.mainNavigation")}
+        className="fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-64 max-w-[90vw] border-r border-[var(--border-subtle)] bg-[var(--bg-rail)] p-0 text-[var(--text-primary)] backdrop:bg-black/60"
+        onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+        <Sidebar
+          navGroups={navGroups}
+          activeTab={activeTab}
+          account={account}
+          role={sysQ.data?.role || "all"}
+          onNavigate={navigate}
+          onCloseMobile={() => mobileDrawer.current?.close()}
+          onLogout={() => void handleLogout()}
+        />
+      </dialog>
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
@@ -317,14 +344,14 @@ function AuthenticatedShell({
           storeDialect={sysQ.data?.storeDialect}
           theme={theme}
           paletteTriggerRef={paletteTriggerRef}
-          onOpenMobileNav={() => setMobileNavOpen(true)}
-          onOpenPalette={() => setPaletteOpen(true)}
+          onOpenMobileNav={() => mobileDrawer.current?.showModal()}
+          onOpenPalette={() => { focusAfterPalette.current = paletteTriggerRef.current; setPaletteOpen(true); }}
           onRefresh={() => void qc.invalidateQueries()}
           onToggleTheme={onToggleTheme}
           onToggleLanguage={onToggleLanguage}
         />
 
-        <main className="w-full flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main id="workspace-main" ref={mainRef} tabIndex={-1} className="w-full flex-1 px-4 py-6 sm:px-6 lg:px-8">
           {deviceRoute ? (
             <DeviceAuthCard
               initialCode={deviceInitialCode}
@@ -348,32 +375,47 @@ function AuthenticatedShell({
                   </div>
                 }
               >
-                {activeTab === "overview" && <OverviewView onNavigate={navigate} />}
-                {activeTab === "catalog" && <CatalogView onNavigate={navigate} />}
-                {activeTab === "studio" && <StudioView initialApiId={studioApiId} theme={theme} />}
+                {activeTab === "overview" && <OverviewView accountId={account.id} onNavigate={navigate} />}
+                {activeTab === "catalog" && <CatalogView key={catalogEnv} preferences={catalogPreferences} onNavigate={navigate} env={catalogEnv}
+                  selectedApp={route.app} onAppChange={(app, automatic) => go({...route, app}, automatic)}
+                  onEnvChange={(env, app) => go({tab: "catalog", env, app})} selectedId={catalogApiId}
+                  version={route.version} onVersionChange={(version) => go({...route, env: catalogEnv, version})}
+                  onSelect={(apiId, automatic) => go({tab: "catalog", env: catalogEnv, apiId, app: route.app}, automatic)} />}
+                {activeTab === "studio" && <StudioView onTargetChange={(apiId, env, automatic) => go({ tab: "studio", apiId, env }, automatic)} initialApiId={catalogApiId} initialEnv={catalogEnv} localDrafts={localDrafts} theme={theme} />}
                 {activeTab === "components" && <ComponentsView />}
                 {activeTab === "governance" && <GovernanceView />}
-                {activeTab === "datasources" && <DatasourcesView />}
-                {activeTab === "consumers" && <ConsumersView initialApiId={studioApiId} />}
+                {activeTab === "datasources" && <DatasourcesView onOpenDraft={(apiId, env) => go({tab: "studio", apiId, env})} />}
+                {activeTab === "my-apps" && <MyAppsView selectedApi={route.apiId} environment={catalogEnv} selectedApp={route.app} onSelect={(app) => go({...route, app}, true)}
+                  onEnvChange={(env) => go({...route, env})} onSandbox={(apiId, app) => go({tab: "consumers", env: catalogEnv, apiId, app})} />}
+                {activeTab === "consumers" && <ConsumersView key={route.app || ""} task={route.task} onTaskChange={(task) => go({...route, task})} application={route.app} initialApiId={catalogApiId} env={catalogEnv}
+                  onSelectApi={(apiId) => go({...route, apiId, env: catalogEnv})}
+                  onDocs={(apiId) => {
+                    const previous = lastCatalog.current;
+                    go(previous.apiId === apiId && previous.env === catalogEnv ? {...previous, app: route.app || previous.app} : { tab: "catalog", apiId, env: catalogEnv, app: route.app });
+                  }}
+                  onEnvChange={(env) => go({...route, env})} />}
                 {activeTab === "iam" && <IAMView currentAccountId={account.id} />}
-                {activeTab === "observability" && <ObservabilityView />}
+                {activeTab === "observability" && <ObservabilityView key={route.trace || ""} trace={route.trace} onTraceChange={(trace) => go({tab: "observability", trace})} />}
               </Suspense>
             </ViewErrorBoundary>
           )}
         </main>
       </div>
 
-      <CommandPalette
-        open={paletteOpen}
+      {paletteOpen && <CommandPalette
+        route={route}
+        loading={paletteAPIs.isLoading || (canEdit && drafts.isLoading)}
+        queries={canEdit ? [paletteAPIs, drafts] : [paletteAPIs]}
         navItems={allNavItems}
-        apis={apisQ.data?.items || []}
+        apis={paletteAPIs.data?.items || []}
+        editableApis={canEdit ? drafts.data?.items : undefined}
         theme={theme}
         locale={locale}
         onClose={() => setPaletteOpen(false)}
         onNavigate={navigate}
         onToggleTheme={onToggleTheme}
         onToggleLanguage={onToggleLanguage}
-      />
+      />}
     </div>
   );
 }

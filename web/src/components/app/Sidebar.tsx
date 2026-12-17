@@ -28,7 +28,7 @@ export default function Sidebar({
   const initials = (account.id || account.name || "U").slice(0, 2).toUpperCase();
 
   return (
-    <div className="flex h-full flex-col justify-between bg-[var(--bg-rail)]">
+    <div className="flex h-full flex-col justify-between overflow-y-auto overscroll-contain bg-[var(--bg-rail)]">
       <div>
         {/* Brand */}
         <div className="flex h-14 items-center justify-between border-b border-[var(--border-subtle)] px-4">
