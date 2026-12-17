@@ -23,7 +23,7 @@ export default function SandboxMock({ release }: { release: PublishedAPIItem }) 
       <CopyButton value={window.location.origin + path} label={t("sandbox.copyMock")} copiedLabel={t("common.copied")} /></div>
     <QueryError queries={[mock]} />
     {mock.isLoading && <p>{t("common.loading")}</p>}
-    {mock.data && <><Badge tone={mock.data.error ? "warning" : "success"}>Mock · HTTP {mock.data.error ? 429 : 200}</Badge>
+    {mock.data && <><Badge tone={mock.data.error ? "warning" : "success"}>{t("sandbox.mock")} · HTTP {mock.data.error ? 429 : 200}</Badge>
       <pre className="max-h-72 overflow-auto rounded-lg bg-[var(--bg-inset)] p-3">{JSON.stringify(mock.data, null, 2)}</pre></>}
   </div>;
 }

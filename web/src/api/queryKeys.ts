@@ -21,7 +21,9 @@ export const queryKeys = {
   downstreamAll: ["downstream"] as const,
   grants: (env: string) => ["grantReviews", env] as const,
   downstream: (id: string, schema: string, table: string, column: string) => ["downstream", id, schema, table, column] as const,
-  trends: (env: string, days: number, api: string, consumer: string) => ["invocations", "trends", env, days, api, consumer] as const,
+  // Not under ["invocations"]: every domain event invalidates that prefix, and
+  // recomputing 7- or 30-day aggregates per event is wasted work.
+  trends: (env: string, days: number, api: string, consumer: string) => ["invocationTrends", env, days, api, consumer] as const,
   candidateImpact: (id: string) => ["candidates", "impact", id] as const,
   catalogVersions: (id: string, env: string) => ["apis", "versions", id, env] as const,
   catalogVersion: (id: string, env: string, version: string) => ["apis", "version", id, env, version] as const,

@@ -9,6 +9,7 @@ import { useCan } from "../permissions";
 import QueryError from "../QueryError";
 import { DefinitionDiff } from "../../views/studio/ReleasesPanel";
 import { Badge, btnDangerCls, btnPrimaryCls, btnSecondaryCls, btnSuccessCls, inputCls, type BadgeTone } from "../ui";
+import PassBadge from "./PassBadge";
 import StateBadge from "./StateBadge";
 
 interface CandidateCardProps {
@@ -166,14 +167,14 @@ export default function CandidateCard({
               {!impact.data.applicationSmoke?.length && <p>{t("governance.smokeNotRun")}</p>}
               {impact.data.applicationSmoke?.map((report, i) => <article key={report.http.traceId + i} className="space-y-1">
                 <strong>{report.consumerId} · {report.environment} · v{report.releaseNo}</strong>{" "}
-                <Badge tone={report.passed ? "success" : "danger"}>{report.passed ? "PASS" : "FAIL"}</Badge>
+                <PassBadge passed={report.passed} />
                 <p>{t("governance.expectedFields")} · {report.expectedFields.join(", ")}</p>
                 {(["http", "mcp"] as const).map(channel => {
                   const call = report[channel];
                   return <p key={channel} className="break-all">
                     <a className="underline" href={routeHash({ tab: "observability", trace: call.traceId })}>
-                      {channel.toUpperCase()} Trace · {call.traceId}
-                    </a>{" "}{call.passed ? "PASS" : "FAIL"} · {call.errorCode || call.fields?.join(", ") || "—"}
+                      {channel.toUpperCase()} {t("common.trace", { id: call.traceId })}
+                    </a>{" "}<PassBadge passed={call.passed} /> ·{call.errorCode || call.fields?.join(", ") || "—"}
                   </p>;
                 })}
               </article>)}
@@ -241,7 +242,7 @@ export default function CandidateCard({
                 </span>
               )}
               {acceptance && (
-                <Badge tone={acceptance.passed ? "success" : "danger"}>{acceptance.passed ? "PASS" : "FAIL"}</Badge>
+                <PassBadge passed={acceptance.passed} />
               )}
             </span>
           </div>
@@ -297,7 +298,7 @@ export default function CandidateCard({
         <h4 className="font-semibold">{t("governance.affectedWorkflows")}</h4>
         {candidate.risk.affectedWorkflows.map(parent => <article key={parent.apiId} className="space-y-1 rounded-lg border p-3">
           <strong>{parent.apiId} · v{parent.releaseNo}</strong>{" "}
-          <Badge tone={parent.acceptance.passed ? "success" : "danger"}>{parent.acceptance.passed ? "PASS" : "FAIL"}</Badge>
+          <PassBadge passed={parent.acceptance.passed} />
           <code className="block break-all">{parent.definitionHash}</code>
           {parent.changes.map(change => <p key={[change.stepId, change.code, change.subject].join("/")}>
             {change.stepId} · {change.code} · {change.subject}

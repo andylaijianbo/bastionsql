@@ -13,6 +13,8 @@ export const en = {
         "window": "Period",
         "days": "{{count}} days",
         "applicationId": "Application ID",
+        "apiId": "API ID",
+        "p95": "P95 latency",
         "apply": "Apply filters",
         "calls": "Calls",
         "failureRate": "Failure rate",
@@ -250,6 +252,9 @@ export const en = {
         observability: "Observability & Audit",
       },
       common: {
+        passed: "PASS",
+        failed: "FAIL",
+        trace: "Trace · {{id}}",
         close: "Close",
         loading: "Loading…",
         refresh: "Refresh",

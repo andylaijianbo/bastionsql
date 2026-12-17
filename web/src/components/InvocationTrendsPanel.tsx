@@ -20,9 +20,13 @@ export default function InvocationTrendsPanel() {
   const [applied, setApplied] = useState(filter);
   const q = useQuery({ queryKey: queryKeys.trends(env, days, applied.apiId, applied.consumerId),
     queryFn: () => workbench.trends(env, days, applied.apiId, applied.consumerId) });
+  // Trends are not refreshed by server events (see queryKeys.trends), so
+  // applying an unchanged filter refreshes them explicitly.
   const apply = (event: FormEvent) => {
     event.preventDefault();
-    setApplied({apiId: filter.apiId.trim(), consumerId: filter.consumerId.trim()});
+    const next = {apiId: filter.apiId.trim(), consumerId: filter.consumerId.trim()};
+    if (next.apiId === applied.apiId && next.consumerId === applied.consumerId) void q.refetch();
+    else setApplied(next);
   };
   const total = q.data?.total;
   const denials = Object.entries(q.data?.denials || {}).sort((a,b) => b[1] - a[1]);
@@ -31,7 +35,7 @@ export default function InvocationTrendsPanel() {
       <EnvironmentSelect value={env} onChange={setEnv} />
       <label>{t("ops.window")}<select className={selectCls} value={days} onChange={(e) => setDays(Number(e.target.value))}>
         {[7, 30].map(n => <option key={n} value={n}>{t("ops.days", {count:n})}</option>)}</select></label>
-      <label>API ID<input className={inputCls} value={filter.apiId} onChange={e => setFilter({...filter, apiId:e.target.value})} /></label>
+      <label>{t("ops.apiId")}<input className={inputCls} value={filter.apiId} onChange={e => setFilter({...filter, apiId:e.target.value})} /></label>
       <label>{t("ops.applicationId")}<input className={inputCls} value={filter.consumerId} onChange={e => setFilter({...filter, consumerId:e.target.value})} /></label>
       <button className={btnSecondaryCls}>{t("ops.apply")}</button>
     </form>
@@ -39,10 +43,10 @@ export default function InvocationTrendsPanel() {
     {q.isLoading && <p>{t("common.loading")}</p>}
     {q.data?.incomplete && <p role="status" className="text-sm text-[var(--warning-fg)]">{t("ops.flags.incomplete")}</p>}
     {total && <div className="mt-4 space-y-3">
-      <dl className="grid grid-cols-3 gap-3">{[[t("ops.calls"),total.calls],[t("ops.failureRate"),failureRate(total)],["P95",total.p95Ms == null ? "—" : total.p95Ms + " ms"]].map(([label,value]) =>
+      <dl className="grid grid-cols-3 gap-3">{[[t("ops.calls"),total.calls],[t("ops.failureRate"),failureRate(total)],[t("ops.p95"),total.p95Ms == null ? "—" : total.p95Ms + " ms"]].map(([label,value]) =>
         <div key={label} className="rounded-lg bg-[var(--bg-inset)] p-3"><dt className="text-xs">{label}</dt><dd className="text-lg font-semibold tabular-nums">{value}</dd></div>)}</dl>
       {total.calls ? <div className="overflow-x-auto"><table className="w-full text-left text-xs tabular-nums"><thead><tr>
-        {[t("ops.date"),t("ops.calls"),t("ops.failureRate"),"P95"].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
+        {[t("ops.date"),t("ops.calls"),t("ops.failureRate"),t("ops.p95")].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
         <tbody>{q.data?.days.map(p => <tr key={p.day} className="border-t border-[var(--border-subtle)]">
           <td className="p-2">{p.day}</td><td className="p-2">{p.calls}</td><td className="p-2">{failureRate(p)}</td><td className="p-2">{p.p95Ms == null ? "—" : p.p95Ms + " ms"}</td>
         </tr>)}</tbody></table></div> : <p className="text-sm">{t("ops.noCalls")}</p>}

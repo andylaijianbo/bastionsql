@@ -199,7 +199,7 @@ function InvocationForm({ release, dataPlaneBase, token, obo, application }: {
         {busy && <span role="status" className="text-xs">{t("interaction.running")}</span>}
         {status && <><span role="status"><Badge tone={status.ok ? "success" : "danger"}>{status.summary || t(status.ok ? "sandbox.success" : "sandbox.failure")}</Badge></span>
           <span className="text-xs">{status.code !== undefined && `HTTP ${status.code} · `}{status.ms} ms</span></>}
-        {status?.trace && <code className="text-xs">Trace · {status.trace}</code>}
+        {status?.trace && <code className="text-xs">{t("common.trace", { id: status.trace })}</code>}
         {status?.trace && canAny(...observabilityReadPermissions) &&
           <a className={btnSecondaryCls} href={routeHash({tab:"observability",trace:status.trace})}>{t("sandbox.viewTrace")}</a>}
         {output && <CopyButton value={output} label={t("common.copy")} copiedLabel={t("common.copied")} />}

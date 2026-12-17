@@ -7,7 +7,8 @@ import { workbench, type BatchRequest, type ReleaseBatch } from "../../api/workb
 import { queryKeys } from "../../api/queryKeys";
 import QueryError from "../QueryError";
 import { usePermissions } from "../permissions";
-import { Badge, Panel, NoticeBanner, btnPrimaryCls, btnSecondaryCls, inputCls, selectCls } from "../ui";
+import { Panel, NoticeBanner, btnPrimaryCls, btnSecondaryCls, inputCls, selectCls } from "../ui";
+import PassBadge from "./PassBadge";
 import StateBadge from "./StateBadge";
 
 interface Selection {apiId: string; releaseNo: number; baseReleaseNo: number; url: string; headers: string}
@@ -125,7 +126,7 @@ export default function ReleaseBatchesPanel({onReview}: {onReview:(id:string) =>
         <p>{b.creator} · {new Date(b.createdAt).toLocaleString()}</p>
         {b.items.map(i => <div key={i.candidateId} className="rounded bg-[var(--bg-inset)] p-2">
           <button type="button" className="font-mono text-[var(--accent-fg)] underline" onClick={() => onReview(i.candidateId)}>{i.apiId}</button> · {i.sourceEnvironment} v{i.releaseNo} → prod v{i.baseReleaseNo+1} · <StateBadge state={i.state} />
-          <Badge tone={i.passed ? "success" : "danger"}>{i.passed ? "PASS" : "FAIL"}</Badge>
+          <PassBadge passed={i.passed} />
           {i.sourceDataSource && <p>{i.sourceDataSource} → {i.targetDataSource}</p>}
           {i.failure && <p className="text-[var(--danger-fg)]">{i.failure}</p>}
         </div>)}

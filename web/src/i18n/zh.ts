@@ -13,6 +13,8 @@ export const zh = {
         "window": "统计周期",
         "days": "{{count}} 天",
         "applicationId": "应用 ID",
+        "apiId": "API ID",
+        "p95": "P95 延迟",
         "apply": "应用筛选",
         "calls": "调用量",
         "failureRate": "失败率",
@@ -250,6 +252,9 @@ export const zh = {
         observability: "调用与审计链",
       },
       common: {
+        passed: "通过",
+        failed: "未通过",
+        trace: "Trace · {{id}}",
         close: "关闭",
         loading: "正在加载…",
         refresh: "刷新",
