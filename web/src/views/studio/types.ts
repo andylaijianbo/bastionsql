@@ -1,4 +1,4 @@
-import type { APIDefinitionPayload } from "../../api/client";
+import { apiKinds, type APIDefinitionPayload, type APIKind } from "../../api/client";
 
 export type StudioBanner = { kind: "ok" | "err"; text: string; retrySave?: boolean };
 
@@ -6,7 +6,9 @@ export type ContractTab = "fields" | "params" | "orchestration" | "releases";
 
 export type ResultView = "table" | "json";
 
-export type NewApiKind = "sql-read" | "sql-write" | "http-upstream" | "workflow";
+// Studio's "new API" form does not create python-transform APIs.
+export type NewApiKind = Exclude<APIKind, "python-transform">;
+export const newApiKinds = apiKinds.filter((kind): kind is NewApiKind => kind !== "python-transform");
 
 export interface NewApiFormState {
   apiId: string;

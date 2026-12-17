@@ -184,7 +184,7 @@ export interface APIDefinitionPayload {
     id: string;
     name: string;
     description?: string;
-    kind: "sql-read" | "sql-write" | "http-upstream" | "python-transform" | "workflow";
+    kind: APIKind;
     workflow?: Workflow;
     toolset?: string;
     businessDomain?: string;
@@ -206,6 +206,10 @@ export interface APIDefinitionPayload {
 }
 
 export type APIExecutionMeta = APIDefinitionPayload["api"];
+
+// Mirrors contract.CapabilityKind; internal/architecture checks that they stay equal.
+export const apiKinds = ["sql-read", "sql-write", "http-upstream", "python-transform", "workflow"] as const;
+export type APIKind = (typeof apiKinds)[number];
 
 // Mirrors internal/kernel/environment; internal/architecture checks that they stay equal.
 export const releaseEnvironments = ["dev", "test", "prod"] as const;

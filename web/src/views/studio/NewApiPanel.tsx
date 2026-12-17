@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Plus, X } from "lucide-react";
 import type { DatasourceItem, PublishedAPIItem } from "../../api/client";
 import { Panel, btnPrimaryCls, btnSecondaryCls, inputCls, selectCls } from "../../components/ui";
-import type { NewApiFormState, NewApiKind } from "./types";
+import { newApiKinds, type NewApiFormState, type NewApiKind } from "./types";
 
 export interface NewApiPanelProps {
   value: NewApiFormState;
@@ -59,10 +59,7 @@ export function NewApiPanel({ value, datasources, childrenAPIs, busy, onChange, 
           onChange={(e) => onChange({ kind: e.target.value as NewApiKind })}
           className={selectCls}
         >
-          <option value="sql-read">sql-read</option>
-          <option value="sql-write">sql-write</option>
-          <option value="http-upstream">http-upstream</option>
-          <option value="workflow">{t("ops.workflow")}</option>
+          {newApiKinds.map((kind) => <option key={kind} value={kind}>{kind === "workflow" ? t("ops.workflow") : kind}</option>)}
         </select>
         <select value={value.method} onChange={(e) => onChange({ method: e.target.value })} className={selectCls}>
           <option value="GET">GET</option>

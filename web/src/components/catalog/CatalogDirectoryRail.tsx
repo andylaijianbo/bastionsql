@@ -1,7 +1,7 @@
 import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Search } from "lucide-react";
-import type { AccessBindingItem, PublishedAPIItem } from "../../api/client";
+import { apiKinds, type AccessBindingItem, type PublishedAPIItem } from "../../api/client";
 import { Badge, MethodBadge, inputCls, selectCls } from "../ui";
 
 export interface CatalogFilters {
@@ -57,7 +57,7 @@ export default function CatalogDirectoryRail({
   const { t } = useTranslation();
   const selectors = [
     { key: "toolset", label: t("catalog.allToolsets"), options: toolsets },
-    { key: "kind", label: t("catalog.allKinds"), options: ["sql-read", "sql-write", "http-upstream", "python-transform", "workflow"] },
+    { key: "kind", label: t("catalog.allKinds"), options: [...apiKinds] },
     { key: "owner", label: t("workbench.allOwners"), options: owners },
     { key: "businessDomain", label: t("workbench.allDomains"), options: domains },
   ] as const;
