@@ -41,6 +41,24 @@
 | 2U | `client.ts` 不再反向导入 `workbench.ts`；约束 `client.ts` 只依赖叶子模块 | 完成 | `c40e997` |
 | 2V | `dataPlaneBase`、`releaseRef`、`mcpInvokeCall` 收敛到 `api/releaseRequest.ts` | 完成 | `a701e90` |
 | — | ADR 0045：持久化词汇的唯一来源与前端镜像 | 完成 | 见 `docs/adr/0045` |
+| 2W | 独立复审修正：`--params` 重新拒绝尾随内容（2J 引入的回归）；`contract.DecodeStored` 收尾 6 处解码；剩余字面量；删除 `CanEditDraft`；架构测试补强（outcome、`smoke-*` 前缀、`=STATE` 查询串、AST 收集 `CapabilityKind`、api 叶子模块）；徽标空格 | 完成 | `72db1f5` |
+
+## 独立复审
+
+由未参与改动的代理审查 `c35657c..3d0305c` 全部提交，发现并已修复（2W）：1 处行为回归（`--params` 接受 `{"id":1} {"id":2}`）、2 处迁移不完整、4 处架构测试过弱、1 处 UI 缺空格及若干整理项。保留并已在提交说明披露的 UI 变化：日期不再显示秒；环境下拉按 dev/test/prod 排序。
+
+## 最终验证
+
+| 命令 | 结果 |
+| --- | --- |
+| `gofmt -l cmd internal` / `go vet ./...` | 无输出 |
+| `go test -p 2 -count=1 ./...` | 198 个测试、46 个包通过（基线 166 → 新增 32） |
+| `CGO_ENABLED=1 go test -race`（engine、governance、store、app、httpcontrol、cli） | 16 个包通过，无数据竞争（gcc 15.2.0） |
+| `npm run typecheck` / `npx vitest run` / `npm run build` | 通过；39 个测试、10 个文件（基线 34） |
+
+## 合并说明
+
+本分支基于主工作区未提交改动的快照 `c35657c`。主仓 `main` 的工作区仍保留这些改动原样。合并前需要先处理主工作区：例如把那批改动按原意提交到 `main`，再合并本分支（快照提交与之内容相同，冲突仅出现在本轮改过的位置）；或在确认无其他本地修改后丢弃主工作区改动，直接快进到本分支。
 
 ## 问题池
 
