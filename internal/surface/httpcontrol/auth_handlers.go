@@ -11,7 +11,6 @@ import (
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
@@ -20,10 +19,10 @@ import (
 
 func (h *Handler) resolveAuth(r *http.Request) (*store.AccountRecord, *store.SessionRecord, *berr.BastionError) {
 	if tok := httpx.ExtractBearerToken(r); tok != "" {
-		if strings.HasPrefix(tok, "bsql_c_") {
+		if authn.IsConsumerToken(tok) {
 			return nil, nil, berr.New(berr.CodeForbidden, "Consumer credentials (bsql_c_*) cannot access the Control Plane")
 		}
-		acc, err := h.store.AuthenticateAuthorByTokenHash(r.Context(), hash.SHA256Hex([]byte(tok)))
+		acc, err := h.store.AuthenticateAuthorByTokenHash(r.Context(), authn.HashToken(tok))
 		if err != nil {
 			return nil, nil, berr.New(berr.CodeExecutionFailed, err.Error())
 		}
@@ -220,8 +219,9 @@ func (h *Handler) approveDevice(ctx context.Context, acc *store.AccountRecord, u
 		}
 		return map[string]any{"ok": true, "denied": true}, nil
 	}
-	rawTok, exp := ids.New("bsql_a_", 20), now.Add(30*24*time.Hour)
-	tokRec := store.AuthorTokenRecord{ID: ids.New("atok_", 8), AccountID: acc.ID, Name: "device-flow-" + target.UserCode, Prefix: rawTok[:12], TokenHash: hash.SHA256Hex([]byte(rawTok)), ExpiresAt: &exp}
+	minted, exp := authn.NewAuthorToken(), now.Add(30*24*time.Hour)
+	rawTok := minted.Raw
+	tokRec := store.AuthorTokenRecord{ID: ids.New("atok_", 8), AccountID: acc.ID, Name: "device-flow-" + target.UserCode, Prefix: minted.Prefix, TokenHash: minted.Hash, ExpiresAt: &exp}
 	if err := h.store.CreateAuthorToken(ctx, tokRec); err != nil {
 		return nil, err
 	}

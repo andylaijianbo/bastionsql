@@ -11,7 +11,6 @@ import (
 	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
@@ -204,7 +203,7 @@ func (h *Handler) issueAuthorToken(r *http.Request, actor *store.AccountRecord, 
 	if target == nil {
 		return nil, berr.New(berr.CodeNotFound, "Account not found")
 	}
-	raw := ids.New("bsql_a_", 20)
+	minted := authn.NewAuthorToken()
 	var exp *time.Time
 	if body.ExpiresInDays > 0 {
 		t := time.Now().UTC().Add(time.Duration(body.ExpiresInDays) * 24 * time.Hour)
@@ -212,14 +211,14 @@ func (h *Handler) issueAuthorToken(r *http.Request, actor *store.AccountRecord, 
 	}
 	tok := store.AuthorTokenRecord{
 		ID: ids.New("atok_", 8), AccountID: targetID,
-		Name: text.FirstNonEmpty(body.Name, "cli-token"), Prefix: raw[:12],
-		TokenHash: hash.SHA256Hex([]byte(raw)), ExpiresAt: exp,
+		Name: text.FirstNonEmpty(body.Name, "cli-token"), Prefix: minted.Prefix,
+		TokenHash: minted.Hash, ExpiresAt: exp,
 	}
 	if err := h.store.CreateAuthorToken(r.Context(), tok); err != nil {
 		return nil, err
 	}
 	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "account.token_issued", ResourceType: "author_token", ResourceID: tok.ID, Summary: fmt.Sprintf("Author token issued for %s", targetID)})
-	return map[string]any{"tokenId": tok.ID, "accountId": targetID, "name": tok.Name, "prefix": tok.Prefix, "token": raw, "expiresAt": tok.ExpiresAt}, nil
+	return map[string]any{"tokenId": tok.ID, "accountId": targetID, "name": tok.Name, "prefix": tok.Prefix, "token": minted.Raw, "expiresAt": tok.ExpiresAt}, nil
 }
 
 func (h *Handler) revokeAuthorToken(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {

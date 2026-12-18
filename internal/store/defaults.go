@@ -2,6 +2,10 @@ package store
 
 import "time"
 
+// WriteTicketIDPrefix marks write approval ticket IDs; the executor rejects
+// any other value passed as a ticket.
+const WriteTicketIDPrefix = "bsql_wtk_"
+
 // Defaults for persisted records that callers may leave unset. Writers in
 // governance, the control-plane handlers and sqlstore all apply these, so a
 // binding or lock created by any path gets the same values.

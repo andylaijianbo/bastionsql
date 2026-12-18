@@ -6,14 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"strings"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine"
 	"github.com/bastionsql/bastionsql/internal/engine/datasource"
 	"github.com/bastionsql/bastionsql/internal/governance"
+	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
@@ -44,13 +43,13 @@ func (h *Handler) authenticateAuthor(r *http.Request) (*store.AccountRecord, int
 	if tok == "" {
 		return nil, http.StatusUnauthorized, "Missing or invalid author bearer token"
 	}
-	if strings.HasPrefix(tok, "bsql_c_") {
+	if authn.IsConsumerToken(tok) {
 		return nil, http.StatusForbidden, "BASTION_FORBIDDEN: consumer credentials (bsql_c_*) cannot access /mcp-author"
 	}
-	if !strings.HasPrefix(tok, "bsql_a_") {
+	if !authn.IsAuthorToken(tok) {
 		return nil, http.StatusUnauthorized, "Invalid author token format"
 	}
-	acc, err := h.store.AuthenticateAuthorByTokenHash(r.Context(), hash.SHA256Hex([]byte(tok)))
+	acc, err := h.store.AuthenticateAuthorByTokenHash(r.Context(), authn.HashToken(tok))
 	if err != nil || acc == nil {
 		return nil, http.StatusUnauthorized, "Invalid or expired author token"
 	}

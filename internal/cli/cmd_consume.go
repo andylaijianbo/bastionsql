@@ -10,6 +10,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/spf13/cobra"
@@ -34,7 +35,7 @@ func (conn consumerConnection) client(opts *cliOpts) (*apiClient, error) {
 	}
 	envName := text.FirstNonEmpty(opts.profile.ConsumerTokenEnv, "BASTION_CONSUMER_TOKEN")
 	c.token = text.FirstNonEmpty(conn.token, os.Getenv(envName))
-	if !strings.HasPrefix(c.token, "bsql_c_") {
+	if !authn.IsConsumerToken(c.token) {
 		return nil, fmt.Errorf("consumer credential required; set %s or --consumer-token", envName)
 	}
 	c.http.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("data plane redirect refused") }

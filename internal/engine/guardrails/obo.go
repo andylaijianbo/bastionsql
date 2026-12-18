@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
+	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
@@ -39,13 +39,13 @@ func ResolveOBOWithOIDC(ctx context.Context, st store.Store, cfg *contract.Agent
 		}
 		return nil, nil
 	}
-	if oidc != nil && strings.Count(tok, ".") == 2 && !strings.HasPrefix(tok, "bsql_a_") {
+	if oidc != nil && strings.Count(tok, ".") == 2 && !authn.IsAuthorToken(tok) {
 		return oidc.VerifyToken(ctx, tok)
 	}
-	if !strings.HasPrefix(tok, "bsql_a_") {
+	if !authn.IsAuthorToken(tok) {
 		return nil, berr.New(berr.CodeOBORequired, "Invalid X-Delegated-User-Token prefix; expected bsql_a_*")
 	}
-	acc, err := st.AuthenticateAuthorByTokenHash(ctx, hash.SHA256Hex([]byte(tok)))
+	acc, err := st.AuthenticateAuthorByTokenHash(ctx, authn.HashToken(tok))
 	if err != nil {
 		return nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Verify delegated user token: %v", err))
 	}

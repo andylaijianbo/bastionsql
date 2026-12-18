@@ -58,7 +58,7 @@ func (h *Handler) requestWriteTicket(r *http.Request, actor *store.AccountRecord
 	}
 	expiresAt := time.Now().UTC().Add(writeTicketTTL(req.ExpiresInSeconds))
 	rec := store.WriteTicketRecord{
-		ID: ids.New("bsql_wtk_", 12), APIID: apiID, Environment: env,
+		ID: ids.New(store.WriteTicketIDPrefix, 12), APIID: apiID, Environment: env,
 		MaxEstimatedRows: req.MaxEstimatedRows, RequestedBy: actor.ID, Reason: reason, ExpiresAt: &expiresAt,
 	}
 	if err := h.store.CreateWriteTicket(r.Context(), rec); err != nil {

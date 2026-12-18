@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
+	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
@@ -76,13 +76,14 @@ func (h *Handler) issueCredential(r *http.Request, actor *store.AccountRecord, b
 	Name          string `json:"name"`
 	ExpiresInDays int    `json:"expiresInDays"`
 }) (any, error) {
-	consumerID, rawSecret := chi.URLParam(r, "id"), ids.New("bsql_c_", 20)
+	consumerID, minted := chi.URLParam(r, "id"), authn.NewConsumerToken()
+	rawSecret := minted.Raw
 	var exp *time.Time
 	if body.ExpiresInDays > 0 {
 		t := time.Now().UTC().Add(time.Duration(body.ExpiresInDays) * 24 * time.Hour)
 		exp = &t
 	}
-	cred := store.ConsumerCredentialRecord{ID: ids.New("cred_", 8), ConsumerID: consumerID, Name: text.FirstNonEmpty(body.Name, "default-key"), Prefix: rawSecret[:12], SecretHash: hash.SHA256Hex([]byte(rawSecret)), ExpiresAt: exp}
+	cred := store.ConsumerCredentialRecord{ID: ids.New("cred_", 8), ConsumerID: consumerID, Name: text.FirstNonEmpty(body.Name, "default-key"), Prefix: minted.Prefix, SecretHash: minted.Hash, ExpiresAt: exp}
 	if err := h.store.CreateConsumerCredential(r.Context(), cred); err != nil {
 		return nil, err
 	}

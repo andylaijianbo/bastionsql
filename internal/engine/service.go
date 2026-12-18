@@ -19,6 +19,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/engine/executor"
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	"github.com/bastionsql/bastionsql/internal/engine/ratelimit"
+	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
@@ -170,10 +171,10 @@ func (s *ExecutionService) AuthenticateConsumer(ctx context.Context, bearerToken
 	if tok == "" {
 		return nil, berr.New(berr.CodeUnauthenticated, "Missing consumer credential")
 	}
-	if !strings.HasPrefix(tok, "bsql_c_") {
+	if !authn.IsConsumerToken(tok) {
 		return nil, berr.New(berr.CodeUnauthenticated, "Invalid consumer credential prefix; expected bsql_c_*")
 	}
-	cons, err := s.catalog.AuthenticateConsumerCached(ctx, hash.SHA256Hex([]byte(tok)))
+	cons, err := s.catalog.AuthenticateConsumerCached(ctx, authn.HashToken(tok))
 	if err != nil {
 		return nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Authenticate consumer: %v", err))
 	}
@@ -546,10 +547,10 @@ func (s *ExecutionService) resolveConsumerAndCheckCIDR(ctx context.Context, req 
 	if tok == "" {
 		return nil, berr.New(berr.CodeUnauthenticated, "Missing consumer credential")
 	}
-	if !strings.HasPrefix(tok, "bsql_c_") {
+	if !authn.IsConsumerToken(tok) {
 		return nil, berr.New(berr.CodeUnauthenticated, "Invalid consumer credential prefix; expected bsql_c_*")
 	}
-	cc, err := s.catalog.AuthenticateConsumerDetailCached(ctx, hash.SHA256Hex([]byte(tok)))
+	cc, err := s.catalog.AuthenticateConsumerDetailCached(ctx, authn.HashToken(tok))
 	if err != nil {
 		return nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Authenticate consumer: %v", err))
 	}
@@ -595,8 +596,8 @@ func (s *ExecutionService) resolveOBO(ctx context.Context, req ConsumeRequest, i
 		return nil, nil
 	}
 	tok := strings.TrimSpace(req.DelegatedUserToken)
-	if tok != "" && strings.HasPrefix(tok, "bsql_a_") {
-		tokHash := hash.SHA256Hex([]byte(tok))
+	if tok != "" && authn.IsAuthorToken(tok) {
+		tokHash := authn.HashToken(tok)
 		if ident, ok := s.catalog.GetOBOAuthorCached(tokHash); ok && ident != nil {
 			return ident, nil
 		}

@@ -267,7 +267,7 @@ func (e *SQLWriteExecutor) recordAuditSafe(ctx context.Context, action, resource
 
 func DefaultStoreTicketVerifier(st store.Store) WriteTicketVerifier {
 	return func(ctx context.Context, ticketID, apiID, env string, estimatedRows int) (int, error) {
-		if !strings.HasPrefix(ticketID, "bsql_wtk_") {
+		if !strings.HasPrefix(ticketID, store.WriteTicketIDPrefix) {
 			return 0, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Invalid write approval ticket %q", ticketID))
 		}
 		t, err := st.GetWriteTicket(ctx, ticketID)
