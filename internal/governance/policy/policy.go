@@ -32,7 +32,6 @@ var (
 	adrPattern    = regexp.MustCompile(`^\d{4}$`)
 	ruleIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$`)
 	outcomeRank   = map[string]int{"Block": 3, "Approval": 2, "Warning": 1, "Passed": 0}
-	roleRank      = map[string]int{rbac.RoleDeveloper: 1, rbac.RoleReviewer: 2, rbac.RoleAPIAdmin: 3, rbac.RolePlatformAdmin: 4}
 	builtinRules  = map[string]Rule{
 		"R1": {ID: "R1", Outcome: "Block"},
 		"R2": {ID: "R2", Outcome: "Approval", RequiredRole: rbac.RoleReviewer, RequiredCount: 1},
@@ -91,7 +90,7 @@ func (p *Policy) Evaluate(env string, ruleHits []string) Decision {
 		if r.Outcome == "Block" {
 			d.Blocked, d.BlockReason = true, fmt.Sprintf("Blocked by policy rule %s", r.ID)
 		} else if r.Outcome == "Approval" {
-			if r.RequiredRole != "" && roleRank[r.RequiredRole] > roleRank[d.RequiredRole] {
+			if r.RequiredRole != "" && rbac.ApprovalRank(r.RequiredRole) > rbac.ApprovalRank(d.RequiredRole) {
 				d.RequiredRole = r.RequiredRole
 			}
 			if r.RequiredCount > d.RequiredCount {
@@ -289,7 +288,7 @@ func normalizeRule(rr rawRule, index int) (Rule, error) {
 		role = base.RequiredRole
 	}
 	if reqApp {
-		if roleRank[role] == 0 || (isBuiltin && base.Outcome == "Approval" && role != base.RequiredRole) {
+		if rbac.ApprovalRank(role) == 0 || (isBuiltin && base.Outcome == "Approval" && role != base.RequiredRole) {
 			return Rule{}, fmt.Errorf("policy rule %q has invalid requiredRole %q", rr.ID, role)
 		}
 		count = 1

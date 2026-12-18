@@ -15,8 +15,9 @@ func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition)
 	var reasons []RiskReason
 	var ruleHits []string
 	requiredRole, riskLevel := rbac.RoleReviewer, "LOW"
+	rank := func(role string) int { return rbac.ApprovalRank(strings.ToLower(strings.TrimSpace(role))) }
 	raiseRole := func(r string) {
-		if roleRank(r) > roleRank(requiredRole) {
+		if rank(r) > rank(requiredRole) {
 			requiredRole = r
 		}
 	}
