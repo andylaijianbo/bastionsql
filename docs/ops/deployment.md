@@ -17,13 +17,13 @@ BastionSQL ships as a single zero-CGO static binary (`bastionsql`) embedding the
 
 ## 2. Core Environment Variables
 
-Required in `server` mode unless local development explicitly sets `BASTION_ALLOW_EPHEMERAL_KEYS=true` (`BASTION_ALLOW_PRIVATE_IP` does **not** waive the master-key requirement; `bastionsql demo` opts in automatically):
+Required in every mode unless local development explicitly sets `BASTION_ALLOW_EPHEMERAL_KEYS=true` (`BASTION_ALLOW_PRIVATE_IP` does **not** waive the master-key requirement; `bastionsql demo` opts in automatically):
 
 | Variable | Description |
 |---|---|
-| `BASTION_MODE` | Runtime mode label (default `server`); `server` requires `BASTION_MASTER_KEY` unless `BASTION_ALLOW_EPHEMERAL_KEYS=true` |
+| `BASTION_MODE` | Runtime mode label (default `server`); does not waive the `BASTION_MASTER_KEY` requirement |
 | `BASTION_LISTEN_ADDR` | HTTP listen address (default `127.0.0.1:4174`) |
-| `BASTION_MASTER_KEY` | Master secret (`>= 32` chars) for AES-256-GCM envelope encryption and key derivation. Required in `server` mode unless `BASTION_ALLOW_EPHEMERAL_KEYS=true`; keep it stable across restarts so stored credentials stay decryptable and audit/HMAC continuity holds |
+| `BASTION_MASTER_KEY` | Master secret (`>= 32` chars) for AES-256-GCM envelope encryption and key derivation. Required in every mode unless `BASTION_ALLOW_EPHEMERAL_KEYS=true`; keep it stable across restarts so stored credentials stay decryptable and audit/HMAC continuity holds |
 | `BASTION_MASTER_KEY_ID` | Key identifier recorded with ciphertext (default `k1`) |
 | `BASTION_PREVIOUS_MASTER_KEY` / `BASTION_PREVIOUS_KEY_ID` | Retired key retained during rotation so old ciphertext stays readable |
 | `BASTION_SECRET_KEY` | Legacy alias for `BASTION_MASTER_KEY` and `BASTION_AUDIT_HMAC_KEY`; prefer the explicit names |

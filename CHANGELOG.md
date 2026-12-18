@@ -47,7 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--allow-private-ip`) no longer waives `BASTION_MASTER_KEY`. Without a master
   key the server generated a random key on every start, leaving stored
   datasource credentials undecryptable after a restart and breaking audit/HMAC
-  continuity. In `server` mode startup now fails closed unless
+  continuity. Startup now fails closed in every mode, not only the default
+  `server` (`BASTION_MODE=dev` no longer bypasses the check), unless
   `BASTION_MASTER_KEY` is set or `BASTION_ALLOW_EPHEMERAL_KEYS=true` is set
   explicitly (`bastionsql demo` opts into ephemeral keys itself and is
   unaffected). Set `BASTION_MASTER_KEY` (recommended, keeps credentials and

@@ -80,11 +80,15 @@ func deriveSubkeyHex(masterKey, label string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// EnsureEphemeralKeys fills in the master key and derived subkeys. Without a
+// configured master key it fails closed in every mode; only an explicit
+// opt-in (AllowEphemeralKeys, from BASTION_ALLOW_EPHEMERAL_KEYS or set
+// directly by `bastionsql demo`) generates a random per-process key.
 func (c *Config) EnsureEphemeralKeys() error {
 	var err error
 	if strings.TrimSpace(c.MasterKey) == "" {
-		if strings.EqualFold(c.Mode, "server") && !c.AllowEphemeralKeys {
-			return errors.New("BASTION_MASTER_KEY is required in server mode (set BASTION_MASTER_KEY or BASTION_ALLOW_EPHEMERAL_KEYS=true for dev)")
+		if !c.AllowEphemeralKeys {
+			return errors.New("BASTION_MASTER_KEY is required (set BASTION_MASTER_KEY or BASTION_ALLOW_EPHEMERAL_KEYS=true for dev)")
 		}
 		if c.MasterKey, err = randomSecretHex(32); err != nil {
 			return err

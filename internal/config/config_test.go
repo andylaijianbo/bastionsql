@@ -29,6 +29,34 @@ func TestEnsureEphemeralKeysRequiresMasterKeyByDefault(t *testing.T) {
 	}
 }
 
+func TestEnsureEphemeralKeysRequiresMasterKeyInEveryMode(t *testing.T) {
+	for _, mode := range []string{"", "server", "dev", "test", "demo"} {
+		wantMode := mode
+		if wantMode == "" {
+			wantMode = "server"
+		}
+		t.Run(wantMode, func(t *testing.T) {
+			clearKeyEnv(t)
+			t.Setenv("BASTION_MODE", mode)
+			cfg := LoadFromEnv()
+			if cfg.Mode != wantMode {
+				t.Fatalf("BASTION_MODE=%q loaded as %q, want %q", mode, cfg.Mode, wantMode)
+			}
+			if cfg.AllowEphemeralKeys {
+				t.Fatal("AllowEphemeralKeys must be false unless explicitly opted in")
+			}
+			if err := cfg.EnsureEphemeralKeys(); err == nil {
+				t.Fatalf("mode %q without a master key must fail closed", cfg.Mode)
+			} else if !strings.Contains(err.Error(), "BASTION_ALLOW_EPHEMERAL_KEYS") {
+				t.Fatalf("error should name BASTION_ALLOW_EPHEMERAL_KEYS, got %q", err.Error())
+			}
+			if cfg.MasterKey != "" {
+				t.Fatalf("failed EnsureEphemeralKeys must not generate a key, got %q", cfg.MasterKey)
+			}
+		})
+	}
+}
+
 func TestEnsureEphemeralKeysPrivateIPDoesNotWaiveMasterKey(t *testing.T) {
 	clearKeyEnv(t)
 	t.Setenv("BASTION_MODE", "server")

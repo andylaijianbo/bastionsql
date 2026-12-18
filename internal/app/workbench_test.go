@@ -53,7 +53,7 @@ func testWorkbenchStores(t *testing.T, check func(*testing.T, *app.App)) {
 		})
 		rt, _ := seedConfiguredTestApp(t, bconfig.Config{
 			Mode: "test", Role: bconfig.RoleAll, StoreDialect: "postgres", PGURL: url,
-			PGSchema: schema, MasterKeyID: "k1", AllowPrivateIP: true,
+			PGSchema: schema, MasterKeyID: "k1", AllowPrivateIP: true, AllowEphemeralKeys: true,
 		})
 		check(t, rt)
 	})

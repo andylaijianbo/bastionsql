@@ -12,7 +12,7 @@ BastionSQL is engineered as a governed zero-trust boundary between AI agents, hu
 2. **Governance, RBAC & Separation of Duties**
    - Built-in RBAC (`platform-admin`, `security-admin`, `api-admin`, `reviewer`, `author`, `viewer`) plus custom DB roles that cannot shadow built-ins. Service (`kind: service`) accounts cannot hold `iam:manage` or `api:approve`.
    - Separation of Duties prevents candidate proposers from self-approving releases (`BASTION_ALLOW_SELF_APPROVAL=false` by default). Exclusive edit locks prevent conflicting concurrent contract edits.
-   - Redacted Snapshot Bundles strip upstream HTTP headers on export (`bundle.Export`), reject arbitrary unhashed overrides on import (`bundle.Import`), and fail closed in `server` mode if `BASTION_MASTER_KEY` is missing (unless `BASTION_ALLOW_EPHEMERAL_KEYS=true` is explicitly set for local development; `BASTION_ALLOW_PRIVATE_IP` does not waive the requirement).
+   - Redacted Snapshot Bundles strip upstream HTTP headers on export (`bundle.Export`), reject arbitrary unhashed overrides on import (`bundle.Import`), and fail closed in every mode if `BASTION_MASTER_KEY` is missing (unless `BASTION_ALLOW_EPHEMERAL_KEYS=true` is explicitly set for local development; `BASTION_ALLOW_PRIVATE_IP` does not waive the requirement, and `bastionsql demo` opts in itself).
 
 3. **SSRF, SQL AST, OBO & Runtime Guardrails**
    - **SSRF DNS Pinning (`internal/engine/datasource/netpin.go`)**: Validates and pins resolved IPs at dial time, blocking metadata/link-local addresses (`169.254.169.254`, `fd00:ec2::254`) and unallowlisted private IPs/hostnames across datasources, webhooks, OIDC JWKS, and HTTP upstreams.
