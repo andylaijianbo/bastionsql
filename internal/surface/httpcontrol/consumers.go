@@ -62,7 +62,7 @@ func (h *Handler) upsertConsumer(r *http.Request, _ *store.AccountRecord, body s
 		return nil, err
 	}
 	if h.execSvc != nil {
-		h.execSvc.InvalidateCatalog()
+		h.execSvc.Catalog().Invalidate()
 	}
 	return h.store.GetConsumer(r.Context(), id)
 }
@@ -106,7 +106,7 @@ func (h *Handler) upsertBinding(r *http.Request, actor *store.AccountRecord, bod
 		return nil, err
 	}
 	if h.execSvc != nil {
-		h.execSvc.InvalidateCatalog()
+		h.execSvc.Catalog().Invalidate()
 	}
 	return h.store.GetBinding(r.Context(), body.ConsumerID, body.APIID, env)
 }

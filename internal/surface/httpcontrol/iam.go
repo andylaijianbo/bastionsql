@@ -172,7 +172,7 @@ func (h *Handler) updateConsumerStatus(r *http.Request, actor *store.AccountReco
 		return nil, err
 	}
 	if h.execSvc != nil {
-		h.execSvc.InvalidateCatalog()
+		h.execSvc.Catalog().Invalidate()
 	}
 	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "consumer.status_changed", ResourceType: "consumer", ResourceID: id, Summary: fmt.Sprintf("Consumer %s status set to %s", id, status)})
 	return h.store.GetConsumer(r.Context(), id)
@@ -251,7 +251,7 @@ func (h *Handler) revokeCredential(r *http.Request, actor *store.AccountRecord, 
 		return nil, mapNotFoundErr(err, "Consumer credential not found")
 	}
 	if h.execSvc != nil {
-		h.execSvc.InvalidateCatalog()
+		h.execSvc.Catalog().Invalidate()
 	}
 	return map[string]any{"revoked": true, "id": id}, nil
 }
@@ -262,7 +262,7 @@ func (h *Handler) revokeBinding(r *http.Request, actor *store.AccountRecord, _ s
 		return nil, mapNotFoundErr(err, "Access binding not found")
 	}
 	if h.execSvc != nil {
-		h.execSvc.InvalidateCatalog()
+		h.execSvc.Catalog().Invalidate()
 	}
 	return map[string]any{"revoked": true, "id": id}, nil
 }

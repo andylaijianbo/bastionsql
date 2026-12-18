@@ -102,21 +102,21 @@ func (m *cacheMap[K, V]) clear() {
 }
 
 type CompiledCatalog struct {
-	store           store.Store
-	snap            atomic.Pointer[catalogSnapshot]
-	buildMu         sync.Mutex
-	forceGen        atomic.Uint64
-	consumerCache   cacheMap[string, cachedConsumer]
-	bindingCache    cacheMap[bindingKey, *store.AccessBindingRecord]
-	oboCache        cacheMap[string, *guardrails.OBOIdentity]
-	cancelSub       context.CancelFunc
-	subWG           sync.WaitGroup
-	onInvalidate    func()
-	onInvalidateAPI func(apiID string)
+	store         store.Store
+	snap          atomic.Pointer[catalogSnapshot]
+	buildMu       sync.Mutex
+	forceGen      atomic.Uint64
+	consumerCache cacheMap[string, cachedConsumer]
+	bindingCache  cacheMap[bindingKey, *store.AccessBindingRecord]
+	oboCache      cacheMap[string, *guardrails.OBOIdentity]
+	cancelSub     context.CancelFunc
+	subWG         sync.WaitGroup
+	responses     *ResponseCache
 }
 
-func NewCompiledCatalog(st store.Store) *CompiledCatalog {
-	c := &CompiledCatalog{store: st}
+func newCompiledCatalog(st store.Store) *CompiledCatalog {
+	// Set up every cache before the subscription can deliver its first event.
+	c := &CompiledCatalog{store: st, responses: NewResponseCache(1024)}
 	if st != nil && st.EventBus() != nil {
 		subCtx, cancel := context.WithCancel(context.Background())
 		if ch, err := st.EventBus().Subscribe(subCtx); err == nil && ch != nil {
@@ -153,9 +153,6 @@ func (c *CompiledCatalog) Close() error {
 
 func (c *CompiledCatalog) storeSeq() uint64 { return c.store.DataMutationSeq() }
 
-func (c *CompiledCatalog) SetOnInvalidate(fn func())          { c.onInvalidate = fn }
-func (c *CompiledCatalog) SetOnInvalidateAPI(fn func(string)) { c.onInvalidateAPI = fn }
-
 func (c *CompiledCatalog) handleEvent(ev store.DomainEvent) {
 	t := ev.Type
 	switch {
@@ -170,22 +167,23 @@ func (c *CompiledCatalog) handleEvent(ev store.DomainEvent) {
 		return
 	case strings.HasPrefix(t, "binding."):
 		c.bindingCache.clear()
-		if ev.APIID != "" && c.onInvalidateAPI != nil {
-			c.onInvalidateAPI(ev.APIID)
+		if ev.APIID != "" {
+			c.PurgeResponses(ev.APIID)
 		}
 		return
 	case strings.HasPrefix(t, "release."), strings.HasPrefix(t, "api."), strings.HasPrefix(t, "datasource."):
 		c.forceGen.Add(1)
 		c.snap.Store(nil)
-		if ev.APIID != "" && c.onInvalidateAPI != nil {
-			c.onInvalidateAPI(ev.APIID)
-		} else if c.onInvalidate != nil {
-			c.onInvalidate()
-		}
+		c.PurgeResponses(ev.APIID)
 		return
 	default:
 		c.Invalidate()
 	}
+}
+
+// PurgeResponses evicts one API's results, or all results when apiID is empty.
+func (c *CompiledCatalog) PurgeResponses(apiID string) int {
+	return c.responses.Purge(apiID)
 }
 
 func (c *CompiledCatalog) Invalidate() {
@@ -194,9 +192,7 @@ func (c *CompiledCatalog) Invalidate() {
 	c.consumerCache.clear()
 	c.bindingCache.clear()
 	c.oboCache.clear()
-	if c.onInvalidate != nil {
-		c.onInvalidate()
-	}
+	c.PurgeResponses("")
 }
 
 func (c *CompiledCatalog) snapshot(ctx context.Context) (*catalogSnapshot, error) {

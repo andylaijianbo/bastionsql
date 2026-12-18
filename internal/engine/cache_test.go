@@ -129,7 +129,7 @@ func TestExecutionServiceCacheIsolationAndPurge(t *testing.T) {
 	if err != nil || rBob.CacheStatus != "MISS" || string(rBob.RawData) != `[{"amount":200,"id":2,"region":"us-west"}]` {
 		t.Fatalf("rBob expected MISS + us-west isolation, got status=%s raw=%s err=%v", rBob.CacheStatus, string(rBob.RawData), err)
 	}
-	if n := svc.PurgeCache("cached_orders"); n != 2 {
+	if n := svc.Catalog().PurgeResponses("cached_orders"); n != 2 {
 		t.Fatalf("expected 2 cached OBO entries purged, got %d", n)
 	}
 }
@@ -194,6 +194,29 @@ func TestDiscoveryProjectsCurrentGrantsPerEnvironment(t *testing.T) {
 			if len(eff.EffectiveFields) != 1 || eff.EffectiveFields[0].Name != eff.Environment || eff.RateLimitPerMin != 42 || (tc.filter != "" && eff.Environment != "prod") {
 				t.Fatalf("wrong projection for %v: %+v", tc, eff)
 			}
+		}
+	}
+}
+
+func TestResponseInvalidationScope(t *testing.T) {
+	svc := NewExecutionService(nil, nil, nil, nil, nil)
+	t.Cleanup(func() { _ = svc.Close() })
+	for _, tc := range []struct {
+		event, api string
+		remaining  int
+	}{
+		{"binding.updated", "orders", 1},
+		{"release.activated", "orders", 1},
+		{"datasource.updated", "", 0},
+		{"account.updated", "", 2},
+		{"unknown", "", 0},
+	} {
+		for _, id := range []string{"orders", "users"} {
+			svc.Catalog().responses.Put(id, id, ConsumeResponse{}, time.Minute, 0, time.Now())
+		}
+		svc.Catalog().handleEvent(store.DomainEvent{Type: tc.event, APIID: tc.api})
+		if n := svc.Catalog().PurgeResponses(""); n != tc.remaining {
+			t.Fatalf("%s left %d entries, want %d", tc.event, n, tc.remaining)
 		}
 	}
 }

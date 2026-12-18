@@ -110,7 +110,6 @@ type ExecutionService struct {
 	executors     *executor.Registry
 	rateLimiter   *ratelimit.Limiter
 	loopBreaker   *guardrails.LoopBreaker
-	respCache     *ResponseCache
 	oidc          *guardrails.OIDCVerifier
 	paramKey      []byte
 	invCh         chan store.InvocationRecord
@@ -139,13 +138,10 @@ func NewExecutionService(st store.Store, executors *executor.Registry, limiter *
 		paramHashKey = []byte("bastionsql-default-param-hash-key")
 	}
 	svc := &ExecutionService{
-		store: st, catalog: NewCompiledCatalog(st), executors: executors, rateLimiter: limiter, loopBreaker: loopBreaker,
-		respCache: NewResponseCache(1024),
-		paramKey:  append([]byte(nil), paramHashKey...), invCh: make(chan store.InvocationRecord, 4096), flushReq: make(chan chan struct{}),
+		store: st, catalog: newCompiledCatalog(st), executors: executors, rateLimiter: limiter, loopBreaker: loopBreaker,
+		paramKey: append([]byte(nil), paramHashKey...), invCh: make(chan store.InvocationRecord, 4096), flushReq: make(chan chan struct{}),
 		stopCh: make(chan struct{}),
 	}
-	svc.catalog.SetOnInvalidate(func() { svc.PurgeCache("") })
-	svc.catalog.SetOnInvalidateAPI(func(apiID string) { svc.PurgeCache(apiID) })
 	if st != nil {
 		svc.workerWG.Add(1)
 		go svc.runInvocationFlusher()
@@ -156,16 +152,6 @@ func NewExecutionService(st store.Store, executors *executor.Registry, limiter *
 func (s *ExecutionService) SetOIDCVerifier(v *guardrails.OIDCVerifier) { s.oidc = v }
 
 func (s *ExecutionService) Catalog() *CompiledCatalog { return s.catalog }
-func (s *ExecutionService) InvalidateCatalog() {
-	s.PurgeCache("")
-	s.catalog.Invalidate()
-}
-func (s *ExecutionService) PurgeCache(apiID string) int {
-	if s.respCache == nil {
-		return 0
-	}
-	return s.respCache.Purge(apiID)
-}
 
 func (s *ExecutionService) AuthenticateConsumer(ctx context.Context, bearerToken string) (*store.ConsumerRecord, error) {
 	tok := strings.TrimSpace(bearerToken)
@@ -325,7 +311,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	}
 
 	var resp ConsumeResponse
-	cacheEligible := !smoke && ir.Kind != contract.KindWorkflow && req.ReleaseOverride == nil && s.respCache != nil && ir.Cache != nil && ir.Cache.Enabled &&
+	cacheEligible := !smoke && ir.Kind != contract.KindWorkflow && req.ReleaseOverride == nil && s.catalog.responses != nil && ir.Cache != nil && ir.Cache.Enabled &&
 		ir.SideEffect == "read" && req.Mode != "debug" && req.Mode != "dry-run"
 	if cacheEligible {
 		ttl := time.Duration(ir.Cache.TTLSeconds) * time.Second
@@ -343,7 +329,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		cKey := buildResponseCacheKey(req.APIID, env, rel.ReleaseNo, rel.DefinitionHash, paramHash, oboID, oboDept, oboReg, eff.ExplicitFields, binding.AllowedFields, effNames, req.RequestedFields, req.PageSize, req.MaxResponseBytes)
 		var hit bool
 		var ageSec int
-		resp, hit, ageSec, err = s.respCache.DoContext(ctx, cKey, req.APIID, ttl, ir.Cache.MaxEntries, runExec)
+		resp, hit, ageSec, err = s.catalog.responses.DoContext(ctx, cKey, req.APIID, ttl, ir.Cache.MaxEntries, runExec)
 		if err != nil {
 			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeExecutionFailed), started, 0, nil, paramHash, traceID)
 			return ConsumeResponse{}, err

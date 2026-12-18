@@ -60,7 +60,7 @@ func (h *Handler) upsertDatasource(r *http.Request, actor *store.AccountRecord, 
 		h.dsRegistry.Evict(id)
 	}
 	if h.execSvc != nil {
-		h.execSvc.InvalidateCatalog()
+		h.execSvc.Catalog().Invalidate()
 	}
 	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "datasource.upserted", ResourceType: "datasource", ResourceID: id, Summary: "Datasource configuration updated"})
 	rec, _, _ := h.store.GetDatasource(r.Context(), id)
@@ -350,7 +350,7 @@ func (h *Handler) decideAccessRequest(w http.ResponseWriter, r *http.Request, ac
 	}
 	req, binding, err := h.gov.ReviewAccessRequest(r.Context(), actor, governance.ViaHTTP, chi.URLParam(r, "id"), decision, body.Comment)
 	if err == nil && binding != nil && h.execSvc != nil {
-		h.execSvc.InvalidateCatalog()
+		h.execSvc.Catalog().Invalidate()
 	}
 	writeRes(w, r, map[string]any{"request": req, "binding": binding}, err)
 }

@@ -256,7 +256,7 @@ func (h *Handler) Mount(r chi.Router) {
 			apiID := chi.URLParam(r, "id")
 			purged := 0
 			if h.execSvc != nil {
-				purged = h.execSvc.PurgeCache(apiID)
+				purged = h.execSvc.Catalog().PurgeResponses(apiID)
 			}
 			audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "api.cache_purged", ResourceType: "api", ResourceID: apiID, Summary: fmt.Sprintf("Purged %d cached responses for %s", purged, apiID)})
 			return map[string]any{"purged": purged, "apiId": apiID}, nil
@@ -274,7 +274,7 @@ func (h *Handler) Mount(r chi.Router) {
 		}) (any, error) {
 			rel, err := h.gov.RollbackRelease(r.Context(), a, governance.ViaHTTP, chi.URLParam(r, "id"), environment.Normalize(text.FirstNonEmpty(b.Environment, environment.Dev)), b.TargetVersion)
 			if err == nil && h.execSvc != nil {
-				h.execSvc.InvalidateCatalog()
+				h.execSvc.Catalog().Invalidate()
 			}
 			return rel, err
 		}))
@@ -319,7 +319,7 @@ func (h *Handler) Mount(r chi.Router) {
 		api.Post("/candidates/{id}/activate", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {
 			rel, err := h.gov.ActivateCandidate(r.Context(), a, governance.ViaHTTP, chi.URLParam(r, "id"))
 			if err == nil && h.execSvc != nil {
-				h.execSvc.InvalidateCatalog()
+				h.execSvc.Catalog().Invalidate()
 			}
 			return rel, err
 		}))
@@ -412,7 +412,7 @@ func (h *Handler) Mount(r chi.Router) {
 		api.Post("/snapshot/import", jsonPermEP(h, rbac.PermIAMManage, "iam:manage permission required to import snapshots", 16*1024*1024, func(r *http.Request, a *store.AccountRecord, snap bundle.SnapshotBundle) (any, error) {
 			sum, err := bundle.Import(r.Context(), h.store, a.ID, &snap)
 			if err == nil && h.execSvc != nil {
-				h.execSvc.InvalidateCatalog()
+				h.execSvc.Catalog().Invalidate()
 			}
 			return sum, err
 		}))

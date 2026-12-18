@@ -120,7 +120,7 @@ func TestConsumerMCPProgressiveDiscoveryAndResources(t *testing.T) {
 
 	// CIDR-restricted consumer over HTTP /mcp must receive ClientIP cleanly
 	_ = st.UpsertConsumer(ctx, store.ConsumerRecord{ID: "demo-ai", Name: "AI", Kind: "agent", Status: "active", AllowedCIDRs: []string{"127.0.0.1/32"}})
-	execSvc.InvalidateCatalog()
+	execSvc.Catalog().Invalidate()
 	raw, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 5, "method": "tools/call",
 		"params": map[string]any{"name": "bastion_invoke_api", "arguments": map[string]any{"apiId": "commerce-orders", "params": map[string]any{"status": "paid"}}},
