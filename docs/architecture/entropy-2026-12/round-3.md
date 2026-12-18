@@ -17,6 +17,13 @@
 | 批次 | 内容 | 状态 | Commit |
 | --- | --- | --- | --- |
 | 3A | 控制面 OpenAPI 补齐 5 个已上线操作（write-tickets 四个、`POST /accounts`）与 `WriteTicket` schema；新增测试遍历 chi 路由与规范双向比对 | 完成 | `6299ced` |
+| 3B | `audit.Record` 替换 20 处 `_, _ = AppendAudit`，失败时记日志；AST 约束禁止丢弃审计写入错误 | 完成 | `cd4c17a` |
+| 3C | webhook 审计只记 scheme+host（不可变审计链不再存密钥 URL）；`/readyz` 不再返回原始驱动错误；日志键统一 `trace_id` / `account_id` | 完成 | `6e3eee9` |
+| 3D | 7 处匿名接口探测改为 `store.Store` 正式方法，删除从不执行的 fallback 与 `AuthenticateConsumerBySecretHash`；AST 约束 | 完成 | `86196db` |
+| 3E | `contract.Default*` 执行默认值替换 12 处回退；`store.DefaultBindingRateLimitPerMin` / `MaxRequestedRateLimitPerMin` / `DefaultEditLockTTL` | 完成 | `a2ede2d` |
+| 3F | 幂等租约 owner 改为每进程 `inst_` ID，账本拒绝空 owner；`idempotency.DefaultLeaseTTL` | 完成 | `dc21467` |
+| 3G | 主体状态与类型常量 + `IsActive` / `IsActiveHuman`，替换 14 个文件；删除 `isActiveHuman` 包装 | 完成 | `af445a3`、`73424e3`、`34b0456` |
+| 3H | `kernel/authn` 统一令牌前缀、生成、哈希与识别；`store.WriteTicketIDPrefix`；AST 约束 | 完成 | `8e76bbb` |
 
 ## 问题池
 
@@ -39,18 +46,18 @@
 
 ### 后端
 
-10. **[待办] 令牌前缀、生成与哈希散落**：`bsql_a_`/`bsql_c_` 出现 12 处；生成（前缀 + 随机 + 取前 12 位 + SHA-256）3 份；作者令牌校验 5 份、消费者认证 + CIDR 4 份。
+10. **[部分完成 3H：前缀、生成与哈希已统一；多份认证流程合并见 11] 令牌前缀、生成与哈希散落**：`bsql_a_`/`bsql_c_` 出现 12 处；生成（前缀 + 随机 + 取前 12 位 + SHA-256）3 份；作者令牌校验 5 份、消费者认证 + CIDR 4 份。
 11. **[待确认] MCP 认证失败的状态码与错误码不一致**：存储故障在 `/api` 返回 500、在 `/mcp`、`/mcp-author` 返回 401；Forbidden 在两个 MCP 端点分别是 -32003 与 -32001。统一会改变对外错误响应。
-12. **[待办] 审计写入失败被丢弃**：`_, _ = AppendAudit` 20 处（httpcontrol 18、bootstrap、sql_write）。
+12. **[完成 3B] 审计写入失败被丢弃**：`_, _ = AppendAudit` 20 处（httpcontrol 18、bootstrap、sql_write）。
 13. **[待办] 内部错误细节外泄且不记日志**：约 40 处 `berr.New(..., fmt.Sprintf("…%v", err))` 把驱动错误文本返回客户端；`httpx.WriteError` 只记录非 berr 错误，这些 500 从不进日志。
-14. **[待办] 默认值重复**：超时 3000 ms、行数 100 在编译器之外又有 12 处回退；批量阈值、编辑锁 TTL、绑定限流 120/min 各重复 2–4 处。
-15. **[待办] 幂等租约 owner 固定为 `"bastion-instance"`**，多副本无法区分持有者（`ledger.go:193` 的检查失效）；webhook 分发器已有每进程 ID。
+14. **[完成 3E] 默认值重复**：超时 3000 ms、行数 100 在编译器之外又有 12 处回退；批量阈值、编辑锁 TTL、绑定限流 120/min 各重复 2–4 处。
+15. **[完成 3F] 幂等租约 owner 固定为 `"bastion-instance"`**，多副本无法区分持有者（`ledger.go:193` 的检查失效）；webhook 分发器已有每进程 ID。
 16. **[待确认] 写工单职责分离在 SQL 中硬编码，忽略 `AllowSelfApproval`**；两个工单校验器对过期工单分别返回 403 与 202。
 17. **[待办] 角色等级定义两份**（`policy.go:35` 含 admin，`service_helpers.go:90` 不含）；`kernel/bundle` 重新列举全部角色与权限。
-18. **[待办] 匿名接口探测绕过 `store.Store`**（`MutationSeq` 4 处等），sqlstore 全部实现，fallback 分支是死代码；另有 5 个无生产调用方的导出函数。
+18. **[部分完成 3D：探测已清理；5 个无调用导出函数待办] 匿名接口探测绕过 `store.Store`**（`MutationSeq` 4 处等），sqlstore 全部实现，fallback 分支是死代码；另有 5 个无生产调用方的导出函数。
 19. **[待办] HTTP 管道**：CORS 允许/暴露头与服务端实际读写的头不一致（`traceparent`、`Mcp-Session-Id`、`ETag`、`Deprecation`…）；请求 scheme 判断 3 份、两种信任规则（`httpconsumer` 无条件信任 `X-Forwarded-Proto`）。
-20. **[待办] 机密与日志**：webhook 完整 URL 写入不可变审计链（Slack 类 URL 含密钥）；未鉴权的 `/readyz` 返回原始 ping 错误；trace ID 日志键 `trace_id` / `traceId` 两种。
-21. **[待办] 账号状态与类型字面量**（`"active"` 约 20 处、`"human"` 约 7 处）未收敛；`auth_handlers.go` 重写了 `isActiveHuman`。
+20. **[完成 3C] 机密与日志**：webhook 完整 URL 写入不可变审计链（Slack 类 URL 含密钥）；未鉴权的 `/readyz` 返回原始 ping 错误；trace ID 日志键 `trace_id` / `traceId` 两种。
+21. **[完成 3G] 账号状态与类型字面量**（`"active"` 约 20 处、`"human"` 约 7 处）未收敛；`auth_handlers.go` 重写了 `isActiveHuman`。
 22. **[待办] 包边界**：`kernel/bundle` 依赖 `contract`、`store` 并写审计；`guardrails.ExtractClientIP` 属于 HTTP 管道；CLI 与 app 重复打开存储、"是否 Postgres" 判断 5 种写法。
 
 ### 测试
