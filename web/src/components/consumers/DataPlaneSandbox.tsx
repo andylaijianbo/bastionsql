@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Eye, EyeOff, Play, Terminal } from "lucide-react";
+import { Eye, EyeOff, Play } from "lucide-react";
 import { errorMessage, type PublishedAPIItem, type ReleaseEnvironment } from "../../api/client";
 import { mcpInvokeCall, releaseRef, releaseRequest, sampleParameters } from "../../api/releaseRequest";
-import { Badge, CopyButton, Panel, btnPrimaryCls, btnSecondaryCls, inputCls, selectCls } from "../ui";
+import { ActionButton, Badge, CopyButton, Panel, btnSecondaryCls, inputCls, selectCls } from "../ui";
 
 import { traceIdFromResponse } from "../../api/trace";
 import { routeHash } from "../app/route";
@@ -175,47 +175,54 @@ function InvocationForm({ release, dataPlaneBase, token, obo, application }: {
 
   return (
     <div className="space-y-3">
-      <label className="block text-xs">{t("consumers.apiPathLabel")}
-        <input readOnly value={request.path} className={`${inputCls} mt-1 font-mono`} />
+      <label className="block text-xs text-[var(--text-secondary)]">{t("consumers.apiPathLabel")}
+        <input readOnly value={request.path} className={`${inputCls} mt-1 font-mono text-[var(--text-primary)]`} />
       </label>
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="neutral">{request.method}</Badge><Badge tone="neutral">{release.environment} · v{release.activeReleaseNo}</Badge>
         {release.contract.sideEffect === "write" && <Badge tone="warning">{t("catalog.writeBadge")}</Badge>}
       </div>
       <SandboxParameters params={release.contract.params || []} values={values} onChange={(v) => setInput(JSON.stringify(v, null, 2))} />
-      <details className="rounded-md border border-[var(--border-subtle)] px-3 py-2 text-xs">
-        <summary className="cursor-pointer font-medium">{t("interaction.jsonEditor")}</summary>
+      <details className="rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-xs">
+        <summary className="cursor-pointer font-medium text-[var(--text-secondary)]">{t("sandbox.jsonEditor")}</summary>
         <label className="mt-2 block text-xs">{t("workbench.paramsJson")}
         <textarea rows={3} value={input} onChange={(e) => setInput(e.target.value)} className={`${inputCls} mt-1 font-mono`} />
         </label>
       </details>
       {!values && <p role="alert" className="text-xs text-[var(--danger-fg)]">{t("studio.invalidJson")}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" disabled={!ready} onClick={() => void execute("http")} className={btnPrimaryCls}><Play className="h-3.5 w-3.5" />{t(write ? "sandbox.previewHttp" : "consumers.runHttp")}</button>
-        <button type="button" disabled={!ready} onClick={() => void execute("mcp")} className={btnSecondaryCls}><Play className="h-3.5 w-3.5" />{t(write ? "sandbox.previewMcp" : "consumers.runMcp")}</button>
-        {busy && <span role="status" className="text-xs">{t("interaction.running")}</span>}
-        {status && <><span role="status"><Badge tone={status.ok ? "success" : "danger"}>{status.summary || t(status.ok ? "sandbox.success" : "sandbox.failure")}</Badge></span>
-          <span className="text-xs">{status.code !== undefined && `HTTP ${status.code} · `}{status.ms} ms</span></>}
-        {status?.trace && <code className="text-xs">{t("common.trace", { id: status.trace })}</code>}
-        {status?.trace && canAny(...observabilityReadPermissions) &&
-          <a className={btnSecondaryCls} href={routeHash({tab:"observability",trace:status.trace})}>{t("sandbox.viewTrace")}</a>}
-        {output && <CopyButton value={output} />}
+        <ActionButton variant="primary" disabled={!ready} onClick={() => execute("http")}>
+          <Play className="h-3.5 w-3.5" />{t(write ? "sandbox.previewHttp" : "consumers.runHttp")}
+        </ActionButton>
+        <ActionButton disabled={!ready} onClick={() => execute("mcp")}>
+          <Play className="h-3.5 w-3.5" />{t(write ? "sandbox.previewMcp" : "consumers.runMcp")}
+        </ActionButton>
       </div>
-      {preview && <fieldset disabled={busy} className="space-y-2 rounded-md border border-[var(--warning-border)] p-3 text-xs">
-        <legend>{t("sandbox.commitTitle", { api: release.name || release.id, env: release.environment })}</legend>
-        <p>{preview.consumer} · {release.environment} · v{release.activeReleaseNo} · {preview.channel.toUpperCase()}</p>
+      {status && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <Badge tone={status.ok ? "success" : "danger"}>{status.summary || t(status.ok ? "sandbox.success" : "sandbox.failure")}</Badge>
+          <span className="tabular-nums text-[var(--text-secondary)]">{status.code !== undefined && `HTTP ${status.code} · `}{status.ms} ms</span>
+          {status.trace && <code className="font-mono text-[var(--text-muted)]">{t("common.trace", { id: status.trace })}</code>}
+          {status.trace && canAny(...observabilityReadPermissions) &&
+            <a className={btnSecondaryCls} href={routeHash({tab:"observability",trace:status.trace})}>{t("sandbox.viewTrace")}</a>}
+          {output && <CopyButton value={output} />}
+        </div>
+      )}
+      {preview && <fieldset disabled={busy} className="space-y-2 rounded-lg border border-[var(--warning-border)] p-3 text-xs">
+        <legend className="px-1 font-medium text-[var(--warning-fg)]">{t("sandbox.commitTitle", { api: release.name || release.id, env: release.environment })}</legend>
+        <p className="text-[var(--text-secondary)]">{preview.consumer} · {release.environment} · v{release.activeReleaseNo} · {preview.channel.toUpperCase()}</p>
         <pre className="overflow-auto">{input}</pre>
         {sqlWrite && <div className="grid gap-2 sm:grid-cols-2">
           <label>{t("sandbox.headerRequired", { header: "Idempotency-Key" })}<input required value={idemKey} onChange={e => setIdemKey(e.target.value)} className={inputCls} /></label>
-          <label>{preview.requiresTicket && t("sandbox.headerRequired", { header: "X-Approval-Ticket" })}<input value={ticket} onChange={e => setTicket(e.target.value)} className={inputCls} /></label>
+          {preview.requiresTicket && <label>{t("sandbox.headerRequired", { header: "X-Approval-Ticket" })}<input value={ticket} onChange={e => setTicket(e.target.value)} className={inputCls} /></label>}
         </div>}
-        <button type="button" className={btnSecondaryCls} disabled={!ready || !canCommit} onClick={() => void execute(preview.channel, true)}>
-          {t("sandbox.commitTitle", { api: release.name || release.id, env: release.environment })}
-        </button>
+        <ActionButton variant="primary" disabled={!ready || !canCommit} onClick={() => execute(preview.channel, true)}>
+          {t("sandbox.commitBtn")}
+        </ActionButton>
       </fieldset>}
       {status?.hint && <p role="alert" className="text-xs text-[var(--danger-fg)]">{status.hint}</p>}
       {status?.example && can("api:edit") && <SandboxCaseForm apiId={release.id} example={status.example} />}
-      {output && <pre aria-live="polite" className="max-h-80 overflow-auto rounded-lg bg-[var(--bg-inset)] p-3 font-mono text-xs">{output}</pre>}
+      {output && <pre aria-live="polite" className="max-h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3 font-mono text-xs">{output}</pre>}
     </div>
   );
 }
@@ -234,32 +241,34 @@ export default function DataPlaneSandbox({ apis, environment, dataPlaneBase, ini
   }, [systemMode, token, touched, onTokenChange]);
 
   return (
-    <Panel title={<span className="inline-flex items-center gap-2"><Terminal className="h-4 w-4" />{t(mock ? "sandbox.mock" : "consumers.sandboxTitle")}</span>}
-      action={release && onDocs && <button type="button" className={btnSecondaryCls} onClick={() => onDocs(release.id)}>
-        {t("interaction.backDocs")}
-      </button>} className="min-w-0">
+    <Panel title={t(mock ? "sandbox.mock" : "consumers.sandboxTitle")}
+      action={release && onDocs && <ActionButton onClick={() => onDocs(release.id)}>
+        {t("sandbox.backDocs")}
+      </ActionButton>} className="min-w-0">
       <div className="space-y-3">
-        <label className="block text-xs">{t("consumers.targetApiSelect")}
-          <select disabled={!apis.length} value={release?.id || ""} onChange={(e) => (onSelectApi || setChoice)(e.target.value)} className={`${selectCls} mt-1 w-full`}>
-            {!release && <option value="">{t("workbench.chooseRelease")}</option>}
-            {apis.map((a) => <option key={a.id} value={a.id}>{a.name || a.id} ({a.id})</option>)}
-          </select>
-        </label>
-        <label className="block text-xs">{t("sandbox.mode")}
-          <select className={selectCls} value={mock ? "mock" : "live"} onChange={(e) => setMock(e.target.value === "mock")}>
-            <option value="live">{t("sandbox.live")}</option><option value="mock">{t("sandbox.mock")}</option>
-          </select>
-        </label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block text-xs text-[var(--text-secondary)]">{t("consumers.targetApiSelect")}
+            <select disabled={!apis.length} value={release?.id || ""} onChange={(e) => (onSelectApi || setChoice)(e.target.value)} className={`${selectCls} mt-1 w-full`}>
+              {!release && <option value="">{t("workbench.chooseRelease")}</option>}
+              {apis.map((a) => <option key={a.id} value={a.id}>{a.name || a.id} ({a.id})</option>)}
+            </select>
+          </label>
+          <label className="block text-xs text-[var(--text-secondary)]">{t("sandbox.mode")}
+            <select className={`${selectCls} mt-1 w-full`} value={mock ? "mock" : "live"} onChange={(e) => setMock(e.target.value === "mock")}>
+              <option value="live">{t("sandbox.live")}</option><option value="mock">{t("sandbox.mock")}</option>
+            </select>
+          </label>
+        </div>
         {!mock && <div>
-          <label htmlFor="sandbox-credential" className="text-xs">{t("consumers.tokenLabel")}</label>
+          <label htmlFor="sandbox-credential" className="text-xs text-[var(--text-secondary)]">{t("consumers.tokenLabel")}</label>
           <div className="relative mt-1">
             <input id="sandbox-credential" type={showToken ? "text" : "password"} value={token} onChange={(e) => { setTouched(true); onTokenChange(e.target.value); }} className={`${inputCls} pr-9 font-mono`} />
-            <button type="button" onClick={() => setShowToken(!showToken)} aria-label={t("consumers.toggleTokenVisibility")} className="absolute right-2.5 top-1/2 -translate-y-1/2">
+            <button type="button" onClick={() => setShowToken(!showToken)} aria-label={t("consumers.toggleTokenVisibility")} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] transition hover:text-[var(--text-primary)]">
               {showToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
         </div>}
-        {!mock && release?.contract.api.agentic?.oboEnabled && <label className="block text-xs">{t("consumers.oboLabel")}
+        {!mock && release?.contract.api.agentic?.oboEnabled && <label className="block text-xs text-[var(--text-secondary)]">{t("consumers.oboLabel")}
           <input type="password" value={obo} onChange={(e) => setObo(e.target.value)} className={`${inputCls} mt-1 font-mono`} />
         </label>}
         {release

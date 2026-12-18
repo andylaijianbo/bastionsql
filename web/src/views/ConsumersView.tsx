@@ -1,9 +1,9 @@
 import { queries } from "../api/queries";
-import { splitCSV } from "../text";
 import type { Notice } from "../components/ui";
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { Plus } from "lucide-react";
 import { api, errorMessage, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import { dataPlaneBase } from "../api/releaseRequest";
@@ -11,8 +11,9 @@ import EnvironmentSelect from "../components/EnvironmentSelect";
 import { consumerReadPermissions, usePermissions } from "../components/permissions";
 import BindingsPanel from "../components/consumers/BindingsPanel";
 import ConsumerListPanel from "../components/consumers/ConsumerListPanel";
+import CreateConsumerSheet, { type CreateConsumerInput } from "../components/consumers/CreateConsumerSheet";
 import DataPlaneSandbox from "../components/consumers/DataPlaneSandbox";
-import { CopyButton, NoticeBanner, PageHeader, btnSecondaryCls } from "../components/ui";
+import { ActionButton, CopyButton, NoticeBanner, PageHeader, Sheet } from "../components/ui";
 import QueryError from "../components/QueryError";
 
 interface ConsumersViewProps {
@@ -48,33 +49,21 @@ export default function ConsumersView({ initialApiId, env, onEnvChange, applicat
   const bindings = bindQ.data?.items || [];
   const apis = apisQ.data?.items || [];
 
-  const [newName, setNewName] = useState("");
-  const [newKind, setNewKind] = useState("agent");
-  const [newTeam, setNewTeam] = useState("");
-  const [newCidrs, setNewCidrs] = useState("");
-  const [issuedSecret, setIssuedSecret] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [issued, setIssued] = useState<{ consumer: string; token: string } | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const [sandboxToken, setSandboxToken] = useState("");
 
-  const handleCreateConsumer = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!newName.trim()) return;
+  const handleCreateConsumer = async (input: CreateConsumerInput): Promise<string | null> => {
     setNotice(null);
     try {
-      const allowedCidrs = splitCSV(newCidrs);
-      await api.createConsumer({
-        name: newName.trim(),
-        kind: newKind,
-        team: newTeam.trim() || undefined,
-        allowedCidrs: allowedCidrs.length > 0 ? allowedCidrs : undefined,
-      });
-      setNewName("");
-      setNewTeam("");
-      setNewCidrs("");
+      await api.createConsumer(input);
       await qc.invalidateQueries({ queryKey: queryKeys.consumers });
+      setNotice({ kind: "ok", text: t("consumers.created", { name: input.name }) });
+      return null;
     } catch (err) {
-      setNotice({ kind: "err", text: errorMessage(err) });
+      return errorMessage(err);
     }
   };
 
@@ -93,7 +82,7 @@ export default function ConsumersView({ initialApiId, env, onEnvChange, applicat
     setNotice(null);
     try {
       const res = await api.issueCredential(consumerId, "workbench-key");
-      setIssuedSecret(res.token);
+      setIssued({ consumer: consumers.find((c) => c.id === consumerId)?.name || consumerId, token: res.token });
       await qc.invalidateQueries({ queryKey: queryKeys.consumers });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
@@ -122,106 +111,115 @@ export default function ConsumersView({ initialApiId, env, onEnvChange, applicat
     }
   };
 
-  const handleSaveBinding = async (payload: Parameters<typeof api.upsertBinding>[0]) => {
+  const handleSaveBinding = async (payload: Parameters<typeof api.upsertBinding>[0]): Promise<string | null> => {
     setNotice(null);
     try {
       await api.upsertBinding(payload);
       await qc.invalidateQueries({ queryKey: queryKeys.bindings });
       setNotice({ kind: "ok", text: t("workbench.grantSaved", { consumer: payload.consumerId, api: payload.apiId, env: payload.environment }) });
+      return null;
     } catch (err) {
-      setNotice({ kind: "err", text: errorMessage(err) });
+      return errorMessage(err);
     }
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <PageHeader title={t(manage ? "consumers.title" : "interaction.sandboxTask")} subtitle={manage ? t("consumers.subtitle") : undefined} />
-        <EnvironmentSelect value={env} onChange={onEnvChange} />
-      </div>
-
-      {canRead && <div className="flex flex-wrap gap-2" role="group" aria-label={t("nav.consumers")}>
-        {(["manage", "sandbox"] as const).map((value) => <button type="button" key={value}
-          aria-pressed={activeTask === value} onClick={() => chooseTask(value)}
-          className={`${btnSecondaryCls} aria-pressed:border-[var(--accent-border)] aria-pressed:bg-[var(--accent-soft)] aria-pressed:text-[var(--accent-fg)]`}>
-          {t(value === "sandbox" ? "interaction.sandboxTask" : "interaction.manageTask")}
-        </button>)}
-      </div>}
-      <QueryError queries={manage ? [consQ, bindQ, apisQ, sysQ] : [apisQ, sysQ]} />
-
-      {application && <p className="text-sm">{t("apps.sandboxCredential", { app: application })}</p>}
-      {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
-
-      {issuedSecret && manage && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--warning-border)] bg-[var(--warning-soft)] p-4 text-xs text-[var(--warning-fg)]">
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="font-semibold">{t("consumers.issuedSecretBanner")}</div>
-            <code className="block break-all rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 font-mono text-[var(--text-primary)]">
-              {issuedSecret}
-            </code>
-          </div>
-          <div className="flex items-center gap-2">
-            <CopyButton value={issuedSecret} />
-            <button type="button" onClick={() => { setSandboxToken(issuedSecret); chooseTask("sandbox"); }} className={btnSecondaryCls}>
-              {t("consumers.useInSandbox")}
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className={manage ? "" : "max-w-4xl"}>
-        {/* Left: Consumers & Bindings */}
-        {canRead && (manage || consQ.data) && <div hidden={!manage} className="min-w-0 space-y-5">
-          <ConsumerListPanel
-            canManage={canManage}
-            consumers={consumers}
-            newName={newName}
-            newKind={newKind}
-            newTeam={newTeam}
-            newCidrs={newCidrs}
-            onNameChange={setNewName}
-            onKindChange={setNewKind}
-            onTeamChange={setNewTeam}
-            onCidrsChange={setNewCidrs}
-            onCreate={handleCreateConsumer}
-            onToggleStatus={handleToggleConsumerStatus}
-            onIssueKey={handleIssueKey}
-            onRevokeKey={handleRevokeKey}
-          />
-
-          <BindingsPanel
-            canManage={canManage}
-            consumers={consumers}
-            apis={apis}
-            key={env}
-            environment={env}
-            initialApiId={initialApiId}
-            bindings={bindings.filter((b) => b.environment === env)}
-            ready={Boolean(bindQ.data && consQ.data && apisQ.data)}
-            onSave={handleSaveBinding}
-            onRevoke={handleRevokeBinding}
-          />
-        </div>}
-
-        {/* Right: Live Data Plane Sandbox */}
-        <div hidden={manage}>
-        <DataPlaneSandbox
-          onDocs={onDocs}
-          apis={apis}
-          loading={apisQ.isLoading}
-          failed={apisQ.isError && !apisQ.data}
-          onSelectApi={onSelectApi}
-          dataPlaneBase={base}
-          initialApiId={initialApiId}
-          key={env}
-          environment={env}
-          token={sandboxToken}
-          application={application}
-          systemMode={application ? undefined : sysQ.data?.mode}
-          onTokenChange={setSandboxToken}
+    <>
+      <div className="space-y-6">
+        <PageHeader
+          title={t(manage ? "consumers.title" : "consumers.tryTab")}
+          actions={
+            <>
+              {canRead && (
+                <div role="group" aria-label={t("consumers.viewToggle")} className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-0.5">
+                  {(["manage", "sandbox"] as const).map((value) => (
+                    <button key={value} type="button" aria-pressed={activeTask === value} onClick={() => chooseTask(value)}
+                      className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                        activeTask === value
+                          ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}>
+                      {t(value === "manage" ? "consumers.manageTab" : "consumers.tryTab")}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <EnvironmentSelect value={env} onChange={onEnvChange} />
+              {manage && canManage && (
+                <ActionButton variant="primary" onClick={() => setCreateOpen(true)}>
+                  <Plus className="h-3.5 w-3.5" />
+                  {t("consumers.createBtn")}
+                </ActionButton>
+              )}
+            </>
+          }
         />
-        </div>
+
+        {application && <p className="text-sm text-[var(--text-secondary)]">{t("apps.sandboxCredential", { app: application })}</p>}
+        <QueryError queries={manage ? [consQ, bindQ, apisQ, sysQ] : [apisQ, sysQ]} />
+        {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
+
+        {manage ? (
+          <div className="space-y-5">
+            <ConsumerListPanel
+              canManage={canManage}
+              consumers={consumers}
+              loading={consQ.isLoading}
+              onToggleStatus={handleToggleConsumerStatus}
+              onIssueKey={handleIssueKey}
+              onRevokeKey={handleRevokeKey}
+            />
+            <BindingsPanel
+              canManage={canManage}
+              consumers={consumers}
+              apis={apis}
+              key={env}
+              environment={env}
+              initialApiId={initialApiId}
+              bindings={bindings.filter((b) => b.environment === env)}
+              ready={Boolean(bindQ.data && consQ.data && apisQ.data)}
+              onSave={handleSaveBinding}
+              onRevoke={handleRevokeBinding}
+            />
+          </div>
+        ) : (
+          <div className="max-w-4xl">
+            <DataPlaneSandbox
+              onDocs={onDocs}
+              apis={apis}
+              loading={apisQ.isLoading}
+              failed={apisQ.isError && !apisQ.data}
+              onSelectApi={onSelectApi}
+              dataPlaneBase={base}
+              initialApiId={initialApiId}
+              key={env}
+              environment={env}
+              token={sandboxToken}
+              application={application}
+              systemMode={application ? undefined : sysQ.data?.mode}
+              onTokenChange={setSandboxToken}
+            />
+          </div>
+        )}
       </div>
-    </div>
+
+      {canRead && <CreateConsumerSheet open={createOpen} onClose={() => setCreateOpen(false)} onCreate={handleCreateConsumer} />}
+
+      <Sheet open={issued !== null} onClose={() => setIssued(null)} title={t("consumers.issuedKeyTitle")}>
+        {issued && (
+          <div className="space-y-4">
+            <p className="text-sm text-[var(--warning-fg)]">{t("consumers.issuedSecretBanner")}</p>
+            <div className="text-xs text-[var(--text-muted)]">{issued.consumer}</div>
+            <code className="block break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 font-mono text-xs text-[var(--text-primary)]">{issued.token}</code>
+            <div className="flex flex-wrap items-center gap-2">
+              <CopyButton value={issued.token} />
+              <ActionButton variant="primary" onClick={() => { setSandboxToken(issued.token); setIssued(null); chooseTask("sandbox"); }}>
+                {t("consumers.useInSandbox")}
+              </ActionButton>
+            </div>
+          </div>
+        )}
+      </Sheet>
+    </>
   );
 }

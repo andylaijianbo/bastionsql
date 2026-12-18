@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, errorMessage, type SandboxCase } from "../../api/client";
 import { queryKeys } from "../../api/queryKeys";
-import { NoticeBanner, btnSecondaryCls, inputCls } from "../ui";
+import { ActionButton, NoticeBanner, inputCls } from "../ui";
 
 /** A run the user just made, offered as the starting point of a saved case. */
 export type RunExample = Pick<SandboxCase, "draft" | "params" | "environment" | "releaseNo" | "oboUserId"> & {
@@ -50,7 +50,7 @@ export default function SandboxCaseForm({ apiId, example }: { apiId: string; exa
       <label className="block">{t("sandbox.forbiddenFields")}<input className={inputCls} value={forbidden} onChange={(e) => setForbidden(e.target.value)} /></label>
       {excluded.some((f) => required.includes(f)) && <p role="alert">{t("sandbox.conflictingFields")}</p>}
       {notice && <NoticeBanner {...notice} />}
-      <button type="submit" className={btnSecondaryCls} disabled={busy || notice?.kind === "ok" || !name.trim() || excluded.some((f) => required.includes(f))}>{t("common.save")}</button>
+      <ActionButton type="submit" pending={busy} disabled={notice?.kind === "ok" || !name.trim() || excluded.some((f) => required.includes(f))}>{t("common.save")}</ActionButton>
     </form>
   </details>;
 }

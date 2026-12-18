@@ -18,7 +18,7 @@ import CatalogDirectoryRail, { emptyCatalogFilters, type CatalogFilters } from "
 import CatalogDocumentation, { type DocTab } from "../components/catalog/CatalogDocumentation";
 import CatalogHeroCard from "../components/catalog/CatalogHeroCard";
 import CatalogRequestForm from "../components/catalog/CatalogRequestForm";
-import { EmptyState, NoticeBanner, PageHeader, selectCls, btnSecondaryCls } from "../components/ui";
+import { EmptyState, NoticeBanner, PageHeader, Sheet, selectCls, btnSecondaryCls } from "../components/ui";
 import QueryError from "../components/QueryError";
 
 export interface CatalogPreferences {
@@ -79,12 +79,13 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
     preferences?.set(env, { filters, advanced, docTab });
   }, [preferences, env, filters, advanced, docTab]);
 
-  const [showRequestForm, setShowRequestForm] = useState(false);
+  const [requestOpen, setRequestOpen] = useState(false);
   const [reqFields, setReqFields] = useState<string[]>([]);
   const [reqRate, setReqRate] = useState(120);
   const [reqReason, setReqReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [requestError, setRequestError] = useState<string | null>(null);
 
   const q = filters.search.trim().toLowerCase();
   const directoryLoading = apisQ.isLoading || (filters.boundOnly && appsQ.isLoading);
@@ -163,16 +164,28 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
   useEffect(() => {
     setReqFields([]);
     setReqReason("");
-    setShowRequestForm(false);
+    setRequestOpen(false);
+    setRequestError(null);
     setNotice(null);
   }, [activeId, env, reqConsumer]);
+
+  const openRequest = () => {
+    setNotice(null);
+    setRequestError(null);
+    setRequestOpen(true);
+  };
+
+  const closeRequest = () => {
+    setRequestOpen(false);
+    setRequestError(null);
+  };
 
   const grant = application?.bindings.find((b) => b.apiId === activeId);
   const granted = Boolean(grant && isActiveBinding(grant));
   const pending = application?.requests.some((r) => r.apiId === activeId && r.state === "PENDING");
   const canRequest = Boolean(!historical && application && !grant && !pending && can("access:request"));
   const manage = can("consumer:manage");
-  const accessLabel = !application ? undefined : t(granted ? "apps.active" : pending ? "apps.awaiting" : grant ? "workbench.expired" : "workbench.unbound");
+  const accessLabel = !application ? undefined : t(granted ? "catalog.accessActive" : pending ? "catalog.accessPending" : grant ? "catalog.accessExpired" : "catalog.accessNone");
 
   const base = dataPlaneBase(sysQ.data?.dataPlaneUrl);
   const fullSvcUrl = `${base}/svc${meta?.path || `/${activeId}`}?env=${env}`;
@@ -197,7 +210,7 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
     e.preventDefault();
     if (!canRequest || !selectedApi || submitting) return;
     setSubmitting(true);
-    setNotice(null);
+    setRequestError(null);
     try {
       await api.createAccessRequest({
         consumerId: reqConsumer,
@@ -209,146 +222,158 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
       });
       setReqReason("");
       setReqFields([]);
-      setShowRequestForm(false);
+      setRequestOpen(false);
       setNotice({ kind: "ok", text: t("catalog.requestSubmittedNotice") });
       await invalidateAreas(qc, "access", "activity");
     } catch (err) {
-      setNotice({ kind: "err", text: errorMessage(err) });
+      setRequestError(errorMessage(err));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <PageHeader title={t("catalog.title")} subtitle={t("catalog.subtitle")} />
-        <div className="flex flex-wrap items-center gap-3">
-          {canReadAccess && <label className="text-xs">{t("apps.application")}
-            <select className={selectCls} value={reqConsumer} onChange={(e) => onAppChange(e.target.value)} disabled={!applications.length}>
-              {!application && <option value="">{t(appsQ.isLoading ? "common.loading" : applications.length ? "apps.application" : "apps.empty")}</option>}
-              {applications.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.id})</option>)}
-            </select>
-          </label>}
-          <EnvironmentSelect value={env} onChange={(next) => onEnvChange(next, reqConsumer || selectedApp)} />
+    <>
+      <div className="space-y-6">
+        <PageHeader
+          title={t("catalog.title")}
+          actions={
+            <>
+              {canReadAccess && <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">{t("apps.application")}
+                <select className={selectCls} value={reqConsumer} onChange={(e) => onAppChange(e.target.value)} disabled={!applications.length}>
+                  {!application && <option value="">{t(appsQ.isLoading ? "common.loading" : applications.length ? "apps.application" : "apps.empty")}</option>}
+                  {applications.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.id})</option>)}
+                </select>
+              </label>}
+              <EnvironmentSelect value={env} onChange={(next) => onEnvChange(next, reqConsumer || selectedApp)} />
+            </>
+          }
+        />
+  
+        <QueryError queries={[apisQ, sysQ, openApiQ, versionsQ, pinnedQ, ...(canReadAccess ? [appsQ] : []), ...(canReadCalls ? [invQ] : [])]} />
+  
+        <div className="grid gap-6 lg:grid-cols-[minmax(15rem,19rem)_minmax(0,1fr)] lg:items-start">
+          <div className="min-w-0">
+            <div className="lg:hidden">
+              <button ref={listToggle} type="button" aria-controls="catalog-api-list" aria-expanded={listOpen}
+                className={btnSecondaryCls} onClick={() => setListOpen(!listOpen)}>
+                <List aria-hidden="true" className="h-4 w-4" />
+                {t(listOpen ? "workbench.collapseRail" : "workbench.expandRail")}
+              </button>
+            </div>
+            <div id="catalog-api-list" className={listOpen ? "mt-2 lg:mt-0" : "hidden lg:block"}>
+              <CatalogDirectoryRail
+                resultsRef={resultsRef}
+                apis={filteredApis}
+                loading={directoryLoading}
+                failed={directoryFailed}
+                advanced={advanced}
+                onAdvancedChange={setAdvanced}
+                onClear={() => { setFilters(emptyCatalogFilters); onSelect("", true); }}
+                bindings={application ? bindings : undefined}
+                toolsets={directoryOptions(apis.map((a) => a.contract.api.toolset))}
+                domains={directoryOptions(apis.map((a) => a.contract.api.businessDomain))}
+                owners={directoryOptions(apis.flatMap((a) => [a.ownerTeam, a.ownerId]))}
+                activeId={activeId}
+                filters={filters}
+                onFilterChange={(patch) => { setFilters((current) => ({ ...current, ...patch })); onSelect("", true); }}
+                canReadBindings={canReadAccess}
+                onSelect={(id) => {
+                  if (listToggle.current?.getClientRects().length) {
+                    setListOpen(false);
+                    listToggle.current.focus();
+                  }
+                  onSelect(id);
+                }}
+              />
+            </div>
+          </div>
+  
+          <div className="min-w-0 space-y-5">
+            {onVersionChange && (active || version) && <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">{t("directory.version")}
+              <select className={selectCls} value={version} onChange={(e) => onVersionChange(e.target.value || undefined)}>
+                <option value="">{t("directory.current")}</option>
+                {[...new Set([...(versionsQ.data?.versions || []).map(String), ...(version ? [version] : [])])].map((v) => <option key={v} value={v}>v{v}</option>)}
+              </select>
+            </label>}
+            {historical && <p className="text-xs text-[var(--warning-fg)]">{t("directory.historical")}</p>}
+            {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
+  
+            {selectedApi && def && meta ? (
+              <>
+                <CatalogHeroCard
+                  selectedApi={selectedApi}
+                  meta={meta}
+                  telemetry={telemetry}
+                  accessLabel={accessLabel}
+                  grantAction={historical ? undefined : pending ? t("apps.progress") : grant && !granted && can("access:request") ? t("apps.renew") : undefined}
+                  onGrantAction={() => onNavigate("my-apps", activeId, env, reqConsumer)}
+                  environment={env}
+                  fullSvcUrl={fullSvcUrl}
+                  canRequest={canRequest}
+                  canRun={!historical && granted}
+                  canDownload={Boolean(openApiQ.data)}
+                  onRequestAccess={openRequest}
+                  sandboxButtonRef={sandboxButton}
+                  onOpenSandbox={openSandbox}
+                  onDownloadOpenAPI={handleDownloadOpenAPI}
+                />
+  
+                {granted && grant && !historical && <section aria-live="polite" className="space-y-1 text-xs">
+                  <h3 className="font-semibold">{t("apps.visibleFields", { app: application?.name })}</h3>
+                  <GrantedFields release={selectedApi} binding={grant} />
+                </section>}
+  
+                <CatalogDocumentation
+                  docTab={docTab}
+                  meta={meta}
+                  definition={def}
+                  mcpSchema={mcpSchema}
+                  toolName={toolName}
+                  mcpUrl={`${base}/mcp?env=${env}`}
+                  codeSnippets={codeSnippets}
+                  openApiData={openApiQ.data}
+                  openApiFailed={openApiQ.isError}
+                  onDocTabChange={setDocTab}
+                />
+  
+                {manage && appsQ.data && <details>
+                  <summary className="cursor-pointer text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]">{t("apps.manageDetail")}</summary>
+                  <div className="mt-3">
+                    <CatalogActivityPanels bindings={appsQ.data.items.flatMap((a) => a.bindings.filter((b) => b.apiId === activeId && isActiveBinding(b)))}
+                      requests={appsQ.data.items.flatMap((a) => a.requests.filter((r) => r.apiId === activeId))} />
+                  </div>
+                </details>}
+              </>
+            ) : (
+              <EmptyState icon={<Code2 className="h-5 w-5" />} title={directoryLoading || (version && pinnedQ.isLoading) ? t("common.loading") : directoryFailed || pinnedQ.isError ? t("common.loadFailed") : selectedId ? t("directory.unavailable", { id: selectedId, env }) : apis.length ? t("workbench.noMatches") : t("workbench.noPublished", { env })} />
+            )}
+          </div>
         </div>
       </div>
 
-      <QueryError queries={[apisQ, sysQ, openApiQ, versionsQ, pinnedQ, ...(canReadAccess ? [appsQ] : []), ...(canReadCalls ? [invQ] : [])]} />
-
-      <div className="grid gap-6 lg:grid-cols-[minmax(15rem,19rem)_minmax(0,1fr)] lg:items-start">
-        <div className="min-w-0">
-          <div className="lg:hidden">
-            <button ref={listToggle} type="button" aria-controls="catalog-api-list" aria-expanded={listOpen}
-              className={btnSecondaryCls} onClick={() => setListOpen(!listOpen)}>
-              <List aria-hidden="true" className="h-4 w-4" />
-              {t(listOpen ? "workbench.collapseRail" : "workbench.expandRail")}
-            </button>
-          </div>
-          <div id="catalog-api-list" className={listOpen ? "mt-2 lg:mt-0" : "hidden lg:block"}>
-            <CatalogDirectoryRail
-              resultsRef={resultsRef}
-              apis={filteredApis}
-              loading={directoryLoading}
-              failed={directoryFailed}
-              advanced={advanced}
-              onAdvancedChange={setAdvanced}
-              onClear={() => { setFilters(emptyCatalogFilters); onSelect("", true); }}
-              bindings={application ? bindings : undefined}
-              toolsets={directoryOptions(apis.map((a) => a.contract.api.toolset))}
-              domains={directoryOptions(apis.map((a) => a.contract.api.businessDomain))}
-              owners={directoryOptions(apis.flatMap((a) => [a.ownerTeam, a.ownerId]))}
-              activeId={activeId}
-              filters={filters}
-              onFilterChange={(patch) => { setFilters((current) => ({ ...current, ...patch })); onSelect("", true); }}
-              canReadBindings={canReadAccess}
-              onSelect={(id) => {
-                if (listToggle.current?.getClientRects().length) {
-                  setListOpen(false);
-                  listToggle.current.focus();
-                }
-                onSelect(id);
-              }}
+      {canRequest && selectedApi && (
+        <Sheet open={requestOpen} onClose={closeRequest} title={t("catalog.requestFormTitle")}>
+          <div className="space-y-4">
+            {requestError && <NoticeBanner kind="err" text={requestError} />}
+            <CatalogRequestForm
+              release={selectedApi}
+              environment={env}
+              consumerId={reqConsumer}
+              rateLimit={reqRate}
+              selectedFields={reqFields}
+              reason={reqReason}
+              cliSnippet={cliAccessSnippet}
+              submitting={submitting}
+              onRateLimitChange={setReqRate}
+              onFieldsChange={setReqFields}
+              onReasonChange={setReqReason}
+              onSubmit={handleSubmitAccessRequest}
+              onCancel={closeRequest}
             />
           </div>
-        </div>
-
-        <div className="min-w-0 space-y-5">
-          {onVersionChange && (active || version) && <label className="inline-flex items-center gap-2 text-xs">{t("directory.version")}
-            <select className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2" value={version} onChange={(e) => onVersionChange(e.target.value || undefined)}>
-              <option value="">{t("directory.current")}</option>
-              {[...new Set([...(versionsQ.data?.versions || []).map(String), ...(version ? [version] : [])])].map((v) => <option key={v} value={v}>v{v}</option>)}
-            </select>
-          </label>}
-          {historical && <p className="text-xs text-[var(--warning-fg)]">{t("directory.historical")}</p>}
-          {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
-
-          {selectedApi && def && meta ? (
-            <>
-              <CatalogHeroCard
-                selectedApi={selectedApi}
-                meta={meta}
-                telemetry={telemetry}
-                accessLabel={accessLabel}
-                grantAction={historical ? undefined : pending ? t("apps.progress") : grant && !granted && can("access:request") ? t("apps.renew") : undefined}
-                onGrantAction={() => onNavigate("my-apps", activeId, env, reqConsumer)}
-                environment={env}
-                fullSvcUrl={fullSvcUrl}
-                canRequest={canRequest}
-                canRun={!historical && granted}
-                canDownload={Boolean(openApiQ.data)}
-                onToggleRequestForm={() => setShowRequestForm((v) => !v)}
-                sandboxButtonRef={sandboxButton}
-                onOpenSandbox={openSandbox}
-                onDownloadOpenAPI={handleDownloadOpenAPI}
-              />
-
-              {granted && grant && !historical && <section aria-live="polite" className="space-y-1 text-xs">
-                <h3 className="font-semibold">{t("apps.visibleFields", { app: application?.name })}</h3>
-                <GrantedFields release={selectedApi} binding={grant} />
-              </section>}
-
-              {showRequestForm && canRequest && (
-                <CatalogRequestForm
-                  release={selectedApi}
-                  environment={env}
-                  consumerId={reqConsumer}
-                  rateLimit={reqRate}
-                  selectedFields={reqFields}
-                  reason={reqReason}
-                  cliSnippet={cliAccessSnippet}
-                  submitting={submitting}
-                  onRateLimitChange={setReqRate}
-                  onFieldsChange={setReqFields}
-                  onReasonChange={setReqReason}
-                  onSubmit={handleSubmitAccessRequest}
-                  onCancel={() => setShowRequestForm(false)}
-                />
-              )}
-
-              <CatalogDocumentation
-                docTab={docTab}
-                meta={meta}
-                definition={def}
-                mcpSchema={mcpSchema}
-                toolName={toolName}
-                mcpUrl={`${base}/mcp?env=${env}`}
-                codeSnippets={codeSnippets}
-                openApiData={openApiQ.data}
-                openApiFailed={openApiQ.isError}
-                onDocTabChange={setDocTab}
-              />
-
-              {manage && appsQ.data && <details><summary className="cursor-pointer text-sm">{t("apps.manageDetail")}</summary>
-                <CatalogActivityPanels bindings={appsQ.data.items.flatMap((a) => a.bindings.filter((b) => b.apiId === activeId && isActiveBinding(b)))}
-                  requests={appsQ.data.items.flatMap((a) => a.requests.filter((r) => r.apiId === activeId))} />
-              </details>}
-            </>
-          ) : (
-            <EmptyState icon={<Code2 className="h-5 w-5" />} title={directoryLoading || (version && pinnedQ.isLoading) ? t("common.loading") : directoryFailed || pinnedQ.isError ? t("common.loadFailed") : selectedId ? t("directory.unavailable", { id: selectedId, env }) : apis.length ? t("workbench.noMatches") : t("workbench.noPublished", { env })} />
-          )}
-        </div>
-      </div>
-    </div>
+        </Sheet>
+      )}
+    </>
   );
 }

@@ -16,7 +16,7 @@ interface CatalogHeroCardProps {
   canRequest: boolean;
   canRun: boolean;
   canDownload: boolean;
-  onToggleRequestForm: () => void;
+  onRequestAccess: () => void;
   onOpenSandbox: () => void;
   sandboxButtonRef: RefObject<HTMLButtonElement | null>;
   onDownloadOpenAPI: () => void;
@@ -32,7 +32,7 @@ export default function CatalogHeroCard({
   canRequest,
   canRun,
   canDownload,
-  onToggleRequestForm,
+  onRequestAccess,
   onOpenSandbox,
   sandboxButtonRef,
   onDownloadOpenAPI,
@@ -44,7 +44,7 @@ export default function CatalogHeroCard({
       className="shadow-[var(--shadow-card)] space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 space-y-1.5">
+        <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg font-semibold text-[var(--text-primary)]">{meta.name || selectedApi.id}</h2>
             <Badge tone="accent">{environment} · v{selectedApi.activeReleaseNo}</Badge>
@@ -52,10 +52,6 @@ export default function CatalogHeroCard({
             {meta.toolset && <Badge tone="accent">{meta.toolset}</Badge>}
             {meta.agentic?.oboEnabled && <Badge tone="violet">{t("catalog.oboBadge")}</Badge>}
             {selectedApi.contract.sideEffect === "write" && <Badge tone="warning">{t("catalog.writeBadge")}</Badge>}
-            {meta.pagination?.mode === "keyset" && <Badge tone="neutral">{t("catalog.keysetBadge")}</Badge>}
-            {meta.cache?.enabled && (
-              <Badge tone="accent">{t("catalogExt.cachedBadgeTtl", { ttl: meta.cache.ttlSeconds || 60 })}</Badge>
-            )}
             {meta.deprecated && (
               <Badge tone="danger">
                 {meta.sunsetAt
@@ -63,25 +59,31 @@ export default function CatalogHeroCard({
                   : t("catalogExt.deprecatedBadge")}
               </Badge>
             )}
-            {telemetry && <span className="text-xs text-[var(--text-secondary)]">{telemetry.total
-              ? t("workbench.callSample", { count: telemetry.total, rate: telemetry.allowRate })
-              : t("workbench.noCalls")}</span>}
           </div>
-          <div className="flex flex-wrap gap-x-4 text-xs text-[var(--text-secondary)]">
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
             {meta.businessDomain && <span>{t("workbench.businessDomain")} · {meta.businessDomain}</span>}
             {(selectedApi.ownerTeam || selectedApi.ownerId) && <span>
               {t("workbench.owner")} · {[selectedApi.ownerTeam, selectedApi.ownerId].filter(Boolean).join(" / ")}
             </span>}
+            {meta.pagination?.mode === "keyset" && <span>{t("catalog.keysetBadge")}</span>}
+            {meta.cache?.enabled && (
+              <span>{t("catalogExt.cachedBadgeTtl", { ttl: meta.cache.ttlSeconds || 60 })}</span>
+            )}
+            {telemetry && <span>{telemetry.total
+              ? t("workbench.callSample", { count: telemetry.total, rate: telemetry.allowRate })
+              : t("workbench.noCalls")}</span>}
           </div>
           {meta.description && <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{meta.description}</p>}
         </div>
 
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {canRequest && <button type="button" onClick={onToggleRequestForm} className={btnPrimaryCls}>
-            <KeyRound className="h-3.5 w-3.5" />
-            {t("catalog.requestAccessBtn")}
-          </button>}
-          {grantAction && <button type="button" className={btnSecondaryCls} onClick={onGrantAction}>{grantAction}</button>}
+          {canRequest && (
+            <button type="button" onClick={onRequestAccess} className={btnPrimaryCls}>
+              <KeyRound className="h-3.5 w-3.5" />
+              {t("catalog.requestAccessBtn")}
+            </button>
+          )}
+          {grantAction && <button type="button" onClick={onGrantAction} className={btnSecondaryCls}>{grantAction}</button>}
           {canRun && <button ref={sandboxButtonRef} type="button" onClick={onOpenSandbox} className={btnSecondaryCls}>
             <Play className="h-3.5 w-3.5" />
             {t("catalog.trySandboxBtn")}

@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { AccessBindingItem, PublishedAPIItem, ConsumerItem, ReleaseEnvironment } from "../api/client";
@@ -80,6 +80,11 @@ function baseHandler(overrides: HandlerOverrides = {}): FetchHandler {
       return jsonResponse({ fields: apiItem.contract.fields.filter((f) => selected.includes(f.name)), releaseNo: 1, explicitFields: true });
     }
     if (method === "POST" && url === "/api/v1/bindings") return jsonResponse(JSON.parse(String(init.body)));
+    if (method === "DELETE" && url === "/api/v1/bindings/bind-1") return jsonResponse({ revoked: true, id: "bind-1" });
+    if (method === "POST" && url === "/api/v1/consumers/reader/status") {
+      return jsonResponse({ ...consumer, status: JSON.parse(String(init.body)).status });
+    }
+    if (method === "DELETE" && url === "/api/v1/credentials/cred-1") return jsonResponse({ revoked: true, id: "cred-1" });
     if (method === "GET" && url === "/api/v1/system/info") {
       return jsonResponse({ role: "all", mode: "server", dataPlaneUrl: "http://data.local" });
     }
@@ -105,31 +110,33 @@ describe("ConsumersView", () => {
     stubFetch(baseHandler());
     const user = userEvent.setup();
     renderConsumers("prod", ["api:read", "api:approve"]);
-    await screen.findByText("Orders Reader");
+    await screen.findAllByText("Orders Reader");
     expect(await screen.findByText("id, order_no · 120/min")).toBeInTheDocument();
-    for (const name of ["Create Consumer", "Issue Key", "Save", "Revoke Binding"]) {
+    for (const name of ["Create consumer", "Issue key", "Save", "Revoke key", "Revoke grant", "Grant access"]) {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
     }
     await user.click(screen.getByRole("button", { name: "Try API" }));
-    expect(screen.getByRole("button", { name: "Execute MCP tools/call" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Run over MCP" })).toBeEnabled();
   });
 
-  it("renders consumers, bindings and the sandbox target derived from the API path", async () => {
+  it("renders consumers, grants and the sandbox target derived from the API path", async () => {
     stubFetch(baseHandler());
     const user = userEvent.setup();
     renderConsumers();
 
     expect(
-      await screen.findByRole("heading", { name: "Consumers, Credentials & Access Bindings" })
+      await screen.findByRole("heading", { name: "Consumers" })
     ).toBeInTheDocument();
-    expect(await screen.findByText("Orders Reader")).toBeInTheDocument();
+    expect((await screen.findAllByText("Orders Reader")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("reader").length).toBeGreaterThan(0);
+    expect(await screen.findByText("workbench-key")).toBeInTheDocument();
+    expect(screen.getByText("bsql_c_ab…")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Try API" }));
     expect(screen.getByDisplayValue("/commerce/orders?env=prod&status=paid")).toBeInTheDocument();
-    expect(screen.getByText("Data Plane Live Sandbox (/svc/* & /mcp)")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sandbox" })).toBeInTheDocument();
   });
 
-  it("creates a consumer with the entered name, kind and team", async () => {
+  it("creates a consumer from the create sheet with the entered name, kind and team", async () => {
     const fetchMock = stubFetch(
       baseHandler({
         onCreateConsumer: (body) => {
@@ -144,11 +151,14 @@ describe("ConsumersView", () => {
     const user = userEvent.setup();
     renderConsumers();
 
-    await screen.findByText("Orders Reader");
-    await user.type(screen.getByPlaceholderText("Service or agent identifier"), "Reporting Agent");
-    await user.selectOptions(screen.getByLabelText("Kind"), "service");
-    await user.type(screen.getByLabelText("Owning team (optional)"), "analytics");
-    await user.click(screen.getByRole("button", { name: "Create Consumer" }));
+    await screen.findAllByText("Orders Reader");
+    expect(screen.queryByRole("dialog", { name: "Create consumer" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create consumer" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create consumer" });
+    await user.type(within(dialog).getByPlaceholderText("Service or agent name"), "Reporting Agent");
+    await user.selectOptions(within(dialog).getByLabelText("Kind"), "service");
+    await user.type(within(dialog).getByLabelText("Team (optional)"), "analytics");
+    await user.click(within(dialog).getByRole("button", { name: "Create" }));
 
     await waitFor(() => {
       expect(
@@ -159,6 +169,8 @@ describe("ConsumersView", () => {
         )
       ).toBe(true);
     });
+    expect(await screen.findByText("Created Reporting Agent.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Create consumer" })).not.toBeInTheDocument());
   });
 
   it("shows an issued credential once and executes an MCP tools/call in the sandbox", async () => {
@@ -174,14 +186,15 @@ describe("ConsumersView", () => {
     const user = userEvent.setup();
     renderConsumers("test");
 
-    await screen.findByText("Orders Reader");
-    await user.click(screen.getByRole("button", { name: "Issue Key" }));
-    expect(await screen.findByText("bsql_c_secret_value")).toBeInTheDocument();
-    expect(screen.getByText(/Copy this bsql_c_\* secret now/)).toBeInTheDocument();
+    await screen.findAllByText("Orders Reader");
+    await user.click(screen.getByRole("button", { name: "Issue key" }));
+    const dialog = await screen.findByRole("dialog", { name: "New key" });
+    expect(await within(dialog).findByText("bsql_c_secret_value")).toBeInTheDocument();
+    expect(within(dialog).getByText("Copy this key now. It won't be shown again.")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Use in Sandbox" }));
+    await user.click(within(dialog).getByRole("button", { name: "Use in sandbox" }));
     expect(screen.getByDisplayValue("bsql_c_secret_value")).toHaveAttribute("type", "password");
-    await user.click(screen.getByRole("button", { name: "Execute MCP tools/call" }));
+    await user.click(screen.getByRole("button", { name: "Run over MCP" }));
     await screen.findByText(/"rows": \[\]/);
 
     await waitFor(() => {
@@ -195,16 +208,54 @@ describe("ConsumersView", () => {
     });
   });
 
+  it("asks before disabling a consumer or revoking a key", async () => {
+    const fetchMock = stubFetch(baseHandler());
+    const user = userEvent.setup();
+    renderConsumers();
+    await screen.findAllByText("Orders Reader");
+
+    await user.click(screen.getByRole("button", { name: "Disable" }));
+    const disableDialog = await screen.findByRole("dialog", { name: "Disable Orders Reader?" });
+    expect(fetchMock.mock.calls.some(([input]) => String(input) === "/api/v1/consumers/reader/status")).toBe(false);
+    await user.click(within(disableDialog).getByRole("button", { name: "Disable" }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([input, init]) =>
+            String(input) === "/api/v1/consumers/reader/status" &&
+            requestMethod((init as RequestInit) ?? {}) === "POST"
+        )
+      ).toBe(true);
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Revoke key" }));
+    const revokeDialog = await screen.findByRole("dialog", { name: "Revoke workbench-key?" });
+    expect(fetchMock.mock.calls.some(([input]) => String(input) === "/api/v1/credentials/cred-1")).toBe(false);
+    await user.click(within(revokeDialog).getByRole("button", { name: "Revoke key" }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([input, init]) =>
+            String(input) === "/api/v1/credentials/cred-1" &&
+            requestMethod((init as RequestInit) ?? {}) === "DELETE"
+        )
+      ).toBe(true);
+    });
+  });
+
   it("saves the selected field scope and quota in the sandbox environment", async () => {
     const fetchMock = stubFetch(baseHandler());
     const user = userEvent.setup();
     renderConsumers("test");
-    await user.click(await screen.findByRole("checkbox", { name: "id" }));
-    await screen.findByText("Effective fields: id");
-    const quota = screen.getByRole("spinbutton", { name: "Requested Quota (req/min)" });
+    await screen.findByText("No grants in test.");
+    await user.click(screen.getByRole("button", { name: "Grant access" }));
+    const dialog = await screen.findByRole("dialog", { name: "Grant access" });
+    await user.click(await within(dialog).findByRole("checkbox", { name: "id" }));
+    await within(dialog).findByText("Effective fields: id");
+    const quota = within(dialog).getByRole("spinbutton", { name: "Rate limit (per minute)" });
     await user.clear(quota);
     await user.type(quota, "37");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await screen.findByText("Saved access for reader to orders in test.");
     const call = fetchMock.mock.calls.find(([url, init]) => url === "/api/v1/bindings" && init?.method === "POST");
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({

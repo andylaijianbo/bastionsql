@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -84,12 +84,12 @@ describe("CatalogView", () => {
     renderCatalog();
 
     expect(
-      await screen.findByRole("heading", { name: "API Catalog & Contract Documentation" })
+      await screen.findByRole("heading", { name: "API catalog" })
     ).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Orders Query" })).toBeInTheDocument();
     expect(await screen.findByText("http://data.local/svc/commerce/orders?env=prod")).toBeInTheDocument();
     expect(await screen.findByText("Fields granted to Orders Reader")).toBeInTheDocument();
-    expect(await screen.findByRole("button", {name: "Try in Sandbox"})).toBeEnabled();
+    expect(await screen.findByRole("button", {name: "Try in sandbox"})).toBeEnabled();
   });
 
   it("switches the next action and field scope with the selected application", async () => {
@@ -97,14 +97,14 @@ describe("CatalogView", () => {
     const navigate = renderCatalog();
     const user = userEvent.setup();
     await screen.findByText("Fields granted to Orders Reader");
-    await user.selectOptions(screen.getByRole("combobox", {name:"Consumer application"}), "other");
+    await user.selectOptions(screen.getByRole("combobox", {name:"Application"}), "other");
     expect(screen.queryByText("Fields granted to Orders Reader")).toBeNull();
-    expect(screen.queryByRole("button", {name:"Try in Sandbox"})).toBeNull();
-    await user.click(screen.getByRole("button", {name:"View request progress"}));
+    expect(screen.queryByRole("button", {name:"Try in sandbox"})).toBeNull();
+    await user.click(screen.getByRole("button", {name:"Request progress"}));
     expect(navigate).toHaveBeenCalledWith("my-apps","orders","prod","other");
     await user.selectOptions(screen.getByRole("combobox", {name:"Environment"}), "test");
-    expect(await screen.findByRole("button", {name:"Request Access"})).toBeEnabled();
-    expect(screen.getByRole("combobox", {name:"Consumer application"})).toHaveValue("other");
+    expect(await screen.findByRole("button", {name:"Request access"})).toBeEnabled();
+    expect(screen.getByRole("combobox", {name:"Application"})).toHaveValue("other");
   });
 
   it("switches documentation tabs to the MCP contract", async () => {
@@ -113,10 +113,28 @@ describe("CatalogView", () => {
     renderCatalog();
 
     await screen.findByRole("heading", { name: "Orders Query" });
-    await user.click(screen.getByRole("tab", { name: "MCP Tool Schema" }));
+    await user.click(screen.getByRole("tab", { name: "MCP" }));
 
-    expect(await screen.findByText(/MCP Tool Name/)).toBeInTheDocument();
+    expect(await screen.findByText("http://data.local/mcp?env=prod")).toBeInTheDocument();
     expect((await screen.findAllByText(/bastion_invoke_api/)).length).toBeGreaterThan(0);
+  });
+
+  it("keeps the request sheet open and shows the error when the request is rejected", async () => {
+    stubFetch(baseHandler({
+      onSubmitAccessRequest: () => jsonResponse({ error: { code: "VALIDATION", message: "Reason is required" } }, 400),
+    }));
+    const user = userEvent.setup();
+    renderCatalog();
+
+    await screen.findByRole("heading", { name: "Orders Query" });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Environment" }), "test");
+    await user.click(await screen.findByRole("button", { name: "Request access" }));
+    const dialog = await screen.findByRole("dialog", { name: "Request access" });
+    await user.type(within(dialog).getByPlaceholderText("What is it for?"), "Reporting");
+    await user.click(within(dialog).getByRole("button", { name: /Submit request/ }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Reason is required");
+    expect(screen.getByRole("dialog", { name: "Request access" })).toBeInTheDocument();
   });
 
   it("keeps the filtered release and environment for viewer requests and sandbox navigation", async () => {
@@ -135,27 +153,29 @@ describe("CatalogView", () => {
     const navigate = renderCatalog();
 
     await screen.findByRole("heading", { name: "Orders Query" });
-    await user.click(await screen.findByRole("button", { name: "Try in Sandbox" }));
+    await user.click(await screen.findByRole("button", { name: "Try in sandbox" }));
     expect(navigate).toHaveBeenCalledWith("consumers", "orders", "prod", "reader");
     await user.selectOptions(screen.getByRole("combobox", { name: "Environment" }), "test");
-    await user.type(screen.getByRole("textbox", { name: /Search by name/ }), "inventory");
+    await user.type(screen.getByRole("textbox", { name: /Search APIs/ }), "inventory");
     await screen.findByRole("heading", { name: "Inventory Restock" });
     expect(screen.getByText("http://data.local/svc/inventory/restock?env=test")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Inventory Restock.*POST/ })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByRole("button", { name: "Try in Sandbox" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Request Access" }));
-    expect(await screen.findByText("Submit Self-Service Consumer Access Request")).toBeInTheDocument();
-    await user.click(screen.getByRole("checkbox", { name: "sku" }));
+    expect(screen.queryByRole("button", { name: "Try in sandbox" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Request access" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Request access" }));
+    const dialog = await screen.findByRole("dialog", { name: "Request access" });
+    expect(within(dialog).getByText("Inventory Restock · test · reader")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("checkbox", { name: "sku" }));
 
     await user.type(
-      screen.getByPlaceholderText("Describe the downstream use case and why these fields are needed..."),
+      within(dialog).getByPlaceholderText("What is it for?"),
       "Quarterly reporting"
     );
-    expect(screen.getByText(/bastionsql catalog request-access/)).toHaveTextContent("--fields 'sku' --reason 'Quarterly reporting'");
-    await user.click(screen.getByRole("button", { name: /Submit Request for Review/ }));
+    expect(within(dialog).getByText(/bastionsql catalog request-access/)).toHaveTextContent("--fields 'sku' --reason 'Quarterly reporting'");
+    await user.click(within(dialog).getByRole("button", { name: /Submit request/ }));
 
     expect(
-      await screen.findByText("Access request submitted to Governance queue for human review.")
+      await screen.findByText("Request submitted for review.")
     ).toBeInTheDocument();
     await waitFor(() => {
       expect(
@@ -169,7 +189,7 @@ describe("CatalogView", () => {
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/invocations"))).toBe(false);
     await user.selectOptions(screen.getByRole("combobox", { name: "Environment" }), "dev");
     expect(await screen.findByText("No API is published in dev.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Request Access" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Request access" })).toBeNull();
   });
 });
 

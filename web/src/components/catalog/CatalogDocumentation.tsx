@@ -187,11 +187,15 @@ export default function CatalogDocumentation({
               <CopyButton value={JSON.stringify(mcpSchema, null, 2)} />
             }
           >
-            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-[var(--text-muted)]">{t("catalog.mcpToolName")}:</span>
-              <Badge tone="accent">{toolName}</Badge>
-              <span className="text-[var(--text-muted)]">{t("catalog.mcpEndpoint")}:</span>
-              <code className="font-mono text-[var(--text-primary)]">{mcpUrl}</code>
+            <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="text-[var(--text-muted)]">{t("catalog.mcpToolName")}</span>
+                <Badge tone="accent">{toolName}</Badge>
+              </span>
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <span className="text-[var(--text-muted)]">{t("catalog.mcpEndpoint")}</span>
+                <code className="truncate font-mono text-[var(--text-primary)]">{mcpUrl}</code>
+              </span>
             </div>
             <pre className="max-h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs text-[var(--accent-fg)]">
               {JSON.stringify(mcpSchema, null, 2)}
@@ -220,7 +224,7 @@ export default function CatalogDocumentation({
             </pre>
           </Panel>
           <Panel
-            title="TypeScript Fetch"
+            title="TypeScript"
             action={<CopyButton value={codeSnippets.ts} />}
           >
             <pre className="whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs leading-relaxed text-[var(--success-fg)]">
