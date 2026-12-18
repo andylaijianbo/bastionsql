@@ -18,7 +18,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/demo"
 	"github.com/bastionsql/bastionsql/internal/governance"
-	"github.com/bastionsql/bastionsql/internal/kernel/bundle"
+	"github.com/bastionsql/bastionsql/internal/governance/bundle"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
 	"github.com/bastionsql/bastionsql/internal/store/migrations"

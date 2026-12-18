@@ -79,3 +79,12 @@ func BuiltinRoles() []store.RoleRecord {
 		{ID: rbac.RoleAdmin, Name: "Admin", Description: "Legacy alias for Platform Admin with full control-plane permissions", Permissions: []string{rbac.PermAPIRead, rbac.PermAPIEdit, rbac.PermAPIPropose, rbac.PermAPIApprove, rbac.PermAPIActivate, rbac.PermAccessRequest, rbac.PermDatasourceManage, rbac.PermConsumerManage, rbac.PermComponentManage, rbac.PermIAMManage}, CreatedBy: "system"},
 	}
 }
+
+func IsBuiltinRole(id string) bool {
+	for _, role := range BuiltinRoles() {
+		if role.ID == id {
+			return true
+		}
+	}
+	return false
+}

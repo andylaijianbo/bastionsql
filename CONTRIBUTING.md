@@ -8,7 +8,7 @@ BastionSQL compiles every API contract into a canonical **CapabilityIR** (`inter
 
 - **Control Plane (`--role=control` or `--role=all`)**: Serves `/api/v1/*`, `/auth/*`, `/mcp-author`, and the embedded React 19 Workbench (`web/`). Owns candidate lifecycle, ADR-0031 policy rules, Separation of Duties, edit locks, RBAC roles/accounts, datasource key-ring management, and outbound webhooks (`internal/governance/`, `internal/surface/httpcontrol/`, `internal/surface/mcpauthor/`).
 - **Data Plane (`--role=data` or `--role=all`)**: Serves `/svc/*`, `/svc/_catalog`, `/svc/_openapi`, and Consumer MCP `/mcp` (`internal/surface/httpconsumer/`, `internal/surface/mcpconsumer/`). Routes execution through `ExecutionService` (`internal/engine/`), guardrails (`internal/engine/guardrails/`), rate limiting (`internal/engine/ratelimit/`), and NetGuard SSRF-pinned executors (`internal/engine/executor/`, `internal/engine/datasource/`).
-- **Kernel & Store**: Pure-Go WASM PostgreSQL + TiDB MySQL SQL AST firewall (`internal/kernel/sqlast/`), bundle export/import (`internal/kernel/bundle/`), parameter coercion (`internal/kernel/params/`), canonical hashing (`internal/kernel/hash/`), and dual-store persistence (`internal/store/sqlite/`, `internal/store/postgres/` sharing `internal/store/sqlstore/`).
+- **Kernel, Snapshots & Store**: Pure-Go WASM PostgreSQL + TiDB MySQL SQL AST firewall (`internal/kernel/sqlast/`), bundle export/import (`internal/governance/bundle/`), parameter coercion (`internal/kernel/params/`), canonical hashing (`internal/kernel/hash/`), and dual-store persistence (`internal/store/sqlite/`, `internal/store/postgres/` sharing `internal/store/sqlstore/`).
 
 For full architecture diagrams and module details, see [docs/architecture.md](docs/architecture.md).
 

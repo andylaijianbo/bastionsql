@@ -1,0 +1,9 @@
+# 第四轮治理 · 2026-12-18
+
+基线 a24456a，分支 codex/governance-1218。接续 [第三轮任务池](round-3.md)。前端先 npm ci、build 再跑 Go，避免 embed 捕获空 dist。Vitest 83 项通过。
+
+## 批次与任务池
+
+- 4A 快照迁至 governance/bundle。CLI、HTTP、双平面测试同步切换。内建角色以 governance.BuiltinRoles 为准，权限集合以 kernel/rbac 为准。保留已有签名、脱敏与校验错误。架构测试检查包本身和子包，禁止 kernel 反向依赖。
+- 计划处理代理 IP、消费认证、OpenAPI 缓存与写入头、启动配置重复和 Web 依赖。
+- 待确认。IAM 允许点号和 64 字符角色 ID，快照仅允许 63 字符且不含点号。放宽导入或收紧创建均会影响兼容性，保留各自规则。代理信任和 CORS 行为同样不改。

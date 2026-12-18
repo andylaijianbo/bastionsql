@@ -14,7 +14,7 @@ import (
 const modulePath = "github.com/bastionsql/bastionsql/"
 
 // importRule forbids packages under From from importing any ModulePrefix.
-// The module prefix is relative to the repository, e.g. "internal/surface/".
+// The module prefix is relative to the repository, e.g. "internal/surface".
 type importRule struct {
 	From         string
 	ModulePrefix []string
@@ -24,7 +24,7 @@ type importRule struct {
 var importRules = []importRule{
 	{
 		From:         "internal/demo",
-		ModulePrefix: []string{"internal/surface/"},
+		ModulePrefix: []string{"internal/surface"},
 		Why:          "demo seeds kernel state; it must not depend on an HTTP/MCP surface",
 	},
 	{
@@ -39,12 +39,12 @@ var importRules = []importRule{
 	},
 	{
 		From:         "internal/kernel",
-		ModulePrefix: []string{"internal/surface/"},
-		Why:          "kernel is the innermost layer and must not depend on surfaces",
+		ModulePrefix: []string{"internal/surface", "internal/store", "internal/contract", "internal/governance", "internal/engine", "internal/app", "internal/cli"},
+		Why:          "kernel is the innermost layer and must remain independent of storage, contracts and application layers",
 	},
 	{
 		From:         "internal/store",
-		ModulePrefix: []string{"internal/surface/", "internal/engine/", "internal/governance/"},
+		ModulePrefix: []string{"internal/surface", "internal/engine", "internal/governance"},
 		Why:          "store is a low-level contract; upper layers depend on it, not the reverse",
 	},
 	{
@@ -129,7 +129,7 @@ func TestImportBoundaries(t *testing.T) {
 		for file, imports := range importsUnder(t, root, rule.From) {
 			for _, imported := range imports {
 				for _, forbidden := range rule.ModulePrefix {
-					if strings.HasPrefix(imported, forbidden) {
+					if imported == forbidden || strings.HasPrefix(imported, forbidden+"/") {
 						t.Errorf("%s imports %s: %s", file, imported, rule.Why)
 					}
 				}

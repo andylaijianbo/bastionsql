@@ -287,19 +287,13 @@ func (h *Handler) upsertRole(r *http.Request, actor *store.AccountRecord, body s
 	if !slugIDPattern.MatchString(id) || name == "" || len(body.Permissions) == 0 {
 		return nil, berr.New(berr.CodeValidationFailed, "valid role id, name, and at least one permission are required")
 	}
-	for _, br := range governance.BuiltinRoles() {
-		if br.ID == id {
-			return nil, berr.New(berr.CodeValidationFailed, "Cannot overwrite built-in system role: "+id)
-		}
-	}
-	allowedPerms := map[string]bool{}
-	for _, p := range governance.PermissionCatalog() {
-		allowedPerms[p.Key] = true
+	if governance.IsBuiltinRole(id) {
+		return nil, berr.New(berr.CodeValidationFailed, "Cannot overwrite built-in system role: "+id)
 	}
 	cleanPerms := make([]string, 0, len(body.Permissions))
 	for _, p := range body.Permissions {
 		p = strings.TrimSpace(p)
-		if !allowedPerms[p] {
+		if !rbac.IsPermission(p) {
 			return nil, berr.New(berr.CodeValidationFailed, "Unknown permission key: "+p)
 		}
 		cleanPerms = append(cleanPerms, p)

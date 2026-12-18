@@ -4,6 +4,8 @@
 // in internal/governance.
 package rbac
 
+import "slices"
+
 const (
 	RoleViewer        = "viewer"
 	RoleAuthor        = "author"
@@ -50,7 +52,7 @@ var permissionKeys = []string{
 
 // PermissionKeys returns the canonical set of permission identifiers.
 func PermissionKeys() []string {
-	out := make([]string, len(permissionKeys))
-	copy(out, permissionKeys)
-	return out
+	return slices.Clone(permissionKeys)
 }
+
+func IsPermission(key string) bool { return slices.Contains(permissionKeys, key) }

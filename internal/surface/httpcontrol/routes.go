@@ -15,7 +15,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/engine/datasource"
 	"github.com/bastionsql/bastionsql/internal/engine/ratelimit"
 	"github.com/bastionsql/bastionsql/internal/governance"
-	"github.com/bastionsql/bastionsql/internal/kernel/bundle"
+	"github.com/bastionsql/bastionsql/internal/governance/bundle"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"

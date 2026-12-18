@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
+	"github.com/bastionsql/bastionsql/internal/governance"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
@@ -19,18 +20,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 )
 
-var (
-	roleSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,62}$`)
-	builtinRoleIDs  = map[string]bool{
-		rbac.RoleViewer: true, rbac.RoleAuthor: true, rbac.RoleDeveloper: true,
-		rbac.RoleReviewer: true, rbac.RoleAPIAdmin: true, rbac.RolePlatformAdmin: true, rbac.RoleAdmin: true,
-	}
-	validPermKeys = map[string]bool{
-		rbac.PermAPIRead: true, rbac.PermAPIEdit: true, rbac.PermAPIPropose: true, rbac.PermAPIApprove: true,
-		rbac.PermAPIActivate: true, rbac.PermAccessRequest: true, rbac.PermDatasourceManage: true,
-		rbac.PermConsumerManage: true, rbac.PermComponentManage: true, rbac.PermIAMManage: true,
-	}
-)
+var roleSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,62}$`)
 
 func redactUpstreamSecrets(rel store.ReleaseRecord) store.ReleaseRecord {
 	if len(rel.DefinitionJSON) == 0 {
@@ -236,14 +226,14 @@ func Import(ctx context.Context, st store.Store, actorID string, b *SnapshotBund
 	}
 	for _, rl := range b.Roles {
 		id := strings.ToLower(strings.TrimSpace(rl.ID))
-		if !roleSlugPattern.MatchString(id) || builtinRoleIDs[id] {
+		if !roleSlugPattern.MatchString(id) || governance.IsBuiltinRole(id) {
 			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Invalid or reserved role ID %q in snapshot bundle", rl.ID))
 		}
 		if len(rl.Permissions) == 0 {
 			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Role %q must declare at least one permission", rl.ID))
 		}
 		for _, p := range rl.Permissions {
-			if !validPermKeys[p] {
+			if !rbac.IsPermission(p) {
 				return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unknown permission key %q in role %q", p, rl.ID))
 			}
 		}

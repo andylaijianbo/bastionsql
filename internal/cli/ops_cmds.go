@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/bastionsql/bastionsql/internal/config"
-	"github.com/bastionsql/bastionsql/internal/kernel/bundle"
+	"github.com/bastionsql/bastionsql/internal/governance/bundle"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
