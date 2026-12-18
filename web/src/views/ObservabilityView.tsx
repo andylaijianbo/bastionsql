@@ -1,25 +1,38 @@
 import type { Notice } from "../components/ui";
-import { useMemo, useRef, useState, type ChangeEvent } from "react";
+import { Fragment, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Activity, Download, Search, ShieldAlert, ShieldCheck, Upload } from "lucide-react";
+import { Activity, ChevronRight, Download, Search, ShieldAlert, ShieldCheck, Upload } from "lucide-react";
 import { api, errorMessage } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import { formatDate } from "../i18n/format";
 import { observabilityReadPermissions, usePermissions } from "../components/permissions";
 import {
+  ActionButton,
   Badge,
   CopyButton,
   EmptyState,
   NoticeBanner,
   PageHeader,
   Panel,
-  btnSecondaryCls,
   inputCls,
   selectCls,
+  type BadgeTone,
 } from "../components/ui";
 import InvocationTrendsPanel from "./observability/InvocationTrendsPanel";
 import QueryError from "../components/QueryError";
+
+function outcomeLabelKey(outcome: string): "common.outcomes.allow" | "common.outcomes.deny" | "common.outcomes.error" | null {
+  const key = outcome === "denied" ? "deny" : outcome;
+  if (key === "allow" || key === "deny" || key === "error") return `common.outcomes.${key}`;
+  return null;
+}
+
+function outcomeTone(outcome: string): BadgeTone {
+  if (outcome === "allow") return "success";
+  if (outcome === "error") return "warning";
+  return "danger";
+}
 
 export default function ObservabilityView({ trace, onTraceChange }: { trace?: string; onTraceChange?: (id?: string) => void } = {}) {
   const { t, i18n } = useTranslation();
@@ -42,6 +55,8 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
   const [search, setSearch] = useState("");
   const [snapBusy, setSnapBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [expandedInv, setExpandedInv] = useState<string | null>(null);
+  const [expandedAudit, setExpandedAudit] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleExport = async () => {
@@ -107,19 +122,25 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
     });
   }, [invItems, outcomeFilter, channelFilter, search, traceQ.data, exact]);
 
+  const submitTrace = (e: FormEvent) => {
+    e.preventDefault();
+    if (lookup.trim()) changeTrace(lookup.trim());
+  };
+
   return (
     <div className="space-y-6">
       <QueryError queries={[invQ, audQ, traceQ]} />
 
       <PageHeader
         title={t("observability.title")}
-        subtitle={t("observability.subtitle")}
         actions={
           <>
-            {audQ.isSuccess && <Badge tone={verified ? "success" : "danger"} className="px-3 py-1.5 text-xs">
-              {verified ? <ShieldCheck className="h-3.5 w-3.5" /> : <ShieldAlert className="h-3.5 w-3.5" />}
-              {verified ? t("observability.chainVerified") : t("observability.chainTampered")}
-            </Badge>}
+            {audQ.isSuccess && (
+              <Badge tone={verified ? "success" : "danger"}>
+                {verified ? <ShieldCheck className="h-3.5 w-3.5" /> : <ShieldAlert className="h-3.5 w-3.5" />}
+                {verified ? t("observability.chainVerified") : t("observability.chainTampered")}
+              </Badge>
+            )}
             {canManageIAM && (
               <>
                 <input
@@ -129,182 +150,282 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
                   className="hidden"
                   onChange={(e) => void handleImportFile(e)}
                 />
-                <button
-                  type="button"
-                  disabled={snapBusy}
+                <ActionButton
+                  variant="secondary"
+                  pending={snapBusy}
                   onClick={() => fileInputRef.current?.click()}
-                  className={btnSecondaryCls}
                 >
                   <Upload className="h-3.5 w-3.5" />
                   {t("observability.importSnapshot")}
-                </button>
-                <button
-                  type="button"
-                  disabled={snapBusy}
-                  onClick={() => void handleExport()}
-                  className={btnSecondaryCls}
-                >
+                </ActionButton>
+                <ActionButton variant="secondary" onClick={() => handleExport()}>
                   <Download className="h-3.5 w-3.5" />
                   {t("observability.exportSnapshot")}
-                </button>
+                </ActionButton>
               </>
             )}
           </>
         }
       />
 
-      {canRead && <div className="space-y-3"><button type="button" aria-expanded={showTrends} className={btnSecondaryCls} onClick={() => setShowTrends(!showTrends)}>{t("ops.trends")}</button>
-        {showTrends && <InvocationTrendsPanel />}
-      </div>}
       {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
 
-      {/* Telemetry Summary Strip */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {/* Telemetry summary */}
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--border-subtle)] lg:grid-cols-4">
         <StatTile label={t("observability.totalCalls")} value={String(stats.total)} />
-        <StatTile label={t("observability.allowRate")} value={stats.allowRate === null ? t("workbench.noCalls") : `${stats.allowRate}%`} />
-        <StatTile label={t("observability.avgLatency")} value={`${stats.avgMs} ms`} />
+        <StatTile label={t("observability.allowRate")} value={stats.allowRate === null ? "—" : `${stats.allowRate}%`} />
+        <StatTile label={t("observability.avgLatency")} value={stats.total > 0 ? `${stats.avgMs} ms` : "—"} />
         <StatTile label={t("observability.auditEntries")} value={String(auditItems.length)} />
       </div>
 
-      {canRead && <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (lookup.trim()) changeTrace(lookup.trim()); }}>
-        <label className="text-xs">{t("diagnostics.trace")}<input value={lookup} onChange={(e) => setLookup(e.target.value)} className={inputCls} /></label>
-        <button type="submit" disabled={!lookup.trim()} className={btnSecondaryCls}>{t("diagnostics.find")}</button>
-        {exact && <button type="button" className={btnSecondaryCls} onClick={() => changeTrace("")}>{t("diagnostics.recent")}</button>}
-      </form>}
-      {/* Filter Bar */}
-      {!exact && <div className="flex flex-wrap items-center gap-3">
-        <select value={outcomeFilter} onChange={(e) => setOutcomeFilter(e.target.value)} className={selectCls}>
-          <option value="ALL">{t("observability.outcomeAll")}</option>
-          <option value="allow">allow</option>
-          <option value="deny">deny</option>
-          <option value="error">error</option>
-        </select>
-        <select value={channelFilter} onChange={(e) => setChannelFilter(e.target.value)} className={selectCls}>
-          <option value="ALL">{t("observability.channelAll")}</option>
-          <option value="http">http</option>
-          <option value="mcp">mcp</option>
-        </select>
-        <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t("observability.searchInvocations")}
-            className={`${inputCls} pl-8`}
-          />
+      {canRead && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {exact ? (
+                <ActionButton variant="secondary" onClick={() => changeTrace("")}>
+                  {t("diagnostics.recent")}
+                </ActionButton>
+              ) : (
+                <>
+                  <select
+                    aria-label={t("observability.colOutcome")}
+                    value={outcomeFilter}
+                    onChange={(e) => setOutcomeFilter(e.target.value)}
+                    className={selectCls}
+                  >
+                    <option value="ALL">{t("observability.outcomeAll")}</option>
+                    <option value="allow">{t("common.outcomes.allow")}</option>
+                    <option value="deny">{t("common.outcomes.deny")}</option>
+                    <option value="error">{t("common.outcomes.error")}</option>
+                  </select>
+                  <select
+                    aria-label={t("observability.channel")}
+                    value={channelFilter}
+                    onChange={(e) => setChannelFilter(e.target.value)}
+                    className={selectCls}
+                  >
+                    <option value="ALL">{t("observability.channelAll")}</option>
+                    <option value="http">http</option>
+                    <option value="mcp">mcp</option>
+                  </select>
+                  <div className="relative w-48">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                    <input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      aria-label={t("observability.searchInvocations")}
+                      placeholder={t("observability.searchInvocations")}
+                      className={`${inputCls} py-1.5 pl-8`}
+                    />
+                  </div>
+                </>
+              )}
+              <form onSubmit={submitTrace} className="flex items-center gap-2">
+                <input
+                  value={lookup}
+                  onChange={(e) => setLookup(e.target.value)}
+                  aria-label={t("diagnostics.trace")}
+                  placeholder={t("diagnostics.trace")}
+                  className={`${inputCls} w-44 py-1.5 font-mono`}
+                />
+                <ActionButton type="submit" variant="secondary" className="shrink-0 whitespace-nowrap" disabled={!lookup.trim()}>
+                  {t("diagnostics.find")}
+                </ActionButton>
+              </form>
+            </div>
+            <ActionButton
+              variant="secondary"
+              className="shrink-0 whitespace-nowrap"
+              aria-expanded={showTrends}
+              onClick={() => setShowTrends((open) => !open)}
+            >
+              {t("ops.trends")}
+            </ActionButton>
+          </div>
+          {showTrends && <InvocationTrendsPanel />}
         </div>
-      </div>}
+      )}
 
-      <div className="grid gap-6 xl:grid-cols-2">
-        {/* Invocations Table */}
-        <Panel
-          title={exact
-            ? t("diagnostics.results", { trace: exact, count: filteredInv.length })
-            : t("observability.invocationsTitle", { count: filteredInv.length })}
-          noPad
-        >
-          {filteredInv.length > 0 ? (
-            <div className="max-h-[440px] overflow-auto">
-              <table className="w-full border-collapse text-left font-mono text-xs">
-                <thead className="sticky top-0 bg-[var(--bg-inset)]">
-                  <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
-                    <th className="px-3.5 py-2.5 font-medium">{t("observability.colEndpoint")}</th>
-                    <th className="px-3.5 py-2.5 font-medium">{t("observability.colOutcome")}</th>
-                    <th className="px-3.5 py-2.5 font-medium">{t("observability.colMetrics")}</th>
-                    <th className="px-3.5 py-2.5 font-medium">{t("observability.colTrace")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredInv.map((inv) => (
-                    <tr
-                      key={inv.id}
-                      className="border-b border-[var(--border-subtle)]/60 last:border-b-0 hover:bg-[var(--bg-hover)]"
-                    >
-                      <td className="px-3.5 py-2">
-                        <div className="font-semibold text-[var(--text-primary)]">{inv.apiId}</div>
-                        <div className="text-xs text-[var(--text-muted)]">{`${inv.channel} | ${inv.environment} v${inv.releaseNo}`}{inv.consumerId && ` · ${inv.consumerId}`}</div>
-                      </td>
-                      <td className="px-3.5 py-2">
-                        <Badge tone={inv.outcome === "allow" ? "success" : "danger"}>
-                          {inv.errorCode ? `${inv.outcome} (${inv.errorCode})` : inv.outcome}
-                        </Badge>
-                      </td>
-                      <td className="tabular-nums px-3.5 py-2 text-[var(--text-secondary)]">
-                        {`${inv.rowCount} rows | ${inv.durationMs}ms`}
-                      </td>
-                      <td className="px-3.5 py-2">
-                        <div className="flex items-center gap-1.5">
-                          <span className="max-w-[110px] truncate text-[var(--text-muted)]">{inv.traceId}</span>
-                          <CopyButton value={inv.traceId} />
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="p-4">
-              <EmptyState icon={<Activity className="h-5 w-5" />} title={t(exact && traceQ.isLoading ? "common.loading" : exact ? "diagnostics.noTrace" : "common.noData")} />
-            </div>
-          )}
-        </Panel>
+      {/* Invocations */}
+      <Panel
+        title={exact
+          ? t("diagnostics.results", { trace: exact, count: filteredInv.length })
+          : t("observability.invocationsTitle", { count: filteredInv.length })}
+        noPad
+      >
+        {filteredInv.length > 0 ? (
+          <div className="max-h-[440px] overflow-auto">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead className="sticky top-0 z-10 bg-[var(--bg-inset)]">
+                <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
+                  <th className="w-8 px-3 py-2.5"><span className="sr-only">{t("observability.details")}</span></th>
+                  <th className="px-2 py-2.5 font-medium">{t("observability.colEndpoint")}</th>
+                  <th className="px-3 py-2.5 font-medium">{t("observability.colOutcome")}</th>
+                  <th className="px-3 py-2.5 font-medium">{t("observability.colMetrics")}</th>
+                  <th className="px-3 py-2.5 font-medium">{t("observability.colTrace")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredInv.map((inv) => {
+                  const open = expandedInv === inv.id;
+                  const labelKey = outcomeLabelKey(inv.outcome);
+                  const label = labelKey ? t(labelKey) : inv.outcome;
+                  return (
+                    <Fragment key={inv.id}>
+                      <tr className="border-b border-[var(--border-subtle)]/60 hover:bg-[var(--bg-hover)]">
+                        <td className="py-2 pl-3 pr-0 align-baseline">
+                          <button
+                            type="button"
+                            aria-expanded={open}
+                            aria-label={t("observability.detailFor", { id: inv.apiId })}
+                            onClick={() => setExpandedInv(open ? null : inv.id)}
+                            className="rounded p-0.5 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                          >
+                            <ChevronRight className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
+                          </button>
+                        </td>
+                        <td className="px-2 py-2">
+                          <div className="font-semibold text-[var(--text-primary)]">{inv.apiId}</div>
+                          <div className="text-[var(--text-muted)]">{inv.channel}</div>
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge tone={outcomeTone(inv.outcome)}>{label}</Badge>
+                            {inv.errorCode && <span className="font-mono text-[var(--text-muted)]">{inv.errorCode}</span>}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-[var(--text-secondary)]">
+                          <div className="flex items-baseline gap-1.5 whitespace-nowrap tabular-nums">
+                            <span>{t("common.rowCount", { count: inv.rowCount })}</span>
+                            <span className="text-[var(--text-muted)]">·</span>
+                            <span>{inv.durationMs} ms</span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="max-w-[110px] truncate font-mono text-[var(--text-muted)]" title={inv.traceId}>{inv.traceId}</span>
+                            <CopyButton value={inv.traceId} />
+                          </div>
+                        </td>
+                      </tr>
+                      {open && (
+                        <tr className="border-b border-[var(--border-subtle)]/60 bg-[var(--bg-inset)]">
+                          <td />
+                          <td colSpan={4} className="px-3 pb-3 pt-1">
+                            <dl className="grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                              <Detail label={t("observability.colTime")} value={formatDate(inv.createdAt, i18n.language)} />
+                              <Detail label={t("observability.channel")} value={inv.channel} />
+                              <Detail label={t("common.environment")} value={`${inv.environment} · v${inv.releaseNo}`} />
+                              <Detail label={t("observability.consumer")} value={inv.consumerId || "—"} />
+                            </dl>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="p-4">
+            <EmptyState icon={<Activity className="h-5 w-5" />} title={t(exact && traceQ.isLoading ? "common.loading" : exact ? "diagnostics.noTrace" : "common.noData")} />
+          </div>
+        )}
+      </Panel>
 
-        {/* Audit Hash Chain Ledger */}
-        <Panel title={t("observability.auditTitle", { count: auditItems.length })}>
-          {canRead && <div className="mb-3 space-y-2 text-xs">
-            <button type="button" className={btnSecondaryCls} disabled={reconciliation.isFetching} onClick={() => void reconciliation.refetch()}>{t("ops.reconcile")}</button>
-            <QueryError queries={[reconciliation]} />
-            {reconciliation.isSuccess && <div role="status">
+      {/* Audit ledger */}
+      <Panel
+        title={t("observability.auditTitle", { count: auditItems.length })}
+        action={canRead && (
+          <ActionButton variant="secondary" pending={reconciliation.isFetching} onClick={() => reconciliation.refetch()}>
+            {t("ops.reconcile")}
+          </ActionButton>
+        )}
+        noPad
+      >
+        {canRead && reconciliation.isSuccess && (
+          <div role="status" className="space-y-1.5 border-b border-[var(--border-subtle)] px-4 py-3 text-xs text-[var(--text-secondary)]">
+            <div>
               {t("ops.auditGaps", { count: reconciliation.data.missingGovernanceAudit.length })} · {formatDate(reconciliation.data.verifiedAt, i18n.language)}
-              <ul>{reconciliation.data.missingGovernanceAudit.map(row => <li key={row.action + row.resource}>{row.action} · {row.resource}</li>)}</ul>
-            </div>}
-          </div>}
-          {auditItems.length > 0 ? (
-            <div className="max-h-[416px] space-y-2.5 overflow-y-auto pr-1 font-mono text-xs">
-              {auditItems.map((ev) => (
-                <div
-                  key={ev.seq}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Badge tone="accent">{`#${ev.seq}`}</Badge>
-                      <span className="font-semibold text-[var(--text-primary)]">{ev.action}</span>
-                    </div>
-                    <div className="whitespace-nowrap text-right">
-                      <div className="text-[var(--text-secondary)]">{ev.actorId}</div>
-                      <div className="tabular-nums text-xs text-[var(--text-muted)]">
-                        {formatDate(ev.createdAt, i18n.language)}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-1.5 text-[var(--text-secondary)]">
-                    {`${ev.resourceType}:${ev.resourceId}`}
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-between gap-2">
-                    <span className="truncate text-xs text-[var(--text-muted)]">{`hmac=${ev.eventHash}`}</span>
-                    <CopyButton value={ev.eventHash} />
-                  </div>
-                </div>
-              ))}
             </div>
-          ) : (
+            {reconciliation.data.missingGovernanceAudit.length > 0 && (
+              <ul className="list-inside list-disc space-y-0.5 font-mono text-[var(--text-primary)]">
+                {reconciliation.data.missingGovernanceAudit.map((row) => (
+                  <li key={row.action + row.resource}>{row.action} · {row.resource}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        {canRead && <QueryError queries={[reconciliation]} />}
+        {auditItems.length > 0 ? (
+          <div className="max-h-[440px] divide-y divide-[var(--border-subtle)] overflow-y-auto">
+            {auditItems.map((ev) => {
+              const open = expandedAudit === ev.seq;
+              return (
+                <div key={ev.seq}>
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => setExpandedAudit(open ? null : ev.seq)}
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-xs transition hover:bg-[var(--bg-hover)]"
+                  >
+                    <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform ${open ? "rotate-90" : ""}`} />
+                    <span className="min-w-0 flex-1 truncate font-mono font-semibold text-[var(--text-primary)]">{ev.action}</span>
+                    <span className="w-24 shrink-0 truncate text-right text-[var(--text-secondary)] sm:w-36" title={ev.actorId}>{ev.actorId}</span>
+                    <span className="shrink-0 whitespace-nowrap tabular-nums text-[var(--text-muted)]">
+                      {formatDate(ev.createdAt, i18n.language, "short")}
+                    </span>
+                  </button>
+                  {open && (
+                    <div className="border-t border-[var(--border-subtle)]/60 bg-[var(--bg-inset)] py-3 pl-10 pr-4">
+                      <dl className="grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
+                        <Detail label={t("observability.seq")} value={`#${ev.seq}`} />
+                        <Detail label={t("observability.resource")} value={`${ev.resourceType}:${ev.resourceId}`} />
+                        <Detail label={t("observability.actor")} value={ev.actorId} />
+                        <Detail label={t("observability.eventId")} value={ev.eventId} />
+                        <Detail label={t("observability.colTime")} value={formatDate(ev.createdAt, i18n.language)} />
+                        {ev.summary && <Detail label={t("observability.summary")} value={ev.summary} mono={false} />}
+                        <div className="min-w-0 sm:col-span-2">
+                          <dt className="text-[var(--text-muted)]">{t("observability.eventHash")}</dt>
+                          <dd className="mt-0.5 flex items-center gap-2 font-mono text-[var(--text-primary)]">
+                            <span className="min-w-0 flex-1 break-all">{ev.eventHash}</span>
+                            <CopyButton value={ev.eventHash} />
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="p-4">
             <EmptyState icon={<ShieldCheck className="h-5 w-5" />} title={t("common.noData")} />
-          )}
-        </Panel>
-      </div>
+          </div>
+        )}
+      </Panel>
     </div>
   );
 }
 
 function StatTile({ label, value }: { label: string; value: string }) {
   return (
-    <div
-      className="shadow-[var(--shadow-card)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5"
-    >
+    <div className="bg-[var(--bg-surface)] px-4 py-3">
       <div className="text-xs font-medium text-[var(--text-secondary)]">{label}</div>
-      <div className="tabular-nums mt-1.5 text-2xl font-semibold tracking-tight text-[var(--text-primary)]">{value}</div>
+      <div className="tabular-nums mt-1 text-xl font-semibold tracking-tight text-[var(--text-primary)]">{value}</div>
+    </div>
+  );
+}
+
+function Detail({ label, value, mono = true }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[var(--text-muted)]">{label}</dt>
+      <dd className={`mt-0.5 break-all text-[var(--text-primary)] ${mono ? "font-mono" : ""}`}>{value}</dd>
     </div>
   );
 }

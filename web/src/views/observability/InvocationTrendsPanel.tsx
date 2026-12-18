@@ -6,11 +6,13 @@ import { workbench, type TrendPoint } from "../../api/workbench";
 import { queryKeys } from "../../api/queryKeys";
 import EnvironmentSelect from "../../components/EnvironmentSelect";
 import QueryError from "../../components/QueryError";
-import { Panel, btnSecondaryCls, inputCls, selectCls } from "../../components/ui";
+import { ActionButton, Panel, inputCls, selectCls } from "../../components/ui";
 
 function failureRate(point: TrendPoint) {
   return point.calls ? `${Number((100 * point.failures / point.calls).toFixed(2))}%` : "—";
 }
+
+const filterLabelCls = "inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-medium text-[var(--text-secondary)]";
 
 export default function InvocationTrendsPanel() {
   const { t } = useTranslation();
@@ -31,26 +33,76 @@ export default function InvocationTrendsPanel() {
   const total = q.data?.total;
   const denials = Object.entries(q.data?.denials || {}).sort((a,b) => b[1] - a[1]);
   return <Panel title={t("ops.trends")}>
-    <form onSubmit={apply} className="flex flex-wrap items-end gap-3 text-xs">
+    <form onSubmit={apply} className="flex flex-wrap items-end gap-3">
       <EnvironmentSelect value={env} onChange={setEnv} />
-      <label>{t("ops.window")}<select className={selectCls} value={days} onChange={(e) => setDays(Number(e.target.value))}>
-        {[7, 30].map(n => <option key={n} value={n}>{t("ops.days", {count:n})}</option>)}</select></label>
-      <label>{t("ops.apiId")}<input className={inputCls} value={filter.apiId} onChange={e => setFilter({...filter, apiId:e.target.value})} /></label>
-      <label>{t("ops.applicationId")}<input className={inputCls} value={filter.consumerId} onChange={e => setFilter({...filter, consumerId:e.target.value})} /></label>
-      <button className={btnSecondaryCls}>{t("ops.apply")}</button>
+      <label className={filterLabelCls}>
+        {t("ops.window")}
+        <select className={selectCls} value={days} onChange={(e) => setDays(Number(e.target.value))}>
+          {[7, 30].map(n => <option key={n} value={n}>{t("ops.days", { count: n })}</option>)}
+        </select>
+      </label>
+      <label className={filterLabelCls}>
+        {t("ops.apiId")}
+        <input className={`${inputCls} w-36 py-1.5`} value={filter.apiId} onChange={e => setFilter({...filter, apiId:e.target.value})} />
+      </label>
+      <label className={filterLabelCls}>
+        {t("ops.applicationId")}
+        <input className={`${inputCls} w-36 py-1.5`} value={filter.consumerId} onChange={e => setFilter({...filter, consumerId:e.target.value})} />
+      </label>
+      <ActionButton type="submit" variant="secondary" pending={q.isFetching}>{t("ops.apply")}</ActionButton>
     </form>
     <QueryError queries={[q]} />
-    {q.isLoading && <p>{t("common.loading")}</p>}
-    {q.data?.incomplete && <p role="status" className="text-sm text-[var(--warning-fg)]">{t("ops.flags.incomplete")}</p>}
-    {total && <div className="mt-4 space-y-3">
-      <dl className="grid grid-cols-3 gap-3">{[[t("ops.calls"),total.calls],[t("ops.failureRate"),failureRate(total)],[t("ops.p95"),total.p95Ms == null ? "—" : total.p95Ms + " ms"]].map(([label,value]) =>
-        <div key={label} className="rounded-lg bg-[var(--bg-inset)] p-3"><dt className="text-xs">{label}</dt><dd className="text-lg font-semibold tabular-nums">{value}</dd></div>)}</dl>
-      {total.calls ? <div className="overflow-x-auto"><table className="w-full text-left text-xs tabular-nums"><thead><tr>
-        {[t("ops.date"),t("ops.calls"),t("ops.failureRate"),t("ops.p95")].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
-        <tbody>{q.data?.days.map(p => <tr key={p.day} className="border-t border-[var(--border-subtle)]">
-          <td className="p-2">{p.day}</td><td className="p-2">{p.calls}</td><td className="p-2">{failureRate(p)}</td><td className="p-2">{p.p95Ms == null ? "—" : p.p95Ms + " ms"}</td>
-        </tr>)}</tbody></table></div> : <p className="text-sm">{t("ops.noCalls")}</p>}
-      {!!denials.length && <div className="text-xs"><strong>{t("ops.denials")}</strong><ul>{denials.map(([reason,count]) => <li key={reason}>{reason} · {count}</li>)}</ul></div>}
+    {q.isLoading && <p className="mt-4 text-xs text-[var(--text-secondary)]">{t("common.loading")}</p>}
+    {q.data?.incomplete && <p role="status" className="mt-3 text-xs text-[var(--warning-fg)]">{t("ops.flags.incomplete")}</p>}
+    {total && <div className="mt-4 space-y-4">
+      <dl className="grid grid-cols-3 gap-px overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--border-subtle)]">
+        {[
+          [t("ops.calls"), String(total.calls)],
+          [t("ops.failureRate"), failureRate(total)],
+          [t("ops.p95"), total.p95Ms == null ? "—" : `${total.p95Ms} ms`],
+        ].map(([label, value]) => (
+          <div key={label} className="bg-[var(--bg-surface)] px-3 py-2.5">
+            <dt className="text-xs text-[var(--text-secondary)]">{label}</dt>
+            <dd className="tabular-nums mt-0.5 text-lg font-semibold text-[var(--text-primary)]">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {total.calls ? (
+        <div className="overflow-x-auto rounded-lg border border-[var(--border-subtle)]">
+          <table className="w-full text-left text-xs tabular-nums">
+            <thead className="bg-[var(--bg-inset)] text-[var(--text-muted)]">
+              <tr>
+                {[t("ops.date"), t("ops.calls"), t("ops.failureRate"), t("ops.p95")].map(h => (
+                  <th key={h} className="px-3 py-2 font-medium">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {q.data?.days.map(p => (
+                <tr key={p.day} className="border-t border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                  <td className="px-3 py-1.5 font-mono">{p.day}</td>
+                  <td className="px-3 py-1.5">{p.calls}</td>
+                  <td className="px-3 py-1.5">{failureRate(p)}</td>
+                  <td className="px-3 py-1.5">{p.p95Ms == null ? "—" : `${p.p95Ms} ms`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <p className="text-xs text-[var(--text-secondary)]">{t("ops.noCalls")}</p>}
+      {!!denials.length && (
+        <div className="text-xs">
+          <div className="mb-1 font-medium text-[var(--text-secondary)]">{t("ops.denials")}</div>
+          <ul className="space-y-0.5 font-mono text-[var(--text-primary)]">
+            {denials.map(([reason, count]) => (
+              <li key={reason} className="flex justify-between gap-4">
+                <span>{reason}</span>
+                <span className="tabular-nums text-[var(--text-secondary)]">{count}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>}
   </Panel>;
 }

@@ -3,17 +3,18 @@ import type { Notice } from "../components/ui";
 import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, Database, KeyRound, Plus, Search, Table2, XCircle } from "lucide-react";
+import { CheckCircle2, Database, Plus, Search, Table2, XCircle } from "lucide-react";
 import { api, errorMessage, isReleaseEnvironment, type ReleaseEnvironment, type SchemaIntrospection } from "../api/client";
 import { EnvironmentOptions } from "../components/EnvironmentSelect";
 import { queryKeys } from "../api/queryKeys";
 import {
+  ActionButton,
   Badge,
   EmptyState,
   NoticeBanner,
   PageHeader,
   Panel,
-  btnPrimaryCls,
+  Sheet,
   btnSecondaryCls,
   fieldLabelCls,
   inputCls,
@@ -34,6 +35,9 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
   const dsQ = useQuery(queries.datasources());
   const datasources = dsQ.data?.items || [];
 
+  const [addOpen, setAddOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [dialect, setDialect] = useState("postgres");
   const [dsn, setDsn] = useState("");
@@ -44,17 +48,31 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; latencyMs: number; error?: string }>>({});
   const [notice, setNotice] = useState<Notice | null>(null);
 
+  const openAdd = () => {
+    setFormError(null);
+    setAddOpen(true);
+  };
+
+  const closeAdd = () => {
+    setAddOpen(false);
+    setFormError(null);
+  };
+
   const handleAdd = async (e: FormEvent) => {
     e.preventDefault();
-    setNotice(null);
+    setFormError(null);
+    setSaving(true);
     try {
       await api.createDatasource({ name, dialect, dsn, environment: env });
       setName("");
       setDsn("");
+      setAddOpen(false);
       setNotice({ kind: "ok", text: t("datasources.addedNotice") });
       await qc.invalidateQueries({ queryKey: queryKeys.datasources });
     } catch (err) {
-      setNotice({ kind: "err", text: errorMessage(err) });
+      setFormError(errorMessage(err));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -66,7 +84,6 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
     } catch (err) {
       const msg = errorMessage(err);
       setTestResults((prev) => ({ ...prev, [id]: { ok: false, latencyMs: 0, error: msg } }));
-      setNotice({ kind: "err", text: msg });
     }
   };
 
@@ -94,7 +111,15 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t("datasources.title")} subtitle={t("datasources.subtitle")} />
+      <PageHeader
+        title={t("datasources.title")}
+        actions={
+          <ActionButton variant="primary" onClick={openAdd}>
+            <Plus className="h-3.5 w-3.5" />
+            {t("datasources.addBtn")}
+          </ActionButton>
+        }
+      />
 
       <QueryError queries={[dsQ]} />
 
@@ -110,7 +135,7 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
                 className="shadow-[var(--shadow-card)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-fg)]">
                       <Database className="h-4 w-4" />
                     </div>
@@ -120,98 +145,44 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
                         <Badge tone="accent">{ds.dialect}</Badge>
                         <Badge tone="neutral">{ds.environment}</Badge>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-2.5 text-xs text-[var(--text-muted)]">
-                        <span className="font-mono">{ds.id}</span>
-                        <Badge tone="success">
-                          <KeyRound className="h-3 w-3" />
-                          AES-256-GCM
-                        </Badge>
-                      </div>
+                      <div className="mt-0.5 font-mono text-xs text-[var(--text-muted)]">{ds.id}</div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <button type="button" onClick={() => void handleTest(ds.id)} className={btnSecondaryCls}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {tr && (
+                      <span
+                        role="status"
+                        className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                          tr.ok ? "text-[var(--success-fg)]" : "text-[var(--danger-fg)]"
+                        }`}
+                      >
+                        {tr.ok ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span className="font-mono tabular-nums">
+                          {tr.ok ? t("datasources.testOk", { ms: tr.latencyMs }) : tr.error}
+                        </span>
+                      </span>
+                    )}
+                    <ActionButton variant="secondary" onClick={() => handleTest(ds.id)}>
                       {t("datasources.testBtn")}
-                    </button>
-                    <button type="button" onClick={() => void handleBrowse(ds.id)} className={btnPrimaryCls}>
+                    </ActionButton>
+                    <ActionButton variant="secondary" onClick={() => handleBrowse(ds.id)}>
                       <Search className="h-3.5 w-3.5" />
                       {t("datasources.schemaBtn")}
-                    </button>
+                    </ActionButton>
                   </div>
                 </div>
-
-                {tr && (
-                  <div
-                    className={`mt-3 flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-xs ${
-                      tr.ok
-                        ? "border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-fg)]"
-                        : "border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-fg)]"
-                    }`}
-                  >
-                    {tr.ok ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
-                    <span className="tabular-nums">{tr.ok ? `OK (${tr.latencyMs} ms)` : tr.error}</span>
-                  </div>
-                )}
               </div>
             );
           })}
 
-          <Panel
-            title={
-              <span className="inline-flex items-center gap-1.5">
-                <Plus className="h-3.5 w-3.5" />
-                {t("datasources.addTitle")}
-              </span>
-            }
-          >
-            <form onSubmit={handleAdd} className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div>
-                  <label htmlFor="ds-name" className={fieldLabelCls}>{t("datasources.nameLabel")}</label>
-                  <input
-                    id="ds-name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="commerce-prod"
-                    required
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="ds-dialect" className={fieldLabelCls}>{t("datasources.dialectLabel")}</label>
-                  <select id="ds-dialect" value={dialect} onChange={(e) => setDialect(e.target.value)} className={`${selectCls} w-full`}>
-                    <option value="postgres">postgres</option>
-                    <option value="mysql">mysql</option>
-                    <option value="sqlite">sqlite</option>
-                    <option value="http_upstream">http_upstream</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="ds-env" className={fieldLabelCls}>{t("datasources.envLabel")}</label>
-                  <select id="ds-env" value={env} onChange={(e) => setEnv(e.target.value)} className={`${selectCls} w-full`}>
-                    <EnvironmentOptions />
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label htmlFor="ds-dsn" className={fieldLabelCls}>{t("datasources.dsnLabel")}</label>
-                <input
-                  id="ds-dsn"
-                  value={dsn}
-                  onChange={(e) => setDsn(e.target.value)}
-                  placeholder="postgres://user:pass@host:5432/db"
-                  required
-                  className={`${inputCls} font-mono`}
-                />
-              </div>
-              <div className="flex justify-end">
-                <button type="submit" className={btnPrimaryCls}>
-                  {t("common.save")}
-                </button>
-              </div>
-            </form>
-          </Panel>
+          {!dsQ.isLoading && datasources.length === 0 && (
+            <EmptyState icon={<Database className="h-5 w-5" />} title={t("datasources.empty")} />
+          )}
         </div>
 
         {/* Sticky Schema Explorer */}
@@ -251,7 +222,7 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
                         {tbl.schema}.{tbl.name}
                       </span>
                       <span className="tabular-nums text-xs text-[var(--text-muted)]">
-                        {tbl.columns.length} {t("datasources.columnsCount")}
+                        {t("datasources.columnCount", { count: tbl.columns.length })}
                       </span>
                     </div>
                     {editingTable === JSON.stringify([tbl.schema, tbl.name]) && selectedDS
@@ -282,14 +253,63 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
               </div>
             </div>
           ) : (
-            <EmptyState
-              icon={<Database className="h-5 w-5" />}
-              title={t("datasources.schemaTitle")}
-              description={t("datasources.selectPrompt")}
-            />
+            <EmptyState icon={<Database className="h-5 w-5" />} title={t("datasources.schemaEmpty")} />
           )}
         </Panel>
       </div>
+
+      <Sheet open={addOpen} onClose={closeAdd} title={t("datasources.addTitle")}>
+        <form onSubmit={handleAdd} className="space-y-4">
+          {formError && <NoticeBanner kind="err" text={formError} />}
+          <div>
+            <label htmlFor="ds-name" className={fieldLabelCls}>{t("datasources.nameLabel")}</label>
+            <input
+              id="ds-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="commerce-prod"
+              required
+              className={inputCls}
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="ds-dialect" className={fieldLabelCls}>{t("datasources.dialectLabel")}</label>
+              <select id="ds-dialect" value={dialect} onChange={(e) => setDialect(e.target.value)} className={`${selectCls} w-full`}>
+                <option value="postgres">postgres</option>
+                <option value="mysql">mysql</option>
+                <option value="sqlite">sqlite</option>
+                <option value="http_upstream">http_upstream</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="ds-env" className={fieldLabelCls}>{t("datasources.envLabel")}</label>
+              <select id="ds-env" value={env} onChange={(e) => setEnv(e.target.value)} className={`${selectCls} w-full`}>
+                <EnvironmentOptions />
+              </select>
+            </div>
+          </div>
+          <div>
+            <label htmlFor="ds-dsn" className={fieldLabelCls}>{t("datasources.dsnLabel")}</label>
+            <input
+              id="ds-dsn"
+              value={dsn}
+              onChange={(e) => setDsn(e.target.value)}
+              placeholder="postgres://user:pass@host:5432/db"
+              required
+              className={`${inputCls} font-mono`}
+            />
+          </div>
+          <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
+            <button type="button" onClick={closeAdd} className={btnSecondaryCls}>
+              {t("common.cancel")}
+            </button>
+            <ActionButton type="submit" variant="primary" pending={saving}>
+              {t("common.save")}
+            </ActionButton>
+          </div>
+        </form>
+      </Sheet>
     </div>
   );
 }

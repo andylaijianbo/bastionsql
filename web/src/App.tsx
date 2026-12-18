@@ -273,7 +273,6 @@ function AuthenticatedShell({
           navGroups={navGroups}
           activeTab={activeTab}
           account={account}
-          role={sysQ.data?.role || "all"}
           onNavigate={navigate}
           onCloseMobile={() => mobileDrawer.current?.close()}
           onLogout={() => void handleLogout()}
@@ -288,7 +287,6 @@ function AuthenticatedShell({
           navGroups={navGroups}
           activeTab={activeTab}
           account={account}
-          role={sysQ.data?.role || "all"}
           onNavigate={navigate}
           onCloseMobile={() => mobileDrawer.current?.close()}
           onLogout={() => void handleLogout()}

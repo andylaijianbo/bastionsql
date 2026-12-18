@@ -42,11 +42,7 @@ export default function TopBar({
         >
           <Menu className="h-4 w-4" />
         </button>
-        <div className="flex min-w-0 items-center gap-2 text-xs">
-          <span className="hidden text-[var(--text-muted)] sm:inline">BastionSQL</span>
-          <span className="hidden text-[var(--text-muted)] sm:inline">/</span>
-          <span className="truncate font-semibold text-[var(--text-primary)]" title={activeNavLabel}>{activeNavLabel}</span>
-        </div>
+        <span className="truncate text-xs font-semibold text-[var(--text-primary)]" title={activeNavLabel}>{activeNavLabel}</span>
       </div>
 
       <div className="flex shrink-0 items-center gap-1 sm:gap-2">

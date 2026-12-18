@@ -157,16 +157,16 @@ describe("frontend architecture constraints", () => {
       expect(i18n.t("components.listTitle", { count: 2 })).toBe("Components (2)");
       expect(i18n.t("catalogExt.deprecatedBadgeSunset", { prefix: i18n.t("catalogExt.sunsetPrefix"), date: "2027-01-01" }))
         .toBe("Deprecated (Sunset: 2027-01-01)");
-      expect(i18n.t("iam.tabUsers")).toBe("Users & Tokens");
-      expect(i18n.t("iam.usersListTitle", { count: 2 })).toBe("Users & Tokens (2)");
+      expect(i18n.t("iam.tabUsers")).toBe("Users");
+      expect(i18n.t("iam.usersListTitle", { count: 2 })).toBe("Users (2)");
       expect(i18n.t("studioExt.paramsPanelTitle")).toBe("Parameters");
 
       await i18n.changeLanguage("zh");
       expect(i18n.t("notices.revoked", { id: "cred-9" })).toBe("已吊销: cred-9");
       expect(i18n.t("workbench.maskedField", { mask: "email" })).toBe("脱敏 (email)");
       expect(i18n.t("studioExt.tabParams", { count: 1 })).toBe("参数 (1)");
-      expect(i18n.t("iam.tabUsers")).toBe("用户与令牌");
-      expect(i18n.t("iam.usersListTitle", { count: 2 })).toBe("用户与令牌 (2)");
+      expect(i18n.t("iam.tabUsers")).toBe("用户");
+      expect(i18n.t("iam.usersListTitle", { count: 2 })).toBe("用户（2）");
       expect(i18n.t("studioExt.paramsPanelTitle")).toBe("参数");
     } finally {
       await i18n.changeLanguage("en");

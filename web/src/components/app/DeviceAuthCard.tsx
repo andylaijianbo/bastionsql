@@ -1,9 +1,8 @@
 import type { Notice } from "../ui";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyRound } from "lucide-react";
 import { api, errorMessage } from "../../api/client";
-import { NoticeBanner, Panel, btnPrimaryCls, btnSecondaryCls, fieldLabelCls, inputCls } from "../ui";
+import { ActionButton, NoticeBanner, Panel, fieldLabelCls, inputCls } from "../ui";
 
 interface DeviceAuthCardProps {
   initialCode: string;
@@ -26,43 +25,40 @@ export default function DeviceAuthCard({ initialCode, onReturn }: DeviceAuthCard
   };
 
   return (
-    <div className="mx-auto max-w-lg py-8">
+    <div className="mx-auto max-w-md py-8">
       <Panel title={t("deviceAuth.title")}>
         <div className="space-y-4">
-          <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{t("deviceAuth.subtitle")}</p>
           {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
           <div>
-            <label className={fieldLabelCls}>
+            <label htmlFor="device-code" className={fieldLabelCls}>
               {t("deviceAuth.codeLabel")}
             </label>
             <input
+              id="device-code"
               value={code}
               onChange={(e) => setCode(e.target.value.toUpperCase())}
               placeholder={t("deviceAuth.codePlaceholder")}
-              className={`${inputCls} font-mono text-sm tracking-wider`}
+              className={`${inputCls} py-2.5 font-mono text-sm tracking-wider`}
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
+            <ActionButton
+              variant="primary"
               disabled={!code.trim()}
-              onClick={() => void decide(true)}
-              className={btnPrimaryCls}
+              onClick={() => decide(true)}
             >
-              <KeyRound className="h-3.5 w-3.5" />
               {t("deviceAuth.approveBtn")}
-            </button>
-            <button
-              type="button"
+            </ActionButton>
+            <ActionButton
+              variant="secondary"
               disabled={!code.trim()}
-              onClick={() => void decide(false)}
-              className={btnSecondaryCls}
+              onClick={() => decide(false)}
             >
               {t("deviceAuth.denyBtn")}
-            </button>
-            <button type="button" onClick={onReturn} className={btnSecondaryCls}>
+            </ActionButton>
+            <ActionButton variant="secondary" onClick={onReturn}>
               {t("deviceAuth.returnBtn")}
-            </button>
+            </ActionButton>
           </div>
         </div>
       </Panel>

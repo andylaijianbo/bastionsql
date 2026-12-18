@@ -2,14 +2,12 @@ import { useTranslation } from "react-i18next";
 import { LogOut, Shield, X } from "lucide-react";
 import type { AccountInfo } from "../../api/client";
 import type { TabId } from "../../App";
-import { Badge } from "../ui";
 import type { NavGroup } from "./types";
 
 interface SidebarProps {
   navGroups: NavGroup[];
   activeTab: TabId;
   account: AccountInfo;
-  role: string;
   onNavigate: (tab: TabId) => void;
   onCloseMobile: () => void;
   onLogout: () => void;
@@ -19,7 +17,6 @@ export default function Sidebar({
   navGroups,
   activeTab,
   account,
-  role,
   onNavigate,
   onCloseMobile,
   onLogout,
@@ -36,15 +33,7 @@ export default function Sidebar({
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)]">
               <Shield className="h-4 w-4 text-[var(--accent-fg)]" />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">BastionSQL</span>
-                <Badge tone="accent" className="text-xs">
-                  {role || "all"}
-                </Badge>
-              </div>
-              <div className="truncate text-xs text-[var(--text-muted)]">{t("controlPlaneBadge")}</div>
-            </div>
+            <span className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">BastionSQL</span>
           </div>
           <button
             type="button"
@@ -60,7 +49,7 @@ export default function Sidebar({
         <nav className="space-y-5 px-3 py-4" aria-label={t("common.mainNavigation")}>
           {navGroups.map((grp) => (
             <div key={grp.group}>
-              <div className="mb-1.5 px-2.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              <div className="mb-1.5 px-2.5 text-xs font-medium text-[var(--text-muted)]">
                 {grp.group}
               </div>
               <div className="space-y-1">

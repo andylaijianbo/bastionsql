@@ -1,6 +1,5 @@
-import { splitCSV } from "../text";
 import type { Notice } from "../components/ui";
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, errorMessage } from "../api/client";
@@ -33,104 +32,74 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
   const permissions = rolesData?.permissions || [];
   const policy = policyQ.data?.policy;
 
-  // Custom role CRUD state
-  const [rId, setRId] = useState("");
-  const [rName, setRName] = useState("");
-  const [rDesc, setRDesc] = useState("");
-  const [rPerms, setRPerms] = useState<string[]>(["api:read"]);
-
-  // Outbound webhook CRUD state
-  const [whName, setWhName] = useState("");
-  const [whUrl, setWhUrl] = useState("");
-  const [whEvents, setWhEvents] = useState("release.activated,candidate.proposed");
-  const [whSecret, setWhSecret] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const handleCreateRole = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!rId.trim() || !rName.trim() || rPerms.length === 0) return;
+  // Form failures return to the sheet that submitted them; page-level notices
+  // cover actions taken outside a sheet.
+  const handleCreateRole = async (payload: {
+    id: string;
+    name: string;
+    description?: string;
+    permissions: string[];
+  }): Promise<string | null> => {
     setNotice(null);
-    setBusy(true);
     try {
-      await api.upsertRole({
-        id: rId.trim().toLowerCase(),
-        name: rName.trim(),
-        description: rDesc.trim() || undefined,
-        permissions: rPerms,
-      });
-      setRId("");
-      setRName("");
-      setRDesc("");
+      await api.upsertRole(payload);
       await qc.invalidateQueries({ queryKey: queryKeys.roles });
+      return null;
     } catch (err) {
-      setNotice({ kind: "err", text: errorMessage(err) });
-    } finally {
-      setBusy(false);
+      return errorMessage(err);
     }
   };
 
   const handleDeleteRole = async (id: string) => {
     setNotice(null);
-    setBusy(true);
     try {
       await api.deleteRole(id);
       await qc.invalidateQueries({ queryKey: queryKeys.roles });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
-    } finally {
-      setBusy(false);
     }
   };
 
-  const handleSaveWebhook = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!whName.trim() || !whUrl.trim()) return;
+  const handleSaveWebhook = async (payload: {
+    name: string;
+    url: string;
+    events: string[];
+    secret?: string;
+  }): Promise<string | null> => {
     setNotice(null);
-    setBusy(true);
     try {
-      const events = splitCSV(whEvents);
       const saved = await api.upsertWebhook({
-        name: whName.trim(),
-        url: whUrl.trim(),
-        events: events.length ? events : ["*"],
-        secret: whSecret || undefined,
+        name: payload.name,
+        url: payload.url,
+        events: payload.events.length ? payload.events : ["*"],
+        secret: payload.secret,
         enabled: true,
       });
-      setWhName("");
-      setWhUrl("");
-      setWhSecret("");
       setNotice({ kind: "ok", text: t("notices.webhookSaved", { id: saved.id }) });
       await qc.invalidateQueries({ queryKey: queryKeys.webhooks });
+      return null;
     } catch (err) {
-      setNotice({ kind: "err", text: errorMessage(err) });
-    } finally {
-      setBusy(false);
+      return errorMessage(err);
     }
   };
 
   const handleTestWebhook = async (id: string) => {
     setNotice(null);
-    setBusy(true);
     try {
       const res = await api.testWebhook(id);
       setNotice({ kind: "ok", text: t("notices.webhookTested", { id, status: res.status }) });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
-    } finally {
-      setBusy(false);
     }
   };
 
   const handleDeleteWebhook = async (id: string) => {
     setNotice(null);
-    setBusy(true);
     try {
       await api.deleteWebhook(id);
       await qc.invalidateQueries({ queryKey: queryKeys.webhooks });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -140,7 +109,6 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
 
       <PageHeader
         title={t("iam.title")}
-        subtitle={t("iam.subtitle")}
         actions={
           <div role="tablist" aria-label={t("iam.title")} className="inline-flex flex-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-1">
             {(
@@ -175,15 +143,6 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
         <IAMMatrixPanel
           roles={allRoles}
           permissions={permissions}
-          roleId={rId}
-          roleName={rName}
-          roleDescription={rDesc}
-          rolePermissions={rPerms}
-          busy={busy}
-          onRoleIdChange={setRId}
-          onRoleNameChange={setRName}
-          onRoleDescriptionChange={setRDesc}
-          onRolePermissionsChange={setRPerms}
           onCreateRole={handleCreateRole}
           onDeleteRole={handleDeleteRole}
         />
@@ -192,15 +151,6 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       {tab === "webhooks" && (
         <IAMWebhooksPanel
           webhooks={webhooksQ.data?.items || []}
-          name={whName}
-          url={whUrl}
-          events={whEvents}
-          secret={whSecret}
-          busy={busy}
-          onNameChange={setWhName}
-          onUrlChange={setWhUrl}
-          onEventsChange={setWhEvents}
-          onSecretChange={setWhSecret}
           onSave={handleSaveWebhook}
           onTest={handleTestWebhook}
           onDelete={handleDeleteWebhook}
