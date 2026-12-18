@@ -1,14 +1,11 @@
 """Exercise the packaged CLI against its loopback demo. Requires Python 3 only."""
 
 import json
-import os
 from pathlib import Path
-import re
 import subprocess
 import sys
-import tempfile
-import time
 from application_smoke import smoke
+from demo_server import demo_server
 
 
 PUBLIC_DEMO_CREDENTIALS = {
@@ -125,37 +122,18 @@ def workflow(binary, project, env, server):
 
     file.write_text(good.replace(" FROM orders WHERE ", " FROM orders WHERE 1=0 AND "), encoding="utf-8")
     cli("api", "apply", "-f", str(file), actor="author")
-    assert cli("api", "debug", api, actor="author")["meta"]["rowCount"] == 0
-    assert cli("api", "debug", api, "--release", "1", actor="author")["meta"]["rowCount"] > 0
+    assert cli("api", "debug", api, "--env", "prod", actor="author")["meta"]["rowCount"] == 0
+    assert cli("api", "debug", api, "--env", "prod", "--release", "1", actor="author")["meta"]["rowCount"] > 0
     print("PASS: project apply, failed and successful acceptance, independent release, "
           "environment catalog, drift exit codes, two consumer projections, impact and trace")
 
 
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix="bastionsql-cli-") as temp:
-        root = Path(temp)
-        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("BASTION_")}
-        env["BASTION_CONFIG"] = str(root / "config.json")
+    with demo_server(binary) as (root, env):
         project = root / "project"
         project.mkdir()
-        log = root / "demo.log"
-        with log.open("wb") as output:
-            demo = subprocess.Popen([str(binary), "demo", "--host", "127.0.0.1", "--port", "0"],
-                                    cwd=root, env=env, stdout=output, stderr=subprocess.STDOUT)
-            try:
-                deadline = time.monotonic() + 45
-                while time.monotonic() < deadline and demo.poll() is None:
-                    match = re.search(rb"Demo Ready: (http://127\.0\.0\.1:\d+)", log.read_bytes())
-                    if match:
-                        workflow(binary, project, env, match[1].decode("ascii"))
-                        break
-                    time.sleep(0.1)
-                else:
-                    raise RuntimeError("loopback demo did not become ready")
-            finally:
-                demo.kill()
-                demo.wait(timeout=15)
+        workflow(binary, project, env, env["BASTION_BASE_URL"])
 
 
 if __name__ == "__main__":

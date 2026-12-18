@@ -201,21 +201,8 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
 
-      - name: Start demo and run browser E2E
-        env:
-          BASTION_BASE_URL: http://127.0.0.1:4188
-        run: |
-          set -euo pipefail
-          ./bastionsql demo --host 127.0.0.1 --port 4188 > demo.log 2>&1 &
-          demo_pid=$!
-          trap 'kill "${demo_pid}" >/dev/null 2>&1 || true' EXIT
-          for _ in $(seq 1 60); do
-            if ./bastionsql healthcheck --url http://127.0.0.1:4188/readyz --timeout 1s >/dev/null 2>&1; then
-              break
-            fi
-            sleep 1
-          done
-          node tests/e2e-go/workbench.spec.mjs
+      - name: Run browser E2E against a fresh demo
+        run: python3 scripts/acceptance/demo_server.py ./bastionsql node tests/e2e-go/workbench.spec.mjs
 
   supply-chain-scan:
     name: Vulnerability & SBOM Scan (non-blocking)
