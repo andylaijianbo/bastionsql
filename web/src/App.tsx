@@ -159,7 +159,6 @@ function AuthenticatedShell({
     typeof window !== "undefined" && window.location.pathname === "/auth/device"
   );
 
-  const sysQ = useQuery(queries.systemInfo());
   const candsQ = useQuery(queries.candidates());
   const reqsQ = useQuery({
     queryKey: queryKeys.pendingAccessRequests,
@@ -297,7 +296,6 @@ function AuthenticatedShell({
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
           activeNavLabel={activeNavLabel}
-          storeDialect={sysQ.data?.storeDialect}
           theme={theme}
           paletteTriggerRef={paletteTriggerRef}
           onOpenMobileNav={() => mobileDrawer.current?.showModal()}

@@ -2,11 +2,9 @@ import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Menu, Moon, RefreshCw, Search, Sun } from "lucide-react";
 import type { ThemeMode } from "../../theme";
-import { Badge } from "../ui";
 
 interface TopBarProps {
   activeNavLabel: string;
-  storeDialect?: string;
   theme: ThemeMode;
   paletteTriggerRef: RefObject<HTMLButtonElement | null>;
   onOpenMobileNav: () => void;
@@ -18,7 +16,6 @@ interface TopBarProps {
 
 export default function TopBar({
   activeNavLabel,
-  storeDialect,
   theme,
   paletteTriggerRef,
   onOpenMobileNav,
@@ -60,9 +57,6 @@ export default function TopBar({
             {/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl+K"}
           </kbd>
         </button>
-        {storeDialect && (
-          <div className="hidden md:block"><Badge tone="neutral">{storeDialect.toUpperCase()}</Badge></div>
-        )}
         <button
           type="button"
           onClick={onRefresh}
