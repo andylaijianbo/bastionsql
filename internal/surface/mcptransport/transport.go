@@ -32,6 +32,15 @@ type Response struct {
 	Error   any    `json:"error,omitempty"`
 }
 
+// ServerInfo is the initialize result's serverInfo. The version is the build
+// version; unversioned development builds report "dev".
+func ServerInfo(name, version string) map[string]string {
+	if strings.TrimSpace(version) == "" {
+		version = "dev"
+	}
+	return map[string]string{"name": name, "version": version}
+}
+
 func NegotiateVersion(req string) string {
 	for _, v := range SupportedProtocolVersions {
 		if v == req {

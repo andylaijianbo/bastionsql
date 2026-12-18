@@ -28,11 +28,15 @@ type Handler struct {
 	gov        *governance.Service
 	execSvc    *engine.ExecutionService
 	dsRegistry *datasource.Registry
+	version    string
 }
 
 func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.ExecutionService, dsRegistry *datasource.Registry) *Handler {
 	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry}
 }
+
+// SetVersion sets the build version reported in initialize's serverInfo.
+func (h *Handler) SetVersion(v string) { h.version = v }
 func (h *Handler) Mount(r chi.Router) {
 	r.Post("/mcp-author", h.handlePost)
 	r.Get("/mcp-author", h.handleGet)
@@ -88,7 +92,7 @@ func (h *Handler) handleRPC(ctx context.Context, actor *store.AccountRecord, req
 	case "initialize":
 		pv, _ := req.Params["protocolVersion"].(string)
 		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{
-			"protocolVersion": mcptransport.NegotiateVersion(pv), "serverInfo": map[string]string{"name": "bastionsql-authoring-mcp", "version": "1.0.0"}, "capabilities": map[string]any{"tools": map[string]any{"listChanged": false}},
+			"protocolVersion": mcptransport.NegotiateVersion(pv), "serverInfo": mcptransport.ServerInfo("bastionsql-authoring-mcp", h.version), "capabilities": map[string]any{"tools": map[string]any{"listChanged": false}},
 		}}
 	case "ping":
 		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}

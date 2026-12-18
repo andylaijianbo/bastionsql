@@ -25,13 +25,17 @@ type Handler struct {
 	store      store.Store
 	execSvc    *engine.ExecutionService
 	trustProxy bool
+	version    string
 }
 
 func NewHandler(st store.Store, execSvc *engine.ExecutionService) *Handler {
 	return &Handler{store: st, execSvc: execSvc}
 }
 func (h *Handler) SetTrustProxy(trust bool) { h.trustProxy = trust }
-func (h *Handler) Mount(r chi.Router)       { r.Post("/mcp", h.handlePost); r.Get("/mcp", h.handleGet) }
+
+// SetVersion sets the build version reported in initialize's serverInfo.
+func (h *Handler) SetVersion(v string) { h.version = v }
+func (h *Handler) Mount(r chi.Router)  { r.Post("/mcp", h.handlePost); r.Get("/mcp", h.handleGet) }
 
 func (h *Handler) handleGet(w http.ResponseWriter, r *http.Request) {
 	cons, err := h.execSvc.AuthenticateConsumer(r.Context(), httpx.ExtractBearerToken(r))
@@ -139,7 +143,7 @@ func (h *Handler) HandleRPC(ctx context.Context, consumer *store.ConsumerRecord,
 	case "initialize":
 		pv, _ := req.Params["protocolVersion"].(string)
 		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{
-			"protocolVersion": mcptransport.NegotiateVersion(pv), "serverInfo": map[string]string{"name": "bastionsql-consumer-mcp", "version": "1.0.0"}, "capabilities": caps,
+			"protocolVersion": mcptransport.NegotiateVersion(pv), "serverInfo": mcptransport.ServerInfo("bastionsql-consumer-mcp", h.version), "capabilities": caps,
 		}}
 	case "server/discover":
 		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{
