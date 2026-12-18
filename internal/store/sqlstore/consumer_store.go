@@ -79,7 +79,7 @@ func (s *Store) AuthenticateConsumerCredential(ctx context.Context, secretHash s
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, nil
 	}
-	if err != nil || cRev.Valid || cRev.Invalid || credRev.Valid || credRev.Invalid || c.Status != store.StatusActive || credExp.Invalid || (credExp.Valid && !credExp.T.After(time.Now().UTC())) {
+	if err != nil || cRev.Valid || cRev.Invalid || credRev.Valid || credRev.Invalid || !c.IsActive() || credExp.Invalid || (credExp.Valid && !credExp.T.After(time.Now().UTC())) {
 		return nil, nil, err
 	}
 	if cidrsStr != "" {

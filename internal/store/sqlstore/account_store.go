@@ -64,7 +64,7 @@ func (s *Store) AuthenticateAuthorByTokenHash(ctx context.Context, tokenHash str
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
-	if err != nil || tokRev.Valid || tokRev.Invalid || acc.Status != store.StatusActive || tokExp.Invalid || (tokExp.Valid && !tokExp.T.After(time.Now().UTC())) {
+	if err != nil || tokRev.Valid || tokRev.Invalid || !acc.IsActive() || tokExp.Invalid || (tokExp.Valid && !tokExp.T.After(time.Now().UTC())) {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(rolesStr), &acc.Roles)
