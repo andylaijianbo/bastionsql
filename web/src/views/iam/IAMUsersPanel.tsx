@@ -68,7 +68,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
       setUId("");
       setUName("");
       setUPass("");
-      onNotice({ kind: "ok", text: `Saved account ${saved.id}` });
+      onNotice({ kind: "ok", text: t("notices.accountSaved", { id: saved.id }) });
       await qc.invalidateQueries({ queryKey: queryKeys.accounts });
     } catch (err) {
       onNotice({ kind: "err", text: errorMessage(err) });

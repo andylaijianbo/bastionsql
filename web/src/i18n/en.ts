@@ -2,6 +2,19 @@
 
 export const en = {
     translation: {
+      notices: {
+        rolledBack: "Rolled back to v{{version}}",
+        componentJsonInvalid: "Component JSON Spec must be valid JSON",
+        acceptanceRerun: "Acceptance re-executed for {{id}}",
+        candidateApproved: "Approved {{id}}",
+        changesRequested: "Requested changes on {{id}}",
+        defaultRevisionComment: "Needs revision",
+        releaseActivated: "Activated release for {{api}}",
+        accessGranted: "Approved & granted binding for {{consumer}} -> {{api}}",
+        accessRejected: "Rejected access request {{id}}",
+        accountSaved: "Saved account {{id}}",
+        webhookSaved: "Saved webhook {{id}}",
+      },
       ops: {
         reconcile: "Reconcile governance changes",
         auditGaps: "Changes missing audit evidence · {{count}}",

@@ -99,7 +99,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       setWhName("");
       setWhUrl("");
       setWhSecret("");
-      setNotice({ kind: "ok", text: `Saved webhook ${saved.id}` });
+      setNotice({ kind: "ok", text: t("notices.webhookSaved", { id: saved.id }) });
       await qc.invalidateQueries({ queryKey: queryKeys.webhooks });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });

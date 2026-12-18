@@ -2,6 +2,19 @@
 
 export const zh = {
     translation: {
+      notices: {
+        rolledBack: "已回滚到 v{{version}}",
+        componentJsonInvalid: "组件 JSON 规格必须是合法的 JSON",
+        acceptanceRerun: "已重新执行验收：{{id}}",
+        candidateApproved: "已批准 {{id}}",
+        changesRequested: "已要求修改 {{id}}",
+        defaultRevisionComment: "需要修改",
+        releaseActivated: "已激活 {{api}} 的发布",
+        accessGranted: "已批准并授予 {{consumer}} → {{api}} 的绑定",
+        accessRejected: "已拒绝访问申请 {{id}}",
+        accountSaved: "已保存账号 {{id}}",
+        webhookSaved: "已保存 Webhook {{id}}",
+      },
       ops: {
         reconcile: "逐项核对治理审计",
         auditGaps: "缺少审计证据的变更 {{count}} 项",

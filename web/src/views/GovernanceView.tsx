@@ -130,25 +130,25 @@ export default function GovernanceView() {
               onRerunAcceptance={() =>
                 act(cand.id, async () => {
                   await api.runAcceptance(cand.id);
-                  setNotice({ kind: "ok", text: `Acceptance re-executed for ${cand.id}` });
+                  setNotice({ kind: "ok", text: t("notices.acceptanceRerun", { id: cand.id }) });
                 })
               }
               onApprove={() =>
                 act(cand.id, async () => {
                   await api.approveCandidate(cand.id, commentById[cand.id] || "");
-                  setNotice({ kind: "ok", text: `Approved ${cand.id}` });
+                  setNotice({ kind: "ok", text: t("notices.candidateApproved", { id: cand.id }) });
                 })
               }
               onReject={() =>
                 act(cand.id, async () => {
-                  await api.rejectCandidate(cand.id, commentById[cand.id] || "Needs revision");
-                  setNotice({ kind: "ok", text: `Requested changes on ${cand.id}` });
+                  await api.rejectCandidate(cand.id, commentById[cand.id] || t("notices.defaultRevisionComment"));
+                  setNotice({ kind: "ok", text: t("notices.changesRequested", { id: cand.id }) });
                 })
               }
               onActivate={() =>
                 act(cand.id, async () => {
                   await api.activateCandidate(cand.id);
-                  setNotice({ kind: "ok", text: `Activated release for ${cand.apiId}` });
+                  setNotice({ kind: "ok", text: t("notices.releaseActivated", { api: cand.apiId }) });
                 })
               }
             />
@@ -172,14 +172,14 @@ export default function GovernanceView() {
                   await api.approveAccessRequest(req.id, commentById[req.id] || "");
                   setNotice({
                     kind: "ok",
-                    text: `Approved & granted binding for ${req.consumerId} -> ${req.apiId}`,
+                    text: t("notices.accessGranted", { consumer: req.consumerId, api: req.apiId }),
                   });
                 })
               }
               onReject={() =>
                 act(req.id, async () => {
                   await api.rejectAccessRequest(req.id, commentById[req.id] || "Access denied");
-                  setNotice({ kind: "ok", text: `Rejected access request ${req.id}` });
+                  setNotice({ kind: "ok", text: t("notices.accessRejected", { id: req.id }) });
                 })
               }
             />

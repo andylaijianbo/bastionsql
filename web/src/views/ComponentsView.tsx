@@ -129,7 +129,7 @@ export default function ComponentsView() {
     try {
       parsedSpec = JSON.parse(formSpec || "{}") as Record<string, unknown>;
     } catch {
-      setNotice({ kind: "err", text: "Component JSON Spec must be valid JSON" });
+      setNotice({ kind: "err", text: t("notices.componentJsonInvalid") });
       return;
     }
     setBusy(true);

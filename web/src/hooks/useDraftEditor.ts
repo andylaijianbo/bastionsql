@@ -262,7 +262,7 @@ export function useDraftEditor({ activeId, env, apis, datasources, localDrafts }
       await api.rollbackAPI(activeId, releaseNo, environment);
       await qc.invalidateQueries({ queryKey: queryKeys.apiDetail(activeId, env) });
       await qc.invalidateQueries({ queryKey: queryKeys.apis });
-      setBanner({ kind: "ok", text: `Rolled back to v${releaseNo}` });
+      setBanner({ kind: "ok", text: t("notices.rolledBack", { version: releaseNo }) });
     });
   };
 
