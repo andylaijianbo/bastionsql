@@ -17,7 +17,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newServerCmd(assets AssetsBundle) *cobra.Command {
+func newServerCmd(assets app.Assets) *cobra.Command {
 	cfg := config.LoadFromEnv()
 	cmd := &cobra.Command{Use: "server", Short: "Start BastionSQL server", RunE: func(cmd *cobra.Command, _ []string) error {
 		return runServer(cmd.Context(), cfg, assets)
@@ -40,17 +40,15 @@ func newServerCmd(assets AssetsBundle) *cobra.Command {
 	return cmd
 }
 
-func runServer(parentCtx context.Context, cfg config.Config, assets AssetsBundle) error {
+func runServer(parentCtx context.Context, cfg config.Config, assets app.Assets) error {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
-	if cfg.PGURL != "" {
-		cfg.StoreDialect = "postgresql"
-	}
+	cfg = commandStoreConfig(cfg)
 	if (cfg.TLSCertFile == "") != (cfg.TLSKeyFile == "") {
 		return errors.New("both --tls-cert and --tls-key must be set together")
 	}
-	rt, err := app.Build(parentCtx, cfg, app.Assets{WebFS: assets.WebFS, MigrationsFS: assets.MigrationsFS, ConfigFS: assets.ConfigFS, AdrFS: assets.AdrFS, Version: assets.Version, Commit: assets.Commit, BuildDate: assets.BuildDate})
+	rt, err := app.Build(parentCtx, cfg, assets)
 	if err != nil {
 		return err
 	}

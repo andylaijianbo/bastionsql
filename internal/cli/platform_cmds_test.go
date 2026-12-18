@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bastionsql/bastionsql/internal/app"
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
@@ -26,7 +27,7 @@ import (
 
 func runCLI(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	cmd := NewRootCmd(AssetsBundle{})
+	cmd := NewRootCmd(app.Assets{})
 	var out, errBuf bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errBuf)

@@ -12,7 +12,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newDemoCmd(assets AssetsBundle) *cobra.Command {
+func newDemoCmd(assets app.Assets) *cobra.Command {
 	var host string
 	var port int
 	cmd := &cobra.Command{Use: "demo", Short: "Start zero-config interactive BastionSQL demo", RunE: func(cmd *cobra.Command, _ []string) error {
@@ -23,7 +23,7 @@ func newDemoCmd(assets AssetsBundle) *cobra.Command {
 	return cmd
 }
 
-func runDemo(parentCtx context.Context, assets AssetsBundle, host string, port int) error {
+func runDemo(parentCtx context.Context, assets app.Assets, host string, port int) error {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
@@ -32,7 +32,7 @@ func runDemo(parentCtx context.Context, assets AssetsBundle, host string, port i
 	// Demo uses a throwaway in-memory store; opt into a per-process key explicitly.
 	cfg.AllowEphemeralKeys = true
 	cfg.StoreDSN = fmt.Sprintf("file:bastion_demo_meta_%d_%d?mode=memory&cache=shared", port, time.Now().UnixNano())
-	rt, err := app.Build(parentCtx, cfg, app.Assets{WebFS: assets.WebFS, MigrationsFS: assets.MigrationsFS, ConfigFS: assets.ConfigFS, AdrFS: assets.AdrFS, Version: assets.Version, Commit: assets.Commit, BuildDate: assets.BuildDate})
+	rt, err := app.Build(parentCtx, cfg, assets)
 	if err != nil {
 		return err
 	}

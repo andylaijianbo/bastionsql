@@ -15,12 +15,13 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/app"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/spf13/cobra"
 )
 
-func addPlatformCmds(root *cobra.Command, opts *cliOpts, assets AssetsBundle) {
+func addPlatformCmds(root *cobra.Command, opts *cliOpts, assets app.Assets) {
 	root.AddCommand(
 		newVersionCmd(opts, assets),
 		newInitCmd(assets.Version),
@@ -45,7 +46,7 @@ func addPlatformCmds(root *cobra.Command, opts *cliOpts, assets AssetsBundle) {
 	)
 }
 
-func newVersionCmd(opts *cliOpts, assets AssetsBundle) *cobra.Command {
+func newVersionCmd(opts *cliOpts, assets app.Assets) *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
 		Short: "Print BastionSQL build version, commit, and Go runtime info",

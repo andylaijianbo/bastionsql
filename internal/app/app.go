@@ -32,7 +32,6 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
 	"github.com/bastionsql/bastionsql/internal/store/idempotency"
 	"github.com/bastionsql/bastionsql/internal/store/postgres"
-	"github.com/bastionsql/bastionsql/internal/store/sqlite"
 	"github.com/bastionsql/bastionsql/internal/surface/httpconsumer"
 	"github.com/bastionsql/bastionsql/internal/surface/httpcontrol"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
@@ -83,32 +82,22 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		return nil, err
 	}
 	cfg.Role = config.NormalizeRole(cfg.Role)
-	kr, err := crypto.NewKeyRing(cfg.MasterKeyID, []byte(cfg.MasterKey))
+	kr, err := MetadataKeyRing(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("init keyring: %w", err)
 	}
-	if cfg.PreviousMasterKey != "" && cfg.PreviousKeyID != "" {
-		_ = kr.AddKey(cfg.PreviousKeyID, []byte(cfg.PreviousMasterKey))
+	st, err := OpenMetadata(ctx, cfg, assets.MigrationsFS, kr)
+	if err != nil {
+		return nil, err
 	}
-
-	var st store.Store
+	migStatus := st.MigrationStatus()
 	var ledger *idempotency.Ledger
 	var pgPool *pgxpool.Pool
-	var migStatus store.MigrationStatus
-	if d := strings.ToLower(cfg.StoreDialect); d == "postgres" || d == "postgresql" {
-		pgStore, err := postgres.NewStore(ctx, postgres.Options{ConnURL: cfg.PGURL, Schema: cfg.PGSchema, MigrationsFS: assets.MigrationsFS, KeyRing: kr, HMACKey: []byte(cfg.AuditHMACKey)})
-		if err != nil {
-			return nil, err
-		}
-		st, pgPool, ledger = pgStore, pgStore.Pool(), idempotency.NewPostgresLedger(pgStore.Pool())
-		migStatus = pgStore.MigrationStatus()
+	if pg, ok := st.(*postgres.Store); ok {
+		pgPool = pg.Pool()
+		ledger = idempotency.NewPostgresLedger(pgPool)
 	} else {
-		sqStore, err := sqlite.NewStore(ctx, cfg.StoreDSN, assets.MigrationsFS, kr, []byte(cfg.AuditHMACKey))
-		if err != nil {
-			return nil, err
-		}
-		st, ledger = sqStore, idempotency.NewSQLiteLedger(sqStore.DB())
-		migStatus = sqStore.MigrationStatus()
+		ledger = idempotency.NewSQLiteLedger(st.DB())
 	}
 	closeOnErr := func(msg string, err error) (*App, error) { _ = st.Close(); return nil, fmt.Errorf("%s: %w", msg, err) }
 
@@ -136,7 +125,7 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 
 	netGuard := datasource.NewNetGuard(cfg.AllowedHosts, cfg.AllowPrivateIP)
 	dsReg := datasource.NewRegistry(st, netGuard)
-	if !strings.EqualFold(cfg.StoreDialect, "postgres") && !strings.EqualFold(cfg.StoreDialect, "postgresql") {
+	if pgPool == nil {
 		dsReg.SetProtectedPath(cfg.StoreDSN)
 	}
 	executors := []executor.CapabilityExecutor{
@@ -235,9 +224,9 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	r := chi.NewRouter()
 	r.Use(httpx.SecurityAndCORSMiddleware(cfg.CORSOrigins), observability.Middleware(a.otlp), httpx.AccessLogMiddleware, a.Metrics.Middleware, httpx.GzipMiddleware)
 	info := ops.ReadinessInfo{Version: assets.Version, Mode: cfg.Mode, Role: cfg.Role, Dialect: st.Dialect(), WasmWarmupMs: a.wasmWarmupMs, Policy: pol, Store: migStatus, Ping: st.Ping, InvocationWriteStats: execSvc.InvocationWriteStats, DroppedInvocations: execSvc.DroppedInvocations}
-	if pg, ok := st.(*postgres.Store); ok {
+	if pgPool != nil {
 		info.PGPoolWait = func() (int64, time.Duration) {
-			stats := pg.Pool().Stat()
+			stats := pgPool.Stat()
 			return stats.EmptyAcquireCount(), stats.EmptyAcquireWaitTime()
 		}
 	}

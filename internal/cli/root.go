@@ -3,25 +3,14 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 
+	"github.com/bastionsql/bastionsql/internal/app"
 	"github.com/spf13/cobra"
 )
 
-// AssetsBundle holds the 4 embedded filesystems compiled into the bastionsql binary.
-type AssetsBundle struct {
-	WebFS        fs.FS
-	MigrationsFS fs.FS
-	ConfigFS     fs.FS
-	AdrFS        fs.FS
-	Version      string
-	Commit       string
-	BuildDate    string
-}
-
 // NewRootCmd constructs the bastionsql CLI root command.
-func NewRootCmd(assets AssetsBundle) *cobra.Command {
+func NewRootCmd(assets app.Assets) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "bastionsql",
 		Short:         "BastionSQL — The Governed SQL-to-API & MCP Gateway for AI Agents",
@@ -61,7 +50,7 @@ func NewRootCmd(assets AssetsBundle) *cobra.Command {
 var errDrift = errors.New("detected drift")
 
 // Execute runs the CLI and exits non-zero on failure.
-func Execute(assets AssetsBundle) {
+func Execute(assets app.Assets) {
 	if err := NewRootCmd(assets).Execute(); err != nil {
 		fmt.Fprintf(os.Stderr, "bastionsql: %v\n", err)
 		if errors.Is(err, errDrift) {

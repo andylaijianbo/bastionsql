@@ -8,35 +8,36 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
+	"github.com/bastionsql/bastionsql/internal/app"
 	"github.com/bastionsql/bastionsql/internal/config"
 	"github.com/bastionsql/bastionsql/internal/governance/bundle"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
-	"github.com/bastionsql/bastionsql/internal/store/postgres"
-	"github.com/bastionsql/bastionsql/internal/store/sqlite"
 	"github.com/spf13/cobra"
 	_ "modernc.org/sqlite"
 )
 
-func openStoreFromConfig(ctx context.Context, cfg config.Config, assets AssetsBundle) (store.Store, *crypto.KeyRing, error) {
+// An explicit URL wins for server and maintenance commands. Demo bypasses
+// this resolution and pins its ephemeral SQLite store.
+func commandStoreConfig(cfg config.Config) config.Config {
+	if cfg.PGURL != "" {
+		cfg.StoreDialect = "postgresql"
+	}
+	return cfg
+}
+
+func openStoreFromConfig(ctx context.Context, cfg config.Config, assets app.Assets) (store.Store, *crypto.KeyRing, error) {
+	cfg = commandStoreConfig(cfg)
 	if err := cfg.EnsureEphemeralKeys(); err != nil {
 		return nil, nil, err
 	}
-	kr, err := crypto.NewKeyRing(cfg.MasterKeyID, []byte(cfg.MasterKey))
+	kr, err := app.MetadataKeyRing(cfg)
 	if err != nil {
 		return nil, nil, err
 	}
-	if cfg.PreviousMasterKey != "" && cfg.PreviousKeyID != "" {
-		_ = kr.AddKey(cfg.PreviousKeyID, []byte(cfg.PreviousMasterKey))
-	}
-	if cfg.PGURL != "" || strings.EqualFold(cfg.StoreDialect, "postgresql") || strings.EqualFold(cfg.StoreDialect, "postgres") {
-		st, err := postgres.NewStore(ctx, postgres.Options{ConnURL: cfg.PGURL, Schema: cfg.PGSchema, MigrationsFS: assets.MigrationsFS, KeyRing: kr, HMACKey: []byte(cfg.AuditHMACKey)})
-		return st, kr, err
-	}
-	st, err := sqlite.NewStore(ctx, cfg.StoreDSN, assets.MigrationsFS, kr, []byte(cfg.AuditHMACKey))
+	st, err := app.OpenMetadata(ctx, cfg, assets.MigrationsFS, kr)
 	return st, kr, err
 }
 
@@ -45,7 +46,7 @@ func bindStoreFlags(cmd *cobra.Command, cfg *config.Config) {
 	cmd.Flags().StringVar(&cfg.PGURL, "pg-url", cfg.PGURL, "PostgreSQL URL")
 }
 
-func newSyncCmd(assets AssetsBundle) *cobra.Command {
+func newSyncCmd(assets app.Assets) *cobra.Command {
 	syncCmd, cfg := &cobra.Command{Use: "sync", Short: "Export or import portable BastionSQL bundles"}, config.LoadFromEnv()
 	var outFile, inFile string
 	exportCmd := &cobra.Command{Use: "export", Short: "Export portable redacted snapshot JSON", RunE: func(cmd *cobra.Command, _ []string) error {
@@ -100,7 +101,7 @@ func newSyncCmd(assets AssetsBundle) *cobra.Command {
 	return syncCmd
 }
 
-func newKeyCmd(assets AssetsBundle) *cobra.Command {
+func newKeyCmd(assets app.Assets) *cobra.Command {
 	keyCmd, cfg := &cobra.Command{Use: "key", Short: "Manage AES-256-GCM KeyRing keys"}, config.LoadFromEnv()
 	var newKeyID, newSecret string
 	rotateCmd := &cobra.Command{Use: "rotate", Short: "Re-encrypt all persisted datasource credentials", RunE: func(cmd *cobra.Command, _ []string) error {
@@ -129,7 +130,7 @@ func newKeyCmd(assets AssetsBundle) *cobra.Command {
 	return keyCmd
 }
 
-func newStoreCmd(assets AssetsBundle) *cobra.Command {
+func newStoreCmd(assets app.Assets) *cobra.Command {
 	storeCmd, cfg := &cobra.Command{Use: "store", Short: "Manage metadata Store migrations and backups"}, config.LoadFromEnv()
 	var backupFrom, backupTo, restoreFrom, restoreTo string
 	migrateCmd := &cobra.Command{Use: "migrate", Short: "Apply SQL migrations", RunE: func(cmd *cobra.Command, _ []string) error {
@@ -154,7 +155,7 @@ func newStoreCmd(assets AssetsBundle) *cobra.Command {
 	return storeCmd
 }
 
-func newAuditCmd(assets AssetsBundle) *cobra.Command {
+func newAuditCmd(assets app.Assets) *cobra.Command {
 	auditCmd, cfg := &cobra.Command{Use: "audit", Short: "Audit log verification commands"}, config.LoadFromEnv()
 	var checkpointPath string
 	verifyCmd := &cobra.Command{Use: "verify", Short: "Verify HMAC-SHA256 tamper-evident hash chain", RunE: func(cmd *cobra.Command, _ []string) error {

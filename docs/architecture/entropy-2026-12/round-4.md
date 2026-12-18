@@ -10,3 +10,4 @@
 - 4B HTTP 与 MCP 各两个入口共用 AuthorizeConsumer，HTTP 调用保留路由优先和拒绝审计。令牌只到认证层。删除重复缓存投影，畸形 CIDR 在直接令牌调用时也拒绝。架构、引擎、代理与 surface 全部通过。
 - 4C 清除 App 的 TabId 中转与 4 条类型回边。Studio 独占的编辑、调试 Hook 随页面维护。TS AST 检查覆盖相对导入、再导出与懒加载，限制共享组件及 Hook 反向依赖。先在 CatalogView 复现循环，再通过 typecheck、build、83 项 Vitest。
 - 4D 两个新测试先复现跨域名旧地址、缺工单头。删除成品文档缓存，保留路由与绑定缓存，目录和规范共用实时授权投影。未指定环境时目录查全部、OpenAPI 查生产。读写头契约、HTTP、引擎、架构通过。
+- 4E app.Assets 取代 CLI 镜像。app 统一密钥环与数据库构造，CLI 显式 URL 优先，demo 固定 SQLite。运维测试先后验证旧密钥解密、PG 两种拼写和 URL 覆盖，非法 schema 在连接前返回。架构、app、cli 和 cmd 通过。
