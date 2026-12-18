@@ -79,7 +79,7 @@ func (h *Handler) approveWriteTicket(r *http.Request, actor *store.AccountRecord
 }) (any, error) {
 	id := chi.URLParam(r, "id")
 	expiresAt := time.Now().UTC().Add(writeTicketTTL(req.ExpiresInSeconds))
-	if err := h.store.ApproveWriteTicket(r.Context(), id, actor.ID, expiresAt); err != nil {
+	if err := h.store.ApproveWriteTicket(r.Context(), id, actor.ID, expiresAt, h.gov.AllowSelfApproval()); err != nil {
 		return nil, err
 	}
 	rec, err := h.store.GetWriteTicket(r.Context(), id)

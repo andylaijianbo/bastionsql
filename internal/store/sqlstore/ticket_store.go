@@ -57,10 +57,21 @@ func (s *Store) ListWriteTickets(ctx context.Context, filter store.WriteTicketFi
 	}
 	return queryAll(ctx, s.db, s.q(q+` ORDER BY created_at DESC`), scanWriteTicket, args...)
 }
-func (s *Store) ApproveWriteTicket(ctx context.Context, id, approverID string, expiresAt time.Time) error {
+
+// ApproveWriteTicket approves a pending ticket for the given approver. Unless
+// allowSelfApproval is set, the separation-of-duties guard is part of the
+// UPDATE predicate so a concurrent approval cannot bypass it.
+func (s *Store) ApproveWriteTicket(ctx context.Context, id, approverID string, expiresAt time.Time, allowSelfApproval bool) error {
 	now := s.timeArg(time.Now().UTC())
-	res, err := s.db.ExecContext(ctx, s.q(`UPDATE write_tickets SET approved_by = ?, expires_at = ? WHERE id = ? AND approved_by = '' AND consumed_at IS NULL AND requested_by <> ? AND (expires_at IS NULL OR expires_at > ?)`),
-		approverID, s.timeArg(expiresAt), id, approverID, now)
+	q := `UPDATE write_tickets SET approved_by = ?, expires_at = ? WHERE id = ? AND approved_by = '' AND consumed_at IS NULL`
+	args := []any{approverID, s.timeArg(expiresAt), id}
+	if !allowSelfApproval {
+		q += ` AND requested_by <> ?`
+		args = append(args, approverID)
+	}
+	q += ` AND (expires_at IS NULL OR expires_at > ?)`
+	args = append(args, now)
+	res, err := s.db.ExecContext(ctx, s.q(q), args...)
 	if err != nil {
 		return err
 	}
@@ -75,7 +86,7 @@ func (s *Store) ApproveWriteTicket(ctx context.Context, id, approverID string, e
 		return berr.New(berr.CodeNotFound, "Write approval ticket not found")
 	}
 	switch {
-	case t.RequestedBy == approverID:
+	case !allowSelfApproval && t.RequestedBy == approverID:
 		return berr.New(berr.CodeForbidden, "Separation of duties: the requester cannot approve their own write ticket")
 	case t.ApprovedBy != "":
 		return berr.New(berr.CodeForbidden, "Write approval ticket has already been approved")

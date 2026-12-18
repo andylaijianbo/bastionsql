@@ -265,6 +265,11 @@ func (e *SQLWriteExecutor) recordAuditSafe(ctx context.Context, action, resource
 	audit.Record(ctx, e.store, audit.Event{EventID: ids.New("evt_", 16), ActorID: e.leaseOwner, Action: action, ResourceType: "api", ResourceID: resourceID, Summary: summary})
 }
 
+// DefaultStoreTicketVerifier is the single write-ticket policy for sql-write
+// execution. A ticket must carry the ticket prefix, exist, target the same API
+// and environment, be unused and unexpired, be approved by a reviewer, and
+// cover the estimated row count; it is then consumed so it authorizes exactly
+// one execution.
 func DefaultStoreTicketVerifier(st store.Store) WriteTicketVerifier {
 	return func(ctx context.Context, ticketID, apiID, env string, estimatedRows int) (int, error) {
 		if !strings.HasPrefix(ticketID, store.WriteTicketIDPrefix) {
@@ -272,16 +277,19 @@ func DefaultStoreTicketVerifier(st store.Store) WriteTicketVerifier {
 		}
 		t, err := st.GetWriteTicket(ctx, ticketID)
 		if err != nil {
-			return 0, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Verify write approval ticket: %v", err))
+			return 0, err
 		}
-		if t == nil || t.APIID != apiID || t.Environment != env || t.ApprovedBy == "" || t.ConsumedAt != nil {
-			return 0, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write approval ticket %q is invalid, unapproved, or consumed", ticketID))
+		if t == nil {
+			return 0, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write ticket %q not found", ticketID))
 		}
-		if t.ExpiresAt != nil && t.ExpiresAt.Before(time.Now().UTC()) {
-			return 0, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write approval ticket %q has expired", ticketID))
+		if t.APIID != apiID || t.Environment != env || t.ConsumedAt != nil || (t.ExpiresAt != nil && t.ExpiresAt.Before(time.Now().UTC())) {
+			return 0, berr.New(berr.CodeForbidden, "Write ticket invalid, expired, or consumed")
+		}
+		if strings.TrimSpace(t.ApprovedBy) == "" {
+			return 0, berr.New(berr.CodeWriteApprovalRequired, "Write ticket has not been approved by a reviewer")
 		}
 		if estimatedRows > t.MaxEstimatedRows {
-			return 0, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Estimated rows (%d) exceeds ticket %q maxEstimatedRows (%d)", estimatedRows, ticketID, t.MaxEstimatedRows))
+			return 0, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Estimated rows (%d) exceed ticket limit (%d)", estimatedRows, t.MaxEstimatedRows))
 		}
 		if err := st.ConsumeWriteTicket(ctx, ticketID); err != nil {
 			return 0, err

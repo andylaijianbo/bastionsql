@@ -456,7 +456,7 @@ type Store interface {
 	CreateWriteTicket(ctx context.Context, ticket WriteTicketRecord) error
 	GetWriteTicket(ctx context.Context, id string) (*WriteTicketRecord, error)
 	ListWriteTickets(ctx context.Context, filter WriteTicketFilter) ([]WriteTicketRecord, error)
-	ApproveWriteTicket(ctx context.Context, id, approverID string, expiresAt time.Time) error
+	ApproveWriteTicket(ctx context.Context, id, approverID string, expiresAt time.Time, allowSelfApproval bool) error
 	RevokeWriteTicket(ctx context.Context, id string) error
 	ConsumeWriteTicket(ctx context.Context, id string) error
 	RecordInvocation(ctx context.Context, inv InvocationRecord) error

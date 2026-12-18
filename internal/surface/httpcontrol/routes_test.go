@@ -502,7 +502,7 @@ func TestControlPlaneWriteApprovalTickets(t *testing.T) {
 	r := chi.NewRouter()
 	h.Mount(r)
 
-	do := func(method, path, token string, body any) (*httptest.ResponseRecorder, map[string]any) {
+	doOn := func(router chi.Router, method, path, token string, body any) (*httptest.ResponseRecorder, map[string]any) {
 		var reader *bytes.Reader
 		if body != nil {
 			raw, _ := json.Marshal(body)
@@ -516,10 +516,13 @@ func TestControlPlaneWriteApprovalTickets(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 		}
 		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
+		router.ServeHTTP(rec, req)
 		var out map[string]any
 		_ = json.Unmarshal(rec.Body.Bytes(), &out)
 		return rec, out
+	}
+	do := func(method, path, token string, body any) (*httptest.ResponseRecorder, map[string]any) {
+		return doOn(r, method, path, token, body)
 	}
 
 	t.Run("request creates a pending ticket", func(t *testing.T) {
@@ -542,6 +545,21 @@ func TestControlPlaneWriteApprovalTickets(t *testing.T) {
 		rec, _ := do(http.MethodPost, "/api/v1/write-tickets/"+id+"/approve", tokens["admin"], map[string]any{})
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("self approve status = %d body=%s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("requester may approve own ticket when self-approval is enabled", func(t *testing.T) {
+		govSelf := governance.NewService(st, &policy.Policy{Version: "1", ADR: "0030", Hash: "p1"}, governance.Options{AllowSelfApproval: true})
+		hSelf := NewHandler(st, govSelf, nil, nil, nil)
+		rSelf := chi.NewRouter()
+		hSelf.Mount(rSelf)
+		_, created := doOn(rSelf, http.MethodPost, "/api/v1/write-tickets", tokens["admin"], map[string]any{
+			"apiId": "inventory-restock", "environment": "prod", "maxEstimatedRows": 10, "reason": "self approval enabled",
+		})
+		id, _ := created["id"].(string)
+		rec, approved := doOn(rSelf, http.MethodPost, "/api/v1/write-tickets/"+id+"/approve", tokens["admin"], map[string]any{})
+		if rec.Code != http.StatusOK || approved["approvedBy"] != "admin" {
+			t.Fatalf("self approve with AllowSelfApproval = (%d, %+v) body=%s", rec.Code, approved, rec.Body.String())
 		}
 	})
 

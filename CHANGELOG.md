@@ -82,6 +82,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Default write approval ticket prefix is `bsql_wtk_`; the default store
   verifier validates approval state and consumes tickets exactly once.
+- Write approval tickets follow `BASTION_ALLOW_SELF_APPROVAL`, matching
+  candidate review and access requests: by default the requester still cannot
+  approve their own ticket. `sql-write` execution uses one store-backed ticket
+  verifier, so an expired, consumed, or wrong-API/environment ticket is
+  rejected with `BASTION_FORBIDDEN` (403) everywhere.
 
 ## [1.0.0] - 2026-12-08
 

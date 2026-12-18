@@ -1749,7 +1749,7 @@ paths:
   /api/v1/write-tickets/{id}/approve:
     post:
       tags: [APIs]
-      summary: Approve a pending write ticket (requires api:approve; requester cannot approve)
+      summary: Approve a pending write ticket (requires api:approve; the requester cannot approve unless BASTION_ALLOW_SELF_APPROVAL is enabled)
       parameters:
         - { in: path, name: id, required: true, schema: { type: string } }
       requestBody:

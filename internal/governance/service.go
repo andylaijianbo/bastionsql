@@ -109,6 +109,12 @@ func NewService(st store.Store, pol *policy.Policy, opts Options) *Service {
 	return &Service{retentionDays: opts.InvocationRetentionDays, store: st, policy: pol, allowSelfApproval: opts.AllowSelfApproval, editLockTTL: ttl, analyzer: analyzer}
 }
 
+// AllowSelfApproval reports whether separation-of-duties checks are relaxed.
+// Candidate review, access requests and write-ticket approval all follow it.
+func (s *Service) AllowSelfApproval() bool {
+	return s != nil && s.allowSelfApproval
+}
+
 func (s *Service) SetAcceptanceRunner(r AcceptanceChannelRunner) {
 	s.policyMu.Lock()
 	s.runner = r

@@ -139,32 +139,9 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	if !strings.EqualFold(cfg.StoreDialect, "postgres") && !strings.EqualFold(cfg.StoreDialect, "postgresql") {
 		dsReg.SetProtectedPath(cfg.StoreDSN)
 	}
-	ticketVerifier := func(ctx context.Context, ticketID, apiID, env string, estRows int) (int, error) {
-		t, err := st.GetWriteTicket(ctx, ticketID)
-		if err != nil {
-			return 0, err
-		}
-		if t == nil {
-			return 0, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write ticket %q not found", ticketID))
-		}
-		if t.APIID != apiID || t.Environment != env || t.ConsumedAt != nil || (t.ExpiresAt != nil && t.ExpiresAt.Before(time.Now().UTC())) {
-			return 0, berr.New(berr.CodeForbidden, "Write ticket invalid, expired, or consumed")
-		}
-		if strings.TrimSpace(t.ApprovedBy) == "" {
-			return 0, berr.New(berr.CodeWriteApprovalRequired, "Write ticket has not been approved by a reviewer")
-		}
-		if estRows > t.MaxEstimatedRows {
-			return 0, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Estimated rows (%d) exceed ticket limit (%d)", estRows, t.MaxEstimatedRows))
-		}
-		if err := st.ConsumeWriteTicket(ctx, ticketID); err != nil {
-			return 0, err
-		}
-		return t.MaxEstimatedRows, nil
-	}
-
 	executors := []executor.CapabilityExecutor{
 		executor.NewSQLReadExecutor(dsReg, analyzer),
-		executor.NewSQLWriteExecutor(executor.SQLWriteOptions{Datasources: dsReg, Analyzer: analyzer, Ledger: ledger, Store: st, VerifyTicket: ticketVerifier}),
+		executor.NewSQLWriteExecutor(executor.SQLWriteOptions{Datasources: dsReg, Analyzer: analyzer, Ledger: ledger, Store: st}),
 		executor.NewHTTPUpstreamExecutor(netGuard),
 	}
 	if cfg.PythonTransformEnabled {
