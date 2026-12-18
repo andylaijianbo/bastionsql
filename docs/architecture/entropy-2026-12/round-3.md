@@ -33,6 +33,7 @@
 | 3O | 发布传播与 webhook 去重测试改为截止时间轮询 | 完成 | `fdd8aba` |
 | 3P | `rbac.ApprovalRank` 统一两份角色等级表（admin 与 platform-admin 同级） | 完成 | `29da602` |
 | 3Q | 删除无生产调用的 `guardrails.ResolveOBO`、`EnforceByteBudget` | 完成 | `85770f6` |
+| 3R | 独立复审修正：可选请求体为空或 JSON 非法时不再返回 500（改为空请求 / 400）；OpenAPI 账号 upsert 与工单状态语义说明；发布传播测试轮询间隔避开 120/min 限流；`Access denied` 入 i18n；演示种子用 `authn.KnownToken`；探测与审计约束补强 | 完成 | `2d0eb46` |
 
 ## 问题池
 
@@ -79,3 +80,37 @@
 25. **[部分完成 3N；TabButton 变体未做] 设计系统残留**：卡片外观 + `boxShadow` 内联写 13 次；`fieldLabelCls` 字面量复制 10 次；`TabButton` 必须传 `className`，6 个标签栏两种外观三种内边距。
 26. **[部分完成 3M；拼接文案与 CopyButton 默认标签未做] i18n 残留**：10 条通知与 2 条默认评审意见为英文；23 处 `${t(..)}: ${id}` 拼接；`CopyButton` 默认英文标签被 18 个调用方覆盖。
 27. **[待办，低] 其他**：Node 22 写在 10 处且无 `engines`；web 测试 `baseHandler` 与渲染包装重复。
+
+## 独立复审
+
+由未参与改动的代理审查 `main..b5b8b3a` 全部提交：未发现认证或正确性回归；发现 1 处真实缺陷（可选请求体为空时返回 500，此前即存在于凭据签发接口）、2 处 OpenAPI 描述不准确、3 处约束测试过弱、2 处迁移未完成，均已在 3R 修正。
+
+## 最终验证（`2d0eb46`）
+
+| 命令 | 结果 |
+| --- | --- |
+| `gofmt -l` / `go vet ./...` | 无输出 |
+| `go test -p 2 -count=1 ./...` | 全部 46 个包通过 |
+| `CGO_ENABLED=1 go test -race`（engine、governance、store、app、surface、cli、kernel） | 无失败、无数据竞争 |
+| `npm run typecheck` / `npx vitest run` / `npm run build` | 通过；45 个测试 |
+
+## 收敛结论与剩余事项
+
+本轮可在既有约束内安全实施的高价值项已完成。剩余项分三类：
+
+**需要决策（待确认）**
+- 问题 8：`docker-compose.split.yml` 去掉默认数据库密码、端口只绑定本机、开启 TLS，会让依赖默认密码的现有部署启动失败。
+- 问题 9：无主密钥时是否一律拒绝启动（目前 `BASTION_ALLOW_PRIVATE_IP` 会顺带放行随机临时密钥，重启后凭据不可解密）。
+- 问题 11：统一 `/mcp`、`/mcp-author` 的认证失败状态码与 JSON-RPC 错误码，会改变对外错误响应。
+- 问题 13 余项：约 40 处把驱动错误文本返回给客户端，收敛为通用文案会改变对外错误消息。
+- 问题 16：写工单职责分离是否遵循 `AllowSelfApproval`；两个校验器对过期工单的 403/202 差异。
+
+**受工具权限所限**
+- 问题 2：删除未使用的 `openapi-typescript` 与 `gen:api` 需要 `npm uninstall`，本会话被 auto mode 拦截。
+
+**价值较低或需专门环境，暂不做**
+- 问题 5 余项（CI 改为调用 Makefile）、6 余项（Helm/web/OpenAPI 版本号统一）、7（就绪等待脚本统一、互操作测试进 CI）：改动 CI 流水线，需要在 CI 上验证。
+- 问题 19（CORS 头清单、scheme 判断）：改变跨域与代理行为，需结合部署确认。
+- 问题 22（`kernel/bundle` 移出 kernel 等包边界）、23（测试夹具 testkit）：大范围移动，收益主要在长期维护。
+- 问题 24 余项（PG LISTEN 就绪信号）：需 PostgreSQL 环境验证。
+- 问题 25、26 余项（`TabButton` 变体、拼接文案、`CopyButton` 默认标签）、27：纯样式与文案整理。
