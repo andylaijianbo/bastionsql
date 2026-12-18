@@ -14,10 +14,10 @@ export function ContractTabs({ active, fieldCount, paramCount, releaseCount, onC
   const { t } = useTranslation();
 
   const tabs = [
-    { id: "fields", label: `${t("studioExt.tabFields")} (${fieldCount})` },
-    { id: "params", label: `${t("studioExt.tabParams")} (${paramCount})` },
+    { id: "fields", label: t("studioExt.tabFields", { count: fieldCount }) },
+    { id: "params", label: t("studioExt.tabParams", { count: paramCount }) },
     { id: "orchestration", label: t("studioExt.tabOrchestration") },
-    { id: "releases", label: `${t("studioExt.tabReleases")} (${releaseCount})` },
+    { id: "releases", label: t("studioExt.tabReleases", { count: releaseCount }) },
   ] as const;
 
   return (

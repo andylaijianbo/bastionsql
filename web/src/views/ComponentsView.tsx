@@ -143,7 +143,7 @@ export default function ComponentsView() {
         spec: parsedSpec,
       });
       setSelectedId(saved.id);
-      setNotice({ kind: "ok", text: `${t("components.savedNotice")} (${saved.id})` });
+      setNotice({ kind: "ok", text: t("notices.componentSaved", { id: saved.id }) });
       await qc.invalidateQueries({ queryKey: queryKeys.components });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
@@ -157,7 +157,7 @@ export default function ComponentsView() {
     setBusy(true);
     try {
       await api.deleteComponent(id);
-      setNotice({ kind: "ok", text: `${t("components.deletedNotice")} (${id})` });
+      setNotice({ kind: "ok", text: t("notices.componentDeleted", { id }) });
       if (selectedId === id) setSelectedId("");
       await qc.invalidateQueries({ queryKey: queryKeys.components });
     } catch (err) {
@@ -203,7 +203,7 @@ export default function ComponentsView() {
 
       <div className="grid gap-6 xl:grid-cols-[1.1fr_1fr]">
         <div className="space-y-4">
-          <Panel title={`${t("components.title")} (${filtered.length})`}>
+          <Panel title={t("components.listTitle", { count: filtered.length })}>
             {filtered.length > 0 ? (
               <div className="space-y-2.5">
                 {filtered.map((comp) => {
@@ -253,7 +253,7 @@ export default function ComponentsView() {
 
           {active && (
             <Panel
-              title={`${t("components.specPreview")} - ${active.id}`}
+              title={t("components.specPreviewFor", { id: active.id })}
               action={
                 <CopyButton
                   value={`bastionsql component ls --kind ${active.kind}`}

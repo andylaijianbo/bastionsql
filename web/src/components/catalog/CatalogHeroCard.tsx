@@ -54,12 +54,12 @@ export default function CatalogHeroCard({
             {selectedApi.contract.sideEffect === "write" && <Badge tone="warning">{t("catalog.writeBadge")}</Badge>}
             {meta.pagination?.mode === "keyset" && <Badge tone="neutral">{t("catalog.keysetBadge")}</Badge>}
             {meta.cache?.enabled && (
-              <Badge tone="accent">{`${t("catalogExt.cachedBadge")} (${meta.cache.ttlSeconds || 60}s)`}</Badge>
+              <Badge tone="accent">{t("catalogExt.cachedBadgeTtl", { ttl: meta.cache.ttlSeconds || 60 })}</Badge>
             )}
             {meta.deprecated && (
               <Badge tone="danger">
                 {meta.sunsetAt
-                  ? `${t("catalogExt.deprecatedBadge")} (${t("catalogExt.sunsetPrefix")}: ${meta.sunsetAt})`
+                  ? t("catalogExt.deprecatedBadgeSunset", { prefix: t("catalogExt.sunsetPrefix"), date: meta.sunsetAt })
                   : t("catalogExt.deprecatedBadge")}
               </Badge>
             )}

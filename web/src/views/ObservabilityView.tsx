@@ -197,7 +197,12 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
 
       <div className="grid gap-6 xl:grid-cols-2">
         {/* Invocations Table */}
-        <Panel title={`${exact ? t("diagnostics.results", {trace:exact}) : t("observability.invocationsTitle")} (${filteredInv.length})`} noPad>
+        <Panel
+          title={exact
+            ? t("diagnostics.results", { trace: exact, count: filteredInv.length })
+            : t("observability.invocationsTitle", { count: filteredInv.length })}
+          noPad
+        >
           {filteredInv.length > 0 ? (
             <div className="max-h-[440px] overflow-auto">
               <table className="w-full border-collapse text-left font-mono text-xs">
@@ -246,7 +251,7 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
         </Panel>
 
         {/* Audit Hash Chain Ledger */}
-        <Panel title={`${t("observability.auditTitle")} (${auditItems.length})`}>
+        <Panel title={t("observability.auditTitle", { count: auditItems.length })}>
           {canRead && <div className="mb-3 space-y-2 text-xs">
             <button type="button" className={btnSecondaryCls} disabled={reconciliation.isFetching} onClick={() => void reconciliation.refetch()}>{t("ops.reconcile")}</button>
             <QueryError queries={[reconciliation]} />

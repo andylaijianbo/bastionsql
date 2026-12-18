@@ -104,12 +104,12 @@ export default function ConsumerListPanel({
                     <Badge tone={consumer.status === "active" ? "success" : "danger"}>{consumer.status}</Badge>
                     <Badge tone={consumer.allowedCidrs?.length ? "accent" : "neutral"}>
                       {consumer.allowedCidrs?.length
-                        ? `${t("consumers.cidrPrefix")}: ${consumer.allowedCidrs.join(", ")}`
+                        ? t("consumers.cidrBadge", { cidrs: consumer.allowedCidrs.join(", ") })
                         : t("consumers.anyIpBadge")}
                     </Badge>
                   </div>
                   <div className="tabular-nums mt-1 font-mono text-xs text-[var(--text-muted)]">
-                    {`${consumer.id} | ${consumer.credentials?.length || 0} ${t("consumers.keysCount")}`}
+                    {t("consumers.summary", { id: consumer.id, count: consumer.credentials?.length || 0 })}
                   </div>
                 </div>
                 {canManage && <div className="flex flex-wrap items-center gap-1.5">

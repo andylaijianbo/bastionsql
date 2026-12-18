@@ -63,7 +63,7 @@ export default function GrantReviewPanel() {
         <p>{t("ops.lastUse")} · {fmt(a.lastUsed) || "—"} · {t("ops.expires")} · {fmt(a.binding.expiresAt) || "—"}</p>
         {!!a.flags.length && <p className="text-[var(--warning-fg)]">{a.flags.map(f => t("ops.flags." + f)).join(" · ")} {a.sensitiveFields?.join(", ")}</p>}
         {a.review && <p>{t("ops.decisions." + a.review.decision)} · {a.review.actor} · {fmt(a.review.createdAt)} · {a.review.note}
-          {a.review.fingerprint !== a.fingerprint && " · " + t("ops.changed")}</p>}
+          {a.review.fingerprint !== a.fingerprint && <> · {t("ops.changed")}</>}</p>}
       </div>)}
       {canManage && !!count && <div className="space-y-2">
         <label>{t("ops.reviewNote")}<input className={inputCls} value={note} onChange={e => {setNote(e.target.value); setConfirm(false);}} /></label>

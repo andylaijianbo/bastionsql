@@ -219,7 +219,7 @@ export function useDraftEditor({ activeId, env, apis, datasources, localDrafts }
       await api.saveDraft(id, def, true);
       await qc.invalidateQueries({ queryKey: queryKeys.apis });
       await qc.invalidateQueries({ queryKey: queryKeys.apiDetail(id, env) });
-      setBanner({ kind: "ok", text: `${t("studio.saveDraft")}: ${id}` });
+      setBanner({ kind: "ok", text: t("notices.draftSaved", { id }) });
     });
 
   const acquireLock = () => {
@@ -252,7 +252,7 @@ export function useDraftEditor({ activeId, env, apis, datasources, localDrafts }
     if (!activeId) return;
     void runAction(async () => {
       const res = await api.purgeAPICache(activeId);
-      setBanner({ kind: "ok", text: `${t("studioExt.cachePurgedMsg")}: ${res.purged}` });
+      setBanner({ kind: "ok", text: t("notices.cachePurged", { purged: res.purged }) });
     });
   };
 

@@ -145,7 +145,7 @@ export default function IAMMatrixPanel({
         </Panel>
 
         {customRoles.length > 0 && (
-          <Panel title={`${t("iam.customTag")} (${customRoles.length})`}>
+          <Panel title={t("iam.customRolesTitle", { count: customRoles.length })}>
             <div className="space-y-2">
               {customRoles.map((role) => (
                 <div

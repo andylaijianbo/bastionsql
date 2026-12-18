@@ -74,7 +74,7 @@ export default function CatalogDirectoryRail({
           {t("nav.catalog")}
         </span>
         <Badge tone="neutral" className="tabular-nums">
-          {loading || failed ? "—" : `${apis.length} ${t("catalog.capabilitiesCount")}`}
+          {loading || failed ? "—" : t("catalog.capabilitiesCount", { count: apis.length })}
         </Badge>
       </div>
 

@@ -13,7 +13,7 @@ export default function CatalogActivityPanels({ bindings, requests }: CatalogAct
 
   return (
     <div className="grid gap-5 xl:grid-cols-2">
-      <Panel title={`${t("catalog.activeBindingsTitle")} (${bindings.length})`}>
+      <Panel title={t("catalog.activeBindingsTitle", { count: bindings.length })}>
         {bindings.length > 0 ? (
           <div className="space-y-2 font-mono text-xs">
             {bindings.map((binding) => (
@@ -38,7 +38,7 @@ export default function CatalogActivityPanels({ bindings, requests }: CatalogAct
         )}
       </Panel>
 
-      <Panel title={`${t("catalog.recentRequestsTitle")} (${requests.length})`}>
+      <Panel title={t("catalog.recentRequestsTitle", { count: requests.length })}>
         {requests.length > 0 ? (
           <div className="space-y-2 text-xs">
             {requests.map((request) => (

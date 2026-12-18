@@ -104,7 +104,7 @@ export default function ConsumersView({ initialApiId, env, onEnvChange, applicat
     setNotice(null);
     try {
       await api.revokeConsumerCredential(credentialId);
-      setNotice({ kind: "ok", text: `${t("consumersExt.revoked")}: ${credentialId}` });
+      setNotice({ kind: "ok", text: t("notices.revoked", { id: credentialId }) });
       await qc.invalidateQueries({ queryKey: queryKeys.consumers });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
@@ -115,7 +115,7 @@ export default function ConsumersView({ initialApiId, env, onEnvChange, applicat
     setNotice(null);
     try {
       await api.revokeBinding(bindingId);
-      setNotice({ kind: "ok", text: `${t("consumersExt.revoked")}: ${bindingId}` });
+      setNotice({ kind: "ok", text: t("notices.revoked", { id: bindingId }) });
       await qc.invalidateQueries({ queryKey: queryKeys.bindings });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });

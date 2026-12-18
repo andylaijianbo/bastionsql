@@ -206,8 +206,8 @@ function InvocationForm({ release, dataPlaneBase, token, obo, application }: {
         <p>{preview.consumer} · {release.environment} · v{release.activeReleaseNo} · {preview.channel.toUpperCase()}</p>
         <pre className="overflow-auto">{input}</pre>
         {sqlWrite && <div className="grid gap-2 sm:grid-cols-2">
-          <label>Idempotency-Key ({t("common.required")})<input required value={idemKey} onChange={e => setIdemKey(e.target.value)} className={inputCls} /></label>
-          <label>X-Approval-Ticket {preview.requiresTicket && `(${t("common.required")})`}<input value={ticket} onChange={e => setTicket(e.target.value)} className={inputCls} /></label>
+          <label>{t("sandbox.headerRequired", { header: "Idempotency-Key" })}<input required value={idemKey} onChange={e => setIdemKey(e.target.value)} className={inputCls} /></label>
+          <label>{preview.requiresTicket && t("sandbox.headerRequired", { header: "X-Approval-Ticket" })}<input value={ticket} onChange={e => setTicket(e.target.value)} className={inputCls} /></label>
         </div>}
         <button type="button" className={btnSecondaryCls} disabled={!ready || !canCommit} onClick={() => void execute(preview.channel, true)}>
           {t("sandbox.commitTitle", { api: release.name || release.id, env: release.environment })}

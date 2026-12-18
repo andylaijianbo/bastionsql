@@ -113,7 +113,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
     setBusy(true);
     try {
       const res = await api.testWebhook(id);
-      setNotice({ kind: "ok", text: `${t("iam.webhookTestedOk")} (${id}, HTTP ${res.status})` });
+      setNotice({ kind: "ok", text: t("notices.webhookTested", { id, status: res.status }) });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {

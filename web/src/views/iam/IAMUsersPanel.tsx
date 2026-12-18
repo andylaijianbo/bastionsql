@@ -122,7 +122,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
 
   return (
     <div className="grid gap-6 xl:grid-cols-[1.55fr_1fr]">
-      <Panel title={`${t("iam.tabUsers")} (${accounts.length})`} noPad>
+      <Panel title={t("iam.tabUsers", { count: accounts.length })} noPad>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
@@ -243,7 +243,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
         </Panel>
 
         {tokenAccount && (
-          <Panel title={`${t("iam.tokensDrawerTitle")} - ${tokenAccount}`}>
+          <Panel title={t("iam.tokensDrawerFor", { account: tokenAccount })}>
             {issuedToken && (
               <div className="mb-3 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-soft)] p-3 text-xs">
                 <div className="font-medium text-[var(--warning-fg)]">{t("iam.issuedTokenBanner")}</div>

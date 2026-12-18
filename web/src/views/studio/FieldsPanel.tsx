@@ -81,7 +81,7 @@ export function FieldsPanel({
                   <select
                     value={f.mask || "redact"}
                     onChange={(e) => onFieldChange(idx, { mask: e.target.value })}
-                    aria-label={`${f.name} ${t("studioExt.maskRule")}`}
+                    aria-label={t("studioExt.maskRuleFor", { name: f.name })}
                     className={selectCls}
                   >
                     <option value="email">email</option>
@@ -94,7 +94,7 @@ export function FieldsPanel({
                 <select
                   value={f.permission}
                   onChange={(e) => onFieldChange(idx, { permission: e.target.value as FieldDef["permission"] })}
-                  aria-label={`${f.name} ${t("studioExt.fieldPermission")}`}
+                  aria-label={t("studioExt.fieldPermissionFor", { name: f.name })}
                   className={selectCls}
                 >
                   <option value="Allowed">Allowed</option>
@@ -104,7 +104,7 @@ export function FieldsPanel({
                 <button
                   type="button"
                   title={t("studioExt.removeField")}
-                  aria-label={`${t("studioExt.removeField")}: ${f.name}`}
+                  aria-label={t("studioExt.removeFieldNamed", { name: f.name })}
                   onClick={() => onRemoveField(idx)}
                   className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
                 >

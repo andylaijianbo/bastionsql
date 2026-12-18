@@ -120,12 +120,35 @@ describe("frontend architecture constraints", () => {
     expect(offenders(envLiteral)).toEqual([]);
   });
 
+  it("keeps concatenated text out of template literals and + around t()", () => {
+    // `${t("x")}: ${id}` and `": " + t("x")` glue fragments together; interpolate inside the key instead.
+    expect(offenders(/\$\{[^`}]*\bt\(|["'`]\s*\+\s*t\(/)).toEqual([]);
+  });
+
   it("keeps en and zh translation keys in sync", () => {
     const en = translationKeys(i18n.getResourceBundle("en", "translation"));
     const zh = translationKeys(i18n.getResourceBundle("zh", "translation"));
 
     expect(zh.filter((key) => !en.includes(key))).toEqual([]);
     expect(en.filter((key) => !zh.includes(key))).toEqual([]);
+  });
+
+  it("renders interpolated copy instead of concatenated fragments", async () => {
+    await i18n.changeLanguage("en");
+    try {
+      expect(i18n.t("notices.revoked", { id: "cred-9" })).toBe("Revoked: cred-9");
+      expect(i18n.t("components.listTitle", { count: 0 })).toBe("Reusable API Components (0)");
+      expect(i18n.t("components.listTitle", { count: 2 })).toBe("Reusable API Components (2)");
+      expect(i18n.t("catalogExt.deprecatedBadgeSunset", { prefix: i18n.t("catalogExt.sunsetPrefix"), date: "2027-01-01" }))
+        .toBe("Deprecated (Sunset: 2027-01-01)");
+
+      await i18n.changeLanguage("zh");
+      expect(i18n.t("notices.revoked", { id: "cred-9" })).toBe("已吊销: cred-9");
+      expect(i18n.t("workbench.maskedField", { mask: "email" })).toBe("脱敏 (email)");
+      expect(i18n.t("studioExt.tabParams", { count: 1 })).toBe("参数契约 (1)");
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 });
 

@@ -37,7 +37,7 @@ export default function IAMPolicyPanel({ policy }: IAMPolicyPanelProps) {
         </div>
       </Panel>
 
-      <Panel title={`${t("iam.policyRulesTitle")} (${policy.rules?.length || 0})`} noPad>
+      <Panel title={t("iam.policyRulesTitle", { count: policy.rules?.length || 0 })} noPad>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
