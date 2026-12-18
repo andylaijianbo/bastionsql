@@ -445,8 +445,8 @@ func TestShutdownDrainsWorkbenchEvents(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("events returned %d", resp.StatusCode)
 	}
-	rt.HTTPControl.Close()
-	rt.HTTPControl.Close()
+	rt.StopStreams()
+	rt.StopStreams()
 	data, err := io.ReadAll(resp.Body)
 	if err != nil || !bytes.Contains(data, []byte("bastionsql-events-ready")) {
 		t.Fatalf("stream did not drain cleanly: %q, %v", data, err)

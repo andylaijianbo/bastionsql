@@ -55,5 +55,5 @@ func runDemo(parentCtx context.Context, assets app.Assets, host string, port int
 	baseURL := fmt.Sprintf("http://%s:%d", displayHost, ln.Addr().(*net.TCPAddr).Port)
 	fmt.Printf("BastionSQL Demo Ready: %s | UI Login: admin/%s | Consumer: %s | Author: %s | Policy: v%s\n",
 		baseURL, demo.DemoPassword, demo.DemoConsumerAIToken, demo.DemoAuthorToken, rt.Policy.Version)
-	return serveHTTP(parentCtx, ln, rt.Router, "", "")
+	return serveHTTP(parentCtx, ln, rt, "", "")
 }

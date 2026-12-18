@@ -62,16 +62,12 @@ func runServer(parentCtx context.Context, cfg config.Config, assets app.Assets) 
 		scheme = "https"
 	}
 	fmt.Printf("BastionSQL server listening on %s://%s (role=%s, store=%s)\n", scheme, ln.Addr().String(), cfg.Role, rt.Store.Dialect())
-	return serveHTTP(parentCtx, ln, rt.Router, cfg.TLSCertFile, cfg.TLSKeyFile, func() {
-		if rt.HTTPControl != nil {
-			rt.HTTPControl.Close()
-		}
-	})
+	return serveHTTP(parentCtx, ln, rt, cfg.TLSCertFile, cfg.TLSKeyFile)
 }
 
-func serveHTTP(parentCtx context.Context, ln net.Listener, handler http.Handler, tlsCertFile, tlsKeyFile string, onShutdown ...func()) error {
+func serveHTTP(parentCtx context.Context, ln net.Listener, rt *app.App, tlsCertFile, tlsKeyFile string) error {
 	srv := &http.Server{
-		Handler:           handler,
+		Handler:           rt.Router,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       90 * time.Second,
 		MaxHeaderBytes:    1 << 20,
@@ -96,11 +92,7 @@ func serveHTTP(parentCtx context.Context, ln net.Listener, handler http.Handler,
 	case err := <-errCh:
 		return err
 	case <-sigCtx.Done():
-		for _, fn := range onShutdown {
-			if fn != nil {
-				fn()
-			}
-		}
+		rt.StopStreams()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		return srv.Shutdown(shutCtx)

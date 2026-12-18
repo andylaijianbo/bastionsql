@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/bastionsql/bastionsql/internal/store"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 )
 
@@ -58,15 +58,6 @@ func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleSSEEvents(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	if h.closeCh != nil {
-		go func() {
-			select {
-			case <-h.closeCh:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
-	}
 	ch, err := h.store.EventBus().Subscribe(ctx)
 	if err != nil {
 		httpx.WriteError(w, r, err)

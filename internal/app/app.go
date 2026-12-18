@@ -57,11 +57,10 @@ type App struct {
 	Datasources *datasource.Registry
 	ExecService *engine.ExecutionService
 	Governance  *governance.Service
-	HTTPControl *httpcontrol.Handler
-	MCPAuthor   *mcpauthor.Handler
 	Router      chi.Router
 	Metrics     *ops.Metrics
 
+	control       *httpcontrol.Handler
 	wasmWarmupMs  int64
 	schemaVersion string
 	otlp          *observability.Exporter
@@ -200,11 +199,6 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	}
 	a.startInvocationRetention(ctx, cfg.InvocationRetentionDays)
 	a.startAuditCheckpoint(ctx, cfg.AuditCheckpointFile, cfg.AuditCheckpointURL, cfg.AuditCheckpointToken)
-	a.HTTPControl = httpcontrol.NewHandler(st, govSvc, execSvc, dsReg, a, limiter)
-	a.HTTPControl.SetWebhookDispatcher(whDisp)
-	a.HTTPControl.SetTrustProxy(cfg.TrustProxy)
-	a.MCPAuthor = mcpauthor.NewHandler(st, govSvc, execSvc, dsReg)
-	a.MCPAuthor.SetVersion(assets.Version)
 	mcpHandler := mcpconsumer.NewHandler(execSvc)
 	mcpHandler.SetTrustProxy(cfg.TrustProxy)
 	mcpHandler.SetVersion(assets.Version)
@@ -232,8 +226,13 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	ops.Mount(r, info, a.Metrics)
 
 	if cfg.Role == config.RoleAll || cfg.Role == config.RoleControl {
-		a.HTTPControl.Mount(r)
-		a.MCPAuthor.Mount(r)
+		a.control = httpcontrol.NewHandler(st, govSvc, execSvc, dsReg, a, limiter)
+		a.control.SetWebhookDispatcher(whDisp)
+		a.control.SetTrustProxy(cfg.TrustProxy)
+		authorHandler := mcpauthor.NewHandler(st, govSvc, execSvc, dsReg)
+		authorHandler.SetVersion(assets.Version)
+		a.control.Mount(r)
+		authorHandler.Mount(r)
 		if cfg.Role == config.RoleControl {
 			for _, p := range []string{"/mcp", "/svc", "/svc/*"} {
 				r.HandleFunc(p, roleDisabled404("Data plane disabled on --role=control"))
@@ -391,7 +390,16 @@ func postAuditCheckpoint(ctx context.Context, client *http.Client, sinkURL, toke
 	_ = resp.Body.Close()
 }
 
+// StopStreams releases long-lived workbench requests before HTTP shutdown
+// waits for active handlers. It is safe to call again during final cleanup.
+func (a *App) StopStreams() {
+	if a.control != nil {
+		a.control.Close()
+	}
+}
+
 func (a *App) Close() error {
+	a.StopStreams()
 	var errs []error
 	if a.retentionCancel != nil {
 		a.retentionCancel()
