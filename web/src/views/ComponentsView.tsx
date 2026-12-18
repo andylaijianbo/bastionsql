@@ -187,11 +187,8 @@ export default function ComponentsView() {
                 key={tab.id}
                 selected={kindFilter === tab.id}
                 onClick={() => setKindFilter(tab.id)}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
-                  kindFilter === tab.id
-                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
+                variant="segmented"
+                size="sm"
               >
                 {tab.label}
               </TabButton>

@@ -155,11 +155,8 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
                 key={item.id}
                 selected={tab === item.id}
                 onClick={() => setTab(item.id)}
-                className={`rounded-md px-3 py-1 text-xs font-medium transition ${
-                  tab === item.id
-                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
+                variant="segmented"
+                size="sm"
               >
                 {item.label}
               </TabButton>

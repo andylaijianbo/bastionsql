@@ -31,11 +31,7 @@ export function ContractTabs({ active, fieldCount, paramCount, releaseCount, onC
           key={item.id}
           selected={active === item.id}
           onClick={() => onChange(item.id)}
-          className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-            active === item.id
-              ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
-              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          }`}
+          variant="accentFlat"
         >
           {item.label}
         </TabButton>

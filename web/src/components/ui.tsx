@@ -21,11 +21,59 @@ function moveBetweenTabs(event: KeyboardEvent<HTMLButtonElement>) {
   tabs[next].click();
 }
 
-export function TabButton({ selected, onClick, className, children }: {
-  selected: boolean; onClick: () => void; className: string; children: ReactNode;
+/**
+ * accent: accent pill with an inset ring (primary tab bars).
+ * accentFlat: the same accent fill without the ring or hover fill.
+ * segmented: raised surface on an inset track (header toggles).
+ */
+export type TabVariant = "accent" | "accentFlat" | "segmented";
+export type TabSize = "md" | "sm";
+
+const tabVariantStyle: Record<TabVariant, { layout: string; active: string; idle: string }> = {
+  accent: {
+    layout: "inline-flex items-center gap-1.5 rounded-lg",
+    active: "bg-[var(--accent-soft)] text-[var(--accent-fg)] ring-1 ring-inset ring-[var(--accent-border)]",
+    idle: "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]",
+  },
+  accentFlat: {
+    layout: "rounded-lg",
+    active: "bg-[var(--accent-soft)] text-[var(--accent-fg)]",
+    idle: "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+  },
+  segmented: {
+    layout: "rounded-md",
+    active: "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs",
+    idle: "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
+  },
+};
+
+const tabSizeStyle: Record<TabSize, string> = {
+  md: "px-3 py-1.5",
+  sm: "px-2.5 py-1",
+};
+
+/** `className` adds layout classes for one tab bar; looks and padding come from `variant` and `size`. */
+export function TabButton({
+  selected,
+  onClick,
+  variant = "accent",
+  size = "md",
+  className = "",
+  children,
+}: {
+  selected: boolean;
+  onClick: () => void;
+  variant?: TabVariant;
+  size?: TabSize;
+  className?: string;
+  children: ReactNode;
 }) {
+  const look = tabVariantStyle[variant];
+  const classes = [look.layout, tabSizeStyle[size], "text-xs font-medium transition", selected ? look.active : look.idle, className]
+    .filter(Boolean)
+    .join(" ");
   return <button type="button" role="tab" aria-selected={selected} tabIndex={selected ? 0 : -1}
-    onKeyDown={moveBetweenTabs} onClick={onClick} className={className}>{children}</button>;
+    onKeyDown={moveBetweenTabs} onClick={onClick} className={classes}>{children}</button>;
 }
 
 const badgeToneStyle: Record<BadgeTone, string> = {

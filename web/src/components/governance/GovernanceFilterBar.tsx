@@ -40,11 +40,7 @@ export default function GovernanceFilterBar({
                 key={state}
                 selected={active}
                 onClick={() => onStateFilterChange(state)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                  active
-                    ? "bg-[var(--accent-soft)] text-[var(--accent-fg)] ring-1 ring-inset ring-[var(--accent-border)]"
-                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                }`}
+                size="sm"
               >
                 <span>{state === "ALL" ? t("common.all") : state}</span>
                 <span className="tabular-nums font-mono text-xs opacity-75">{counts[state]}</span>

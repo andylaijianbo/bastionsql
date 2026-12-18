@@ -18,13 +18,6 @@ export default function GovernanceQueueTabs({
 }: GovernanceQueueTabsProps) {
   const { t } = useTranslation();
 
-  const tabClass = (active: boolean) =>
-    `inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-      active
-        ? "bg-[var(--accent-soft)] text-[var(--accent-fg)] ring-1 ring-inset ring-[var(--accent-border)]"
-        : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-    }`;
-
   return (
     <div
       role="tablist"
@@ -34,7 +27,6 @@ export default function GovernanceQueueTabs({
       <TabButton
         selected={queueTab === "candidates"}
         onClick={() => onQueueTabChange("candidates")}
-        className={tabClass(queueTab === "candidates")}
       >
         <FileCheck2 className="h-3.5 w-3.5" />
         <span>{t("governance.tabCandidates")}</span>
@@ -43,7 +35,6 @@ export default function GovernanceQueueTabs({
       <TabButton
         selected={queueTab === "requests"}
         onClick={() => onQueueTabChange("requests")}
-        className={tabClass(queueTab === "requests")}
       >
         <KeyRound className="h-3.5 w-3.5" />
         <span>{t("governance.tabAccessRequests")}</span>

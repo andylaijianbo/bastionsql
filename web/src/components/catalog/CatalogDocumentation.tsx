@@ -60,11 +60,7 @@ export default function CatalogDocumentation({
               key={item.id}
               selected={active}
               onClick={() => onDocTabChange(item.id)}
-              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                active
-                  ? "bg-[var(--accent-soft)] text-[var(--accent-fg)] ring-1 ring-inset ring-[var(--accent-border)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-              }`}
+              className="shrink-0 whitespace-nowrap"
             >
               {item.icon}
               <span>{item.label}</span>
