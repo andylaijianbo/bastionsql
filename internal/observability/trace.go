@@ -213,23 +213,11 @@ func Middleware(exp *Exporter) func(http.Handler) http.Handler {
 				tc = TraceContext{TraceID: ids.Hex(16), SpanID: ids.Hex(8), Flags: "01"}
 			}
 			w.Header().Set("traceparent", "00-"+tc.TraceID+"-"+tc.SpanID+"-"+tc.Flags)
-			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			rec := RecordResponse(w)
 			next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), traceContextKey, tc)))
 			if exp != nil {
-				exp.Emit(SpanEvent{TraceID: tc.TraceID, SpanID: tc.SpanID, Name: r.Method + " " + r.URL.Path, StartTime: start, DurationMs: time.Since(start).Milliseconds(), StatusCode: rec.status})
+				exp.Emit(SpanEvent{TraceID: tc.TraceID, SpanID: tc.SpanID, Name: r.Method + " " + r.URL.Path, StartTime: start, DurationMs: time.Since(start).Milliseconds(), StatusCode: rec.Status()})
 			}
 		})
-	}
-}
-
-type statusRecorder struct {
-	http.ResponseWriter
-	status int
-}
-
-func (s *statusRecorder) WriteHeader(code int) { s.status = code; s.ResponseWriter.WriteHeader(code) }
-func (s *statusRecorder) Flush() {
-	if f, ok := s.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
 	}
 }

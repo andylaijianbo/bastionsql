@@ -19,20 +19,20 @@ func AccessLogMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		start := time.Now()
-		rec := &accessRecorder{ResponseWriter: w, status: http.StatusOK}
+		rec := observability.RecordResponse(w)
 		next.ServeHTTP(rec, r)
 
 		traceID := observability.FromContext(r.Context()).TraceID
 		attrs := []any{
 			"method", r.Method,
 			"path", r.URL.Path,
-			"status", rec.status,
+			"status", rec.Status(),
 			"duration_ms", time.Since(start).Milliseconds(),
-			"bytes", rec.bytes,
+			"bytes", rec.Bytes(),
 			"trace_id", traceID,
 			"remote_addr", r.RemoteAddr,
 		}
-		if rec.status >= http.StatusInternalServerError {
+		if rec.Status() >= http.StatusInternalServerError {
 			slog.Warn("http request", attrs...)
 			return
 		}
@@ -49,22 +49,3 @@ func skipAccessLog(path string) bool {
 	}
 	return strings.HasPrefix(path, "/assets/")
 }
-
-type accessRecorder struct {
-	http.ResponseWriter
-	status int
-	bytes  int
-}
-
-func (a *accessRecorder) WriteHeader(code int) {
-	a.status = code
-	a.ResponseWriter.WriteHeader(code)
-}
-
-func (a *accessRecorder) Write(p []byte) (int, error) {
-	n, err := a.ResponseWriter.Write(p)
-	a.bytes += n
-	return n, err
-}
-
-func (a *accessRecorder) Unwrap() http.ResponseWriter { return a.ResponseWriter }

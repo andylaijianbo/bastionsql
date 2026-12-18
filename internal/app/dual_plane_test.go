@@ -425,3 +425,30 @@ func TestOpsMetricsKeyRotateAndSnapshotBundle(t *testing.T) {
 		t.Fatalf("expected import with a mismatched HMAC key to fail")
 	}
 }
+
+func TestShutdownDrainsWorkbenchEvents(t *testing.T) {
+	rt, _ := buildSeededTestApp(t, bconfig.RoleAll, "file:stream_shutdown?mode=memory&cache=shared")
+	server := httptest.NewServer(rt.Router)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/v1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+demo.DemoAuthorToken)
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("events returned %d", resp.StatusCode)
+	}
+	rt.HTTPControl.Close()
+	rt.HTTPControl.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil || !bytes.Contains(data, []byte("bastionsql-events-ready")) {
+		t.Fatalf("stream did not drain cleanly: %q, %v", data, err)
+	}
+}

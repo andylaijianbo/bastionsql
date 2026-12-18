@@ -13,6 +13,7 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
+	"github.com/bastionsql/bastionsql/internal/observability"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
@@ -86,13 +87,13 @@ func (m *Metrics) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		m.TotalRequests.Add(1)
-		sw := &statusCapture{ResponseWriter: w, status: http.StatusOK}
+		sw := observability.RecordResponse(w)
 		next.ServeHTTP(sw, r)
 		dur := time.Since(started)
-		if sw.status >= 400 {
+		if sw.Status() >= 400 {
 			m.ErrorRequests.Add(1)
 		}
-		m.planeStatus[classifyPlane(r.URL.Path)][classifyStatus(sw.status)].v.Add(1)
+		m.planeStatus[classifyPlane(r.URL.Path)][classifyStatus(sw.Status())].v.Add(1)
 		secs := dur.Seconds()
 		placed := false
 		for i, b := range histBounds {
@@ -108,18 +109,6 @@ func (m *Metrics) Middleware(next http.Handler) http.Handler {
 		m.durationMicrosSum.Add(uint64(dur.Microseconds()))
 		m.durationCount.Add(1)
 	})
-}
-
-type statusCapture struct {
-	http.ResponseWriter
-	status int
-}
-
-func (s *statusCapture) WriteHeader(code int) { s.status = code; s.ResponseWriter.WriteHeader(code) }
-func (s *statusCapture) Flush() {
-	if f, ok := s.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
 }
 
 func Mount(r chi.Router, info ReadinessInfo, metrics ...*Metrics) {
