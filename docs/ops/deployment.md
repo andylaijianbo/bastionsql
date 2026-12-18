@@ -10,7 +10,7 @@ BastionSQL ships as a single zero-CGO static binary (`bastionsql`) embedding the
 |---|---|---|
 | Single static binary (`bastionsql`) | All-in-one server, CLI, demo, healthcheck | Zero CGO (`<= 48 MB`), embeds `web/dist` and migrations |
 | [deploy/Dockerfile](../../deploy/Dockerfile) | Multi-stage multi-arch Distroless image | `ARG TARGETARCH`, nonroot (`65532:65532`), `/data` owned by nonroot |
-| [deploy/docker-compose.split.yml](../../deploy/docker-compose.split.yml) | Split control/data planes + PostgreSQL 16 | Named `pgdata` volume, `/readyz` healthchecks on both planes, required `POSTGRES_PASSWORD` / `BASTION_MASTER_KEY` / `BASTION_AUDIT_HMAC_KEY`; ports published on `127.0.0.1` only |
+| [deploy/docker-compose.split.yml](../../deploy/docker-compose.split.yml) | Split control/data planes + PostgreSQL 16 | Named `pgdata` volume, `/readyz` healthchecks on both planes, required `POSTGRES_PASSWORD` / `BASTION_MASTER_KEY` / `BASTION_AUDIT_HMAC_KEY` / `BASTION_PARAM_HASH_KEY`; ports published on `127.0.0.1` only |
 | [deploy/helm/bastionsql/](../../deploy/helm/bastionsql/) | Production Kubernetes Helm chart | Unified or `splitPlanes.enabled=true` with separate `-control` & `-data` Services and restricted `securityContext` |
 
 ---
@@ -128,6 +128,7 @@ Split-plane Compose deployment:
 POSTGRES_PASSWORD="replace-with-strong-db-password" \
 BASTION_MASTER_KEY="replace-with-strong-32-char-master-key" \
 BASTION_AUDIT_HMAC_KEY="replace-with-strong-32-char-audit-key" \
+BASTION_PARAM_HASH_KEY="replace-with-strong-param-hash-key" \
   docker compose -f deploy/docker-compose.split.yml up -d --build
 ```
 

@@ -31,6 +31,7 @@ services:
       BASTION_DATA_PLANE_URL: http://localhost:${BASTION_DATA_PORT:-4175}
       BASTION_MASTER_KEY: ${BASTION_MASTER_KEY:?Set BASTION_MASTER_KEY}
       BASTION_AUDIT_HMAC_KEY: ${BASTION_AUDIT_HMAC_KEY:?Set BASTION_AUDIT_HMAC_KEY}
+      BASTION_PARAM_HASH_KEY: ${BASTION_PARAM_HASH_KEY:?Set a strong BASTION_PARAM_HASH_KEY}
     command: ["server"]
     healthcheck:
       test: ["CMD", "/bastionsql", "healthcheck", "--url", "http://127.0.0.1:4174/readyz"]
@@ -55,6 +56,7 @@ services:
       BASTION_PG_URL: postgres://bastionsql:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/bastionsql?sslmode=prefer
       BASTION_MASTER_KEY: ${BASTION_MASTER_KEY:?Set BASTION_MASTER_KEY}
       BASTION_AUDIT_HMAC_KEY: ${BASTION_AUDIT_HMAC_KEY:?Set BASTION_AUDIT_HMAC_KEY}
+      BASTION_PARAM_HASH_KEY: ${BASTION_PARAM_HASH_KEY:?Set a strong BASTION_PARAM_HASH_KEY}
     command: ["server"]
     healthcheck:
       test: ["CMD", "/bastionsql", "healthcheck", "--url", "http://127.0.0.1:4175/readyz"]
