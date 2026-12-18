@@ -51,8 +51,17 @@ func TestAuditWriteErrorsAreNotDiscarded(t *testing.T) {
 				if isAppend(s.X) {
 					t.Errorf("%s:%d ignores the AppendAudit error; use audit.Record or handle it", rel, fset.Position(s.Pos()).Line)
 				}
+			case *ast.GoStmt:
+				if isAppend(s.Call) {
+					t.Errorf("%s:%d ignores the AppendAudit error in a go statement; use audit.Record", rel, fset.Position(s.Pos()).Line)
+				}
+			case *ast.DeferStmt:
+				if isAppend(s.Call) {
+					t.Errorf("%s:%d ignores the AppendAudit error in a defer; use audit.Record", rel, fset.Position(s.Pos()).Line)
+				}
 			case *ast.AssignStmt:
-				if len(s.Rhs) == 1 && isAppend(s.Rhs[0]) && allBlank(s.Lhs) {
+				// The error is the last result; discarding it is enough to be wrong.
+				if len(s.Rhs) == 1 && isAppend(s.Rhs[0]) && len(s.Lhs) == 2 && allBlank(s.Lhs[1:]) {
 					t.Errorf("%s:%d discards the AppendAudit error; use audit.Record or handle it", rel, fset.Position(s.Pos()).Line)
 				}
 			}

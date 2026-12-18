@@ -178,7 +178,7 @@ export default function GovernanceView() {
               }
               onReject={() =>
                 act(req.id, async () => {
-                  await api.rejectAccessRequest(req.id, commentById[req.id] || "Access denied");
+                  await api.rejectAccessRequest(req.id, commentById[req.id] || t("notices.defaultDenialComment"));
                   setNotice({ kind: "ok", text: t("notices.accessRejected", { id: req.id }) });
                 })
               }

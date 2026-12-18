@@ -1668,8 +1668,10 @@ paths:
       tags: [Accounts]
       summary: Create or update an account (requires iam:manage)
       description: >
-        Assigning platform-admin or admin requires the caller to hold that role.
-        A password sets or rotates the local login credential.
+        The body replaces the stored account: omitted status becomes active and
+        omitted team, department or region are cleared. Assigning platform-admin
+        or admin requires the caller to hold platform-admin or admin. A password
+        sets or rotates the local login credential.
       requestBody:
         required: true
         content:
@@ -1701,7 +1703,12 @@ paths:
       parameters:
         - { name: apiId, in: query, schema: { type: string } }
         - { name: environment, in: query, schema: { type: string, enum: [dev, test, prod] } }
-        - { name: state, in: query, schema: { type: string, enum: [pending, approved, consumed, expired] } }
+        - name: state
+          in: query
+          description: >
+            Filters are not exclusive: pending means not yet approved, whether or
+            not it has expired; expired means past its expiry and not consumed.
+          schema: { type: string, enum: [pending, approved, consumed, expired] }
       responses:
         '200':
           description: Ticket list

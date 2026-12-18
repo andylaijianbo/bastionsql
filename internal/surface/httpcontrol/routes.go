@@ -2,7 +2,9 @@ package httpcontrol
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -69,6 +71,22 @@ func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.Executi
 
 type actorCtxKey struct{}
 
+// decodeBody reads an optional JSON request body. An empty body is an empty
+// request; malformed JSON is the client's error (400), not a server failure.
+// Oversized bodies keep their *http.MaxBytesError so WriteError returns 413.
+func decodeBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) error {
+	err := httpx.DecodeJSON(w, r, maxBytes, dst)
+	var tooLarge *http.MaxBytesError
+	switch {
+	case err == nil, errors.Is(err, io.EOF):
+		return nil
+	case errors.As(err, &tooLarge):
+		return err
+	default:
+		return berr.New(berr.CodeValidationFailed, "Request body must be a JSON object").WithCause(err)
+	}
+}
+
 func jsonEP[Req any](h *Handler, perm func(*store.AccountRecord) bool, denyMsg string, maxBytes int64, fn func(*http.Request, *store.AccountRecord, Req) (any, error)) http.HandlerFunc {
 	return h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
 		if perm != nil && !perm(actor) {
@@ -77,7 +95,7 @@ func jsonEP[Req any](h *Handler, perm func(*store.AccountRecord) bool, denyMsg s
 		}
 		var req Req
 		if maxBytes >= 0 {
-			if err := httpx.DecodeJSON(w, r, maxBytes, &req); err != nil {
+			if err := decodeBody(w, r, maxBytes, &req); err != nil {
 				httpx.WriteError(w, r, err)
 				return
 			}
@@ -99,7 +117,7 @@ func jsonPermEP[Req any](h *Handler, permKey, denyMsg string, maxBytes int64, fn
 		}
 		var req Req
 		if maxBytes >= 0 {
-			if err := httpx.DecodeJSON(w, r, maxBytes, &req); err != nil {
+			if err := decodeBody(w, r, maxBytes, &req); err != nil {
 				httpx.WriteError(w, r, err)
 				return
 			}

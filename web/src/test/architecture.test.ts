@@ -57,7 +57,7 @@ describe("frontend architecture constraints", () => {
 
   it("writes notice text through i18n", () => {
     // `{ kind, text: "Saved ..." }` skips translation; use t("notices.…").
-    expect(offenders(/\btext:\s*(["'`])[A-Z][a-z]/)).toEqual([]);
+    expect(offenders(/\btext:\s*(["'`])[A-Za-z]/)).toEqual([]);
   });
 
   it("types action notices with the shared Notice type", () => {

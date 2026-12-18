@@ -288,7 +288,7 @@ func TestGate4GovernanceLockSoDAcceptanceActivateRollbackAndAudit(t *testing.T) 
 		if v2Consume.Code == http.StatusOK && strings.Contains(v2Consume.Body.String(), `"api_ver":"v2"`) {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(150 * time.Millisecond) // the demo key allows 120 requests per minute
 	}
 	if v2Consume.Code != http.StatusOK || !strings.Contains(v2Consume.Body.String(), `"api_ver":"v2"`) {
 		t.Fatalf("expected Data Plane to immediately serve v2 release with api_ver=v2, got (%d): %s", v2Consume.Code, v2Consume.Body.String())
@@ -308,7 +308,7 @@ func TestGate4GovernanceLockSoDAcceptanceActivateRollbackAndAudit(t *testing.T) 
 		if v3Consume.Code == http.StatusOK && !strings.Contains(v3Consume.Body.String(), `"api_ver"`) {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(150 * time.Millisecond) // the demo key allows 120 requests per minute
 	}
 	if v3Consume.Code != http.StatusOK || strings.Contains(v3Consume.Body.String(), `"api_ver"`) {
 		t.Fatalf("expected rolled back release to omit v2 api_ver field, got (%d): %s", v3Consume.Code, v3Consume.Body.String())

@@ -30,9 +30,12 @@ func NewAuthorToken() Token { return mint(AuthorTokenPrefix) }
 // NewConsumerToken mints a consumer API key.
 func NewConsumerToken() Token { return mint(ConsumerTokenPrefix) }
 
-func mint(prefix string) Token {
-	raw := ids.New(prefix, 20)
-	return Token{Raw: raw, Prefix: raw[:displayPrefixLen], Hash: HashToken(raw)}
+func mint(prefix string) Token { return KnownToken(ids.New(prefix, 20)) }
+
+// KnownToken derives the stored fields of a fixed raw token, such as the demo
+// seed credentials, exactly as minting would.
+func KnownToken(raw string) Token {
+	return Token{Raw: raw, Prefix: raw[:min(displayPrefixLen, len(raw))], Hash: HashToken(raw)}
 }
 
 // HashToken is the stored lookup key for a raw bearer token.

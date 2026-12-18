@@ -9,6 +9,7 @@ export const en = {
         candidateApproved: "Approved {{id}}",
         changesRequested: "Requested changes on {{id}}",
         defaultRevisionComment: "Needs revision",
+        defaultDenialComment: "Access denied",
         releaseActivated: "Activated release for {{api}}",
         accessGranted: "Approved & granted binding for {{consumer}} -> {{api}}",
         accessRejected: "Rejected access request {{id}}",

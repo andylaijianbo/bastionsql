@@ -15,12 +15,25 @@ import (
 // fallback branch is a second, untested code path.
 func TestNoAnonymousInterfaceProbesOnStore(t *testing.T) {
 	root := repoRoot(t)
+	isStoreName := func(name string) bool {
+		return name == "st" || strings.Contains(strings.ToLower(name), "store")
+	}
 	isStoreValue := func(e ast.Expr) bool {
 		switch v := e.(type) {
 		case *ast.SelectorExpr:
-			return v.Sel.Name == "store" || v.Sel.Name == "Store"
+			return isStoreName(v.Sel.Name)
 		case *ast.Ident:
-			return v.Name == "st" || v.Name == "store"
+			return isStoreName(v.Name)
+		}
+		return false
+	}
+	// Asserting to a concrete pointer type (st.(*postgres.Store)) selects a
+	// backend and is allowed; asserting to an interface, anonymous or named
+	// (s.store.(batchStore)), is a capability probe.
+	isInterfaceProbe := func(t ast.Expr) bool {
+		switch t.(type) {
+		case *ast.InterfaceType, *ast.Ident:
+			return true
 		}
 		return false
 	}
@@ -41,7 +54,7 @@ func TestNoAnonymousInterfaceProbesOnStore(t *testing.T) {
 			if !ok || !isStoreValue(ta.X) {
 				return true
 			}
-			if _, anon := ta.Type.(*ast.InterfaceType); anon {
+			if ta.Type != nil && isInterfaceProbe(ta.Type) {
 				t.Errorf("%s:%d probes the store for an ad-hoc interface; add the method to store.Store",
 					relPath(path, root), fset.Position(ta.Pos()).Line)
 			}

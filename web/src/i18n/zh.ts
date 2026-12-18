@@ -9,6 +9,7 @@ export const zh = {
         candidateApproved: "已批准 {{id}}",
         changesRequested: "已要求修改 {{id}}",
         defaultRevisionComment: "需要修改",
+        defaultDenialComment: "拒绝访问",
         releaseActivated: "已激活 {{api}} 的发布",
         accessGranted: "已批准并授予 {{consumer}} → {{api}} 的绑定",
         accessRejected: "已拒绝访问申请 {{id}}",

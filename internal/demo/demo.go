@@ -93,7 +93,7 @@ func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*Seeded
 			return fail(err)
 		}
 		if err := st.CreateAuthorToken(ctx, store.AuthorTokenRecord{
-			ID: "atok_" + a.rec.ID, AccountID: a.rec.ID, Name: "demo-" + a.rec.ID, Prefix: a.token[:12], TokenHash: hash.SHA256Hex([]byte(a.token)),
+			ID: "atok_" + a.rec.ID, AccountID: a.rec.ID, Name: "demo-" + a.rec.ID, Prefix: authn.KnownToken(a.token).Prefix, TokenHash: authn.KnownToken(a.token).Hash,
 		}); err != nil {
 			return fail(err)
 		}
@@ -110,7 +110,7 @@ func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*Seeded
 			return fail(err)
 		}
 		if err := st.CreateConsumerCredential(ctx, store.ConsumerCredentialRecord{
-			ID: "cred_" + c.rec.ID, ConsumerID: c.rec.ID, Name: "demo-key", Prefix: c.tok[:12], SecretHash: hash.SHA256Hex([]byte(c.tok)),
+			ID: "cred_" + c.rec.ID, ConsumerID: c.rec.ID, Name: "demo-key", Prefix: authn.KnownToken(c.tok).Prefix, SecretHash: authn.KnownToken(c.tok).Hash,
 		}); err != nil {
 			return fail(err)
 		}
