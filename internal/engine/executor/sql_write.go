@@ -59,10 +59,11 @@ func NewSQLWriteExecutor(opts SQLWriteOptions) *SQLWriteExecutor {
 		threshold = contract.DefaultBatchThreshold
 	}
 	if ttl <= 0 {
-		ttl = 30 * time.Second
+		ttl = idempotency.DefaultLeaseTTL
 	}
 	if owner == "" {
-		owner = "bastion-instance"
+		// One executor per process, so this distinguishes replicas sharing a ledger.
+		owner = ids.New("inst_", 16)
 	}
 	if verifier == nil && opts.Store != nil {
 		verifier = DefaultStoreTicketVerifier(opts.Store)

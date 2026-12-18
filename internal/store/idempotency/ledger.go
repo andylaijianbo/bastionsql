@@ -29,6 +29,10 @@ const (
 	ClaimCompleted ClaimStatus = "completed"
 )
 
+// DefaultLeaseTTL is how long an in-flight claim stays owned when the claim
+// does not set its own TTL.
+const DefaultLeaseTTL = 30 * time.Second
+
 type ClaimRequest struct {
 	DatasourceID, APIID, Key, Fingerprint, LeaseOwner string
 	LeaseTTL                                          time.Duration
@@ -86,10 +90,11 @@ func (l *Ledger) Claim(ctx context.Context, req ClaimRequest) (ClaimResult, erro
 		return ClaimResult{}, berr.New(berr.CodeDatasourceUnavailable, "Idempotency ledger is not initialized")
 	}
 	if req.LeaseTTL <= 0 {
-		req.LeaseTTL = 30 * time.Second
+		req.LeaseTTL = DefaultLeaseTTL
 	}
 	if req.LeaseOwner == "" {
-		req.LeaseOwner = "bastion-instance"
+		// A shared owner name would let one replica complete or abort another's lease.
+		return ClaimResult{}, berr.New(berr.CodeExecutionFailed, "Idempotency claim requires a lease owner")
 	}
 	defer l.lockSQLite()()
 	tx, err := l.db.BeginTx(ctx, nil)

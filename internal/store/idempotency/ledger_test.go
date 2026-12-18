@@ -25,6 +25,10 @@ func TestSQLiteIdempotencyStateMachine(t *testing.T) {
 	}
 	ledger := NewSQLiteLedger(db)
 
+	if _, err := ledger.Claim(ctx, ClaimRequest{DatasourceID: "ds1", APIID: "api1", Key: "k-0", Fingerprint: "fp-0"}); err == nil {
+		t.Fatal("a claim without a lease owner was accepted; replicas could not be told apart")
+	}
+
 	req := ClaimRequest{DatasourceID: "ds1", APIID: "api1", Key: "k-1", Fingerprint: "fp-1", LeaseOwner: "w1", LeaseTTL: 5 * time.Second}
 	res, err := ledger.Claim(ctx, req)
 	if err != nil || res.Status != ClaimAcquired {
