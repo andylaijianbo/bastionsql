@@ -283,7 +283,7 @@ func TestGate4GovernanceLockSoDAcceptanceActivateRollbackAndAudit(t *testing.T) 
 	}
 
 	var v2Consume *httptest.ResponseRecorder
-	for range 30 {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
 		v2Consume = doReq(t, rt.Router, http.MethodGet, "/svc/commerce/orders?env=prod&status=paid", demo.DemoConsumerAIToken, nil, nil, nil)
 		if v2Consume.Code == http.StatusOK && strings.Contains(v2Consume.Body.String(), `"api_ver":"v2"`) {
 			break
@@ -303,7 +303,7 @@ func TestGate4GovernanceLockSoDAcceptanceActivateRollbackAndAudit(t *testing.T) 
 		t.Fatalf("rollback failed (%d): %s", rbRR.Code, rbRR.Body.String())
 	}
 	var v3Consume *httptest.ResponseRecorder
-	for range 30 {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
 		v3Consume = doReq(t, rt.Router, http.MethodGet, "/svc/commerce/orders?env=prod&status=paid", demo.DemoConsumerAIToken, nil, nil, nil)
 		if v3Consume.Code == http.StatusOK && !strings.Contains(v3Consume.Body.String(), `"api_ver"`) {
 			break

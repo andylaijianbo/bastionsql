@@ -51,11 +51,15 @@ func TestWebhookDeliveryIsDeduplicatedAcrossReplicas(t *testing.T) {
 	if err := st.EventBus().Publish(ctx, store.DomainEvent{Type: "candidate.proposed", APIID: "orders", EmittedAt: time.Now().UTC()}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
-	time.Sleep(700 * time.Millisecond)
-	mu.Lock()
-	defer mu.Unlock()
-	if deliveries != 1 {
-		t.Fatalf("expected exactly one delivery across replicas, got %d", deliveries)
+	count := func() int { mu.Lock(); defer mu.Unlock(); return deliveries }
+	// Wait for the first delivery however slow the machine is, then give the
+	// other replica time to (wrongly) deliver again before checking.
+	for deadline := time.Now().Add(5 * time.Second); count() == 0 && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := count(); n != 1 {
+		t.Fatalf("expected exactly one delivery across replicas, got %d", n)
 	}
 }
 
