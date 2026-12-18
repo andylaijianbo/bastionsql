@@ -19,18 +19,17 @@ const kernelErrorsImport = "github.com/bastionsql/bastionsql/internal/kernel/err
 // are 4xx validation messages whose detail tells the caller what to fix, or
 // sites owned by another change. Keys are "<repo-relative file>:<function>".
 var errorMessageAllowlist = map[string]string{
-	"internal/contract/compiler.go:CompileCapabilityIR":                "validateWorkflow returns author-facing validation messages",
-	"internal/contract/openapi.go:ValidateOpenAPI31":                   "validates a client-supplied OpenAPI 3.1 document; parser detail tells the author what to fix",
-	"internal/kernel/bundle/bundle.go:Import":                          "validates a client-supplied snapshot bundle; the decode error names the malformed release definition",
-	"internal/engine/guardrails/cidr.go:ValidateCIDRs":                 "netip parse detail tells the author which CIDR/IP entry is malformed",
-	"internal/engine/guardrails/keyset.go:ApplyKeysetPagination":       "SQL analysis rejection from sqlast.StripTrailingSemicolon explains the malformed statement",
-	"internal/engine/guardrails/obo.go:ApplyOBORowScope":               "SQL analysis rejection from sqlast.StripTrailingSemicolon explains the malformed statement",
-	"internal/engine/datasource/netpin.go:BuildTLSConfig":              "x509 parse detail tells the author which client cert/key PEM is malformed",
-	"internal/engine/datasource/registry.go:prepareSQL":                "SQL analysis rejection from sqlast.StripTrailingSemicolon explains the malformed statement",
-	"internal/engine/datasource/registry.go:buildMySQLDSN":             "mysql.ParseDSN detail tells the author which DSN field is malformed and does not echo the password",
-	"internal/governance/draft_flow.go:propose":                        "reports malformed acceptanceCases JSON to the author with the JSON parse detail",
-	"internal/governance/draft_flow.go:checkFrozenCandidate":           "reports malformed acceptanceCases JSON to the author with the JSON parse detail",
-	"internal/engine/executor/sql_write.go:DefaultStoreTicketVerifier": "write ticket verifier is migrated by a separate change; remove this entry with it",
+	"internal/contract/compiler.go:CompileCapabilityIR":          "validateWorkflow returns author-facing validation messages",
+	"internal/contract/openapi.go:ValidateOpenAPI31":             "validates a client-supplied OpenAPI 3.1 document; parser detail tells the author what to fix",
+	"internal/kernel/bundle/bundle.go:Import":                    "validates a client-supplied snapshot bundle; the decode error names the malformed release definition",
+	"internal/engine/guardrails/cidr.go:ValidateCIDRs":           "netip parse detail tells the author which CIDR/IP entry is malformed",
+	"internal/engine/guardrails/keyset.go:ApplyKeysetPagination": "SQL analysis rejection from sqlast.StripTrailingSemicolon explains the malformed statement",
+	"internal/engine/guardrails/obo.go:ApplyOBORowScope":         "SQL analysis rejection from sqlast.StripTrailingSemicolon explains the malformed statement",
+	"internal/engine/datasource/netpin.go:BuildTLSConfig":        "x509 parse detail tells the author which client cert/key PEM is malformed",
+	"internal/engine/datasource/registry.go:prepareSQL":          "SQL analysis rejection from sqlast.StripTrailingSemicolon explains the malformed statement",
+	"internal/engine/datasource/registry.go:buildMySQLDSN":       "mysql.ParseDSN detail tells the author which DSN field is malformed and does not echo the password",
+	"internal/governance/draft_flow.go:propose":                  "reports malformed acceptanceCases JSON to the author with the JSON parse detail",
+	"internal/governance/draft_flow.go:checkFrozenCandidate":     "reports malformed acceptanceCases JSON to the author with the JSON parse detail",
 }
 
 func isErrorIdentifier(name string) bool {
