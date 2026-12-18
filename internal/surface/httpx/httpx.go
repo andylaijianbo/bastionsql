@@ -53,6 +53,15 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	if be.TraceID != "" {
 		w.Header().Set("X-Bastion-Trace-Id", be.TraceID)
 	}
+	if ok && be.HTTPStatus >= http.StatusInternalServerError && r != nil {
+		// Server-side failures reported as structured errors are logged too, with
+		// the wrapped cause the response body does not carry.
+		attrs := []any{"trace_id", be.TraceID, "method", r.Method, "path", r.URL.Path, "code", be.Code, "message", be.Message}
+		if be.Cause != nil {
+			attrs = append(attrs, "cause", be.Cause)
+		}
+		slog.Error("server error response", attrs...)
+	}
 	if be.HTTPStatus == http.StatusTooManyRequests {
 		w.Header().Set("Retry-After", "5")
 		if be.Details != nil {
