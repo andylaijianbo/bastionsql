@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import ts from "typescript";
+import { dirname, join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import i18n from "../i18n";
 
@@ -110,9 +111,41 @@ describe("frontend architecture constraints", () => {
     expect(fetching.filter((file) => !itemScoped.has(file))).toEqual([]);
   });
 
-  it("keeps components independent of views", () => {
-    const componentFiles = offenders(/from "(\.\.\/)+views\//).filter((file) => file.startsWith("components/"));
-    expect(componentFiles).toEqual([]);
+  it("keeps the production graph acyclic, including type and lazy imports", () => {
+    const files = new Set(sourceFiles(srcRoot).filter((path) =>
+      /\.tsx?$/.test(path) && !relative(srcRoot, path).replaceAll("\\", "/").startsWith("test/"),
+    ));
+    const done = new Set<string>();
+    const stack: string[] = [];
+    const label = (file: string) => relative(srcRoot, file).replaceAll("\\", "/");
+    function visit(file: string) {
+      if (done.has(file)) return;
+      if (stack.includes(file)) throw new Error([...stack, file].map(label).join(" -> "));
+      stack.push(file);
+      const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
+      function walk(node: ts.Node) {
+        const spec = ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+          ? node.moduleSpecifier
+          : ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
+            ? node.arguments[0] : undefined;
+        if (spec && ts.isStringLiteral(spec) && spec.text.startsWith(".")) {
+          const path = join(dirname(file), spec.text);
+          const target = [path, path + ".ts", path + ".tsx", join(path, "index.ts"), join(path, "index.tsx")]
+            .find((candidate) => files.has(candidate));
+          if (target) {
+            if (/^(components|hooks)\//.test(label(file)) && label(target).startsWith("views/")) {
+              throw new Error(label(file) + " depends on view " + label(target));
+            }
+            visit(target);
+          }
+        }
+        ts.forEachChild(node, walk);
+      }
+      walk(source);
+      stack.pop();
+      done.add(file);
+    }
+    files.forEach(visit);
   });
 
   it("derives release environments from api/client releaseEnvironments", () => {

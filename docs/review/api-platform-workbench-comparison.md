@@ -28,13 +28,13 @@
 
 ### 1. 从指定版本晋级，并在审批时看清影响
 
-WSO2 的命令行发布流程支持将 API 项目导入目标环境，并单独设置生产端点等环境参数。BastionSQL 的 Studio 提交当前编辑器定义，CLI 的 `--release` 从目标环境选版。现有审批卡展示风险和双通道验收，后端还可列出各授权受到的具体影响，以及近 30 天实际调用过该 API 的消费方。[WSO2 跨环境交付](https://github.com/wso2/docs-apim/blob/master/en/docs/apiops/cli/cicd-using-cli.md) · [WSO2 环境参数](https://github.com/wso2/docs-apim/blob/master/en/docs/apiops/cli/advanced-topics/configuring-environment-specific-parameters.md) · [Studio 提交](../../web/src/hooks/useDraftEditor.ts) · [CLI 选版](../../internal/cli/contract_file.go) · [影响分析](../../internal/governance/impact.go) · [审批卡](../../web/src/components/governance/CandidateCard.tsx)
+WSO2 的命令行发布流程支持将 API 项目导入目标环境，并单独设置生产端点等环境参数。BastionSQL 的 Studio 提交当前编辑器定义，CLI 的 `--release` 从目标环境选版。现有审批卡展示风险和双通道验收，后端还可列出各授权受到的具体影响，以及近 30 天实际调用过该 API 的消费方。[WSO2 跨环境交付](https://github.com/wso2/docs-apim/blob/master/en/docs/apiops/cli/cicd-using-cli.md) · [WSO2 环境参数](https://github.com/wso2/docs-apim/blob/master/en/docs/apiops/cli/advanced-topics/configuring-environment-specific-parameters.md) · [Studio 提交](../../web/src/views/studio/useDraftEditor.ts) · [CLI 选版](../../internal/cli/contract_file.go) · [影响分析](../../internal/governance/impact.go) · [审批卡](../../web/src/components/governance/CandidateCard.tsx)
 
 **验收例子**　选中 dev v7，指定 prod 数据源，对照 prod 当前版的 SQL、字段权限和参数差异，然后提交生产审批。即使开发者随后又修改草稿，候选的 SQL 和字段仍取自 v7。审批人能看到来源版本、生产配置差异、受影响的已授权消费方、近期调用方和验收结果。候选通过生产审批与验收后才能激活。
 
 ### 2. 把一次试调保存为下次发版的回归用例
 
-Bruno 支持在请求上保存断言，用 CLI 重跑整个请求集合。BastionSQL 已能用 HTTP 和 MCP 验收行数、必需字段和禁止返回的字段。工作台沙箱主要靠 JSON 传参，Studio 切换 API 或环境时会重置调试输入，还缺少从试调结果保存用例的入口。[Bruno 请求断言](https://docs.usebruno.com/testing/tests/assertions) · [Bruno CLI](https://github.com/usebruno/bruno/blob/main/packages/bruno-cli/readme.md) · [调试输入](../../web/src/hooks/useDebugRun.ts) · [验收实现](../../internal/governance/acceptance.go)
+Bruno 支持在请求上保存断言，用 CLI 重跑整个请求集合。BastionSQL 已能用 HTTP 和 MCP 验收行数、必需字段和禁止返回的字段。工作台沙箱主要靠 JSON 传参，Studio 切换 API 或环境时会重置调试输入，还缺少从试调结果保存用例的入口。[Bruno 请求断言](https://docs.usebruno.com/testing/tests/assertions) · [Bruno CLI](https://github.com/usebruno/bruno/blob/main/packages/bruno-cli/readme.md) · [调试输入](../../web/src/views/studio/useDebugRun.ts) · [验收实现](../../internal/governance/acceptance.go)
 
 **验收例子**　在表单里选地区，试调成功后点击「存为验收用例」，勾选「至少一行」「必须有订单号」「禁止返回手机号」。下一候选版自动跑两个通道，审核卡能指出哪个通道、哪条断言失败。请求样例只保存参数和预期，凭据在运行时提供。写接口可另提供显式的「预演影响行数」入口，复用已有 dry-run 能力。[写接口预演](../../internal/engine/executor/sql_write.go)
 

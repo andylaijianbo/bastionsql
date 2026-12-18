@@ -8,3 +8,4 @@
 - 计划处理代理 IP、消费认证、OpenAPI 缓存与写入头、启动配置重复和 Web 依赖。
 - 待确认。IAM 允许点号和 64 字符角色 ID，快照仅允许 63 字符且不含点号。放宽导入或收紧创建均会影响兼容性，保留各自规则。代理信任和 CORS 行为同样不改。
 - 4B HTTP 与 MCP 各两个入口共用 AuthorizeConsumer，HTTP 调用保留路由优先和拒绝审计。令牌只到认证层。删除重复缓存投影，畸形 CIDR 在直接令牌调用时也拒绝。架构、引擎、代理与 surface 全部通过。
+- 4C 清除 App 的 TabId 中转与 4 条类型回边。Studio 独占的编辑、调试 Hook 随页面维护。TS AST 检查覆盖相对导入、再导出与懒加载，限制共享组件及 Hook 反向依赖。先在 CatalogView 复现循环，再通过 typecheck、build、83 项 Vitest。

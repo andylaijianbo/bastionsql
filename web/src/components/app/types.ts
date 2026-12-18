@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { TabId } from "../../App";
+import type { TabId } from "./route";
 
 export interface NavItem {
   id: TabId;

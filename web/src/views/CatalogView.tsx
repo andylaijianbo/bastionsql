@@ -12,7 +12,7 @@ import { consumerReadPermissions, observabilityReadPermissions, usePermissions }
 import { isActiveBinding } from "../components/BindingFieldScope";
 import GrantedFields from "../components/GrantedFields";
 import EnvironmentSelect from "../components/EnvironmentSelect";
-import type { TabId } from "../App";
+import type { TabId } from "../components/app/route";
 import CatalogActivityPanels from "../components/catalog/CatalogActivityPanels";
 import CatalogDirectoryRail, { emptyCatalogFilters, type CatalogFilters } from "../components/catalog/CatalogDirectoryRail";
 import CatalogDocumentation, { type DocTab } from "../components/catalog/CatalogDocumentation";

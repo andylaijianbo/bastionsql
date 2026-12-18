@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, type APIDefinitionPayload, type ReleaseEnvironment } from "../api/client";
-import type { DebugRunResult, ResultView, RunAction } from "../views/studio/types";
+import { api, type APIDefinitionPayload, type ReleaseEnvironment } from "../../api/client";
+import type { DebugRunResult, ResultView, RunAction } from "./types";
 
 export interface UseDebugRunArgs {
   activeId: string;

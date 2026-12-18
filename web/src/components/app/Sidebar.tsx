@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { LogOut, Shield, X } from "lucide-react";
 import type { AccountInfo } from "../../api/client";
-import type { TabId } from "../../App";
+import type { TabId } from "./route";
 import type { NavGroup } from "./types";
 
 interface SidebarProps {

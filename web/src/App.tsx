@@ -18,7 +18,6 @@ import LoginView from "./components/LoginView";
 import { consumerReadPermissions, PermissionProvider, usePermissions } from "./components/permissions";
 
 import { readRoute, routeHash, type TabId, type WorkbenchRoute } from "./components/app/route";
-export type { TabId } from "./components/app/route";
 
 const MyAppsView = lazy(() => import("./views/MyAppsView"));
 const OverviewView = lazy(() => import("./views/OverviewView"));

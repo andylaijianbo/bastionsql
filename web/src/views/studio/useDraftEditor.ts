@@ -11,10 +11,10 @@ import {
   type FieldDef,
   type ParamDef,
   type ReleaseEnvironment,
-} from "../api/client";
-import { queryKeys } from "../api/queryKeys";
-import { mergeComponentIntoDraft } from "../views/studio/mergeComponent";
-import type { StudioBanner } from "../views/studio/types";
+} from "../../api/client";
+import { queryKeys } from "../../api/queryKeys";
+import { mergeComponentIntoDraft } from "./mergeComponent";
+import type { StudioBanner } from "./types";
 
 type APIDetail = Awaited<ReturnType<typeof api.getAPI>>;
 type DraftRemoval = { apiId: string; index: number } & (

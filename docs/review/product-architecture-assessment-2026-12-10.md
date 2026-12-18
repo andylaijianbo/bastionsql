@@ -16,7 +16,7 @@
 | --- | --- |
 | HTTP 与 MCP 共享契约和执行规则 | 一份定义编译为 CapabilityIR，HTTP、MCP 和消费方可见的契约文档共用编译及字段投影逻辑。增加字段规则时，团队可以在一个位置实现，然后分别检查两个入口。这是同时服务业务应用和 Agent 最值得保留的架构选择。[契约编译与字段投影](../../internal/contract/compiler.go) · [HTTP 入口](../../internal/surface/httpconsumer/routes.go) · [MCP 入口](../../internal/surface/mcpconsumer/handler.go) |
 | 发布治理有实际约束 | 从指定 dev/test 版本晋级，候选固定定义。激活会核对基线版本、审批人数、定义与策略哈希以及验收结果。批量激活还会在事务里复核并提交全部成员。审核人能看见哪些字段、授权及近期调用方受到影响，适合跨团队改版。[晋级](../../internal/governance/promotion.go) · [激活检查](../../internal/governance/review_flow.go) · [影响分析](../../internal/governance/impact.go) · [批量提交](../../internal/store/sqlstore/release_batch.go) |
-| 和用户日常工作贴得近 | 目录链接能携带环境和版本，沙箱有返回文档入口，命令面板可以直接输入“试调 inventory”。Studio 处理了保存期间继续编辑以及撤销删除字段时恢复脱敏规则的情形。这些细节减少了选错环境、找不到原位置和重做配置的成本。[导航](../../web/src/components/app/route.ts) · [命令面板](../../web/src/components/app/CommandPalette.tsx) · [草稿编辑](../../web/src/hooks/useDraftEditor.ts) · [交互回归](../../tests/e2e-go/workbench.spec.mjs) |
+| 和用户日常工作贴得近 | 目录链接能携带环境和版本，沙箱有返回文档入口，命令面板可以直接输入“试调 inventory”。Studio 处理了保存期间继续编辑以及撤销删除字段时恢复脱敏规则的情形。这些细节减少了选错环境、找不到原位置和重做配置的成本。[导航](../../web/src/components/app/route.ts) · [命令面板](../../web/src/components/app/CommandPalette.tsx) · [草稿编辑](../../web/src/views/studio/useDraftEditor.ts) · [交互回归](../../tests/e2e-go/workbench.spec.mjs) |
 | 运维和维护有可验证的基础 | 单二进制和 SQLite 便于试用，控制面、数据面已有独立部署方式。仓库有包依赖约束、PG 16 与 MySQL 8.4 的 CI 任务、负载脚本以及实际验证记录。调用趋势按筛选区间的全部已记录样本计算 P95，避免把每天的 P95 再平均。[架构约束](../../internal/architecture/imports_test.go) · [CI](../../.github/workflows/ci.yml) · [趋势计算](../../internal/store/sqlstore/trends.go) · [已有实测](bastionsql-verification.md) |
 
 ## 接入者实际看到的四步

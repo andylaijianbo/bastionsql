@@ -5,7 +5,7 @@ import { ArrowRight } from "lucide-react";
 import { api, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import { formatDate } from "../i18n/format";
-import type { TabId } from "../App";
+import type { TabId } from "../components/app/route";
 import { Badge, MethodBadge, PageHeader, Panel, type BadgeTone } from "../components/ui";
 import QueryError from "../components/QueryError";
 import { consumerReadPermissions, observabilityReadPermissions, usePermissions } from "../components/permissions";
