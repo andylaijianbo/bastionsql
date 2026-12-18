@@ -1,6 +1,13 @@
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, CheckCircle2, Copy, XCircle } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Copy, Loader2, X, XCircle } from "lucide-react";
 
 export type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger" | "violet";
 
@@ -168,11 +175,7 @@ export function Panel({
       {(title || action) && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
           <div className="min-w-0">
-            {title && (
-              <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                {title}
-              </div>
-            )}
+            {title && <h2 className="text-sm font-semibold text-[var(--text-primary)]">{title}</h2>}
             {subtitle && <div className="mt-0.5 text-xs text-[var(--text-muted)]">{subtitle}</div>}
           </div>
           {action && <div className="flex items-center gap-2">{action}</div>}
@@ -241,7 +244,7 @@ export function NoticeBanner({
   return (
     <div
       role={kind === "err" ? "alert" : "status"}
-      className={`flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${styles}`}
+      className={`bsql-drop-in flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${styles}`}
     >
       <Icon className="h-4 w-4 shrink-0" />
       <span className="min-w-0 break-words">{text}</span>
@@ -295,3 +298,168 @@ export const btnSuccessCls =
 
 export const btnDangerSmCls =
   "inline-flex items-center justify-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2 py-0.5 text-xs font-medium text-[var(--danger-fg)] transition hover:opacity-90 disabled:opacity-50";
+
+const buttonVariantCls = {
+  primary: btnPrimaryCls,
+  secondary: btnSecondaryCls,
+  danger: btnDangerCls,
+  success: btnSuccessCls,
+} as const;
+
+/**
+ * A button that shows it is working. When onClick returns a promise the
+ * button disables itself and shows a spinner until it settles, so every
+ * action gets feedback the moment it is clicked. `pending` forces the state
+ * for actions driven elsewhere (e.g. a mutation's isPending).
+ */
+export function ActionButton({
+  variant = "secondary",
+  pending,
+  onClick,
+  disabled,
+  className = "",
+  children,
+  ...rest
+}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> & {
+  variant?: keyof typeof buttonVariantCls;
+  pending?: boolean;
+  onClick?: () => unknown;
+}) {
+  const [running, setRunning] = useState(false);
+  const busy = pending || running;
+  const handle = () => {
+    const result = onClick?.();
+    if (result instanceof Promise) {
+      setRunning(true);
+      void result.finally(() => setRunning(false));
+    }
+  };
+  return (
+    <button
+      type="button"
+      {...rest}
+      onClick={handle}
+      disabled={disabled || busy}
+      aria-busy={busy || undefined}
+      className={`${buttonVariantCls[variant]} ${className}`}
+    >
+      {busy && <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />}
+      {children}
+    </button>
+  );
+}
+
+function useDialog(open: boolean, onClose: () => void) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (open && !el.open) el.showModal();
+    if (!open && el.open) el.close();
+  }, [open]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const cancel = (e: Event) => {
+      e.preventDefault();
+      onClose();
+    };
+    el.addEventListener("cancel", cancel);
+    return () => el.removeEventListener("cancel", cancel);
+  }, [onClose]);
+  return ref;
+}
+
+/**
+ * Side sheet for secondary work such as create and edit forms. It slides in
+ * from the right edge and leaves the same way; Esc or the backdrop closes it.
+ */
+export function Sheet({
+  open,
+  onClose,
+  title,
+  children,
+  footer,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+  footer?: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const ref = useDialog(open, onClose);
+  return (
+    <dialog
+      ref={ref}
+      className="bsql-sheet"
+      aria-label={title}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div className="flex h-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl">
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
+          <h2 className="text-sm font-semibold text-[var(--text-primary)]">{title}</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t("common.close")}
+            className="rounded-md p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{open && children}</div>
+        {footer && (
+          <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-3">{footer}</div>
+        )}
+      </div>
+    </dialog>
+  );
+}
+
+/**
+ * Asks before an action that deserves a second look. It grows from the
+ * centre; the confirm button reports progress like ActionButton.
+ */
+export function ConfirmDialog({
+  open,
+  onClose,
+  title,
+  body,
+  confirmLabel,
+  variant = "primary",
+  onConfirm,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  body?: ReactNode;
+  confirmLabel: string;
+  variant?: keyof typeof buttonVariantCls;
+  onConfirm: () => unknown;
+}) {
+  const { t } = useTranslation();
+  const ref = useDialog(open, onClose);
+  return (
+    <dialog ref={ref} className="bsql-dialog" aria-label={title}>
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xl">
+        <h2 className="text-sm font-semibold text-[var(--text-primary)]">{title}</h2>
+        {body && <div className="mt-2 text-sm text-[var(--text-secondary)]">{body}</div>}
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className={btnSecondaryCls}>
+            {t("common.cancel")}
+          </button>
+          <ActionButton
+            variant={variant}
+            onClick={async () => {
+              await onConfirm();
+              onClose();
+            }}
+          >
+            {confirmLabel}
+          </ActionButton>
+        </div>
+      </div>
+    </dialog>
+  );
+}

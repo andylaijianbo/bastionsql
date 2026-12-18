@@ -124,3 +124,89 @@ textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
+/* Motion. Things enter from where they live and leave the same way:
+   sheets slide from the right edge, dialogs grow from the centre, notices
+   drop in from above. Durations stay short; reduced motion turns them off. */
+.bsql-sheet,
+.bsql-dialog {
+  border: 0;
+  padding: 0;
+  max-height: none;
+  background: transparent;
+  color: inherit;
+  transition:
+    translate 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    scale 160ms ease-out,
+    opacity 160ms ease-out,
+    overlay 220ms allow-discrete,
+    display 220ms allow-discrete;
+}
+.bsql-sheet {
+  margin: 0 0 0 auto;
+  height: 100dvh;
+  width: min(32rem, 100vw);
+  translate: 100% 0;
+}
+.bsql-sheet[open] {
+  translate: 0 0;
+}
+@starting-style {
+  .bsql-sheet[open] {
+    translate: 100% 0;
+  }
+}
+.bsql-dialog {
+  margin: auto;
+  width: min(26rem, calc(100vw - 2rem));
+  opacity: 0;
+  scale: 0.96;
+}
+.bsql-dialog[open] {
+  opacity: 1;
+  scale: 1;
+}
+@starting-style {
+  .bsql-dialog[open] {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+.bsql-sheet::backdrop,
+.bsql-dialog::backdrop {
+  background: rgb(0 0 0 / 0);
+  transition:
+    background-color 220ms ease-out,
+    overlay 220ms allow-discrete,
+    display 220ms allow-discrete;
+}
+.bsql-sheet[open]::backdrop,
+.bsql-dialog[open]::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+@starting-style {
+  .bsql-sheet[open]::backdrop,
+  .bsql-dialog[open]::backdrop {
+    background: rgb(0 0 0 / 0);
+  }
+}
+@keyframes bsql-drop-in {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+.bsql-drop-in {
+  animation: bsql-drop-in 180ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bsql-sheet,
+  .bsql-dialog,
+  .bsql-sheet::backdrop,
+  .bsql-dialog::backdrop {
+    transition: none;
+  }
+  .bsql-drop-in {
+    animation: none;
+  }
+}
