@@ -65,8 +65,9 @@ async function seedFinanceApps() {
 
 async function exerciseInventoryWrite(tab, credential) {
   const token = tab.locator("#sandbox-credential");
-  const preview = tab.getByRole("button", { name: "Preview impact over HTTP" });
-  const commit = tab.getByRole("button", { name: /Submit Inventory Restock.*changes in dev/ });
+  const preview = tab.getByRole("button", { name: "Preview over HTTP", exact: true });
+  const commit = tab.getByRole("group", { name: "Confirm changes in dev", exact: true })
+    .getByRole("button", { name: "Submit changes", exact: true });
   assert(await token.inputValue() === "" && await preview.isDisabled(), "A scoped sandbox must require the selected application's credential");
   assert(await commit.count() === 0, "The first write action must be a preview");
   await token.fill(credential);
@@ -86,14 +87,14 @@ async function exerciseInventoryWrite(tab, credential) {
   }
   const estimate = await run(preview);
   assert(estimate.dryRun && estimate.impactSummary.estimatedRows === 1, "Preview must estimate the one matching SKU");
-  await tab.getByRole("status").filter({hasText:/Preview complete.*estimated 1 rows/}).waitFor();
+  await tab.getByText(/Preview complete.*1 rows/).waitFor();
   assert(await commit.isDisabled(), "Actual submission requires an idempotency key");
   await delta.fill("3");
   await commit.waitFor({ state: "detached" });
   await run(preview);
   await tab.getByLabel(/Idempotency-Key/).fill("e2e-finance-stock-adjustment");
   const first = await run(commit);
-  await tab.getByRole("status").filter({hasText:/Committed.*1 rows affected/}).waitFor();
+  await tab.getByText(/Committed.*1 rows affected/).waitFor();
   const replay = await run(commit);
   assert(first.affectedRows === 1 && first.replayed === false && replay.affectedRows === 1 && replay.replayed === true,
     "Repeating the submission must replay the first adjustment");
@@ -110,7 +111,8 @@ try {
   await page.fill('input[name="password"]', "demo");
   await page.click('button[type="submit"]');
   await page.waitForSelector('[data-tab="overview"]');
-  await page.waitForSelector('text=ADR-0031');
+  await page.getByRole("heading", { name: "Overview", level: 1 }).waitFor();
+  await page.getByRole("cell", { name: /commerce-orders/ }).waitFor();
   await assertZeroCJK("overview");
 
   if (saveScreenshots) {
@@ -126,15 +128,15 @@ try {
   const apiRail = page.locator("#studio-api-list");
   const inventory = apiRail.getByRole("button", { name: /Inventory Restock/ });
   const orders = apiRail.getByRole("button", { name: /Commerce Orders Query/ });
-  const guardrails = page.getByRole("tab", { name: "Orchestration & Guardrails" });
-  const maxRows = page.getByRole("spinbutton", { name: "Max Rows", exact: true });
+  const guardrails = page.getByRole("tab", { name: "Settings", exact: true });
+  const maxRows = page.getByRole("spinbutton", { name: "Max rows", exact: true });
   await inventory.click();
   await guardrails.click();
   assert(await maxRows.inputValue() === "50", "Seeded inventory row limit");
   await maxRows.fill("49");
   await page.getByText("Unsaved changes", { exact: true }).waitFor();
   await orders.click();
-  await page.getByText("No unsaved changes", { exact: true }).waitFor();
+  await page.getByText("Saved", { exact: true }).waitFor();
   await inventory.click();
   assert(await maxRows.inputValue() === "49", "Switching APIs must preserve the inventory draft");
   await page.click('[data-tab="catalog"]');
@@ -142,7 +144,7 @@ try {
   await inventory.click();
   await guardrails.click();
   assert(await maxRows.inputValue() === "49", "Returning to Studio must preserve the inventory draft");
-  await page.getByRole("tab", { name: /Releases & Diff/ }).click();
+  await page.getByRole("tab", { name: /^Releases/ }).click();
   await page.getByText("api.limits.maxRows", { exact: true }).waitFor();
   await page.getByText("+ 49", { exact: true }).waitFor();
   await guardrails.click();
@@ -155,8 +157,8 @@ try {
   await page.getByRole("button", { name: "Expand API list" }).click();
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  await page.getByRole("button", { name: "Acquire Edit Lock" }).click();
-  await page.waitForSelector('text=Locked by');
+  await page.getByRole("button", { name: "Start editing", exact: true }).click();
+  await page.getByText(/^Editing: /).waitFor();
 
   await page.getByRole("button", { name: "Debug Run" }).click();
   await page.waitForSelector('text=ORD-2026-0101');
@@ -167,7 +169,7 @@ try {
   }
 
   await page.getByRole("button", { name: "Propose Candidate" }).click();
-  await page.waitForSelector('text=Release candidate proposed');
+  await page.getByText("Candidate submitted for review.", { exact: true }).waitFor();
 
   // Sign out as author -> sign in as reviewer to approve & activate (SoD enforcement!)
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -183,20 +185,21 @@ try {
   await assertZeroCJK("governance-en");
 
   // Approve and activate the newly proposed candidate (or pending candidate)
-  const approveBtns = page.getByRole("button", { name: "Approve" });
+  const approveBtns = page.getByRole("button", { name: "Approve", exact: true });
   const appCount = await approveBtns.count();
   assert(appCount >= 1, "Expected at least 1 PROPOSED candidate waiting for approval");
   await approveBtns.first().click();
-  await page.waitForSelector('button:has-text("Activate Release")');
-  await page.getByRole("button", { name: "Activate Release" }).first().click();
-  await page.waitForSelector('text=Activated release');
+  const activateBtn = page.getByRole("button", { name: "Activate", exact: true }).first();
+  await activateBtn.waitFor();
+  await activateBtn.click();
+  await page.getByRole("status").filter({ hasText: /Activated/ }).waitFor();
 
   // 3. Datasources + Schema Browser
   await page.click('[data-tab="datasources"]');
   await page.waitForSelector('text=Commerce Demo SQLite');
-  await page.getByRole("button", { name: "Test Connection" }).first().click();
+  await page.getByRole("button", { name: "Test connection", exact: true }).first().click();
   await page.waitForSelector('text=ms)');
-  await page.getByRole("button", { name: "Browse Schema" }).first().click();
+  await page.getByRole("button", { name: "Browse schema", exact: true }).first().click();
   await page.waitForSelector('text=main.orders');
   await assertZeroCJK("datasources");
 
@@ -204,9 +207,9 @@ try {
   await page.click('[data-tab="consumers"]');
   await page.waitForSelector('text=Demo AI Assistant');
   await page.getByRole("button", { name: "Try API", exact: true }).click();
-  await page.getByRole("button", { name: "Execute HTTP /svc/*" }).click();
+  await page.getByRole("button", { name: "Run over HTTP", exact: true }).click();
   await page.waitForSelector('pre:has-text("ORD-2026-0101")');
-  await page.getByRole("button", { name: "Execute MCP tools/call" }).click();
+  await page.getByRole("button", { name: "Run over MCP", exact: true }).click();
   await page.waitForSelector('pre:has-text("structuredContent")');
   await assertZeroCJK("consumers");
 
@@ -221,14 +224,14 @@ try {
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForSelector('[data-tab="governance"]');
   await page.click('[data-tab="governance"]');
-  await page.waitForSelector('text=人类审批与发布队列');
+  await page.getByRole("heading", { name: "审批治理" }).waitFor();
 
   if (saveScreenshots) {
     await page.screenshot({ path: path.resolve("docs/screenshots/workbench-governance-zh.png") });
   }
 
   await page.click("#langToggleBtn");
-  await page.waitForSelector('text=Human Approval & Release Queue');
+  await page.getByRole("heading", { name: "Governance" }).waitFor();
   await assertZeroCJK("after-zh-roundtrip");
 
   // Only dev and prod are seeded. Check the empty environment before using a live dev release.
@@ -240,16 +243,16 @@ try {
   await page.click('button[type="submit"]');
   await page.click('[data-tab="catalog"]');
   const environment = page.getByRole("combobox", { name: "Environment", exact: true });
-  const application = page.getByRole("combobox", { name: "Consumer application", exact: true });
+  const application = page.getByRole("combobox", { name: "Application", exact: true });
   await application.selectOption(financeApp);
   await environment.selectOption("test");
   await page.getByText("No API is published in test.", { exact: true }).waitFor();
-  assert(await page.getByRole("button", { name: "Try in Sandbox" }).count() === 0, "An empty environment must not offer a stale target");
+  assert(await page.getByRole("button", { name: "Try in sandbox" }).count() === 0, "An empty environment must not offer a stale target");
   await environment.selectOption("dev");
-  await page.getByRole("textbox", { name: /Search by name/ }).fill("inventory");
+  await page.getByRole("textbox", { name: /Search APIs/ }).fill("inventory");
   await page.getByRole("heading", { name: /Inventory Restock/ }).waitFor();
   await page.getByRole("button", { name: /Inventory Restock.*POST/ }).waitFor();
-  await page.getByLabel("Documentation version").selectOption("1");
+  await page.getByRole("combobox", { name: "Version", exact: true }).selectOption("1");
   const inventoryDocs = "#catalog?api=inventory-restock&env=dev&version=1&app=" + financeApp;
   await page.waitForURL(url => url.hash === inventoryDocs);
   const shared = await context.newPage();
@@ -259,7 +262,7 @@ try {
     await shared.getByRole("heading", {name:/Inventory Restock/}).waitFor();
     await shared.reload();
     await shared.getByRole("heading", {name:/Inventory Restock/}).waitFor();
-    assert(await shared.getByLabel("Documentation version").inputValue() === "1" && await shared.getByRole("combobox", { name: "Environment", exact: true }).inputValue() === "dev", "Shared catalog link must restore the environment and version");
+    assert(await shared.getByRole("combobox", { name: "Version", exact: true }).inputValue() === "1" && await shared.getByRole("combobox", { name: "Environment", exact: true }).inputValue() === "dev", "Shared catalog link must restore the environment and version");
     const expandList = shared.getByRole("button", { name: "Expand API list" });
     assert(await expandList.getAttribute("aria-expanded") === "false", "A narrow shared link must open on API details");
     const inventoryHeading = shared.getByRole("heading", { name: /Inventory Restock/ });
@@ -278,16 +281,16 @@ try {
     await drawer.waitFor({ state: "hidden" });
     assert(await menu.evaluate((el) => el === document.activeElement), "Dismissing navigation must return focus to the menu");
 
-    await shared.getByRole("tab", { name: "HTTP Contract" }).press("ArrowRight");
-    const mcpTab = shared.getByRole("tab", { name: "MCP Tool Schema" });
+    await shared.getByRole("tab", { name: "HTTP", exact: true }).press("ArrowRight");
+    const mcpTab = shared.getByRole("tab", { name: "MCP", exact: true });
     assert(await mcpTab.getAttribute("aria-selected") === "true", "ArrowRight must activate the next documentation tab");
-    const launch = shared.getByRole("button", { name: "Try in Sandbox" });
+    const launch = shared.getByRole("button", { name: "Try in sandbox", exact: true });
     await launch.focus();
     const originalTop = await launch.evaluate((el) => { el.scrollIntoView({ block: "center" }); return el.getBoundingClientRect().top; });
     await launch.press("Enter");
-    const back = shared.getByRole("button", { name: "Return to API documentation" });
+    const back = shared.getByRole("button", { name: "API documentation", exact: true });
     await back.waitFor();
-    assert(await shared.getByRole("combobox", { name: /Target API/ }).inputValue() === "inventory-restock", "Sandbox must open the selected API");
+    assert(await shared.getByRole("combobox", { name: "API", exact: true }).inputValue() === "inventory-restock", "Sandbox must open the selected API");
     await exerciseInventoryWrite(shared, financeCredential);
     await back.press("Enter");
     await shared.waitForURL(url => url.hash === inventoryDocs);
@@ -310,27 +313,27 @@ try {
     await shared.keyboard.press("Enter");
     await back.waitFor();
     assert(await shared.getByRole("combobox", { name: "Environment", exact: true }).inputValue() === "dev", "A try command must keep the current environment");
-    assert(await shared.getByRole("combobox", { name: /Target API/ }).inputValue() === "inventory-restock", "A try command must select its matching API");
+    assert(await shared.getByRole("combobox", { name: "API", exact: true }).inputValue() === "inventory-restock", "A try command must select its matching API");
   } finally {
     await shared.close();
   }
   await application.selectOption(pendingApp);
-  await page.getByRole("button", { name: "Request Access" }).click();
-  await page.getByPlaceholder(/Describe the downstream use case/).fill("Inventory reconciliation");
-  const submitted = await clickForResponse("Submit Request for Review", "POST", "/api/v1/access-requests");
+  await page.getByRole("button", { name: "Request access", exact: true }).click();
+  await page.getByRole("textbox", { name: "Reason", exact: true }).fill("Inventory reconciliation");
+  const submitted = await clickForResponse("Submit request", "POST", "/api/v1/access-requests");
   const request = submitted.request().postDataJSON();
   assert(request.apiId === "inventory-restock" && request.environment === "dev" && request.consumerId === pendingApp, "The request must match the selected application and release");
-  await page.getByRole("button", { name: "View request progress" }).waitFor();
-  assert(await page.getByRole("button", { name: "Try in Sandbox" }).count() === 0, "A pending application must see its request progress");
+  await page.getByRole("button", { name: "Request progress", exact: true }).waitFor();
+  assert(await page.getByRole("button", { name: "Try in sandbox" }).count() === 0, "A pending application must see its request progress");
   await application.selectOption(financeApp);
-  await page.getByRole("button", { name: "Try in Sandbox" }).waitFor();
+  await page.getByRole("button", { name: "Try in sandbox" }).waitFor();
   await page.goto(baseURL + "/#catalog?api=commerce-orders&env=dev&app=" + financeApp);
   await page.getByRole("heading", { name: "Fields granted to " + financeApp }).waitFor();
-  await page.getByRole("button", { name: "Try in Sandbox" }).press("Enter");
+  await page.getByRole("button", { name: "Try in sandbox" }).press("Enter");
   await page.locator("#sandbox-credential").fill(financeCredential);
   const [orderResponse] = await Promise.all([
     page.waitForResponse(res => res.request().method() === "GET" && new URL(res.url()).pathname === "/svc/commerce/orders"),
-    page.getByRole("button", { name: "Execute HTTP /svc/*" }).press("Enter"),
+    page.getByRole("button", { name: "Run over HTTP", exact: true }).press("Enter"),
   ]);
   const order = await orderResponse.json();
   assert(orderResponse.ok() && order.meta.consumerId === financeApp && order.data.length > 0 &&
@@ -344,14 +347,16 @@ try {
   await page.click('button[type="submit"]');
   await page.click('[data-tab="consumers"]');
   await environment.selectOption("dev");
-  await page.getByRole("combobox", { name: "Consumer", exact: true }).selectOption("demo-ai-assistant");
-  await page.getByRole("combobox", { name: "API", exact: true }).selectOption("customer-profiles");
-  await page.getByRole("checkbox", { name: /^email\b/ }).check();
-  await page.getByText("Effective fields: email", { exact: true }).waitFor();
-  await page.getByText("email · email → r***@example.org", { exact: true }).waitFor();
-  await page.getByRole("spinbutton", { name: "Requested Quota (req/min)" }).fill("37");
+  await page.getByRole("button", { name: "Grant access", exact: true }).click();
+  const grantSheet = page.getByRole("dialog", { name: "Grant access" });
+  await grantSheet.getByRole("combobox", { name: "Consumer", exact: true }).selectOption("demo-ai-assistant");
+  await grantSheet.getByRole("combobox", { name: "API", exact: true }).selectOption("customer-profiles");
+  await grantSheet.getByRole("checkbox", { name: /^email\b/ }).check();
+  await grantSheet.getByText("Effective fields: email", { exact: true }).waitFor();
+  await grantSheet.getByText("email · email → r***@example.org", { exact: true }).waitFor();
+  await grantSheet.getByRole("spinbutton", { name: "Rate limit (per minute)", exact: true }).fill("37");
   const expiresLocal = `${new Date().getUTCFullYear() + 1}-07-15T12:30`;
-  await page.getByLabel(/Expires at/).fill(expiresLocal);
+  await grantSheet.getByLabel(/Expires at/).fill(expiresLocal);
   const expiresAt = await page.evaluate((value) => new Date(value).getTime(), expiresLocal);
   const saved = await clickForResponse("Save", "POST", "/api/v1/bindings");
   const grant = await saved.json();
@@ -361,10 +366,10 @@ try {
   await page.getByText("email · 37/min", { exact: true }).waitFor();
 
   await page.getByRole("button", { name: "Try API", exact: true }).click();
-  await page.getByRole("combobox", { name: "Target API", exact: true }).selectOption("customer-profiles");
-  const http = await clickForResponse("Execute HTTP /svc/*", "GET", "/svc/crm/customers");
+  await page.getByRole("combobox", { name: "API", exact: true }).selectOption("customer-profiles");
+  const http = await clickForResponse("Run over HTTP", "GET", "/svc/crm/customers");
   assertScopedCustomers(await http.json(), "HTTP");
-  const mcp = await clickForResponse("Execute MCP tools/call", "POST", "/mcp");
+  const mcp = await clickForResponse("Run over MCP", "POST", "/mcp");
   assertScopedCustomers((await mcp.json()).result?.structuredContent, "MCP");
 
   const caseForm = page.locator("details").filter({has:page.getByText("Save as acceptance case", {exact:true})});
@@ -384,27 +389,27 @@ try {
   let liveCalls = 0;
   const countLiveCall = (req) => { if (/^\/(svc\/|mcp$)/.test(new URL(req.url()).pathname)) liveCalls++; };
   page.on("request", countLiveCall);
-  await page.getByLabel("Sandbox mode").selectOption("mock");
+  await page.getByRole("combobox", { name: "Mode", exact: true }).selectOption("mock");
   await page.locator("pre").filter({hasText:"r***@example.org"}).waitFor();
-  await page.getByLabel("Mock scenario").selectOption("empty");
+  await page.getByRole("combobox", { name: "Scenario", exact: true }).selectOption("empty");
   await page.locator("pre").filter({hasText:'"data": []'}).waitFor();
   const quota = await page.request.get(baseURL + "/api/v1/catalog/mock?apiId=customer-profiles&env=dev&version=1&scenario=quota");
   assert(quota.status() === 429 && (await quota.json()).meta.mock === true && liveCalls === 0, "Contract fixtures must simulate quota without live calls");
   page.off("request", countLiveCall);
 
   await page.goto(baseURL + "/#consumers?api=regional-orders&env=prod");
-  const failure = await clickForResponse("Execute MCP tools/call", "POST", "/mcp");
+  const failure = await clickForResponse("Run over MCP", "POST", "/mcp");
   const failedTool = (await failure.json()).result;
   assert(failure.status() === 200 && failedTool.isError && failedTool.traceId, "MCP tool failure must have a trace and a successful transport");
   await page.getByText("Call failed", {exact:true}).waitFor();
   await page.getByText("Provide a delegated user token, then run the call again.", {exact:true}).waitFor();
-  await page.getByRole("link", {name:"View invocation"}).click();
+  await page.getByRole("link", {name:"View trace", exact: true}).click();
   const traceRow = page.getByRole("row").filter({hasText:failedTool.traceId});
   await traceRow.getByText("regional-orders", {exact:true}).waitFor();
   assert((await traceRow.innerText()).includes("BASTION_OBO_REQUIRED"), "Trace lookup must find the actual denied MCP call");
 
   await page.goto(baseURL + "/#studio?api=customer-profiles&env=dev");
-  await page.getByRole("tab", {name:/Releases & Diff/}).click();
+  await page.getByRole("tab", {name:/^Releases/}).click();
   await page.getByRole("button", {name:"Promote to prod"}).click();
   await page.getByLabel("Production datasource").selectOption("demo-commerce");
   const promotion = await clickForResponse("Submit for production approval", "POST", "/api/v1/apis/customer-profiles/promotions");
@@ -413,9 +418,9 @@ try {
   assert(risk.source.environment === "dev" && risk.source.releaseNo === 1 && risk.source.definitionHash && risk.acceptance.passed, "Promotion must retain release provenance and pass both acceptance channels");
   assert(risk.acceptance.cases.some((c) => c.name === "sandbox-email-contract" && c.httpPassed && c.mcpPassed), "The saved sandbox case must run against the promoted contract");
   await page.click('[data-tab="governance"]');
-  const card = page.locator("div.border-l-4").filter({hasText:candidate.id});
-  await card.getByRole("button", {name:"Review production and consumer impact"}).click();
-  await card.getByRole("heading", {name:/Consumers that called this API/}).waitFor();
+  const card = page.locator("article").filter({hasText:candidate.id});
+  await card.getByRole("button", {name:"Review impact", exact: true}).click();
+  await card.getByRole("heading", {name:"Recent consumers (30 days)", exact: true}).waitFor();
 
   await page.goto(baseURL + "/#my-apps?env=dev&app=demo-ai-assistant");
   const appGrant = page.locator("article").filter({hasText:"customer-profiles"});
@@ -426,14 +431,14 @@ try {
 
   await page.click('[data-tab="datasources"]');
   const devSource = page.locator("div.rounded-xl.border").filter({has:page.getByText("demo-commerce-dev", {exact:true})});
-  await devSource.getByRole("button", {name:"Browse Schema"}).click();
+  await devSource.getByRole("button", {name:"Browse schema", exact: true}).click();
   const table = page.locator("div.overflow-hidden").filter({has:page.getByText("main.orders", {exact:true})}).filter({has:page.getByRole("button", {name:"Create query API"})}).last();
-  await table.getByRole("button", { name: "Downstream dependencies" }).click();
+  await table.getByRole("button", { name: "Downstream dependencies", exact: true }).click();
   await table.getByLabel("Source column").selectOption("order_no");
   const dependent = table.getByRole("link", { name: /commerce-orders/ });
   await dependent.waitFor();
   assert((await dependent.getAttribute("href")).includes("env=dev"), "Column impact must link to the release in the datasource environment");
-  await table.getByRole("button", {name:"Create query API"}).click();
+  await table.getByRole("button", {name:"Create query API", exact: true}).click();
   await page.getByLabel("API ID", {exact:true}).fill("order-status-query");
   await page.getByLabel("Return order_no", {exact:true}).check();
   await page.getByLabel("Filter by status", {exact:true}).check();
@@ -446,8 +451,8 @@ try {
   await page.getByText("ORD-2026-0101", {exact:true}).waitFor();
 
   await page.click('[data-tab="governance"]');
-  await page.getByRole("button", { name: "Release batches", exact: true }).click();
-  await page.getByRole("button", { name: "New release batch" }).click();
+  await page.getByRole("tab", { name: "Batches", exact: true }).click();
+  await page.getByRole("button", { name: "New release batch", exact: true }).click();
   await page.getByLabel("Batch name").fill("Orders and profiles");
   for (const id of ["commerce-orders", "customer-profiles"]) {
     await page.getByRole("checkbox", { name: id, exact: true }).check();
@@ -459,7 +464,7 @@ try {
   ), "Each batch member must run acceptance with the mapped production datasource");
   await page.getByRole("heading", { name: /Orders and profiles/ }).waitFor();
 
-  await page.getByRole("button", { name: "Grant reviews", exact: true }).click();
+  await page.getByRole("tab", { name: "Reviews", exact: true }).click();
   await environment.selectOption("dev");
   await page.getByLabel("Review filter").selectOption("sensitive");
   await page.getByRole("checkbox", { name: /demo-ai-assistant.*customer-profiles/ }).check();
@@ -487,10 +492,10 @@ try {
     "The trend must include both real sandbox calls and every UTC day in the selected month");
 
   await page.goto(baseURL + "/#studio?env=dev");
-  await page.getByRole("button", { name: "New Draft" }).click();
+  await page.getByRole("button", { name: "New API", exact: true }).click();
   const workflowID = "orders-e2e-workflow";
   await page.getByLabel("API ID", { exact: true }).fill(workflowID);
-  await page.getByLabel("API kind").selectOption("workflow");
+  await page.getByLabel("Kind", { exact: true }).selectOption("workflow");
   await page.getByLabel("Published read API").selectOption("commerce-orders");
   await page.getByLabel("Initial output field").fill("order_no");
   await clickForResponse("Create", "POST", "/api/v1/apis");
