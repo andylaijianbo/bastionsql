@@ -349,6 +349,9 @@ export function ActionButton({
   );
 }
 
+/** Matches the .bsql-sheet transition in index.css. */
+const SHEET_EXIT_MS = 220;
+
 function useDialog(open: boolean, onClose: () => void) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -389,6 +392,18 @@ export function Sheet({
 }) {
   const { t } = useTranslation();
   const ref = useDialog(open, onClose);
+  // Keep the content mounted until the slide-out finishes, so the sheet
+  // leaves with what it showed instead of as an empty panel; fresh form
+  // state still starts on every open.
+  const [mounted, setMounted] = useState(open);
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      return;
+    }
+    const id = window.setTimeout(() => setMounted(false), SHEET_EXIT_MS);
+    return () => window.clearTimeout(id);
+  }, [open]);
   return (
     <dialog
       ref={ref}
@@ -408,7 +423,7 @@ export function Sheet({
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{open && children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{mounted && children}</div>
         {footer && (
           <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-3">{footer}</div>
         )}
