@@ -85,8 +85,7 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
       {/* Runtime & Security Posture Bar */}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <div
-          style={{ boxShadow: "var(--shadow-card)" }}
-          className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5"
+          className="shadow-[var(--shadow-card)] flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5"
         >
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
@@ -102,8 +101,7 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
         </div>
 
         <div
-          style={{ boxShadow: "var(--shadow-card)" }}
-          className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5"
+          className="shadow-[var(--shadow-card)] flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5"
         >
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
@@ -121,8 +119,7 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
         </div>
 
         <div
-          style={{ boxShadow: "var(--shadow-card)" }}
-          className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 md:col-span-2 xl:col-span-1"
+          className="shadow-[var(--shadow-card)] flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 md:col-span-2 xl:col-span-1"
         >
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
@@ -297,8 +294,7 @@ function KpiCard({
     <button
       type="button"
       onClick={onClick}
-      style={{ boxShadow: "var(--shadow-card)" }}
-      className="group rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition hover:border-[var(--accent-border)]"
+      className="shadow-[var(--shadow-card)] group rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition hover:border-[var(--accent-border)]"
     >
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium text-[var(--text-secondary)]">{label}</span>

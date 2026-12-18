@@ -107,8 +107,7 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
             return (
               <div
                 key={ds.id}
-                style={{ boxShadow: "var(--shadow-card)" }}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
+                className="shadow-[var(--shadow-card)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">

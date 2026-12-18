@@ -296,8 +296,7 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
 function StatTile({ label, value }: { label: string; value: string }) {
   return (
     <div
-      style={{ boxShadow: "var(--shadow-card)" }}
-      className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5"
+      className="shadow-[var(--shadow-card)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5"
     >
       <div className="text-xs font-medium text-[var(--text-secondary)]">{label}</div>
       <div className="tabular-nums mt-1.5 text-2xl font-semibold tracking-tight text-[var(--text-primary)]">{value}</div>

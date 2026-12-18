@@ -62,8 +62,7 @@ export default function CandidateCard({
 
   return (
     <div
-      style={{ boxShadow: "var(--shadow-card)" }}
-      className={`space-y-4 rounded-xl border border-l-4 border-[var(--border-subtle)] ${accentStrip} bg-[var(--bg-surface)] p-5`}
+      className={`shadow-[var(--shadow-card)] space-y-4 rounded-xl border border-l-4 border-[var(--border-subtle)] ${accentStrip} bg-[var(--bg-surface)] p-5`}
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>

@@ -48,6 +48,13 @@ describe("frontend architecture constraints", () => {
     expect(offenders(/\.split\(\s*","\s*\)/).filter((file) => !allowed.has(file))).toEqual([]);
   });
 
+  it("uses design-system classes instead of copying them", () => {
+    // Card elevation is the shadow-[var(--shadow-card)] class; field labels use fieldLabelCls.
+    const copies = /boxShadow:\s*"var\(--shadow-card\)"|"mb-1 block text-xs font-medium text-\[var\(--text-secondary\)\]"/;
+    const uiFile = join(srcRoot, "components", "ui.tsx");
+    expect(offenders(copies).filter((file) => join(srcRoot, file) !== uiFile)).toEqual([]);
+  });
+
   it("writes notice text through i18n", () => {
     // `{ kind, text: "Saved ..." }` skips translation; use t("notices.…").
     expect(offenders(/\btext:\s*(["'`])[A-Z][a-z]/)).toEqual([]);

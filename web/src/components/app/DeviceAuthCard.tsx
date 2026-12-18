@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { KeyRound } from "lucide-react";
 import { api, errorMessage } from "../../api/client";
-import { NoticeBanner, Panel, btnPrimaryCls, btnSecondaryCls, inputCls } from "../ui";
+import { NoticeBanner, Panel, btnPrimaryCls, btnSecondaryCls, fieldLabelCls, inputCls } from "../ui";
 
 interface DeviceAuthCardProps {
   initialCode: string;
@@ -32,7 +32,7 @@ export default function DeviceAuthCard({ initialCode, onReturn }: DeviceAuthCard
           <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{t("deviceAuth.subtitle")}</p>
           {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
           <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+            <label className={fieldLabelCls}>
               {t("deviceAuth.codeLabel")}
             </label>
             <input

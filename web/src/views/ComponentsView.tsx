@@ -17,6 +17,7 @@ import {
   btnDangerSmCls,
   btnPrimaryCls,
   btnSecondaryCls,
+  fieldLabelCls,
   inputCls,
   selectCls,
 } from "../components/ui";
@@ -286,7 +287,7 @@ export default function ComponentsView() {
           <form onSubmit={handleSave} className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                <label className={fieldLabelCls}>
                   {t("components.idPlaceholder")}
                 </label>
                 <input
@@ -297,7 +298,7 @@ export default function ComponentsView() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                <label className={fieldLabelCls}>
                   Kind
                 </label>
                 <select
@@ -319,7 +320,7 @@ export default function ComponentsView() {
               </div>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+              <label className={fieldLabelCls}>
                 {t("components.namePlaceholder")}
               </label>
               <input
@@ -331,7 +332,7 @@ export default function ComponentsView() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+              <label className={fieldLabelCls}>
                 {t("components.descPlaceholder")}
               </label>
               <input
@@ -342,7 +343,7 @@ export default function ComponentsView() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+              <label className={fieldLabelCls}>
                 {t("components.specLabel")}
               </label>
               <textarea

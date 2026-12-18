@@ -138,8 +138,7 @@ export default function LoginView({ theme, onToggleTheme, onSuccess }: LoginView
           </div>
 
           <div
-            style={{ boxShadow: "var(--shadow-card)" }}
-            className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8"
+            className="shadow-[var(--shadow-card)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8"
           >
             <div className="mb-6">
               <h2 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">{t("login.title")}</h2>

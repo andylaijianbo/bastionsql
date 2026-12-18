@@ -41,8 +41,7 @@ export function StudioToolbar({
 
   return (
     <div
-      style={{ boxShadow: "var(--shadow-card)" }}
-      className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5"
+      className="shadow-[var(--shadow-card)] flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5"
     >
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">

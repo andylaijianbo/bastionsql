@@ -4,7 +4,7 @@ import { Send, Terminal } from "lucide-react";
 import type { PublishedAPIItem, ReleaseEnvironment } from "../../api/client";
 import { BindingFieldScope } from "../BindingFieldScope";
 import { useBindingPreview } from "../../hooks/useBindingPreview";
-import { CopyButton, Panel, btnPrimaryCls, btnSecondaryCls, inputCls } from "../ui";
+import { CopyButton, Panel, btnPrimaryCls, btnSecondaryCls, fieldLabelCls, inputCls } from "../ui";
 
 interface CatalogRequestFormProps {
   release: PublishedAPIItem;
@@ -45,19 +45,19 @@ export default function CatalogRequestForm({
       <form onSubmit={onSubmit} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+            <label className={fieldLabelCls}>
               {t("catalog.consumerSelect")}
             </label>
             <input value={consumerId} aria-label={t("catalog.consumerSelect")} readOnly className={inputCls} />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+            <label className={fieldLabelCls}>
               {t("common.environment")}
             </label>
             <input value={environment} disabled className={`${inputCls} font-mono opacity-80`} />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+            <label className={fieldLabelCls}>
               {t("catalog.rateLimitInput")}
             </label>
             <input
@@ -75,7 +75,7 @@ export default function CatalogRequestForm({
         <BindingFieldScope fields={release.contract.fields} selected={selectedFields} preview={preview} onChange={onFieldsChange} />
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+          <label className={fieldLabelCls}>
             {t("catalog.reasonLabel")}
           </label>
           <input
