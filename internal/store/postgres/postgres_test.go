@@ -115,8 +115,30 @@ func TestPostgresStoreMigrationsCryptoAuditAndListenNotify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
-	// Allow brief moment for LISTEN registration
-	time.Sleep(150 * time.Millisecond)
+	// Subscribe registers locally. Prove that the other pool can reach this
+	// listener before publishing the release event exactly once.
+	ready, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	retry := time.NewTicker(50 * time.Millisecond)
+	defer retry.Stop()
+probe:
+	for {
+		if err := storeA.EventBus().Publish(ready, store.DomainEvent{Type: "test.probe"}); err != nil {
+			t.Fatalf("probe LISTEN readiness: %v", err)
+		}
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				t.Fatal("subscription closed before LISTEN became ready")
+			}
+			if ev.Type == "test.probe" {
+				break probe
+			}
+		case <-retry.C:
+		case <-ready.Done():
+			t.Fatal("storeB did not receive a LISTEN probe")
+		}
+	}
 
 	if err := storeA.EventBus().Publish(ctx, store.DomainEvent{
 		Type:        "release.activated",
@@ -126,12 +148,23 @@ func TestPostgresStoreMigrationsCryptoAuditAndListenNotify(t *testing.T) {
 		t.Fatalf("Publish: %v", err)
 	}
 
-	select {
-	case ev := <-ch:
-		if ev.Type != "release.activated" || ev.APIID != "commerce-orders" {
-			t.Fatalf("unexpected domain event: %#v", ev)
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				t.Fatal("subscription closed before release delivery")
+			}
+			if ev.Type == "test.probe" {
+				continue
+			}
+			if ev.Type != "release.activated" || ev.APIID != "commerce-orders" {
+				t.Fatalf("unexpected domain event: %#v", ev)
+			}
+			return
+		case <-deadline.C:
+			t.Fatal("timed out waiting for PostgreSQL LISTEN/NOTIFY event on storeB")
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for PostgreSQL LISTEN/NOTIFY event on storeB")
 	}
 }
