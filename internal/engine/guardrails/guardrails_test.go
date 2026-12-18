@@ -78,9 +78,9 @@ func TestKeysetCursorHMACAndByteBudgetAndLoopBreaker(t *testing.T) {
 		{"id": "1", "payload": strings.Repeat("a", 50)},
 		{"id": "2", "payload": strings.Repeat("b", 50)},
 	}
-	trimmed, byteLen, truncated := guardrails.EnforceByteBudget(bigRows, 80)
-	if !truncated || len(trimmed) != 1 || byteLen > 80 {
-		t.Fatalf("expected trimmed to 1 row <= 80 bytes, got len=%d bytes=%d trunc=%v", len(trimmed), byteLen, truncated)
+	_, kept, byteLen, truncated, err := guardrails.EncodeBoundedJSON(bigRows, 80)
+	if err != nil || !truncated || kept != 1 || byteLen > 80 {
+		t.Fatalf("expected trimmed to 1 row <= 80 bytes, got kept=%d bytes=%d trunc=%v err=%v", kept, byteLen, truncated, err)
 	}
 
 	// Loop breaker
@@ -131,7 +131,7 @@ func TestOBOResolutionAndRowScope(t *testing.T) {
 	}
 
 	// Missing token -> 401 BASTION_OBO_REQUIRED
-	if _, err := guardrails.ResolveOBO(ctx, st, cfg, ""); err == nil {
+	if _, err := guardrails.ResolveOBOWithOIDC(ctx, st, cfg, "", nil); err == nil {
 		t.Fatal("expected BASTION_OBO_REQUIRED when token missing")
 	} else if be, ok := berr.AsBastionError(err); !ok || be.Code != berr.CodeOBORequired {
 		t.Fatalf("expected BASTION_OBO_REQUIRED, got %v", err)
@@ -143,7 +143,7 @@ func TestOBOResolutionAndRowScope(t *testing.T) {
 	}
 
 	// Valid Alice token wraps SQL with department & region params
-	obo, err := guardrails.ResolveOBO(ctx, st, cfg, rawTok)
+	obo, err := guardrails.ResolveOBOWithOIDC(ctx, st, cfg, rawTok, nil)
 	if err != nil {
 		t.Fatalf("ResolveOBO Alice failed: %v", err)
 	}

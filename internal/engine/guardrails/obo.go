@@ -23,10 +23,6 @@ func RejectSpoofedActorParams(params map[string]any) error {
 	return nil
 }
 
-func ResolveOBO(ctx context.Context, st store.Store, cfg *contract.AgenticConfig, delegatedToken string) (*OBOIdentity, error) {
-	return ResolveOBOWithOIDC(ctx, st, cfg, delegatedToken, nil)
-}
-
 func ResolveOBOWithOIDC(ctx context.Context, st store.Store, cfg *contract.AgenticConfig, delegatedToken string, oidc *OIDCVerifier) (*OBOIdentity, error) {
 	if cfg == nil || !cfg.OBOEnabled {
 		return nil, nil

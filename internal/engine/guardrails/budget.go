@@ -56,11 +56,3 @@ func EncodeBoundedJSON(rows []map[string]any, maxBytes int) (raw json.RawMessage
 	copy(out, buf.Bytes())
 	return json.RawMessage(out), keptCount, len(out), truncated, nil
 }
-
-func EnforceByteBudget(rows []map[string]any, maxBytes int) ([]map[string]any, int, bool) {
-	_, kept, n, trunc, err := EncodeBoundedJSON(rows, maxBytes)
-	if err != nil {
-		return []map[string]any{}, 2, false
-	}
-	return rows[:kept], n, trunc
-}
