@@ -5,6 +5,13 @@ import i18n from "../i18n";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
+  // jsdom has no modal dialog methods; mirror the open attribute so Sheet and ConfirmDialog behave.
+  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+    this.removeAttribute("open");
+  };
 });
 
 afterEach(() => {

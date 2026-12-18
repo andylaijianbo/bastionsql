@@ -275,7 +275,8 @@ export const en = {
       },
       common: {
         outcomes: { allow: "Allowed", deny: "Denied", error: "Error" },
-        rowCount: "{{count}} rows",
+        rowCount_one: "{{count}} row",
+        rowCount_other: "{{count}} rows",
         passed: "PASS",
         failed: "FAIL",
         trace: "Trace · {{id}}",

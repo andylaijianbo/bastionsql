@@ -156,7 +156,7 @@ describe("StudioView debug run flow", () => {
 
     expect(await screen.findByText("Debug result")).toBeInTheDocument();
     expect(screen.getByText("Alice")).toBeInTheDocument();
-    expect(screen.getByText("1 rows")).toBeInTheDocument();
+    expect(screen.getByText("1 row")).toBeInTheDocument();
     expect(screen.getByText("Trace · trace-abc")).toBeInTheDocument();
 
     const call = fetchMock.mock.calls.find(([input]) => String(input) === "/api/v1/apis/demo-api/debug-run");
