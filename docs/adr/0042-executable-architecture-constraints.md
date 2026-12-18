@@ -26,4 +26,4 @@
 
 ## 维护方式
 
-规则集中在 `internal/architecture/imports_test.go` 的 `importRules` 与 `cryptoRandAllowlist`，新增例外需在代码中说明理由，不允许静默放宽。
+规则集中在 `internal/architecture/imports_test.go` 的 `layerImports`、`forbiddenImport` 与 `cryptoRandAllowlist`，新增例外需在代码中说明理由，不允许静默放宽。
