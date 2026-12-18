@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
@@ -141,8 +142,16 @@ func TestBundleImportSecurityAndRedaction(t *testing.T) {
 	if err != nil || len(snap.Releases) != 1 {
 		t.Fatalf("Export: %v", err)
 	}
-	if strings := string(snap.Releases[0].DefinitionJSON); !containsStr(strings, "[REDACTED]") || containsStr(strings, "super-secret-key") {
-		t.Fatalf("expected upstream header secret redacted in export, got: %s", strings)
+	if body := string(snap.Releases[0].DefinitionJSON); !strings.Contains(body, "[REDACTED]") || strings.Contains(body, "super-secret-key") {
+		t.Fatalf("expected upstream header secret redacted in export, got: %s", body)
+	}
+
+	bad := signBundle(t, ctx, st, &SnapshotBundle{
+		Version:   "bastionsql/v1",
+		Consumers: []store.ConsumerRecord{{ID: "bad-ip", AllowedCIDRs: []string{"10.0.0.0/8", "bad network"}}},
+	})
+	if _, err := Import(ctx, st, "admin", bad); err == nil || !strings.Contains(err.Error(), "Invalid CIDR or IP address \"bad network\" in consumer allowlist") {
+		t.Fatalf("expected snapshot-specific validation message, got %v", err)
 	}
 
 	// 2. Import rejects overwriting built-in roles
@@ -192,16 +201,4 @@ func signBundle(t *testing.T, ctx context.Context, st store.Store, b *SnapshotBu
 	}
 	b.Signature = &BundleSignature{Algorithm: "hmac-sha256", KeyID: "snapshot-v1", Value: sig}
 	return b
-}
-
-func containsStr(s, sub string) bool {
-	return len(s) >= len(sub) && (s == sub || indexStr(s, sub) >= 0)
-}
-func indexStr(s, sub string) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return i
-		}
-	}
-	return -1
 }

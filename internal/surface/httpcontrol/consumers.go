@@ -1,11 +1,11 @@
 package httpcontrol
 
 import (
+	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
+	"github.com/bastionsql/bastionsql/internal/kernel/allowlist"
 	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
@@ -53,14 +53,9 @@ func (h *Handler) upsertConsumer(r *http.Request, _ *store.AccountRecord, body s
 	if body.Name == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "name is required")
 	}
-	if err := guardrails.ValidateCIDRs(body.AllowedCIDRs); err != nil {
-		return nil, err
-	}
-	var cleanCIDRs []string
-	for _, c := range body.AllowedCIDRs {
-		if t := strings.TrimSpace(c); t != "" {
-			cleanCIDRs = append(cleanCIDRs, t)
-		}
+	cleanCIDRs, bad := allowlist.Normalize(body.AllowedCIDRs)
+	if bad != nil {
+		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Invalid CIDR or IP address %q: %v", bad.Raw, bad.Cause))
 	}
 	id := text.FirstNonEmpty(body.ID, ids.New("cons_", 6))
 	if err := h.store.UpsertConsumer(r.Context(), store.ConsumerRecord{ID: id, Name: body.Name, Kind: text.FirstNonEmpty(body.Kind, store.KindAgent), Team: body.Team, AllowedCIDRs: cleanCIDRs, Status: store.StatusActive}); err != nil {

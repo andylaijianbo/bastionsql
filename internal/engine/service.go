@@ -19,6 +19,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/engine/executor"
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	"github.com/bastionsql/bastionsql/internal/engine/ratelimit"
+	"github.com/bastionsql/bastionsql/internal/kernel/allowlist"
 	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
@@ -557,7 +558,7 @@ func (s *ExecutionService) resolveConsumerAndCheckCIDR(ctx context.Context, req 
 		}
 	}
 	// Keep the identity on denial for invocation accounting.
-	return cons, guardrails.CheckCIDRAllowlist(req.ClientIP, cons.AllowedCIDRs)
+	return cons, allowlist.Check(req.ClientIP, cons.AllowedCIDRs)
 }
 
 func (s *ExecutionService) resolveRelease(ctx context.Context, req ConsumeRequest, env string) (*store.ReleaseRecord, *CompiledRoute, error) {

@@ -5,13 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/netip"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/governance"
+	"github.com/bastionsql/bastionsql/internal/kernel/allowlist"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
@@ -40,23 +40,6 @@ func redactUpstreamSecrets(rel store.ReleaseRecord) store.ReleaseRecord {
 		}
 	}
 	return rel
-}
-
-func validateCIDRList(cidrs []string) error {
-	for _, raw := range cidrs {
-		s := strings.TrimSpace(raw)
-		if s == "" {
-			continue
-		}
-		if _, err := netip.ParsePrefix(s); err == nil {
-			continue
-		}
-		if _, err := netip.ParseAddr(s); err == nil {
-			continue
-		}
-		return berr.New(berr.CodeValidationFailed, fmt.Sprintf("Invalid CIDR or IP address %q in consumer allowlist", raw))
-	}
-	return nil
 }
 
 type RedactedDatasource struct {
@@ -220,8 +203,8 @@ func Import(ctx context.Context, st store.Store, actorID string, b *SnapshotBund
 	}
 
 	for _, c := range b.Consumers {
-		if err := validateCIDRList(c.AllowedCIDRs); err != nil {
-			return nil, err
+		if _, bad := allowlist.Normalize(c.AllowedCIDRs); bad != nil {
+			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Invalid CIDR or IP address %q in consumer allowlist", bad.Raw))
 		}
 	}
 	for _, rl := range b.Roles {

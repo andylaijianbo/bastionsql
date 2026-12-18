@@ -22,10 +22,26 @@ type importRule struct {
 }
 
 var importRules = []importRule{
-	{From: "internal/cli", ModulePrefix: []string{"internal/store/sqlite", "internal/store/postgres", "internal/store/sqlstore"}, Why: "open the configured metadata store through app"},
-	{From: "internal/engine", ModulePrefix: []string{"internal/surface"}, Why: "execution receives client identity and IP independently of transport"},
-	{From: "internal/surface/httpconsumer", ModulePrefix: []string{"internal/engine/guardrails"}, Why: "consumer access is enforced by ExecutionService"},
-	{From: "internal/surface/mcpconsumer", ModulePrefix: []string{"internal/engine/guardrails"}, Why: "consumer access is enforced by ExecutionService"},
+	{
+		From:         "internal/cli",
+		ModulePrefix: []string{"internal/store/sqlite", "internal/store/postgres", "internal/store/sqlstore"},
+		Why:          "open the configured metadata store through app",
+	},
+	{
+		From:         "internal/engine",
+		ModulePrefix: []string{"internal/surface"},
+		Why:          "execution receives client identity and IP independently of transport",
+	},
+	{
+		From:         "internal/surface/httpconsumer",
+		ModulePrefix: []string{"internal/engine/guardrails", "internal/kernel/allowlist"},
+		Why:          "consumer access is enforced by ExecutionService",
+	},
+	{
+		From:         "internal/surface/mcpconsumer",
+		ModulePrefix: []string{"internal/engine/guardrails", "internal/kernel/allowlist"},
+		Why:          "consumer access is enforced by ExecutionService",
+	},
 	{
 		From:         "internal/demo",
 		ModulePrefix: []string{"internal/surface"},
