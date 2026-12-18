@@ -1,5 +1,7 @@
 # BastionSQL Architecture
 
+See the [module ownership and verification map](architecture/entropy-2026-12/round-4.md) and [consumer catalog decisions](adr/0046-consumer-catalog-and-lifecycle.md).
+
 BastionSQL is a **Governed SQL-to-API & Dual-Plane MCP Gateway** delivered as a zero-CGO single static Go binary (`cmd/bastionsql`) embedding a React 19 Workbench (`web/dist`), SQL migrations (`internal/store/migrations/`), and ADR-0031 approval policies (`config/approval-policy.yaml`).
 
 ---
