@@ -129,7 +129,8 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 	req, err := http.NewRequestWithContext(reqCtx, method, parsedURL.String(), bodyReader)
 	if err != nil {
 		slog.Warn("build upstream request", "error", err)
-		return ExecutionOutcome{}, berr.Internal(berr.CodeValidationFailed, "Invalid upstream request", err)
+		return ExecutionOutcome{}, berr.Internal(berr.CodeValidationFailed,
+			"Invalid upstream request: HTTP method must be a valid token (for example GET, POST, PUT, PATCH or DELETE) and the upstream URL must be an absolute http:// or https:// URL", err)
 	}
 	for k, v := range up.Headers {
 		req.Header.Set(k, v)

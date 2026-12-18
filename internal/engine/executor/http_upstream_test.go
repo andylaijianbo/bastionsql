@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine/datasource"
 	"github.com/bastionsql/bastionsql/internal/engine/executor"
+	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 )
 
 func TestHTTPUpstreamWritePreview(t *testing.T) {
@@ -100,5 +102,39 @@ func TestHTTPUpstreamPlaceholderSliceAndSSRFGuard(t *testing.T) {
 		},
 	}); err == nil {
 		t.Fatal("expected IMDS SSRF target to be blocked")
+	}
+}
+
+func TestHTTPUpstreamInvalidRequestHintsWithoutRawError(t *testing.T) {
+	upExec := executor.NewHTTPUpstreamExecutor(datasource.NewNetGuard([]string{"127.0.0.1"}, false))
+	_, err := upExec.Execute(context.Background(), executor.ExecutionContext{
+		Mode: "consume",
+		Definition: &contract.APIDefinition{API: contract.APIMeta{
+			ID: "bad-method", Kind: contract.KindHTTPUpstream, Method: "POST INVALID",
+			Upstream: &contract.UpstreamConfig{URL: "http://127.0.0.1:1/items"},
+		}},
+	})
+	if err == nil {
+		t.Fatal("expected an invalid HTTP method to fail request construction")
+	}
+	be, ok := berr.AsBastionError(err)
+	if !ok {
+		t.Fatalf("expected a BastionError, got %T: %v", err, err)
+	}
+	if be.Code != berr.CodeValidationFailed || be.HTTPStatus != 400 {
+		t.Fatalf("code/status = %s/%d, want %s/400", be.Code, be.HTTPStatus, berr.CodeValidationFailed)
+	}
+	for _, leaked := range []string{"net/http", "invalid method", "POST INVALID"} {
+		if strings.Contains(be.Message, leaked) {
+			t.Fatalf("message leaked %q from the raw request error: %q", leaked, be.Message)
+		}
+	}
+	for _, hint := range []string{"HTTP method", "GET, POST, PUT, PATCH", "http:// or https://"} {
+		if !strings.Contains(be.Message, hint) {
+			t.Fatalf("message %q is missing the expected-format hint %q", be.Message, hint)
+		}
+	}
+	if be.Cause == nil {
+		t.Fatal("expected the net/http error to stay attached as cause for the server log")
 	}
 }

@@ -457,7 +457,8 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, dialect, dsID stri
 		cfg, err := pgxpool.ParseConfig(connStr)
 		if err != nil {
 			slog.Warn("invalid PostgreSQL datasource configuration", "datasource", dsID, "error", err)
-			return nil, berr.Internal(berr.CodeValidationFailed, "Invalid PostgreSQL configuration", err)
+			return nil, berr.Internal(berr.CodeValidationFailed,
+				"Invalid PostgreSQL configuration: expected a postgres:// or postgresql:// URL such as postgres://user:password@host:5432/database?sslmode=require with a single host and valid query parameters (sslmode=disable|allow|prefer|require|verify-ca|verify-full, connect_timeout in seconds)", err)
 		}
 		cfg.MaxConns, cfg.ConnConfig.ConnectTimeout, cfg.ConnConfig.DialFunc = 10, 5*time.Second, r.netGuard.DialContext
 		if conn.SSL != nil && conn.SSL.Enabled {
