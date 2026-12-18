@@ -35,6 +35,7 @@ type Config struct {
 	OIDCDeptClaim, OIDCRegionClaim                                  string
 	AllowedHosts                                                    []string
 	AllowPrivateIP, AllowSelfApproval, TrustProxy                   bool
+	AllowEphemeralKeys                                              bool
 
 	BootstrapAdminUsername, BootstrapAdminName, BootstrapAdminPassword string
 }
@@ -62,7 +63,7 @@ func LoadFromEnv() Config {
 		OIDCJWKSURL:             os.Getenv("BASTION_OIDC_JWKS_URL"), OIDCIssuer: os.Getenv("BASTION_OIDC_ISSUER"), OIDCAudience: os.Getenv("BASTION_OIDC_AUDIENCE"),
 		OIDCDeptClaim: firstEnv("BASTION_OIDC_DEPT_CLAIM", "department"), OIDCRegionClaim: firstEnv("BASTION_OIDC_REGION_CLAIM", "region"),
 		AllowedHosts:   text.SplitCSV(os.Getenv("BASTION_ALLOWED_HOSTS")),
-		AllowPrivateIP: envBool("BASTION_ALLOW_PRIVATE_IP"), AllowSelfApproval: envBool("BASTION_ALLOW_SELF_APPROVAL"), TrustProxy: envBool("BASTION_TRUST_PROXY"),
+		AllowPrivateIP: envBool("BASTION_ALLOW_PRIVATE_IP"), AllowSelfApproval: envBool("BASTION_ALLOW_SELF_APPROVAL"), TrustProxy: envBool("BASTION_TRUST_PROXY"), AllowEphemeralKeys: envBool("BASTION_ALLOW_EPHEMERAL_KEYS"),
 		BootstrapAdminUsername: firstEnv("BASTION_BOOTSTRAP_ADMIN_USERNAME", "admin"),
 		BootstrapAdminName:     firstEnv("BASTION_BOOTSTRAP_ADMIN_NAME", "Platform Administrator"),
 		BootstrapAdminPassword: os.Getenv("BASTION_BOOTSTRAP_ADMIN_PASSWORD"),
@@ -82,7 +83,7 @@ func deriveSubkeyHex(masterKey, label string) string {
 func (c *Config) EnsureEphemeralKeys() error {
 	var err error
 	if strings.TrimSpace(c.MasterKey) == "" {
-		if strings.EqualFold(c.Mode, "server") && !c.AllowPrivateIP && !envBool("BASTION_ALLOW_EPHEMERAL_KEYS") {
+		if strings.EqualFold(c.Mode, "server") && !c.AllowEphemeralKeys {
 			return errors.New("BASTION_MASTER_KEY is required in server mode (set BASTION_MASTER_KEY or BASTION_ALLOW_EPHEMERAL_KEYS=true for dev)")
 		}
 		if c.MasterKey, err = randomSecretHex(32); err != nil {

@@ -17,13 +17,13 @@ BastionSQL ships as a single zero-CGO static binary (`bastionsql`) embedding the
 
 ## 2. Core Environment Variables
 
-Required in `server` mode unless running local development (`--allow-private-ip` or `BASTION_ALLOW_EPHEMERAL_KEYS=true`):
+Required in `server` mode unless local development explicitly sets `BASTION_ALLOW_EPHEMERAL_KEYS=true` (`BASTION_ALLOW_PRIVATE_IP` does **not** waive the master-key requirement; `bastionsql demo` opts in automatically):
 
 | Variable | Description |
 |---|---|
-| `BASTION_MODE` | Runtime mode label (default `server`); `server` enforces the master-key requirement |
+| `BASTION_MODE` | Runtime mode label (default `server`); `server` requires `BASTION_MASTER_KEY` unless `BASTION_ALLOW_EPHEMERAL_KEYS=true` |
 | `BASTION_LISTEN_ADDR` | HTTP listen address (default `127.0.0.1:4174`) |
-| `BASTION_MASTER_KEY` | Master secret (`>= 32` chars) for AES-256-GCM envelope encryption and key derivation |
+| `BASTION_MASTER_KEY` | Master secret (`>= 32` chars) for AES-256-GCM envelope encryption and key derivation. Required in `server` mode unless `BASTION_ALLOW_EPHEMERAL_KEYS=true`; keep it stable across restarts so stored credentials stay decryptable and audit/HMAC continuity holds |
 | `BASTION_MASTER_KEY_ID` | Key identifier recorded with ciphertext (default `k1`) |
 | `BASTION_PREVIOUS_MASTER_KEY` / `BASTION_PREVIOUS_KEY_ID` | Retired key retained during rotation so old ciphertext stays readable |
 | `BASTION_SECRET_KEY` | Legacy alias for `BASTION_MASTER_KEY` and `BASTION_AUDIT_HMAC_KEY`; prefer the explicit names |
@@ -37,8 +37,8 @@ Required in `server` mode unless running local development (`--allow-private-ip`
 | `BASTION_DATA_PLANE_URL` | External Data Plane base URL advertised in OpenAPI specs on Control Plane nodes |
 | `BASTION_TRUST_PROXY` | `true` to extract client IPs right-to-left from `X-Forwarded-For` (skipping proxy hop) |
 | `BASTION_ALLOWED_HOSTS` | Comma-separated allowlist of permitted upstream/datasource hostnames (supports `*.domain`) |
-| `BASTION_ALLOW_PRIVATE_IP` | `true` permits private/loopback upstream addresses (development only) |
-| `BASTION_ALLOW_EPHEMERAL_KEYS` | `true` permits generating throwaway keys when no master key is configured (development only) |
+| `BASTION_ALLOW_PRIVATE_IP` | `true` permits private/loopback upstream addresses (development only); does **not** affect the master-key requirement |
+| `BASTION_ALLOW_EPHEMERAL_KEYS` | `true` explicitly opts into a random per-process key when no master key is configured (insecure development/demo only; after a restart stored credentials cannot be decrypted and audit/HMAC continuity breaks) |
 | `BASTION_ALLOW_SELF_APPROVAL` | `true` lets an author approve their own candidate (development only) |
 | `BASTION_BOOTSTRAP_ADMIN_USERNAME` | Account ID for the one-time first administrator (default `admin`; lowercase slug) |
 | `BASTION_BOOTSTRAP_ADMIN_NAME` | Display name for the bootstrap administrator (default `Platform Administrator`) |

@@ -29,6 +29,8 @@ func runDemo(parentCtx context.Context, assets AssetsBundle, host string, port i
 	}
 	cfg := config.LoadFromEnv()
 	cfg.Mode, cfg.Role, cfg.ListenAddr, cfg.StoreDialect, cfg.AllowPrivateIP = "demo", config.RoleAll, fmt.Sprintf("%s:%d", host, port), "sqlite", true
+	// Demo uses a throwaway in-memory store; opt into a per-process key explicitly.
+	cfg.AllowEphemeralKeys = true
 	cfg.StoreDSN = fmt.Sprintf("file:bastion_demo_meta_%d_%d?mode=memory&cache=shared", port, time.Now().UnixNano())
 	rt, err := app.Build(parentCtx, cfg, app.Assets{WebFS: assets.WebFS, MigrationsFS: assets.MigrationsFS, ConfigFS: assets.ConfigFS, AdrFS: assets.AdrFS, Version: assets.Version, Commit: assets.Commit, BuildDate: assets.BuildDate})
 	if err != nil {
