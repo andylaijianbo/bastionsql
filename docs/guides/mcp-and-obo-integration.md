@@ -43,7 +43,8 @@ BastionSQL exposes two strictly isolated Streamable HTTP MCP endpoints (`2026-07
 
 ## 2. Official Node.js SDK (`@modelcontextprotocol/sdk`)
 
-Verified in [tests/interop/node/mcp-interop.mjs](../../tests/interop/node/mcp-interop.mjs):
+Example only; the repository's interop suite covers the Python SDK
+([tests/interop/python](../../tests/interop/python/)), not this Node snippet:
 
 ```js
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";

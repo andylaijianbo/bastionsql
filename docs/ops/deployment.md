@@ -9,9 +9,9 @@ BastionSQL ships as a single zero-CGO static binary (`bastionsql`) embedding the
 | Artifact | Purpose | Notes |
 |---|---|---|
 | Single static binary (`bastionsql`) | All-in-one server, CLI, demo, healthcheck | Zero CGO (`<= 48 MB`), embeds `web/dist` and migrations |
-| [deploy/Dockerfile](../deploy/Dockerfile) | Multi-stage multi-arch Distroless image | `ARG TARGETARCH`, nonroot (`65532:65532`), `/data` owned by nonroot |
-| [deploy/docker-compose.split.yml](../deploy/docker-compose.split.yml) | Split control/data planes + PostgreSQL 16 | Named `pgdata` volume + `/readyz` healthchecks on both planes |
-| [deploy/helm/bastionsql/](../deploy/helm/bastionsql/) | Production Kubernetes Helm chart | Unified or `splitPlanes.enabled=true` with separate `-control` & `-data` Services and restricted `securityContext` |
+| [deploy/Dockerfile](../../deploy/Dockerfile) | Multi-stage multi-arch Distroless image | `ARG TARGETARCH`, nonroot (`65532:65532`), `/data` owned by nonroot |
+| [deploy/docker-compose.split.yml](../../deploy/docker-compose.split.yml) | Split control/data planes + PostgreSQL 16 | Named `pgdata` volume + `/readyz` healthchecks on both planes |
+| [deploy/helm/bastionsql/](../../deploy/helm/bastionsql/) | Production Kubernetes Helm chart | Unified or `splitPlanes.enabled=true` with separate `-control` & `-data` Services and restricted `securityContext` |
 
 ---
 
@@ -57,7 +57,7 @@ Required in `server` mode unless running local development (`--allow-private-ip`
 | `BASTION_OIDC_AUDIENCE` | Expected OIDC audience |
 | `BASTION_OIDC_DEPT_CLAIM` | Claim mapped to the account department (default `department`) |
 | `BASTION_OIDC_REGION_CLAIM` | Claim mapped to the account region (default `region`) |
-| `BASTION_OTLP_ENDPOINT` | OTLP/HTTP endpoint for traces and metrics |
+| `BASTION_OTLP_ENDPOINT` | OTLP/HTTP endpoint for trace spans |
 | `BASTION_CORS_ORIGINS` | Comma-separated allowed CORS origins for the Control Plane |
 | `BASTION_TLS_CERT_FILE` / `BASTION_TLS_KEY_FILE` | Serve HTTPS directly with a TLS 1.2 minimum |
 
@@ -79,6 +79,20 @@ Sign in at `/` with that account, create the real operators and roles, then
 remove `BASTION_BOOTSTRAP_ADMIN_PASSWORD` from the environment or secret store.
 If any account already exists the bootstrap is skipped with a warning, so a
 restart can never reset credentials.
+
+### CLI environment
+
+The `bastionsql` CLI reads these on the operator's machine; flags override them.
+
+| Variable | Purpose |
+|---|---|
+| `BASTION_SERVER` | Control plane URL (`--server`) |
+| `BASTION_TOKEN` | Author token for control plane commands (`--token`) |
+| `BASTION_DATA_SERVER` | Data plane URL for `discover`, `describe` and `call`, when it differs from the control plane (`--data-server`) |
+| `BASTION_CONSUMER_TOKEN` | Consumer credential for data plane commands; a context can name another variable (`--consumer-token`) |
+| `BASTION_DELEGATED_TOKEN` | End-user token sent as `X-Delegated-User-Token` on `call` for OBO APIs |
+| `BASTION_CONTEXT` | Named CLI context to use (`--context`) |
+| `BASTION_CONFIG` | Path of the CLI configuration file (default under the user's home directory) |
 
 ---
 

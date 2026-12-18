@@ -2,7 +2,7 @@ name: CI (BastionSQL Go + React)
 
 on:
   push:
-    branches: ["go-v1", "main", "master"]
+    branches: ["main"]
   pull_request:
 
 concurrency:

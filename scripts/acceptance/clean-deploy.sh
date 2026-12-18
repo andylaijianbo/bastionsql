@@ -22,7 +22,7 @@ command -v npm >/dev/null 2>&1 || fail "npm is required"
 command -v curl >/dev/null 2>&1 || fail "curl is required"
 
 if ! command -v go >/dev/null 2>&1; then
-  for candidate in /d/tools/go/bin/go "$HOME/scoop/shims/go"; do
+  for candidate in "$HOME/scoop/shims/go" /usr/local/go/bin/go; do
     if [ -x "$candidate" ]; then PATH="$(dirname "$candidate"):$PATH"; export PATH; break; fi
   done
 fi
