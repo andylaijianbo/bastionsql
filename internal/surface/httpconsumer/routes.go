@@ -12,7 +12,6 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine"
-	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
@@ -53,12 +52,8 @@ func (h *Handler) Mount(r chi.Router) {
 }
 
 func (h *Handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
-	cons, err := h.execSvc.AuthenticateConsumer(r.Context(), httpx.ExtractBearerToken(r))
+	cons, err := h.execSvc.AuthorizeConsumer(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy))
 	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	if err := guardrails.CheckCIDRAllowlist(guardrails.ExtractClientIP(r, h.trustProxy), cons.AllowedCIDRs); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
@@ -80,12 +75,8 @@ func (h *Handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
-	cons, err := h.execSvc.AuthenticateConsumer(r.Context(), httpx.ExtractBearerToken(r))
+	cons, err := h.execSvc.AuthorizeConsumer(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy))
 	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	if err := guardrails.CheckCIDRAllowlist(guardrails.ExtractClientIP(r, h.trustProxy), cons.AllowedCIDRs); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
@@ -116,7 +107,7 @@ func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	clientIP := guardrails.ExtractClientIP(r, h.trustProxy)
+	clientIP := httpx.ExtractClientIP(r, h.trustProxy)
 	q := r.URL.Query()
 	env, apiPath := environment.Default(q.Get("env")), subPath
 	for _, ce := range []string{environment.Dev, environment.Test, environment.Prod} {
@@ -148,7 +139,7 @@ func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 		mode, _ = inputParams["mode"].(string)
 	}
 	resp, err := h.execSvc.ExecuteConsume(r.Context(), engine.ConsumeRequest{
-		CredentialToken: token, ConsumerOverride: cons, APIID: route.APIID, Environment: env, Channel: store.ChannelHTTP,
+		ConsumerOverride: cons, APIID: route.APIID, Environment: env, Channel: store.ChannelHTTP,
 		ExpectedRelease: r.Header.Get("X-Bastion-Expected-Release"), ExpectedConsumer: r.Header.Get("X-Bastion-Expected-Consumer"),
 		CompiledRouteOverride: route, Params: inputParams,
 		RequestedFields: requestedFields, DelegatedUserToken: r.Header.Get("X-Delegated-User-Token"),

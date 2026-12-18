@@ -2,8 +2,6 @@ package guardrails
 
 import (
 	"fmt"
-	"net"
-	"net/http"
 	"net/netip"
 	"strings"
 
@@ -47,42 +45,7 @@ func ValidateCIDRs(cidrs []string) error {
 	return nil
 }
 
-func ExtractClientIP(r *http.Request, trustProxy bool) string {
-	if r == nil {
-		return ""
-	}
-	remoteHost := strings.TrimSpace(r.RemoteAddr)
-	if h, _, err := net.SplitHostPort(remoteHost); err == nil {
-		remoteHost = h
-	}
-	var remoteAddr netip.Addr
-	if addr, err := netip.ParseAddr(remoteHost); err == nil {
-		remoteAddr = addr.Unmap()
-		remoteHost = remoteAddr.String()
-	}
-	if trustProxy {
-		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-			parts := strings.Split(xff, ",")
-			for i := len(parts) - 1; i >= 0; i-- {
-				if addr, err := netip.ParseAddr(strings.TrimSpace(parts[i])); err == nil {
-					u := addr.Unmap()
-					if remoteAddr.IsValid() && u == remoteAddr && i > 0 {
-						continue
-					}
-					return u.String()
-				}
-			}
-		}
-		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-			if addr, err := netip.ParseAddr(xri); err == nil {
-				return addr.Unmap().String()
-			}
-		}
-	}
-	return remoteHost
-}
-
-func ParseCIDRs(cidrs []string) ([]netip.Prefix, error) {
+func parseCIDRs(cidrs []string) ([]netip.Prefix, error) {
 	var prefixes []netip.Prefix
 	for _, raw := range cidrs {
 		if strings.TrimSpace(raw) == "" {
@@ -97,7 +60,7 @@ func ParseCIDRs(cidrs []string) ([]netip.Prefix, error) {
 	return prefixes, nil
 }
 
-func CheckParsedCIDRAllowlist(clientIP string, prefixes []netip.Prefix) error {
+func checkParsedCIDRAllowlist(clientIP string, prefixes []netip.Prefix) error {
 	if len(prefixes) == 0 {
 		return nil
 	}
@@ -116,9 +79,9 @@ func CheckParsedCIDRAllowlist(clientIP string, prefixes []netip.Prefix) error {
 }
 
 func CheckCIDRAllowlist(clientIP string, allowed []string) error {
-	prefixes, err := ParseCIDRs(allowed)
+	prefixes, err := parseCIDRs(allowed)
 	if err != nil {
 		return berr.New(berr.CodeForbidden, "Invalid consumer IP allowlist configuration")
 	}
-	return CheckParsedCIDRAllowlist(clientIP, prefixes)
+	return checkParsedCIDRAllowlist(clientIP, prefixes)
 }

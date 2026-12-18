@@ -16,7 +16,7 @@ import (
 // trimming and empty-part rules stay identical across surfaces.
 var commaSplitAllowlist = map[string]string{
 	"internal/kernel/text/text.go":            "canonical SplitCSV implementation",
-	"internal/engine/guardrails/cidr.go":      "X-Forwarded-For is an ordered proxy chain; empty entries are skipped by IP parsing",
+	"internal/surface/httpx/client_ip.go":     "X-Forwarded-For is an ordered proxy chain; empty entries are skipped by IP parsing",
 	"internal/surface/httpconsumer/routes.go": "If-None-Match is an ETag list with weak-comparison rules",
 }
 

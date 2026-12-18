@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -29,10 +28,9 @@ type apiEnvKey struct{ env, apiID string }
 type bindingKey struct{ consumerID, apiID, env string }
 type toolEnvKey struct{ env, toolName string }
 
-type CachedConsumer struct {
-	Consumer        *store.ConsumerRecord
-	CredExpiresAt   *time.Time
-	AllowedPrefixes []netip.Prefix
+type cachedConsumer struct {
+	Consumer      *store.ConsumerRecord
+	CredExpiresAt *time.Time
 }
 
 type CompiledRoute struct {
@@ -108,7 +106,7 @@ type CompiledCatalog struct {
 	snap            atomic.Pointer[catalogSnapshot]
 	buildMu         sync.Mutex
 	forceGen        atomic.Uint64
-	consumerCache   cacheMap[string, CachedConsumer]
+	consumerCache   cacheMap[string, cachedConsumer]
 	bindingCache    cacheMap[bindingKey, *store.AccessBindingRecord]
 	openAPICache    cacheMap[apiEnvKey, []byte]
 	oboCache        cacheMap[string, *guardrails.OBOIdentity]
@@ -379,15 +377,7 @@ func (c *CompiledCatalog) GetDialectHint(ctx context.Context, dsID string) (stri
 	return h.dialect, h.environment, ok
 }
 
-func (c *CompiledCatalog) AuthenticateConsumerCached(ctx context.Context, secretHash string) (*store.ConsumerRecord, error) {
-	cc, err := c.AuthenticateConsumerDetailCached(ctx, secretHash)
-	if err != nil {
-		return nil, err
-	}
-	return cc.Consumer, nil
-}
-
-func (c *CompiledCatalog) AuthenticateConsumerDetailCached(ctx context.Context, secretHash string) (CachedConsumer, error) {
+func (c *CompiledCatalog) authenticateConsumerCached(ctx context.Context, secretHash string) (cachedConsumer, error) {
 	now, seq, gen := time.Now().UnixNano(), c.storeSeq(), c.forceGen.Load()
 	if ent, ok := c.consumerCache.get(secretHash, now, seq, gen); ok {
 		if ent.CredExpiresAt != nil && !ent.CredExpiresAt.After(time.Now().UTC()) {
@@ -398,15 +388,11 @@ func (c *CompiledCatalog) AuthenticateConsumerDetailCached(ctx context.Context, 
 			return ent, nil
 		}
 	}
-	var cons *store.ConsumerRecord
-	var credExp *time.Time
-	var err error
-	cons, credExp, err = c.store.AuthenticateConsumerCredential(ctx, secretHash)
+	cons, credExp, err := c.store.AuthenticateConsumerCredential(ctx, secretHash)
 	if err != nil || cons == nil {
-		return CachedConsumer{}, err
+		return cachedConsumer{}, err
 	}
-	prefixes, _ := guardrails.ParseCIDRs(cons.AllowedCIDRs)
-	cc := CachedConsumer{Consumer: cons, CredExpiresAt: credExp, AllowedPrefixes: prefixes}
+	cc := cachedConsumer{Consumer: cons, CredExpiresAt: credExp}
 	c.consumerCache.set(secretHash, cc, now, seq, gen)
 	return cc, nil
 }

@@ -174,12 +174,22 @@ func (s *ExecutionService) AuthenticateConsumer(ctx context.Context, bearerToken
 	if !authn.IsConsumerToken(tok) {
 		return nil, berr.New(berr.CodeUnauthenticated, "Invalid consumer credential prefix; expected bsql_c_*")
 	}
-	cons, err := s.catalog.AuthenticateConsumerCached(ctx, authn.HashToken(tok))
+	cc, err := s.catalog.authenticateConsumerCached(ctx, authn.HashToken(tok))
 	if err != nil {
 		return nil, berr.Internal(berr.CodeExecutionFailed, "Authenticate consumer", err)
 	}
-	if cons == nil {
+	if cc.Consumer == nil {
 		return nil, berr.New(berr.CodeUnauthenticated, "Invalid, expired, or revoked consumer credential")
+	}
+	return cc.Consumer, nil
+}
+
+// AuthorizeConsumer checks credentials and network access before discovery or MCP dispatch.
+// HTTP invocation defers the network check until execution so denials are audited.
+func (s *ExecutionService) AuthorizeConsumer(ctx context.Context, token, clientIP string) (*store.ConsumerRecord, error) {
+	cons, err := s.resolveConsumerAndCheckCIDR(ctx, ConsumeRequest{CredentialToken: token, ClientIP: clientIP})
+	if err != nil {
+		return nil, err
 	}
 	return cons, nil
 }
@@ -536,32 +546,20 @@ func errCodeOr(err error, fb string) string {
 	}
 	return fb
 }
+
 func (s *ExecutionService) resolveConsumerAndCheckCIDR(ctx context.Context, req ConsumeRequest) (*store.ConsumerRecord, error) {
-	if req.ConsumerOverride != nil {
-		if err := guardrails.CheckCIDRAllowlist(req.ClientIP, req.ConsumerOverride.AllowedCIDRs); err != nil {
-			return req.ConsumerOverride, err
+	cons := req.ConsumerOverride
+	if cons == nil {
+		var err error
+		cons, err = s.AuthenticateConsumer(ctx, req.CredentialToken)
+		if err != nil {
+			return nil, err
 		}
-		return req.ConsumerOverride, nil
 	}
-	tok := strings.TrimSpace(req.CredentialToken)
-	if tok == "" {
-		return nil, berr.New(berr.CodeUnauthenticated, "Missing consumer credential")
-	}
-	if !authn.IsConsumerToken(tok) {
-		return nil, berr.New(berr.CodeUnauthenticated, "Invalid consumer credential prefix; expected bsql_c_*")
-	}
-	cc, err := s.catalog.AuthenticateConsumerDetailCached(ctx, authn.HashToken(tok))
-	if err != nil {
-		return nil, berr.Internal(berr.CodeExecutionFailed, "Authenticate consumer", err)
-	}
-	if cc.Consumer == nil {
-		return nil, berr.New(berr.CodeUnauthenticated, "Invalid, expired, or revoked consumer credential")
-	}
-	if err := guardrails.CheckParsedCIDRAllowlist(req.ClientIP, cc.AllowedPrefixes); err != nil {
-		return cc.Consumer, err
-	}
-	return cc.Consumer, nil
+	// Keep the identity on denial for invocation accounting.
+	return cons, guardrails.CheckCIDRAllowlist(req.ClientIP, cons.AllowedCIDRs)
 }
+
 func (s *ExecutionService) resolveRelease(ctx context.Context, req ConsumeRequest, env string) (*store.ReleaseRecord, *CompiledRoute, error) {
 	if req.ReleaseOverride != nil {
 		return req.ReleaseOverride, nil, nil

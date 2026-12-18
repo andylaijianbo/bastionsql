@@ -280,7 +280,7 @@ func TestConsumerMCPListErrorsHideStoreErrors(t *testing.T) {
 	}
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			resp := h.HandleRPC(context.Background(), consumer, secret, "prod", tc.mode, "", "",
+			resp := h.HandleRPC(context.Background(), consumer, "prod", tc.mode, "", "",
 				mcptransport.Request{JSONRPC: "2.0", ID: i + 1, Method: tc.name, Params: tc.params})
 			body, mErr := json.Marshal(resp)
 			if mErr != nil {
@@ -321,7 +321,7 @@ func TestConsumerMCPResourceNotFoundKeepsStructuredError(t *testing.T) {
 	t.Cleanup(func() { _ = svc.Close() })
 	h := mcpconsumer.NewHandler(st, svc)
 
-	resp := h.HandleRPC(context.Background(), consumer, secret, "prod", "", "", "",
+	resp := h.HandleRPC(context.Background(), consumer, "prod", "", "", "",
 		mcptransport.Request{JSONRPC: "2.0", ID: 9, Method: "resources/read", Params: map[string]any{"uri": "bastionsql://contracts/prod/missing"}})
 	body, err := json.Marshal(resp)
 	if err != nil {

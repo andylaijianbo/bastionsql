@@ -10,7 +10,6 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine"
-	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
@@ -38,12 +37,8 @@ func (h *Handler) SetVersion(v string) { h.version = v }
 func (h *Handler) Mount(r chi.Router)  { r.Post("/mcp", h.handlePost); r.Get("/mcp", h.handleGet) }
 
 func (h *Handler) handleGet(w http.ResponseWriter, r *http.Request) {
-	cons, err := h.execSvc.AuthenticateConsumer(r.Context(), httpx.ExtractBearerToken(r))
+	_, err := h.execSvc.AuthorizeConsumer(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy))
 	if err != nil {
-		mcptransport.WriteFailure(w, r, err)
-		return
-	}
-	if err := guardrails.CheckCIDRAllowlist(guardrails.ExtractClientIP(r, h.trustProxy), cons.AllowedCIDRs); err != nil {
 		mcptransport.WriteFailure(w, r, err)
 		return
 	}
@@ -111,14 +106,9 @@ func toConsumerContractDTO(c contract.EffectiveContract) consumerContractDTO {
 }
 
 func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request) {
-	tok := httpx.ExtractBearerToken(r)
-	cons, err := h.execSvc.AuthenticateConsumer(r.Context(), tok)
+	clientIP := httpx.ExtractClientIP(r, h.trustProxy)
+	cons, err := h.execSvc.AuthorizeConsumer(r.Context(), httpx.ExtractBearerToken(r), clientIP)
 	if err != nil {
-		mcptransport.WriteFailure(w, r, err)
-		return
-	}
-	clientIP := guardrails.ExtractClientIP(r, h.trustProxy)
-	if err := guardrails.CheckCIDRAllowlist(clientIP, cons.AllowedCIDRs); err != nil {
 		mcptransport.WriteFailure(w, r, err)
 		return
 	}
@@ -128,12 +118,12 @@ func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	ctx := contextWithClientIP(r.Context(), clientIP)
-	resp := h.HandleRPC(ctx, cons, tok, environment.Default(q.Get("env")), text.FirstNonEmpty(q.Get("mode"), "progressive"),
+	resp := h.HandleRPC(ctx, cons, environment.Default(q.Get("env")), text.FirstNonEmpty(q.Get("mode"), "progressive"),
 		r.Header.Get("X-Delegated-User-Token"), text.FirstNonEmpty(r.Header.Get("Mcp-Session-Id"), r.Header.Get("X-Agent-Session-Id")), req)
 	mcptransport.WriteResponse(w, r, resp)
 }
 
-func (h *Handler) HandleRPC(ctx context.Context, consumer *store.ConsumerRecord, consumerToken, env, mode, delegatedToken, sessionID string, req mcptransport.Request) *mcptransport.Response {
+func (h *Handler) HandleRPC(ctx context.Context, consumer *store.ConsumerRecord, env, mode, delegatedToken, sessionID string, req mcptransport.Request) *mcptransport.Response {
 	caps := map[string]any{"tools": map[string]any{"listChanged": true}, "resources": map[string]any{"listChanged": true}}
 	switch req.Method {
 	case "notifications/initialized":
@@ -161,7 +151,7 @@ func (h *Handler) HandleRPC(ctx context.Context, consumer *store.ConsumerRecord,
 		if args == nil {
 			args = map[string]any{}
 		}
-		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: h.callTool(ctx, consumer, consumerToken, env, delegatedToken, sessionID, toolName, args)}
+		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: h.callTool(ctx, consumer, env, delegatedToken, sessionID, toolName, args)}
 	case "resources/list":
 		res, err := h.listResources(ctx, consumer.ID, env)
 		if err != nil {
@@ -207,7 +197,7 @@ func (h *Handler) listTools(ctx context.Context, consumerID, env, mode string) (
 	}, nil
 }
 
-func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, consumerToken, env, delegatedToken, sessionID, toolName string, args map[string]any) map[string]any {
+func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, env, delegatedToken, sessionID, toolName string, args map[string]any) map[string]any {
 	switch toolName {
 	case "bastion_discover_apis":
 		toolset, _ := args["toolset"].(string)
@@ -245,7 +235,7 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 		if rt != nil {
 			apiID = rt.APIID
 		}
-		return h.invokeBoundAPI(ctx, consumer, consumerToken, env, delegatedToken, sessionID, apiID, rt, p, args)
+		return h.invokeBoundAPI(ctx, consumer, env, delegatedToken, sessionID, apiID, rt, p, args)
 	default:
 		apiID := strings.ReplaceAll(toolName, "_", "-")
 		rt, _ := h.execSvc.Catalog().GetByToolNameEnv(ctx, toolName, env)
@@ -264,14 +254,14 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 		for _, k := range []string{"fields", "cursor", "mode", "idempotencyKey", "approvalTicketId"} {
 			meta[k] = args[k]
 		}
-		return h.invokeBoundAPI(ctx, consumer, consumerToken, env, delegatedToken, sessionID, apiID, rt, p, meta)
+		return h.invokeBoundAPI(ctx, consumer, env, delegatedToken, sessionID, apiID, rt, p, meta)
 	}
 }
 
-func (h *Handler) invokeBoundAPI(ctx context.Context, consumer *store.ConsumerRecord, consumerToken, env, delegatedToken, sessionID, apiID string, rt *engine.CompiledRoute, paramsMap, metaArgs map[string]any) map[string]any {
+func (h *Handler) invokeBoundAPI(ctx context.Context, consumer *store.ConsumerRecord, env, delegatedToken, sessionID, apiID string, rt *engine.CompiledRoute, paramsMap, metaArgs map[string]any) map[string]any {
 	str := func(k string) string { s, _ := metaArgs[k].(string); return s }
 	resp, err := h.execSvc.ExecuteConsume(ctx, engine.ConsumeRequest{
-		CredentialToken: consumerToken, ConsumerOverride: consumer, ClientIP: clientIPFromContext(ctx), APIID: apiID, Environment: env, Channel: store.ChannelMCP,
+		ConsumerOverride: consumer, ClientIP: clientIPFromContext(ctx), APIID: apiID, Environment: env, Channel: store.ChannelMCP,
 		CompiledRouteOverride: rt, Params: paramsMap, RequestedFields: mcptransport.StringSliceArg(metaArgs, "fields"), DelegatedUserToken: delegatedToken,
 		ExpectedRelease: str("expectedRelease"), ExpectedConsumer: str("expectedConsumer"),
 		IdempotencyKey: str("idempotencyKey"), ApprovalTicketID: str("approvalTicketId"), AgentSessionID: sessionID, Cursor: str("cursor"), Mode: str("mode"),

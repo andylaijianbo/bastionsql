@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
@@ -93,7 +92,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, berr.New(berr.CodeValidationFailed, "username and password are required"))
 		return
 	}
-	clientIP := guardrails.ExtractClientIP(r, h.trustProxy)
+	clientIP := httpx.ExtractClientIP(r, h.trustProxy)
 	if clientIP == "" {
 		clientIP = r.RemoteAddr
 	}
@@ -166,7 +165,7 @@ func (h *Handler) handleSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
-	clientIP := guardrails.ExtractClientIP(r, h.trustProxy)
+	clientIP := httpx.ExtractClientIP(r, h.trustProxy)
 	if err := h.loginLimiter.Allow(r.Context(), "devstart:"+clientIP, 15); err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -238,7 +237,7 @@ func (h *Handler) approveDevice(ctx context.Context, acc *store.AccountRecord, u
 }
 
 func (h *Handler) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
-	clientIP := guardrails.ExtractClientIP(r, h.trustProxy)
+	clientIP := httpx.ExtractClientIP(r, h.trustProxy)
 	if err := h.loginLimiter.Allow(r.Context(), "devpoll:"+clientIP, 60); err != nil {
 		httpx.WriteError(w, r, err)
 		return

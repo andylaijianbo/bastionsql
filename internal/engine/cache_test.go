@@ -133,3 +133,27 @@ func TestExecutionServiceCacheIsolationAndPurge(t *testing.T) {
 		t.Fatalf("expected 2 cached OBO entries purged, got %d", n)
 	}
 }
+
+type consumerAuthStore struct {
+	store.Store
+	lookups int
+}
+
+func (s *consumerAuthStore) DataMutationSeq() uint64 { return 1 }
+func (s *consumerAuthStore) AuthenticateConsumerCredential(context.Context, string) (*store.ConsumerRecord, *time.Time, error) {
+	s.lookups++
+	return &store.ConsumerRecord{ID: "restricted", AllowedCIDRs: []string{"invalid"}}, nil, nil
+}
+
+func TestMalformedConsumerNetworkDeniedOnCacheHitAndMiss(t *testing.T) {
+	st := &consumerAuthStore{}
+	svc := &ExecutionService{catalog: &CompiledCatalog{store: st}}
+	req := ConsumeRequest{CredentialToken: "bsql_c_test", ClientIP: "192.0.2.1"}
+	if cons, err := svc.AuthorizeConsumer(t.Context(), req.CredentialToken, req.ClientIP); err == nil || cons != nil {
+		t.Fatal("discovery must reject invalid allowlist")
+	}
+	cons, err := svc.resolveConsumerAndCheckCIDR(t.Context(), req)
+	if err == nil || cons == nil || cons.ID != "restricted" || st.lookups != 1 {
+		t.Fatalf("cached denial must retain audit identity: consumer=%v err=%v lookups=%d", cons, err, st.lookups)
+	}
+}
