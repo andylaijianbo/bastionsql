@@ -31,6 +31,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `api:activate`.
 - Add inbound TLS (`--tls-cert` / `--tls-key`, TLS 1.2 minimum) and require
   explicit secrets and loopback binding in the Compose deployment.
+- **Breaking for existing split-plane Compose deployments:**
+  `deploy/docker-compose.split.yml` now requires `POSTGRES_PASSWORD` instead of
+  falling back to `bastionsql_change_me`, publishes both planes on `127.0.0.1`
+  only, and uses `sslmode=prefer` for PostgreSQL. Set `POSTGRES_PASSWORD` to a
+  strong password (on an existing `pgdata` volume, also rotate the role
+  password with `ALTER USER bastionsql PASSWORD '…'` to match, since PostgreSQL
+  ignores `POSTGRES_PASSWORD` after initialization). To expose a plane
+  deliberately, replace the `127.0.0.1` prefix in its `ports` entry (for
+  example `"0.0.0.0:4174:4174"`) or replace the `ports` list in a Compose
+  override file; a plain override mapping is appended, not substituted.
 - Classify uncertain writes from driver and network errors instead of
   matching message text, so only genuinely unknown outcomes enter the
   `UNCERTAIN` idempotency state.

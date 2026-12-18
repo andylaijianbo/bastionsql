@@ -10,7 +10,7 @@ BastionSQL ships as a single zero-CGO static binary (`bastionsql`) embedding the
 |---|---|---|
 | Single static binary (`bastionsql`) | All-in-one server, CLI, demo, healthcheck | Zero CGO (`<= 48 MB`), embeds `web/dist` and migrations |
 | [deploy/Dockerfile](../../deploy/Dockerfile) | Multi-stage multi-arch Distroless image | `ARG TARGETARCH`, nonroot (`65532:65532`), `/data` owned by nonroot |
-| [deploy/docker-compose.split.yml](../../deploy/docker-compose.split.yml) | Split control/data planes + PostgreSQL 16 | Named `pgdata` volume + `/readyz` healthchecks on both planes |
+| [deploy/docker-compose.split.yml](../../deploy/docker-compose.split.yml) | Split control/data planes + PostgreSQL 16 | Named `pgdata` volume, `/readyz` healthchecks on both planes, required `POSTGRES_PASSWORD` / `BASTION_MASTER_KEY` / `BASTION_AUDIT_HMAC_KEY`; ports published on `127.0.0.1` only |
 | [deploy/helm/bastionsql/](../../deploy/helm/bastionsql/) | Production Kubernetes Helm chart | Unified or `splitPlanes.enabled=true` with separate `-control` & `-data` Services and restricted `securityContext` |
 
 ---
@@ -121,6 +121,20 @@ helm upgrade --install bastionsql ./deploy/helm/bastionsql \
   --set env.dataPlaneUrl="https://data.bastion.example.com" \
   --set env.trustProxy="true"
 ```
+
+Split-plane Compose deployment:
+
+```bash
+POSTGRES_PASSWORD="replace-with-strong-db-password" \
+BASTION_MASTER_KEY="replace-with-strong-32-char-master-key" \
+BASTION_AUDIT_HMAC_KEY="replace-with-strong-32-char-audit-key" \
+  docker compose -f deploy/docker-compose.split.yml up -d --build
+```
+
+Both planes publish on `127.0.0.1` (`4174` control, `4175` data). To expose a
+plane on another interface, replace the `127.0.0.1` prefix in its `ports` entry
+(for example `"0.0.0.0:4174:4174"`) or replace the `ports` list in a Compose
+override file.
 
 ---
 

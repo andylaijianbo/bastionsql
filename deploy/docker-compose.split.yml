@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: bastionsql
       POSTGRES_USER: bastionsql
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bastionsql_change_me}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -21,12 +21,13 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "${BASTION_CONTROL_PORT:-4174}:4174"
+      - "127.0.0.1:${BASTION_CONTROL_PORT:-4174}:4174"
     environment:
       BASTION_ROLE: control
       BASTION_LISTEN_ADDR: "0.0.0.0:4174"
       BASTION_STORE_DIALECT: postgresql
-      BASTION_PG_URL: postgres://bastionsql:${POSTGRES_PASSWORD:-bastionsql_change_me}@postgres:5432/bastionsql?sslmode=disable
+      # sslmode=prefer works with the stock Postgres image; use require or verify-full with managed TLS.
+      BASTION_PG_URL: postgres://bastionsql:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/bastionsql?sslmode=prefer
       BASTION_DATA_PLANE_URL: http://localhost:${BASTION_DATA_PORT:-4175}
       BASTION_MASTER_KEY: ${BASTION_MASTER_KEY:?Set BASTION_MASTER_KEY}
       BASTION_AUDIT_HMAC_KEY: ${BASTION_AUDIT_HMAC_KEY:?Set BASTION_AUDIT_HMAC_KEY}
@@ -45,12 +46,13 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "${BASTION_DATA_PORT:-4175}:4175"
+      - "127.0.0.1:${BASTION_DATA_PORT:-4175}:4175"
     environment:
       BASTION_ROLE: data
       BASTION_LISTEN_ADDR: "0.0.0.0:4175"
       BASTION_STORE_DIALECT: postgresql
-      BASTION_PG_URL: postgres://bastionsql:${POSTGRES_PASSWORD:-bastionsql_change_me}@postgres:5432/bastionsql?sslmode=disable
+      # sslmode=prefer works with the stock Postgres image; use require or verify-full with managed TLS.
+      BASTION_PG_URL: postgres://bastionsql:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/bastionsql?sslmode=prefer
       BASTION_MASTER_KEY: ${BASTION_MASTER_KEY:?Set BASTION_MASTER_KEY}
       BASTION_AUDIT_HMAC_KEY: ${BASTION_AUDIT_HMAC_KEY:?Set BASTION_AUDIT_HMAC_KEY}
     command: ["server"]
