@@ -11,9 +11,15 @@ import (
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
 )
 
+// Execution limits. A contract without its own limit gets the default; the
+// compiler applies them, and executors fall back to the same values when
+// called without a compiled contract.
 const (
-	MaxAllowedTimeoutMs = 120_000
-	MaxAllowedRows      = 10_000
+	MaxAllowedTimeoutMs   = 120_000
+	MaxAllowedRows        = 10_000
+	DefaultTimeoutMs      = 3000
+	DefaultMaxRows        = 100
+	DefaultBatchThreshold = 100
 )
 
 func clonePtr[T any](p *T) *T {
@@ -103,17 +109,17 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 	}
 	limits := def.API.Limits
 	if limits.TimeoutMs <= 0 {
-		limits.TimeoutMs = 3000
+		limits.TimeoutMs = DefaultTimeoutMs
 	} else if limits.TimeoutMs > MaxAllowedTimeoutMs {
 		limits.TimeoutMs = MaxAllowedTimeoutMs
 	}
 	if limits.MaxRows <= 0 {
-		limits.MaxRows = 100
+		limits.MaxRows = DefaultMaxRows
 	} else if limits.MaxRows > MaxAllowedRows {
 		limits.MaxRows = MaxAllowedRows
 	}
 	if kind == KindSQLWrite && limits.BatchThreshold <= 0 {
-		limits.BatchThreshold = 100
+		limits.BatchThreshold = DefaultBatchThreshold
 	}
 
 	if kind == KindWorkflow && len(def.Fields) == 0 {

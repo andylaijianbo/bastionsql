@@ -68,9 +68,9 @@ func (s *Service) SubmitAccessRequest(ctx context.Context, actor *store.AccountR
 		}
 	}
 	if rateLimitPerMin <= 0 {
-		rateLimitPerMin = 120
-	} else if rateLimitPerMin > 10000 {
-		rateLimitPerMin = 10000
+		rateLimitPerMin = store.DefaultBindingRateLimitPerMin
+	} else if rateLimitPerMin > store.MaxRequestedRateLimitPerMin {
+		rateLimitPerMin = store.MaxRequestedRateLimitPerMin
 	}
 	req := store.AccessRequestRecord{
 		ID: ids.New("areq_", 16), ConsumerID: consumerID, APIID: apiID, Environment: env,

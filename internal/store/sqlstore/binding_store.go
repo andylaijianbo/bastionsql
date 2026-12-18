@@ -37,7 +37,7 @@ func (s *Store) UpsertBinding(ctx context.Context, b store.AccessBindingRecord) 
 func (s *Store) writeBinding(ctx context.Context, tx *sql.Tx, b store.AccessBindingRecord) (string, error) {
 	env, rate := environment.Default(b.Environment), b.RateLimitPerMin
 	if rate <= 0 {
-		rate = 120
+		rate = store.DefaultBindingRateLimitPerMin
 	}
 	fieldsJSON, err := marshalSlice(b.AllowedFields)
 	if err != nil {
@@ -100,7 +100,7 @@ func scanAccessReq(r rowScanner) (store.AccessRequestRecord, error) {
 func (s *Store) CreateAccessRequest(ctx context.Context, ar store.AccessRequestRecord) error {
 	env, rate, state := environment.Default(ar.Environment), ar.RateLimitPerMin, defStr(ar.State, store.AccessRequestPending)
 	if rate <= 0 {
-		rate = 120
+		rate = store.DefaultBindingRateLimitPerMin
 	}
 	fieldsJSON, err := marshalSlice(ar.RequestedFields)
 	if err != nil {

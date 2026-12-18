@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/contract"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 )
 
@@ -70,7 +71,7 @@ func (r *Registry) EstimateWriteRows(ctx context.Context, dsID, driverSQL string
 // check for internal callers that do not go through approval.
 func (r *Registry) ExecuteWrite(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows, maxAffectedRows int) (WriteResult, error) {
 	if maxRows <= 0 {
-		maxRows = 100
+		maxRows = contract.DefaultMaxRows
 	}
 	if err := r.cb.Allow(dsID); err != nil {
 		return WriteResult{}, err

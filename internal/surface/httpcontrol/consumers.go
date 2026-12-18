@@ -104,7 +104,7 @@ func (h *Handler) upsertBinding(r *http.Request, actor *store.AccountRecord, bod
 	}
 	env, rate := environment.Normalize(text.FirstNonEmpty(body.Environment, environment.Dev)), body.RateLimitPerMin
 	if rate <= 0 {
-		rate = 120
+		rate = store.DefaultBindingRateLimitPerMin
 	}
 	if err := h.store.UpsertBinding(r.Context(), store.AccessBindingRecord{ID: text.FirstNonEmpty(body.ID, ids.New("bind_", 6)), ConsumerID: body.ConsumerID, APIID: body.APIID, Environment: env, AllowedFields: body.AllowedFields, RateLimitPerMin: rate, ApprovedBy: actor.ID, ExpiresAt: body.ExpiresAt}); err != nil {
 		return nil, err

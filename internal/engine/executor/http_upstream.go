@@ -110,10 +110,10 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 	}()
 	timeoutMs, maxRows := max(execCtx.TimeoutMs, 0), max(execCtx.MaxRows, 0)
 	if timeoutMs == 0 {
-		timeoutMs = 3000
+		timeoutMs = contract.DefaultTimeoutMs
 	}
 	if maxRows == 0 {
-		maxRows = 100
+		maxRows = contract.DefaultMaxRows
 	}
 	var bodyReader io.Reader
 	if method != http.MethodGet && method != http.MethodHead && execCtx.Params != nil {

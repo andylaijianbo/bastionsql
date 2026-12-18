@@ -381,7 +381,7 @@ func (h *Handler) handleCatalogOpenAPI(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		contracts = append(contracts, contract.ProjectEffectiveFields(ir, rel.Environment, nil, 120))
+		contracts = append(contracts, contract.ProjectEffectiveFields(ir, rel.Environment, nil, store.DefaultBindingRateLimitPerMin))
 	}
 	baseURL := ""
 	if h.sysInfo != nil {

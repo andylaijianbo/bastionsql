@@ -425,8 +425,8 @@ func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (
 	dialectHint, dsEnvHint, hasHint := s.catalog.GetDialectHint(ctx, ir.DataSource)
 	execCtx := executor.ExecutionContext{
 		APIID: req.APIID, Environment: env, Kind: ir.Kind, Mode: "debug", DataSourceID: ir.DataSource,
-		SQL: ir.SQL, Params: coercedParams, TimeoutMs: clampPositive(req.TimeoutMs, ir.Limits.TimeoutMs, 3000),
-		MaxRows: clampPositive(req.MaxRows, ir.Limits.MaxRows, 100), Definition: &def,
+		SQL: ir.SQL, Params: coercedParams, TimeoutMs: clampPositive(req.TimeoutMs, ir.Limits.TimeoutMs, contract.DefaultTimeoutMs),
+		MaxRows: clampPositive(req.MaxRows, ir.Limits.MaxRows, contract.DefaultMaxRows), Definition: &def,
 	}
 	if hasHint {
 		execCtx.Dialect, execCtx.DatasourceEnv = dialectHint, dsEnvHint

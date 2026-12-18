@@ -39,10 +39,10 @@ func (e *SQLReadExecutor) Execute(ctx context.Context, execCtx ExecutionContext)
 	}
 	timeoutMs, maxRows := execCtx.TimeoutMs, execCtx.MaxRows
 	if timeoutMs <= 0 {
-		timeoutMs = 3000
+		timeoutMs = contract.DefaultTimeoutMs
 	}
 	if maxRows <= 0 {
-		maxRows = 100
+		maxRows = contract.DefaultMaxRows
 	}
 	res, err := e.datasources.ExecuteReadOnly(ctx, dsID, analysis.DriverSQL, driverArgs, timeoutMs, maxRows)
 	if err != nil {

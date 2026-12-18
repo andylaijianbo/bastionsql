@@ -9,7 +9,7 @@ import (
 
 func (s *Store) AcquireEditLock(ctx context.Context, apiID, holderID, holderName string, ttl time.Duration) (*store.EditLockRecord, error) {
 	if ttl <= 0 {
-		ttl = 5 * time.Minute
+		ttl = store.DefaultEditLockTTL
 	}
 	now := time.Now().UTC()
 	exp := now.Add(ttl)

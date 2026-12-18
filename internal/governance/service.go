@@ -100,7 +100,7 @@ type Service struct {
 func NewService(st store.Store, pol *policy.Policy, opts Options) *Service {
 	ttl := opts.EditLockTTL
 	if ttl <= 0 {
-		ttl = 5 * time.Minute
+		ttl = store.DefaultEditLockTTL
 	}
 	analyzer := opts.Analyzer
 	if analyzer == nil {

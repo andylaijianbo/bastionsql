@@ -56,7 +56,7 @@ type SQLWriteExecutor struct {
 func NewSQLWriteExecutor(opts SQLWriteOptions) *SQLWriteExecutor {
 	threshold, ttl, owner, verifier := opts.DefaultBatchThreshold, opts.LeaseTTL, opts.LeaseOwner, opts.VerifyTicket
 	if threshold <= 0 {
-		threshold = 100
+		threshold = contract.DefaultBatchThreshold
 	}
 	if ttl <= 0 {
 		ttl = 30 * time.Second
@@ -100,10 +100,10 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 		batchThreshold = execCtx.Definition.API.Limits.BatchThreshold
 	}
 	if timeoutMs <= 0 {
-		timeoutMs = 3000
+		timeoutMs = contract.DefaultTimeoutMs
 	}
 	if maxRows <= 0 {
-		maxRows = 100
+		maxRows = contract.DefaultMaxRows
 	}
 	estRows, err := e.datasources.EstimateWriteRows(ctx, dsID, analysis.DriverSQL, driverArgs, timeoutMs)
 	if err != nil {

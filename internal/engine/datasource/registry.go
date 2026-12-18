@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
@@ -328,7 +329,7 @@ func (r *Registry) loadDatasource(ctx context.Context, dsID string, checkStatus 
 
 func (r *Registry) prepareSQL(ctx context.Context, dsID, driverSQL string, timeoutMs int, checkStatus bool) (string, *store.DatasourceConnection, string, string, int, error) {
 	if timeoutMs <= 0 {
-		timeoutMs = 3000
+		timeoutMs = contract.DefaultTimeoutMs
 	}
 	ent, err := r.loadDatasourceEntry(ctx, dsID, checkStatus)
 	if err != nil {
@@ -359,7 +360,7 @@ func (r *Registry) recordCircuitOutcome(dsID string, err error) bool {
 
 func (r *Registry) ExecuteReadOnly(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows int) (QueryResult, error) {
 	if maxRows <= 0 {
-		maxRows = 100
+		maxRows = contract.DefaultMaxRows
 	}
 	if err := r.cb.Allow(dsID); err != nil {
 		return QueryResult{}, err
