@@ -92,7 +92,7 @@ export default function CatalogRequestForm({
           <div className="flex min-w-0 items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5">
             <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
             <code className="truncate font-mono text-xs text-[var(--text-secondary)]">{cliSnippet}</code>
-            <CopyButton value={cliSnippet} label={t("common.copy")} copiedLabel={t("common.copied")} />
+            <CopyButton value={cliSnippet} />
           </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={onCancel} className={btnSecondaryCls}>

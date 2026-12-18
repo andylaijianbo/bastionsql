@@ -161,7 +161,7 @@ export default function ConsumersView({ initialApiId, env, onEnvChange, applicat
             </code>
           </div>
           <div className="flex items-center gap-2">
-            <CopyButton value={issuedSecret} label={t("common.copy")} copiedLabel={t("common.copied")} />
+            <CopyButton value={issuedSecret} />
             <button type="button" onClick={() => { setSandboxToken(issuedSecret); chooseTask("sandbox"); }} className={btnSecondaryCls}>
               {t("consumers.useInSandbox")}
             </button>

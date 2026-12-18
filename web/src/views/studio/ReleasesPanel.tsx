@@ -116,7 +116,7 @@ export function ReleasesPanel({ releases, draft, datasources, busy, onRollback }
                 <div className="flex items-center gap-1.5">
                   {canPropose && rel.definition && isPromotionSource(rel.environment) &&
                     <button type="button" className={btnSecondaryCls} disabled={busy} onClick={() => setSelected(rel)}>{t("promotion.open")}</button>}
-                  <CopyButton value={rel.definitionHash} label={t("common.copy")} copiedLabel={t("common.copied")} />
+                  <CopyButton value={rel.definitionHash} />
                   <button
                     type="button"
                     disabled={busy}

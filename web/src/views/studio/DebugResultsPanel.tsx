@@ -39,7 +39,7 @@ export function DebugResultsPanel({ result, view, onViewChange }: DebugResultsPa
               {t("studio.viewJson")}
             </button>
           </div>
-          <CopyButton value={JSON.stringify(result, null, 2)} label={t("common.copy")} copiedLabel={t("common.copied")} />
+          <CopyButton value={JSON.stringify(result, null, 2)} />
         </div>
       }
       noPad={view === "table"}

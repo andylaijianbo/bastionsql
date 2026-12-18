@@ -98,7 +98,7 @@ export default function CatalogHeroCard({
           <MethodBadge method={meta.method} />
           <code className="truncate font-mono text-xs text-[var(--text-primary)]">{fullSvcUrl}</code>
         </div>
-        <CopyButton value={fullSvcUrl} label={t("common.copy")} copiedLabel={t("common.copied")} />
+        <CopyButton value={fullSvcUrl} />
       </div>
     </div>
   );

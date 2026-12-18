@@ -20,7 +20,7 @@ export default function SandboxMock({ release }: { release: PublishedAPIItem }) 
       </select>
     </label>
     <div className="flex flex-wrap items-center gap-2"><code className="break-all">GET {path}</code>
-      <CopyButton value={window.location.origin + path} label={t("sandbox.copyMock")} copiedLabel={t("common.copied")} /></div>
+      <CopyButton value={window.location.origin + path} label={t("sandbox.copyMock")} /></div>
     <QueryError queries={[mock]} />
     {mock.isLoading && <p>{t("common.loading")}</p>}
     {mock.data && <><Badge tone={mock.data.error ? "warning" : "success"}>{t("sandbox.mock")} · HTTP {mock.data.error ? 429 : 200}</Badge>

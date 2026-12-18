@@ -230,7 +230,7 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
                       <td className="px-3.5 py-2">
                         <div className="flex items-center gap-1.5">
                           <span className="max-w-[110px] truncate text-[var(--text-muted)]">{inv.traceId}</span>
-                          <CopyButton value={inv.traceId} label={t("common.copy")} copiedLabel={t("common.copied")} />
+                          <CopyButton value={inv.traceId} />
                         </div>
                       </td>
                     </tr>
@@ -279,7 +279,7 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
                   </div>
                   <div className="mt-1.5 flex items-center justify-between gap-2">
                     <span className="truncate text-xs text-[var(--text-muted)]">{`hmac=${ev.eventHash}`}</span>
-                    <CopyButton value={ev.eventHash} label={t("common.copy")} copiedLabel={t("common.copied")} />
+                    <CopyButton value={ev.eventHash} />
                   </div>
                 </div>
               ))}

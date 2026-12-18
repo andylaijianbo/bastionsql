@@ -60,6 +60,17 @@ describe("frontend architecture constraints", () => {
     expect(offenders(/\btext:\s*(["'`])[A-Za-z]/)).toEqual([]);
   });
 
+  it("leaves CopyButton's default labels to the component", () => {
+    // CopyButton translates common.copy / common.copied itself; pass label props only for different text.
+    const redundant = /\b(?:label|copiedLabel)=\{t\("common\.(?:copy|copied)"\)\}/;
+    const offendersByTag = productionFiles().flatMap((file) =>
+      [...readFileSync(file, "utf8").matchAll(/<CopyButton\b[\s\S]*?\/>/g)]
+        .filter(([tag]) => redundant.test(tag))
+        .map(() => relative(srcRoot, file).replaceAll("\\", "/")),
+    );
+    expect(offendersByTag).toEqual([]);
+  });
+
   it("types action notices with the shared Notice type", () => {
     const uiFile = join(srcRoot, "components", "ui.tsx");
     expect(offenders(/kind:\s*"ok"\s*\|\s*"err"\s*;/).filter((file) => join(srcRoot, file) !== uiFile)).toEqual([]);

@@ -199,7 +199,7 @@ function InvocationForm({ release, dataPlaneBase, token, obo, application }: {
         {status?.trace && <code className="text-xs">{t("common.trace", { id: status.trace })}</code>}
         {status?.trace && canAny(...observabilityReadPermissions) &&
           <a className={btnSecondaryCls} href={routeHash({tab:"observability",trace:status.trace})}>{t("sandbox.viewTrace")}</a>}
-        {output && <CopyButton value={output} label={t("common.copy")} copiedLabel={t("common.copied")} />}
+        {output && <CopyButton value={output} />}
       </div>
       {preview && <fieldset disabled={busy} className="space-y-2 rounded-md border border-[var(--warning-border)] p-3 text-xs">
         <legend>{t("sandbox.commitTitle", { api: release.name || release.id, env: release.environment })}</legend>

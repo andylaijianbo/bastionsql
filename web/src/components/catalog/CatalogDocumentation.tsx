@@ -188,11 +188,7 @@ export default function CatalogDocumentation({
           <Panel
             title={t("catalog.mcpSchemaTitle")}
             action={
-              <CopyButton
-                value={JSON.stringify(mcpSchema, null, 2)}
-                label={t("common.copy")}
-                copiedLabel={t("common.copied")}
-              />
+              <CopyButton value={JSON.stringify(mcpSchema, null, 2)} />
             }
           >
             <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
@@ -208,7 +204,7 @@ export default function CatalogDocumentation({
 
           <Panel
             title={t("catalog.mcpConfigTitle")}
-            action={<CopyButton value={codeSnippets.mcpRpc} label={t("common.copy")} copiedLabel={t("common.copied")} />}
+            action={<CopyButton value={codeSnippets.mcpRpc} />}
           >
             <pre className="max-h-80 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs text-[var(--success-fg)]">
               {codeSnippets.mcpRpc}
@@ -221,7 +217,7 @@ export default function CatalogDocumentation({
         <div className="grid gap-5 xl:grid-cols-2">
           <Panel
             title="cURL"
-            action={<CopyButton value={codeSnippets.curl} label={t("common.copy")} copiedLabel={t("common.copied")} />}
+            action={<CopyButton value={codeSnippets.curl} />}
           >
             <pre className="whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs leading-relaxed text-[var(--accent-fg)]">
               {codeSnippets.curl}
@@ -229,7 +225,7 @@ export default function CatalogDocumentation({
           </Panel>
           <Panel
             title="TypeScript Fetch"
-            action={<CopyButton value={codeSnippets.ts} label={t("common.copy")} copiedLabel={t("common.copied")} />}
+            action={<CopyButton value={codeSnippets.ts} />}
           >
             <pre className="whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs leading-relaxed text-[var(--success-fg)]">
               {codeSnippets.ts}
@@ -243,11 +239,7 @@ export default function CatalogDocumentation({
           title={t("catalog.tabOpenApi")}
           action={
             openApiData && (
-              <CopyButton
-                value={JSON.stringify(openApiData, null, 2)}
-                label={t("common.copy")}
-                copiedLabel={t("common.copied")}
-              />
+              <CopyButton value={JSON.stringify(openApiData, null, 2)} />
             )
           }
         >

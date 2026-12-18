@@ -249,7 +249,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
                 <div className="font-medium text-[var(--warning-fg)]">{t("iam.issuedTokenBanner")}</div>
                 <div className="mt-2 flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]">
                   <span className="truncate">{issuedToken}</span>
-                  <CopyButton value={issuedToken} label={t("common.copy")} copiedLabel={t("common.copied")} />
+                  <CopyButton value={issuedToken} />
                 </div>
               </div>
             )}

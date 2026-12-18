@@ -97,7 +97,7 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
             </div>
             <div className="mt-0.5 truncate font-mono text-xs text-[var(--text-muted)]">{policyHash || unknown}</div>
           </div>
-          {policyHash && <CopyButton value={policyHash} label={t("common.copy")} copiedLabel={t("common.copied")} />}
+          {policyHash && <CopyButton value={policyHash} />}
         </div>
 
         <div
@@ -255,20 +255,14 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
         <div className="grid gap-4 xl:grid-cols-3">
           {samplePath && <SnippetCard
             title={t("overview.quickHttpTitle")}
-            copyLabel={t("common.copy")}
-            copiedLabel={t("common.copied")}
             code={`curl -H "Authorization: Bearer $BASTION_CONSUMER_TOKEN" \\\n  "${base}/svc${samplePath}?env=prod"`}
           />}
           <SnippetCard
             title={t("overview.quickMcpTitle")}
-            copyLabel={t("common.copy")}
-            copiedLabel={t("common.copied")}
             code={`POST ${base}/mcp\nAuthorization: Bearer $BASTION_CONSUMER_TOKEN\n{"jsonrpc":"2.0","id":1,"method":"tools/list"}`}
           />
           <SnippetCard
             title={t("overview.authorMcpTitle")}
-            copyLabel={t("common.copy")}
-            copiedLabel={t("common.copied")}
             code={`POST ${origin}/mcp-author\nAuthorization: Bearer $BASTION_AUTHOR_TOKEN\n# Exposes 6 safe authoring tools only`}
           />
         </div>
@@ -308,21 +302,11 @@ function KpiCard({
   );
 }
 
-function SnippetCard({
-  title,
-  code,
-  copyLabel,
-  copiedLabel,
-}: {
-  title: string;
-  code: string;
-  copyLabel: string;
-  copiedLabel: string;
-}) {
+function SnippetCard({ title, code }: { title: string; code: string }) {
   return (
     <Panel
       title={title}
-      action={<CopyButton value={code} label={copyLabel} copiedLabel={copiedLabel} />}
+      action={<CopyButton value={code} />}
       className="flex flex-col"
     >
       <pre className="overflow-x-auto whitespace-pre rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3 font-mono text-xs leading-relaxed text-[var(--accent-fg)]">

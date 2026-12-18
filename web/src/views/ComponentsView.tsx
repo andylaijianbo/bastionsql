@@ -261,7 +261,6 @@ export default function ComponentsView() {
                 <CopyButton
                   value={`bastionsql component ls --kind ${active.kind}`}
                   label={t("components.cliTip")}
-                  copiedLabel={t("common.copied")}
                 />
               }
             >

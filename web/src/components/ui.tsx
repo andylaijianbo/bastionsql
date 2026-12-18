@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, CheckCircle2, Copy, XCircle } from "lucide-react";
 
 export type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger" | "violet";
@@ -134,13 +135,16 @@ export function Panel({
 
 export function CopyButton({
   value,
-  label = "Copy",
-  copiedLabel = "Copied",
+  label,
+  copiedLabel,
 }: {
   value: string;
+  /** Overrides the default common.copy label. */
   label?: string;
+  /** Overrides the default common.copied label. */
   copiedLabel?: string;
 }) {
+  const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
 
   const onCopy = async () => {
@@ -153,6 +157,8 @@ export function CopyButton({
     }
   };
 
+  const shown = copied ? copiedLabel ?? t("common.copied") : label ?? t("common.copy");
+
   return (
     <button
       type="button"
@@ -160,7 +166,7 @@ export function CopyButton({
       className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
     >
       {copied ? <Check className="h-3 w-3 text-[var(--success-fg)]" /> : <Copy className="h-3 w-3" />}
-      <span aria-live="polite">{copied ? copiedLabel : label}</span>
+      <span aria-live="polite">{shown}</span>
     </button>
   );
 }
