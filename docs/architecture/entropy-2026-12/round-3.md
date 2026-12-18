@@ -106,7 +106,7 @@
 - 问题 16 → `3b4fd48`：写工单自审批遵循 `AllowSelfApproval`；只保留 `executor.DefaultStoreTicketVerifier`，过期、已消费或不匹配的工单统一 403。
 - 问题 2 → `ac5e97c`：已移除 `openapi-typescript` 与 `gen:api`。
 - 问题 25、26 余项 → `ff14b58`、`2daef96`、`f0e538c`：`CopyButton` 默认标签走 i18n，`TabButton` 增加 variant/size，拼接文案改为插值。
-- 复审修正（2026-12-18 并行子任务）→ `020b1c3`（问题 1）、`df3cae1`（问题 2）、`83a757a`（问题 3）、`e348b41`（问题 4）、`5394007`（问题 5）：主密钥校验适用于所有模式，仅 `AllowEphemeralKeys`（`bastionsql demo` 或环境变量）放行；`/mcp` 的 tools/list、resources/list、resources/read 经 `mcptransport.MapError` 映射，两端 `tools/call` 的非结构化错误只回固定文案，原因进日志；PostgreSQL 配置与上游 HTTP 两处 400 文案补回期望格式提示；split Compose 两个 plane 强制 `BASTION_PARAM_HASH_KEY`；CHANGELOG 补记错误文案变更；问题 6 即本节白名单计数改为 11 并替换待办说明（`73852a9`）。
+- 复审修正（2026-12-18 并行子任务）→ 前端 `9098053`（插值参数与 IAM 标签内边距）；后端 `b984354`（问题 1）、`7f433e9`（问题 2）、`905e0be`（问题 3）、`d5cb800`（问题 4）、`5e838d7`（问题 5）：主密钥校验适用于所有模式，仅 `AllowEphemeralKeys`（`bastionsql demo` 或环境变量）放行；`/mcp` 的 tools/list、resources/list、resources/read 经 `mcptransport.MapError` 映射，两端 `tools/call` 的非结构化错误只回固定文案，原因进日志；PostgreSQL 配置与上游 HTTP 两处 400 文案补回期望格式提示；split Compose 两个 plane 强制 `BASTION_PARAM_HASH_KEY`；CHANGELOG 补记错误文案变更；问题 6 即本节白名单计数改为 11 并替换待办说明（`ae364ed`）。
 
 **价值较低或需专门环境，暂不做**
 - 问题 5 余项（CI 改为调用 Makefile）、6 余项（Helm/web/OpenAPI 版本号统一）、7（就绪等待脚本统一、互操作测试进 CI）：改动 CI 流水线，需要在 CI 上验证。
