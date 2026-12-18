@@ -1,6 +1,7 @@
 package mcptransport
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 
@@ -112,6 +113,39 @@ func rpcCodeFor(code string, status int) int {
 	return RPCCodeServerError
 }
 
+// FailureResponse converts err into a JSON-RPC error response for req using
+// MapError. It is the in-body counterpart of WriteFailure for requests that
+// already returned HTTP 200: a 5xx is logged with the error and its wrapped
+// cause, which never reach the client, and the context's trace ID is attached
+// as error.data.traceId when the error does not carry one.
+func FailureResponse(ctx context.Context, req Request, err error) *Response {
+	status, rpcErr := MapError(err)
+	traceID := observability.FromContext(ctx).TraceID
+	if rpcErr.Data.TraceID == "" {
+		rpcErr.Data.TraceID = traceID
+	}
+	if status >= http.StatusInternalServerError {
+		logServerError(traceID, status, err, "rpc_method", req.Method)
+	}
+	return &Response{JSONRPC: "2.0", ID: req.ID, Error: rpcErr}
+}
+
+// logServerError records a 5xx-class failure, with its wrapped cause, in the
+// server log. Only the trace ID is shared with the client-facing error; the
+// message and cause stay in the log.
+func logServerError(traceID string, status int, err error, attrs ...any) {
+	entry := append([]any{"trace_id", traceID, "status", status}, attrs...)
+	if be, ok := berr.AsBastionError(err); ok {
+		entry = append(entry, "code", be.Code, "message", be.Message)
+		if be.Cause != nil {
+			entry = append(entry, "cause", be.Cause)
+		}
+	} else {
+		entry = append(entry, "error", err)
+	}
+	slog.Error("server error response", entry...)
+}
+
 // WriteFailure writes err as an MCP failure: the HTTP status and JSON-RPC error
 // object from MapError, with a null JSON-RPC id because it is called before the
 // request body has been read. The trace ID is returned in the
@@ -130,19 +164,11 @@ func WriteFailure(w http.ResponseWriter, r *http.Request, err error) {
 		}
 	}
 	if status >= http.StatusInternalServerError {
-		attrs := []any{"trace_id", traceID, "status", status}
+		var attrs []any
 		if r != nil {
-			attrs = append(attrs, "method", r.Method, "path", r.URL.Path)
+			attrs = []any{"method", r.Method, "path", r.URL.Path}
 		}
-		if be, ok := berr.AsBastionError(err); ok {
-			attrs = append(attrs, "code", be.Code, "message", be.Message)
-			if be.Cause != nil {
-				attrs = append(attrs, "cause", be.Cause)
-			}
-		} else {
-			attrs = append(attrs, "error", err)
-		}
-		slog.Error("server error response", attrs...)
+		logServerError(traceID, status, err, attrs...)
 	}
 	httpx.WriteJSON(w, status, &Response{JSONRPC: "2.0", Error: rpcErr})
 }

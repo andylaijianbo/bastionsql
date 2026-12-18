@@ -1,6 +1,7 @@
 package mcptransport
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/observability"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 )
 
@@ -103,19 +105,37 @@ func ToolOK(payload any) map[string]any {
 	}
 }
 
-func ToolError(err error, includeTrace bool) map[string]any {
-	if be, ok := berr.AsBastionError(err); ok {
-		if includeTrace {
-			return map[string]any{
-				"content":     []map[string]any{{"type": "text", "text": fmt.Sprintf("%s: %s (Trace: %s)", be.Code, be.Message, be.TraceID)}},
-				"isError":     true,
-				"remediation": map[string]any{"code": be.Code, "retryable": be.Retryable, "action": be.Action, "remediationHint": be.RemediationHint, "details": be.Details},
-			}
-		}
-		b, _ := json.Marshal(be)
-		return map[string]any{"content": []map[string]any{{"type": "text", "text": string(b)}}, "isError": true}
+// ToolError renders err as a tools/call result with isError: true. A
+// BastionError keeps its code and client-safe message. Any other error is an
+// unclassified server-side failure whose text may carry driver, store or
+// network detail, so the client gets the same generic internal error MapError
+// produces for a 500 while the cause is logged. A 5xx-coded BastionError is
+// logged too; its Cause never reaches the client. When the error carries no
+// trace ID, the context's is used.
+func ToolError(ctx context.Context, err error, includeTrace bool) map[string]any {
+	be, ok := berr.AsBastionError(err)
+	if !ok {
+		be = berr.New(berr.CodeExecutionFailed, "Internal server error")
 	}
-	return map[string]any{"content": []map[string]any{{"type": "text", "text": err.Error()}}, "isError": true}
+	if be.TraceID == "" {
+		be.TraceID = observability.FromContext(ctx).TraceID
+	}
+	status := be.HTTPStatus
+	if status == 0 {
+		status = berr.StatusFor(be.Code)
+	}
+	if status >= http.StatusInternalServerError {
+		logServerError(be.TraceID, status, err)
+	}
+	if includeTrace {
+		return map[string]any{
+			"content":     []map[string]any{{"type": "text", "text": fmt.Sprintf("%s: %s (Trace: %s)", be.Code, be.Message, be.TraceID)}},
+			"isError":     true,
+			"remediation": map[string]any{"code": be.Code, "retryable": be.Retryable, "action": be.Action, "remediationHint": be.RemediationHint, "details": be.Details},
+		}
+	}
+	b, _ := json.Marshal(be)
+	return map[string]any{"content": []map[string]any{{"type": "text", "text": string(b)}}, "isError": true}
 }
 
 func StringSliceArg(args map[string]any, key string) []string {

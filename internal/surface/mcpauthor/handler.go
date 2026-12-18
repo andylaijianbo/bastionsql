@@ -103,7 +103,7 @@ func (h *Handler) handleRPC(ctx context.Context, actor *store.AccountRecord, req
 	case "tools/call":
 		name, _ := req.Params["name"].(string)
 		if forbiddenLifecycleToolPattern.MatchString(name) {
-			return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: mcptransport.ToolError(berr.New(berr.CodeForbidden, fmt.Sprintf("Tool %q performs release approval, activation, or rollback and is permanently forbidden on /mcp-author (Human-in-the-Loop ADR-0030)", name)), false)}
+			return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: mcptransport.ToolError(ctx, berr.New(berr.CodeForbidden, fmt.Sprintf("Tool %q performs release approval, activation, or rollback and is permanently forbidden on /mcp-author (Human-in-the-Loop ADR-0030)", name)), false)}
 		}
 		args, _ := req.Params["arguments"].(map[string]any)
 		if args == nil {
@@ -116,7 +116,7 @@ func (h *Handler) handleRPC(ctx context.Context, actor *store.AccountRecord, req
 }
 
 func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, toolName string, args map[string]any) map[string]any {
-	toolErr := func(err error) map[string]any { return mcptransport.ToolError(err, false) }
+	toolErr := func(err error) map[string]any { return mcptransport.ToolError(ctx, err, false) }
 	str := func(k string) string { s, _ := args[k].(string); return s }
 	switch toolName {
 	case "bastion_author_list_datasources":

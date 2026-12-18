@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
 	"github.com/bastionsql/bastionsql/internal/store/migrations"
 	"github.com/bastionsql/bastionsql/internal/store/sqlite"
+	"github.com/bastionsql/bastionsql/internal/surface/mcptransport"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -99,6 +101,64 @@ func TestMCPAuthorToolAllowlistAndForbiddenLifecycle(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), "BASTION_FORBIDDEN") {
 			t.Fatalf("expected BASTION_FORBIDDEN for viewer calling %q, got %s", tool, rec.Body.String())
 		}
+	}
+}
+
+// failingDatasourceStore makes datasource listing fail with a raw store error,
+// as a store outage would; everything else delegates.
+type failingDatasourceStore struct {
+	store.Store
+	err error
+}
+
+func (s failingDatasourceStore) ListDatasources(context.Context) ([]store.DatasourceRecord, error) {
+	return nil, s.err
+}
+
+func TestMCPAuthorToolErrorHidesStoreError(t *testing.T) {
+	ctx := context.Background()
+	kr, _ := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	st, err := sqlite.NewStore(ctx, "file:mcpauthor_tool_err_test?mode=memory&cache=shared", migrations.FS, kr, []byte("mcpa-hmac-test-secret-0123456789"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	const rawErrText = "sqlite3: database is locked: author-store-detail"
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	failStore := failingDatasourceStore{Store: st, err: errors.New(rawErrText)}
+	gov := governance.NewService(failStore, &policy.Policy{Version: "1", ADR: "0030", Hash: "p1"}, governance.Options{})
+	h := NewHandler(failStore, gov, nil, nil)
+	actor := &store.AccountRecord{ID: "author-1", Name: "Author", Kind: "human", Roles: []string{rbac.RoleAuthor}, Status: store.StatusActive}
+	resp := h.handleRPC(ctx, actor, mcptransport.Request{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: map[string]any{"name": "bastion_author_list_datasources", "arguments": map[string]any{}}})
+
+	body, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatalf("marshal response: %v", err)
+	}
+	for _, leaked := range []string{rawErrText, "database is locked", "author-store-detail"} {
+		if strings.Contains(string(body), leaked) {
+			t.Fatalf("tools/call leaked %q into the tool result: %s", leaked, body)
+		}
+	}
+	result, ok := resp.Result.(map[string]any)
+	if !ok || result["isError"] != true {
+		t.Fatalf("expected an isError tool result, got %s", body)
+	}
+	content, _ := result["content"].([]map[string]any)
+	if len(content) == 0 {
+		t.Fatalf("expected content in the tool result, got %s", body)
+	}
+	text, _ := content[0]["text"].(string)
+	if !strings.Contains(text, "BASTION_EXECUTION_FAILED") || !strings.Contains(text, "Internal server error") {
+		t.Fatalf("expected the generic internal error, got %q", text)
+	}
+	if !strings.Contains(logs.String(), rawErrText) {
+		t.Fatalf("server log should carry the store error, got: %s", logs.String())
 	}
 }
 

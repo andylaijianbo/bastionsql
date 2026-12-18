@@ -152,7 +152,7 @@ func (h *Handler) HandleRPC(ctx context.Context, consumer *store.ConsumerRecord,
 	case "tools/list":
 		tools, err := h.listTools(ctx, consumer.ID, env, mode)
 		if err != nil {
-			return mcptransport.ErrorResponse(req.ID, -32603, err.Error())
+			return mcptransport.FailureResponse(ctx, req, err)
 		}
 		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"tools": tools}}
 	case "tools/call":
@@ -165,14 +165,14 @@ func (h *Handler) HandleRPC(ctx context.Context, consumer *store.ConsumerRecord,
 	case "resources/list":
 		res, err := h.listResources(ctx, consumer.ID, env)
 		if err != nil {
-			return mcptransport.ErrorResponse(req.ID, -32603, err.Error())
+			return mcptransport.FailureResponse(ctx, req, err)
 		}
 		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"resources": res}}
 	case "resources/read":
 		uri, _ := req.Params["uri"].(string)
 		content, err := h.readResource(ctx, consumer.ID, env, uri)
 		if err != nil {
-			return mcptransport.ErrorResponse(req.ID, -32002, err.Error())
+			return mcptransport.FailureResponse(ctx, req, err)
 		}
 		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"contents": []map[string]any{{"uri": uri, "mimeType": "application/json", "text": content}}}}
 	default:
@@ -213,7 +213,7 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 		toolset, _ := args["toolset"].(string)
 		contracts, err := h.loadContracts(ctx, consumer.ID, env)
 		if err != nil {
-			return mcptransport.ToolError(err, true)
+			return mcptransport.ToolError(ctx, err, true)
 		}
 		var apis []map[string]any
 		for _, c := range contracts {
@@ -226,7 +226,7 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 		apiID, _ := args["apiId"].(string)
 		rt, err := h.execSvc.Catalog().GetByToolNameEnv(ctx, apiID, env)
 		if err != nil {
-			return mcptransport.ToolError(err, true)
+			return mcptransport.ToolError(ctx, err, true)
 		}
 		if rt != nil && rt.IR != nil {
 			if b, bErr := h.execSvc.Catalog().GetBindingCached(ctx, consumer.ID, rt.APIID, env); bErr == nil && b.ActiveAt(time.Now()) {
@@ -234,7 +234,7 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 				return mcptransport.ToolOK(toConsumerContractDTO(eff))
 			}
 		}
-		return mcptransport.ToolError(berr.New(berr.CodeForbidden, fmt.Sprintf("API %q is not authorized or does not exist", apiID)), true)
+		return mcptransport.ToolError(ctx, berr.New(berr.CodeForbidden, fmt.Sprintf("API %q is not authorized or does not exist", apiID)), true)
 	case "bastion_invoke_api":
 		apiID, _ := args["apiId"].(string)
 		p, _ := args["params"].(map[string]any)
@@ -277,7 +277,7 @@ func (h *Handler) invokeBoundAPI(ctx context.Context, consumer *store.ConsumerRe
 		IdempotencyKey: str("idempotencyKey"), ApprovalTicketID: str("approvalTicketId"), AgentSessionID: sessionID, Cursor: str("cursor"), Mode: str("mode"),
 	})
 	if err != nil {
-		result := mcptransport.ToolError(err, true)
+		result := mcptransport.ToolError(ctx, err, true)
 		result["traceId"] = observability.FromContext(ctx).TraceID
 		return result
 	}
@@ -340,7 +340,7 @@ func (h *Handler) InvokeToolForAcceptance(ctx context.Context, req engine.Consum
 	req.Channel = store.ChannelMCP
 	resp, err := h.execSvc.ExecuteConsume(ctx, req)
 	if err != nil {
-		return true, mcptransport.ToolError(err, true), nil
+		return true, mcptransport.ToolError(ctx, err, true), nil
 	}
 	raw, _ := json.Marshal(resp)
 	var structured map[string]any

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store/migrations"
 	"github.com/bastionsql/bastionsql/internal/store/sqlite"
 	"github.com/bastionsql/bastionsql/internal/surface/mcpconsumer"
+	"github.com/bastionsql/bastionsql/internal/surface/mcptransport"
 	"github.com/go-chi/chi/v5"
 	_ "modernc.org/sqlite"
 )
@@ -219,6 +221,133 @@ func TestConsumerMCPAuthFailureMapping(t *testing.T) {
 				t.Fatalf("500 response leaked the store error: %s", rec.Body.String())
 			}
 		})
+	}
+}
+
+// newLeakCheckStore returns an in-memory store holding one active consumer
+// credential.
+func newLeakCheckStore(t *testing.T, secret string) (*sqlite.Store, *store.ConsumerRecord) {
+	t.Helper()
+	ctx := context.Background()
+	kr, _ := crypto.NewKeyRing("k1", []byte("mcp-consumer-secret-32-bytes!!!!"))
+	st, err := sqlite.NewStore(ctx, ":memory:", migrations.FS, kr, []byte("mcp-consumer-hmac-32-bytes-len!!"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	consumer := &store.ConsumerRecord{ID: "leak-ai", Name: "Leak AI", Kind: "agent", Status: store.StatusActive}
+	if err := st.UpsertConsumer(ctx, *consumer); err != nil {
+		t.Fatalf("UpsertConsumer: %v", err)
+	}
+	if err := st.CreateConsumerCredential(ctx, store.ConsumerCredentialRecord{ID: "cc-leak", ConsumerID: consumer.ID, Name: "k1", Prefix: "bsql_c_mcp", SecretHash: hash.SHA256Hex([]byte(secret))}); err != nil {
+		t.Fatalf("CreateConsumerCredential: %v", err)
+	}
+	return st, consumer
+}
+
+// failingCatalogStore makes the catalog's active-release lookup fail with a
+// raw store error, as a store outage would; everything else delegates.
+type failingCatalogStore struct {
+	store.Store
+	err error
+}
+
+func (s failingCatalogStore) ListActiveReleases(context.Context) ([]store.ReleaseRecord, error) {
+	return nil, s.err
+}
+
+func TestConsumerMCPListErrorsHideStoreErrors(t *testing.T) {
+	const secret, rawErrText = "bsql_c_mcp_leak_secret", "sqlite3: database is locked: secret-store-detail"
+	st, consumer := newLeakCheckStore(t, secret)
+	failStore := failingCatalogStore{Store: st, err: errors.New(rawErrText)}
+	svc := engine.NewExecutionService(failStore, nil, nil, nil, nil)
+	t.Cleanup(func() { _ = svc.Close() })
+	h := mcpconsumer.NewHandler(failStore, svc)
+
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	cases := []struct {
+		name   string
+		mode   string
+		params map[string]any
+	}{
+		{"tools/list", "direct", nil},
+		{"resources/list", "", nil},
+		{"resources/read", "", map[string]any{"uri": "bastionsql://contracts/prod/leak-ai"}},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := h.HandleRPC(context.Background(), consumer, secret, "prod", tc.mode, "", "",
+				mcptransport.Request{JSONRPC: "2.0", ID: i + 1, Method: tc.name, Params: tc.params})
+			body, mErr := json.Marshal(resp)
+			if mErr != nil {
+				t.Fatalf("marshal response: %v", mErr)
+			}
+			for _, leaked := range []string{secret, rawErrText, "database is locked", "secret-store-detail"} {
+				if strings.Contains(string(body), leaked) {
+					t.Fatalf("%s leaked %q into the JSON-RPC error: %s", tc.name, leaked, body)
+				}
+			}
+			var payload struct {
+				Error *struct {
+					Code    int    `json:"code"`
+					Message string `json:"message"`
+					Data    struct {
+						Code    string `json:"code"`
+						TraceID string `json:"traceId"`
+					} `json:"data"`
+				} `json:"error"`
+			}
+			if uErr := json.Unmarshal(body, &payload); uErr != nil || payload.Error == nil {
+				t.Fatalf("%s: expected a JSON-RPC error, got %s (err=%v)", tc.name, body, uErr)
+			}
+			if payload.Error.Code != -32603 || payload.Error.Data.Code != berr.CodeExecutionFailed || payload.Error.Message != "BASTION_EXECUTION_FAILED: Internal server error" {
+				t.Fatalf("%s: expected the generic internal error, got %s", tc.name, body)
+			}
+			if payload.Error.Data.TraceID == "" || !strings.Contains(logs.String(), rawErrText) || !strings.Contains(logs.String(), payload.Error.Data.TraceID) {
+				t.Fatalf("%s: server log should carry the cause and the response trace ID %q, got: %s", tc.name, payload.Error.Data.TraceID, logs.String())
+			}
+		})
+	}
+}
+
+func TestConsumerMCPResourceNotFoundKeepsStructuredError(t *testing.T) {
+	const secret = "bsql_c_mcp_leak_secret"
+	st, consumer := newLeakCheckStore(t, secret)
+	svc := engine.NewExecutionService(st, nil, nil, nil, nil)
+	t.Cleanup(func() { _ = svc.Close() })
+	h := mcpconsumer.NewHandler(st, svc)
+
+	resp := h.HandleRPC(context.Background(), consumer, secret, "prod", "", "", "",
+		mcptransport.Request{JSONRPC: "2.0", ID: 9, Method: "resources/read", Params: map[string]any{"uri": "bastionsql://contracts/prod/missing"}})
+	body, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatalf("marshal response: %v", err)
+	}
+	var payload struct {
+		Error *struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+			Data    struct {
+				Code    string `json:"code"`
+				TraceID string `json:"traceId"`
+			} `json:"data"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || payload.Error == nil {
+		t.Fatalf("expected a JSON-RPC error, got %s (err=%v)", body, err)
+	}
+	if payload.Error.Code != -32002 || payload.Error.Data.Code != berr.CodeNotFound {
+		t.Fatalf("expected -32002/%s, got %s", berr.CodeNotFound, body)
+	}
+	if want := `BASTION_NOT_FOUND: Resource "bastionsql://contracts/prod/missing" not found or forbidden`; payload.Error.Message != want {
+		t.Fatalf("message = %q, want %q", payload.Error.Message, want)
+	}
+	if payload.Error.Data.TraceID == "" {
+		t.Fatalf("expected error.data.traceId, got %s", body)
 	}
 }
 
