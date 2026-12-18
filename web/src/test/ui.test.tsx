@@ -55,15 +55,18 @@ describe("TabButton", () => {
         <TabButton selected onClick={() => {}} variant="accentFlat">Flat</TabButton>
         <TabButton selected={false} onClick={() => {}} variant="accentFlat">Flat idle</TabButton>
         <TabButton selected onClick={() => {}} variant="segmented" size="sm">Segment</TabButton>
+        <TabButton selected onClick={() => {}} variant="segmented" size="smWide">Segment wide</TabButton>
         <TabButton selected onClick={() => {}} className="shrink-0 whitespace-nowrap">Compact</TabButton>
       </div>,
     );
-    const [flat, flatIdle, segment, compact] = screen.getAllByRole("tab");
+    const [flat, flatIdle, segment, segmentWide, compact] = screen.getAllByRole("tab");
     expect(flat).toHaveClass("bg-[var(--accent-soft)]", "rounded-lg", "px-3", "py-1.5");
     expect(flat).not.toHaveClass("ring-1", "hover:bg-[var(--bg-hover)]");
     expect(flatIdle).toHaveClass("hover:text-[var(--text-primary)]");
     expect(flatIdle).not.toHaveClass("hover:bg-[var(--bg-hover)]");
     expect(segment).toHaveClass("rounded-md", "px-2.5", "py-1", "bg-[var(--bg-surface)]", "shadow-xs");
+    expect(segmentWide).toHaveClass("rounded-md", "px-3", "py-1", "bg-[var(--bg-surface)]", "shadow-xs");
+    expect(segmentWide).not.toHaveClass("px-2.5", "py-1.5");
     expect(compact).toHaveClass("px-3", "py-1.5", "shrink-0", "whitespace-nowrap");
   });
 });

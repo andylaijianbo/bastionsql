@@ -596,7 +596,8 @@ export const en = {
       iam: {
         title: "Users, RBAC & Governance Policy",
         subtitle: "Manage human/service principals, personal CLI tokens (bsql_a_*), role permissions, and active approval rules.",
-        tabUsers: "Users & Tokens ({{count}})",
+        tabUsers: "Users & Tokens",
+        usersListTitle: "Users & Tokens ({{count}})",
         tabMatrix: "RBAC Roles & Matrix",
         tabPolicy: "Approval Policy",
         createUserTitle: "Create / Update Account",
@@ -666,6 +667,7 @@ export const en = {
         fieldPermissionFor: "{{name}} Field permission",
         maskRuleFor: "{{name}} Mask rule",
         applyParamComponent: "Apply Param Schema...",
+        paramsPanelTitle: "Parameters",
         applyRowScopeComponent: "Apply Row-Scope...",
         applyGuardrailComponent: "Apply Guardrail Profile...",
         addParamBtn: "Add Parameter",

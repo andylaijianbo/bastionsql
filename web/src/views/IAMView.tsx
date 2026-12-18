@@ -156,7 +156,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
                 selected={tab === item.id}
                 onClick={() => setTab(item.id)}
                 variant="segmented"
-                size="sm"
+                size="smWide"
               >
                 {item.label}
               </TabButton>

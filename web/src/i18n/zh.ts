@@ -596,7 +596,8 @@ export const zh = {
       iam: {
         title: "用户、RBAC 矩阵与治理策略",
         subtitle: "管理控制面账号、个人 CLI 令牌（bsql_a_*）、角色权限矩阵与当前生效审批策略。",
-        tabUsers: "用户与令牌 ({{count}})",
+        tabUsers: "用户与令牌",
+        usersListTitle: "用户与令牌 ({{count}})",
         tabMatrix: "RBAC 权限矩阵",
         tabPolicy: "审批策略",
         createUserTitle: "新建 / 更新账号",
@@ -666,6 +667,7 @@ export const zh = {
         fieldPermissionFor: "{{name}} 字段权限",
         maskRuleFor: "{{name}} 脱敏规则",
         applyParamComponent: "套用参数组件...",
+        paramsPanelTitle: "参数契约",
         applyRowScopeComponent: "套用行级隔离...",
         applyGuardrailComponent: "套用护栏组件...",
         addParamBtn: "添加参数",

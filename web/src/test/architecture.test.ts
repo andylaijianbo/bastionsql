@@ -125,6 +125,22 @@ describe("frontend architecture constraints", () => {
     expect(offenders(/\$\{[^`}]*\bt\(|["'`]\s*\+\s*t\(/)).toEqual([]);
   });
 
+  it("passes an options object to t() calls whose key expects interpolation", () => {
+    // A bare t("iam.tabUsers") renders the literal "{{count}}"; the key needs { count } instead.
+    const interpolated = new Set(
+      translationEntries(i18n.getResourceBundle("en", "translation"))
+        .filter(([, value]) => value.includes("{{"))
+        .map(([key]) => key),
+    );
+    const bareCall = /\bt\(\s*["']([^"']+)["']\s*\)/g;
+    const bareInterpolatedCalls = productionFiles().flatMap((file) =>
+      [...readFileSync(file, "utf8").matchAll(bareCall)]
+        .filter((match) => interpolated.has(match[1]))
+        .map((match) => `${relative(srcRoot, file).replaceAll("\\", "/")} ${match[1]}`),
+    );
+    expect(bareInterpolatedCalls).toEqual([]);
+  });
+
   it("keeps en and zh translation keys in sync", () => {
     const en = translationKeys(i18n.getResourceBundle("en", "translation"));
     const zh = translationKeys(i18n.getResourceBundle("zh", "translation"));
@@ -141,11 +157,17 @@ describe("frontend architecture constraints", () => {
       expect(i18n.t("components.listTitle", { count: 2 })).toBe("Reusable API Components (2)");
       expect(i18n.t("catalogExt.deprecatedBadgeSunset", { prefix: i18n.t("catalogExt.sunsetPrefix"), date: "2027-01-01" }))
         .toBe("Deprecated (Sunset: 2027-01-01)");
+      expect(i18n.t("iam.tabUsers")).toBe("Users & Tokens");
+      expect(i18n.t("iam.usersListTitle", { count: 2 })).toBe("Users & Tokens (2)");
+      expect(i18n.t("studioExt.paramsPanelTitle")).toBe("Parameters");
 
       await i18n.changeLanguage("zh");
       expect(i18n.t("notices.revoked", { id: "cred-9" })).toBe("已吊销: cred-9");
       expect(i18n.t("workbench.maskedField", { mask: "email" })).toBe("脱敏 (email)");
       expect(i18n.t("studioExt.tabParams", { count: 1 })).toBe("参数契约 (1)");
+      expect(i18n.t("iam.tabUsers")).toBe("用户与令牌");
+      expect(i18n.t("iam.usersListTitle", { count: 2 })).toBe("用户与令牌 (2)");
+      expect(i18n.t("studioExt.paramsPanelTitle")).toBe("参数契约");
     } finally {
       await i18n.changeLanguage("en");
     }
@@ -158,10 +180,14 @@ function offenders(pattern: RegExp): string[] {
     .map((file) => relative(srcRoot, file).replaceAll("\\", "/"));
 }
 
-function translationKeys(bundle: unknown, prefix = ""): string[] {
+function translationEntries(bundle: unknown, prefix = ""): Array<[string, string]> {
   if (bundle === null || typeof bundle !== "object") return [];
   return Object.entries(bundle as Record<string, unknown>).flatMap(([key, value]) => {
     const path = prefix ? `${prefix}.${key}` : key;
-    return typeof value === "string" ? [path] : translationKeys(value, path);
+    return typeof value === "string" ? [[path, value] as [string, string]] : translationEntries(value, path);
   });
+}
+
+function translationKeys(bundle: unknown, prefix = ""): string[] {
+  return translationEntries(bundle, prefix).map(([key]) => key);
 }

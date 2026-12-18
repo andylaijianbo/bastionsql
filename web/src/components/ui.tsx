@@ -27,7 +27,8 @@ function moveBetweenTabs(event: KeyboardEvent<HTMLButtonElement>) {
  * segmented: raised surface on an inset track (header toggles).
  */
 export type TabVariant = "accent" | "accentFlat" | "segmented";
-export type TabSize = "md" | "sm";
+/** md: standard; sm: compact; smWide: compact height with md's horizontal padding. */
+export type TabSize = "md" | "sm" | "smWide";
 
 const tabVariantStyle: Record<TabVariant, { layout: string; active: string; idle: string }> = {
   accent: {
@@ -50,6 +51,7 @@ const tabVariantStyle: Record<TabVariant, { layout: string; active: string; idle
 const tabSizeStyle: Record<TabSize, string> = {
   md: "px-3 py-1.5",
   sm: "px-2.5 py-1",
+  smWide: "px-3 py-1",
 };
 
 /** `className` adds layout classes for one tab bar; looks and padding come from `variant` and `size`. */

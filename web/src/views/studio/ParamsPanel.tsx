@@ -31,7 +31,7 @@ export function ParamsPanel({
 
   return (
     <Panel
-      title={t("studioExt.tabParams")}
+      title={t("studioExt.paramsPanelTitle")}
       action={
         <div className="flex flex-wrap items-center gap-1.5">
           <select

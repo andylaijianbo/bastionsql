@@ -122,7 +122,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
 
   return (
     <div className="grid gap-6 xl:grid-cols-[1.55fr_1fr]">
-      <Panel title={t("iam.tabUsers", { count: accounts.length })} noPad>
+      <Panel title={t("iam.usersListTitle", { count: accounts.length })} noPad>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>

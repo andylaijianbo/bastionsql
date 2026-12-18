@@ -89,6 +89,7 @@ describe("IAMView", () => {
     expect(await screen.findByText("admin")).toBeInTheDocument();
     expect(await screen.findByText("Active")).toBeInTheDocument();
     expect(await screen.findByText("Create / Update Account")).toBeInTheDocument();
+    expect(await screen.findByText("Users & Tokens (1)")).toBeInTheDocument();
   });
 
   it("does not load accounts without iam:manage", async () => {
@@ -96,7 +97,15 @@ describe("IAMView", () => {
     renderIAM([]);
 
     await screen.findByRole("heading", { name: "Users, RBAC & Governance Policy" });
-    await screen.findByRole("tab", { name: "RBAC Roles & Matrix" });
+    const matrixTab = await screen.findByRole("tab", { name: "RBAC Roles & Matrix" });
+    const usersTab = screen.getByRole("tab", { name: "Users & Tokens" });
+    // The IAM tab bar keeps its pre-TabButton padding (px-3 py-1) and its uncounted label.
+    expect(usersTab.className).toBe(
+      "rounded-md px-3 py-1 text-xs font-medium transition bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs",
+    );
+    expect(matrixTab.className).toBe(
+      "rounded-md px-3 py-1 text-xs font-medium transition text-[var(--text-muted)] hover:text-[var(--text-primary)]",
+    );
     expect(screen.queryByText("Platform Admin")).not.toBeInTheDocument();
   });
 

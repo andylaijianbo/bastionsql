@@ -225,6 +225,7 @@ describe("StudioView contract panels", () => {
     expect(screen.getByText("Field Visibility & Masking Matrix")).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "Parameters (0)" }));
+    expect(screen.getByText("Parameters")).toBeInTheDocument();
     expect(screen.getByText("No parameters declared yet.")).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "Orchestration & Guardrails" }));
