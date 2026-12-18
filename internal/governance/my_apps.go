@@ -93,7 +93,7 @@ func (s *Service) RequestRenewal(ctx context.Context, actor *store.AccountRecord
 	if c == nil || !ownsApplication(actor, *c, s.HasPermission(ctx, actor, rbac.PermConsumerManage)) {
 		return nil, berr.New(berr.CodeNotFound, "Application not found")
 	}
-	if c.Status != store.StatusActive {
+	if !c.IsActive() {
 		return nil, berr.New(berr.CodeValidationFailed, "Application is disabled")
 	}
 	b, err := s.store.GetBinding(ctx, consumerID, apiID, env)
