@@ -274,6 +274,8 @@ export const en = {
         observability: "Observability & Audit",
       },
       common: {
+        outcomes: { allow: "Allowed", deny: "Denied", error: "Error" },
+        rowCount: "{{count}} rows",
         passed: "PASS",
         failed: "FAIL",
         trace: "Trace · {{id}}",

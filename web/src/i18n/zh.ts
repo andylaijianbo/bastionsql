@@ -274,6 +274,8 @@ export const zh = {
         observability: "调用与审计链",
       },
       common: {
+        outcomes: { allow: "放行", deny: "拒绝", error: "出错" },
+        rowCount: "{{count}} 行",
         passed: "通过",
         failed: "未通过",
         trace: "Trace · {{id}}",
