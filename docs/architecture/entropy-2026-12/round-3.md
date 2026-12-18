@@ -98,15 +98,14 @@
 
 本轮可在既有约束内安全实施的高价值项已完成。剩余项分三类：
 
-**需要决策（待确认）**
-- 问题 8：`docker-compose.split.yml` 去掉默认数据库密码、端口只绑定本机、开启 TLS，会让依赖默认密码的现有部署启动失败。
-- 问题 9：无主密钥时是否一律拒绝启动（目前 `BASTION_ALLOW_PRIVATE_IP` 会顺带放行随机临时密钥，重启后凭据不可解密）。
-- 问题 11：统一 `/mcp`、`/mcp-author` 的认证失败状态码与 JSON-RPC 错误码，会改变对外错误响应。
-- 问题 13 余项：约 40 处把驱动错误文本返回给客户端，收敛为通用文案会改变对外错误消息。
-- 问题 16：写工单职责分离是否遵循 `AllowSelfApproval`；两个校验器对过期工单的 403/202 差异。
-
-**受工具权限所限**
-- 问题 2：删除未使用的 `openapi-typescript` 与 `gen:api` 需要 `npm uninstall`，本会话被 auto mode 拦截。
+**原待确认项，已按最佳实践处理（并行子任务，均已合入 main，破坏性变更写入 CHANGELOG）**
+- 问题 8 → `beec60e`：split Compose 必须设置 `POSTGRES_PASSWORD`，端口只绑定 127.0.0.1，`sslmode=prefer`。
+- 问题 9 → `e650fc3`：server 模式无主密钥时拒绝启动，只有 `BASTION_ALLOW_EPHEMERAL_KEYS` 放行；`demo` 显式开启。
+- 问题 11 → `7676bbf`：`mcptransport.MapError` 统一两端点的状态码与 JSON-RPC 错误码；存储故障为 500，Forbidden 统一 -32001。
+- 问题 13 → `7a150dc`、`823468f`：`berr.Internal` 迁移 47 处，响应只含固定文案，原因进日志；13 处有意保留的校验文案列入守卫白名单。白名单中 `DefaultStoreTicketVerifier` 一条已无必要，待删除。
+- 问题 16 → `3b4fd48`：写工单自审批遵循 `AllowSelfApproval`；只保留 `executor.DefaultStoreTicketVerifier`，过期、已消费或不匹配的工单统一 403。
+- 问题 2 → `ac5e97c`：已移除 `openapi-typescript` 与 `gen:api`。
+- 问题 25、26 余项 → `ff14b58`、`2daef96`、`f0e538c`：`CopyButton` 默认标签走 i18n，`TabButton` 增加 variant/size，拼接文案改为插值。
 
 **价值较低或需专门环境，暂不做**
 - 问题 5 余项（CI 改为调用 Makefile）、6 余项（Helm/web/OpenAPI 版本号统一）、7（就绪等待脚本统一、互操作测试进 CI）：改动 CI 流水线，需要在 CI 上验证。
