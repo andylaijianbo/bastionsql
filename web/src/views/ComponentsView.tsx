@@ -3,19 +3,21 @@ import type { Notice } from "../components/ui";
 import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Blocks, Plus, Trash2 } from "lucide-react";
+import { Blocks, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, errorMessage, type ComponentKind, type ComponentRecord } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import {
+  ActionButton,
   Badge,
+  ConfirmDialog,
   CopyButton,
   EmptyState,
   NoticeBanner,
   PageHeader,
   Panel,
+  Sheet,
   TabButton,
   btnDangerSmCls,
-  btnPrimaryCls,
   btnSecondaryCls,
   fieldLabelCls,
   inputCls,
@@ -71,7 +73,10 @@ export default function ComponentsView() {
   const [kindFilter, setKindFilter] = useState<string>("all");
   const [selectedId, setSelectedId] = useState<string>("");
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ComponentRecord | null>(null);
 
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [editingId, setEditingId] = useState("");
   const [formId, setFormId] = useState("");
   const [formKind, setFormKind] = useState<ComponentKind>("param_schema");
   const [formName, setFormName] = useState("");
@@ -113,13 +118,32 @@ export default function ComponentsView() {
     }
   };
 
-  const handleSelectForEdit = (comp: ComponentRecord) => {
+  const openCreate = () => {
+    setEditingId("");
+    setFormId("");
+    setFormKind("param_schema");
+    setFormName("");
+    setFormDesc("");
+    setFormSpec(JSON.stringify(STARTER_SPECS.param_schema, null, 2));
+    setNotice(null);
+    setSheetOpen(true);
+  };
+
+  const openEdit = (comp: ComponentRecord) => {
     setSelectedId(comp.id);
+    setEditingId(comp.id);
     setFormId(comp.id);
     setFormKind(comp.kind);
     setFormName(comp.name);
     setFormDesc(comp.description || "");
     setFormSpec(JSON.stringify(comp.spec || {}, null, 2));
+    setNotice(null);
+    setSheetOpen(true);
+  };
+
+  const closeSheet = () => {
+    setSheetOpen(false);
+    setNotice(null);
   };
 
   const handleSave = async (e: FormEvent) => {
@@ -145,6 +169,7 @@ export default function ComponentsView() {
       setSelectedId(saved.id);
       setNotice({ kind: "ok", text: t("notices.componentSaved", { id: saved.id }) });
       await qc.invalidateQueries({ queryKey: queryKeys.components });
+      setSheetOpen(false);
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
     } finally {
@@ -179,183 +204,219 @@ export default function ComponentsView() {
     <div className="space-y-6">
       <PageHeader
         title={t("components.title")}
-        subtitle={t("components.subtitle")}
         actions={
-          <div role="tablist" aria-label={t("components.title")} className="inline-flex flex-wrap gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-1">
-            {tabs.map((tab) => (
-              <TabButton
-                key={tab.id}
-                selected={kindFilter === tab.id}
-                onClick={() => setKindFilter(tab.id)}
-                variant="segmented"
-                size="sm"
-              >
-                {tab.label}
-              </TabButton>
-            ))}
-          </div>
+          <>
+            <div role="tablist" aria-label={t("components.title")} className="inline-flex flex-wrap gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-1">
+              {tabs.map((tab) => (
+                <TabButton
+                  key={tab.id}
+                  selected={kindFilter === tab.id}
+                  onClick={() => setKindFilter(tab.id)}
+                  variant="segmented"
+                  size="sm"
+                >
+                  {tab.label}
+                </TabButton>
+              ))}
+            </div>
+            <ActionButton variant="primary" onClick={openCreate}>
+              <Plus className="h-3.5 w-3.5" />
+              {t("components.newBtn")}
+            </ActionButton>
+          </>
         }
       />
 
       <QueryError queries={[compsQ]} />
 
-      {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
+      {notice && !sheetOpen && <NoticeBanner kind={notice.kind} text={notice.text} />}
 
-      <div className="grid gap-6 xl:grid-cols-[1.1fr_1fr]">
-        <div className="space-y-4">
-          <Panel title={t("components.listTitle", { count: filtered.length })}>
-            {filtered.length > 0 ? (
-              <div className="space-y-2.5">
-                {filtered.map((comp) => {
-                  const isSel = active?.id === comp.id;
-                  return (
-                    <div
-                      key={comp.id}
-                      onClick={() => handleSelectForEdit(comp)}
-                      className={`cursor-pointer rounded-xl border px-4 py-3 transition ${
-                        isSel
-                          ? "border-[var(--accent-border)] bg-[var(--accent-soft)]/50"
-                          : "border-[var(--border-subtle)] bg-[var(--bg-inset)] hover:border-[var(--border-strong)]"
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+      <div className="grid items-start gap-6 xl:grid-cols-[1.1fr_1fr]">
+        <Panel title={t("components.listTitle", { count: filtered.length })}>
+          {filtered.length > 0 ? (
+            <div className="space-y-2.5">
+              {filtered.map((comp) => {
+                const isSel = active?.id === comp.id;
+                return (
+                  <div
+                    key={comp.id}
+                    title={comp.id}
+                    className={`rounded-xl border px-4 py-3 transition ${
+                      isSel
+                        ? "border-[var(--accent-border)] bg-[var(--accent-soft)]/50"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-inset)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <button
+                        type="button"
+                        aria-pressed={isSel}
+                        onClick={() => setSelectedId(comp.id)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <span className="flex flex-wrap items-center gap-2">
                           <span className="text-xs font-semibold text-[var(--text-primary)]">{comp.name}</span>
                           <Badge tone={kindTone(comp.kind)}>{kindLabel(comp.kind)}</Badge>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs text-[var(--text-muted)]">{comp.id}</span>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              void handleDelete(comp.id);
-                            }}
-                            className={btnDangerSmCls}
-                          >
-                            <Trash2 className="h-3 w-3" />
-                            {t("components.deleteBtn")}
-                          </button>
-                        </div>
+                        </span>
+                        {comp.description && (
+                          <span className="mt-1 block text-xs text-[var(--text-secondary)]">{comp.description}</span>
+                        )}
+                      </button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button type="button" onClick={() => openEdit(comp)} className={`${btnSecondaryCls} px-2 py-0.5`}>
+                          <Pencil className="h-3 w-3" />
+                          {t("components.editBtn")}
+                        </button>
+                        <button type="button" onClick={() => setDeleteTarget(comp)} className={btnDangerSmCls}>
+                          <Trash2 className="h-3 w-3" />
+                          {t("components.deleteBtn")}
+                        </button>
                       </div>
-                      {comp.description && (
-                        <p className="mt-1.5 text-xs text-[var(--text-secondary)]">{comp.description}</p>
-                      )}
                     </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <EmptyState icon={<Blocks className="h-5 w-5" />} title={t("common.noData")} />
-            )}
-          </Panel>
-
-          {active && (
-            <Panel
-              title={t("components.specPreviewFor", { id: active.id })}
-              action={
-                <CopyButton
-                  value={`bastionsql component ls --kind ${active.kind}`}
-                  label={t("components.cliTip")}
-                />
-              }
-            >
-              <pre className="max-h-72 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3 font-mono text-xs text-[var(--text-primary)]">
-                {JSON.stringify(active.spec || {}, null, 2)}
-              </pre>
-            </Panel>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <EmptyState icon={<Blocks className="h-5 w-5" />} title={t("common.noData")} />
           )}
-        </div>
+        </Panel>
 
-        <Panel
-          title={t("components.createTitle")}
-          action={
-            <button
-              type="button"
-              onClick={() => setFormSpec(JSON.stringify(STARTER_SPECS[formKind], null, 2))}
-              className={btnSecondaryCls}
-            >
-              {t("components.loadTemplate")}
+        {active && (
+          <Panel
+            title={
+              <span className="flex flex-wrap items-center gap-2">
+                {active.name}
+                <Badge tone={kindTone(active.kind)}>{kindLabel(active.kind)}</Badge>
+              </span>
+            }
+            action={
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs text-[var(--text-muted)]">{active.id}</span>
+                <CopyButton value={active.id} />
+              </div>
+            }
+          >
+            <pre className="max-h-72 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3 font-mono text-xs text-[var(--text-primary)]">
+              {JSON.stringify(active.spec || {}, null, 2)}
+            </pre>
+          </Panel>
+        )}
+      </div>
+
+      <Sheet
+        open={sheetOpen}
+        onClose={closeSheet}
+        title={t(editingId ? "components.editTitle" : "components.createTitle")}
+        footer={
+          <>
+            <button type="button" onClick={closeSheet} className={btnSecondaryCls}>
+              {t("common.cancel")}
             </button>
-          }
-        >
-          <form onSubmit={handleSave} className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className={fieldLabelCls}>
-                  {t("components.idPlaceholder")}
-                </label>
-                <input
-                  value={formId}
-                  onChange={(e) => setFormId(e.target.value)}
-                  placeholder="comp_custom_mask"
-                  className={`${inputCls} font-mono`}
-                />
-              </div>
-              <div>
-                <label className={fieldLabelCls}>
-                  Kind
-                </label>
-                <select
-                  value={formKind}
-                  onChange={(e) => {
-                    const nextKind = e.target.value as ComponentKind;
-                    setFormKind(nextKind);
-                    if (!formId) {
-                      setFormSpec(JSON.stringify(STARTER_SPECS[nextKind], null, 2));
-                    }
-                  }}
-                  className={`${selectCls} w-full`}
-                >
-                  <option value="param_schema">{t("components.kindParam")}</option>
-                  <option value="mask_profile">{t("components.kindMask")}</option>
-                  <option value="row_scope">{t("components.kindRowScope")}</option>
-                  <option value="guardrail_profile">{t("components.kindGuardrail")}</option>
-                </select>
-              </div>
-            </div>
+            <ActionButton type="submit" form="component-form" variant="primary" pending={busy}>
+              {t("components.saveBtn")}
+            </ActionButton>
+          </>
+        }
+      >
+        <form id="component-form" onSubmit={handleSave} className="space-y-4">
+          {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
+          <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className={fieldLabelCls}>
-                {t("components.namePlaceholder")}
+              <label htmlFor="component-id" className={fieldLabelCls}>
+                {t("components.idLabel")}
               </label>
               <input
-                value={formName}
-                onChange={(e) => setFormName(e.target.value)}
-                placeholder={t("components.namePlaceholder")}
-                required
-                className={inputCls}
+                id="component-id"
+                value={formId}
+                onChange={(e) => setFormId(e.target.value)}
+                placeholder={t("components.idPlaceholder")}
+                className={`${inputCls} font-mono`}
               />
             </div>
             <div>
-              <label className={fieldLabelCls}>
-                {t("components.descPlaceholder")}
+              <label htmlFor="component-kind" className={fieldLabelCls}>
+                {t("components.kindLabel")}
               </label>
-              <input
-                value={formDesc}
-                onChange={(e) => setFormDesc(e.target.value)}
-                placeholder={t("components.descPlaceholder")}
-                className={inputCls}
-              />
+              <select
+                id="component-kind"
+                value={formKind}
+                onChange={(e) => {
+                  const nextKind = e.target.value as ComponentKind;
+                  setFormKind(nextKind);
+                  if (!editingId) {
+                    setFormSpec(JSON.stringify(STARTER_SPECS[nextKind], null, 2));
+                  }
+                }}
+                className={`${selectCls} w-full`}
+              >
+                <option value="param_schema">{t("components.kindParam")}</option>
+                <option value="mask_profile">{t("components.kindMask")}</option>
+                <option value="row_scope">{t("components.kindRowScope")}</option>
+                <option value="guardrail_profile">{t("components.kindGuardrail")}</option>
+              </select>
             </div>
-            <div>
-              <label className={fieldLabelCls}>
+          </div>
+          <div>
+            <label htmlFor="component-name" className={fieldLabelCls}>
+              {t("components.nameLabel")}
+            </label>
+            <input
+              id="component-name"
+              value={formName}
+              onChange={(e) => setFormName(e.target.value)}
+              placeholder={t("components.namePlaceholder")}
+              required
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label htmlFor="component-desc" className={fieldLabelCls}>
+              {t("components.descLabel")}
+            </label>
+            <input
+              id="component-desc"
+              value={formDesc}
+              onChange={(e) => setFormDesc(e.target.value)}
+              placeholder={t("components.descPlaceholder")}
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="component-spec" className={fieldLabelCls}>
                 {t("components.specLabel")}
               </label>
-              <textarea
-                rows={11}
-                value={formSpec}
-                onChange={(e) => setFormSpec(e.target.value)}
-                className={`${inputCls} font-mono text-xs leading-relaxed`}
-              />
+              <button
+                type="button"
+                onClick={() => setFormSpec(JSON.stringify(STARTER_SPECS[formKind], null, 2))}
+                className={`${btnSecondaryCls} mb-1 px-2 py-0.5`}
+              >
+                {t("components.loadTemplate")}
+              </button>
             </div>
-            <button type="submit" disabled={busy} className={btnPrimaryCls}>
-              <Plus className="h-3.5 w-3.5" />
-              {t("components.saveBtn")}
-            </button>
-          </form>
-        </Panel>
-      </div>
+            <textarea
+              id="component-spec"
+              rows={14}
+              value={formSpec}
+              onChange={(e) => setFormSpec(e.target.value)}
+              className={`${inputCls} font-mono text-xs leading-relaxed`}
+            />
+          </div>
+        </form>
+      </Sheet>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title={t("components.deleteTitle", { name: deleteTarget?.name || "" })}
+        body={t("components.deleteBody")}
+        confirmLabel={t("components.deleteBtn")}
+        variant="danger"
+        onConfirm={async () => {
+          if (deleteTarget) await handleDelete(deleteTarget.id);
+        }}
+      />
     </div>
   );
 }

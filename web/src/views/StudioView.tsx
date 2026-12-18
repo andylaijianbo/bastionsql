@@ -6,7 +6,7 @@ import { Code2, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import type { APIDefinitionPayload, ReleaseEnvironment } from "../api/client";
 import { isWorkflowStepCandidate } from "../api/releaseRequest";
 import type { ThemeMode } from "../theme";
-import { EmptyState, NoticeBanner, btnSecondaryCls } from "../components/ui";
+import { ActionButton, EmptyState, NoticeBanner, btnSecondaryCls } from "../components/ui";
 import QueryError from "../components/QueryError";
 import { useDebugRun } from "../hooks/useDebugRun";
 import SandboxCaseForm from "../components/consumers/SandboxCaseForm";
@@ -173,10 +173,6 @@ export default function StudioView({ initialApiId, initialEnv = "prod", onTarget
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.defaultPrevented || document.querySelector('dialog[open], [aria-modal="true"]')) return;
-      if (e.key === "Escape" && shortcutRef.current.showNewModal) {
-        setShowNewModal(false);
-        return;
-      }
       if (shortcutRef.current.showNewModal) return;
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z" && shortcutRef.current.undo &&
           !(e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable=true]"))) {
@@ -218,21 +214,20 @@ export default function StudioView({ initialApiId, initialEnv = "prod", onTarget
       <div className="min-w-0 space-y-5">
         <QueryError queries={[apisQ, dsQ, compsQ, childrenQ, editor.detailQ]} />
 
-        {showNewModal && (
-          <NewApiPanel
-            value={newApi}
-            childrenAPIs={childrenAPIs}
-            datasources={datasources}
-            busy={editor.busy}
-            onChange={handleNewApiChange}
-            onSubmit={handleCreateDraft}
-            onClose={() => setShowNewModal(false)}
-          />
-        )}
+        <NewApiPanel
+          open={showNewModal}
+          value={newApi}
+          childrenAPIs={childrenAPIs}
+          datasources={datasources}
+          busy={editor.busy}
+          onChange={handleNewApiChange}
+          onSubmit={handleCreateDraft}
+          onClose={() => setShowNewModal(false)}
+        />
 
         {editor.banner && <div className="space-y-2">
           <NoticeBanner kind={editor.banner.kind} text={editor.banner.text} />
-          {editor.banner.retrySave && <button type="button" disabled={editor.busy || editor.saving} onClick={editor.handleSaveDraft} className={btnSecondaryCls}>{t("interaction.retrySave")}</button>}
+          {editor.banner.retrySave && <ActionButton variant="secondary" disabled={editor.busy || editor.saving} onClick={editor.handleSaveDraft}>{t("interaction.retrySave")}</ActionButton>}
         </div>}
 
         {editor.draftDef ? (

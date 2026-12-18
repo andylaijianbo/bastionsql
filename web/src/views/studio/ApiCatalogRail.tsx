@@ -21,7 +21,7 @@ export function ApiCatalogRail({ apis, activeId, filter, emptyMessage, onFilterC
       className="shadow-[var(--shadow-card)] flex h-fit flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
     >
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3.5 py-3">
-        <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+        <span className="text-sm font-semibold text-[var(--text-primary)]">
           {t("studio.catalogTitle")}
         </span>
         <button

@@ -10,7 +10,7 @@ export interface GuardrailPanelProps {
   activeId: string;
   onApplyComponent: (comp: ComponentRecord | undefined) => void;
   onDraftChange: (next: APIDefinitionPayload) => void;
-  onPurgeCache: () => void;
+  onPurgeCache: () => unknown;
 }
 
 export function GuardrailPanel({

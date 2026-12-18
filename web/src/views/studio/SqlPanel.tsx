@@ -42,7 +42,7 @@ export function SqlPanel({
       action={!http && !workflow &&
         <div className="flex items-center gap-2">
           <Badge tone="neutral">{dialect}</Badge>
-          <Badge tone="accent">{draftDef.api.dataSource || "unassigned"}</Badge>
+          <Badge tone="accent">{draftDef.api.dataSource || t("studio.noDataSource")}</Badge>
         </div>
       }
     >

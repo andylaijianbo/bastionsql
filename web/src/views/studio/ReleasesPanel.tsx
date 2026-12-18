@@ -7,7 +7,7 @@ import { parseUpstreamHeaders, productionTargets } from "../../api/promotion";
 import { useCan } from "../../components/permissions";
 import QueryError from "../../components/QueryError";
 import { api, errorMessage, isPromotionSource, type DatasourceItem, type APIDefinitionPayload, type ReleaseItem } from "../../api/client";
-import { Badge, CopyButton, EmptyState, Panel, NoticeBanner, btnPrimaryCls, btnSecondaryCls, inputCls, selectCls } from "../../components/ui";
+import { ActionButton, Badge, CopyButton, EmptyState, Panel, NoticeBanner, btnSecondaryCls, inputCls, selectCls } from "../../components/ui";
 import DefinitionDiff from "../../components/DefinitionDiff";
 
 export interface ReleasesPanelProps {
@@ -15,7 +15,7 @@ export interface ReleasesPanelProps {
   draft: APIDefinitionPayload;
   datasources: DatasourceItem[];
   busy: boolean;
-  onRollback: (releaseNo: number, environment: string) => void;
+  onRollback: (releaseNo: number, environment: string) => unknown;
 }
 
 function PromoteRelease({ release, datasources, onClose }: {
@@ -77,7 +77,7 @@ function PromoteRelease({ release, datasources, onClose }: {
       {error && <NoticeBanner kind="err" text={error} />}
       {candidateId && <NoticeBanner kind="ok" text={t("promotion.submitted", { id: candidateId })} />}
       <div className="flex gap-2">
-        {!candidateId && <button type="button" disabled={!ready || busy} onClick={() => void submit()} className={btnPrimaryCls}>{t("promotion.submit")}</button>}
+        {!candidateId && <ActionButton variant="primary" disabled={!ready || busy} onClick={() => void submit()}>{t("promotion.submit")}</ActionButton>}
         <button type="button" disabled={busy} onClick={onClose} className={btnSecondaryCls}>{t("common.close")}</button>
       </div>
     </div>
@@ -117,15 +117,14 @@ export function ReleasesPanel({ releases, draft, datasources, busy, onRollback }
                   {canPropose && rel.definition && isPromotionSource(rel.environment) &&
                     <button type="button" className={btnSecondaryCls} disabled={busy} onClick={() => setSelected(rel)}>{t("promotion.open")}</button>}
                   <CopyButton value={rel.definitionHash} />
-                  <button
-                    type="button"
+                  <ActionButton
                     disabled={busy}
                     onClick={() => onRollback(rel.releaseNo, rel.environment)}
-                    className={`${btnSecondaryCls} px-2 py-1 text-xs`}
+                    className="px-2 py-1"
                   >
                     <RotateCcw className="h-3 w-3" />
                     {t("studio.rollback")}
-                  </button>
+                  </ActionButton>
                 </div>
               </div>
             ))}

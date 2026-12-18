@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { CopyButton, Panel } from "../../components/ui";
+import { CopyButton, Panel, TabButton } from "../../components/ui";
 import type { DebugRunResult, ResultView } from "./types";
 
 export interface DebugResultsPanelProps {
@@ -10,34 +10,30 @@ export interface DebugResultsPanelProps {
 
 export function DebugResultsPanel({ result, view, onViewChange }: DebugResultsPanelProps) {
   const { t } = useTranslation();
+  const rowCount = Number(result.meta?.rowCount ?? result.data.length);
 
   return (
     <Panel
       title={t("studio.debugResults")}
       action={
         <div className="flex flex-wrap items-center gap-2">
-          <span className="tabular-nums font-mono text-xs text-[var(--text-muted)]">
-            {`rows=${String(result.meta?.rowCount ?? result.data.length)} | trace=${String(result.meta?.traceId ?? "-")}`}
+          <span className="tabular-nums text-xs text-[var(--text-muted)]">
+            {t("common.rowCount", { count: rowCount })}
           </span>
-          <div className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => onViewChange("table")}
-              className={`rounded px-2 py-0.5 font-medium ${
-                view === "table" ? "bg-[var(--bg-surface)] text-[var(--text-primary)]" : "text-[var(--text-muted)]"
-              }`}
-            >
+          <span className="font-mono text-xs text-[var(--text-muted)]">
+            {t("common.trace", { id: String(result.meta?.traceId ?? "-") })}
+          </span>
+          <div
+            role="tablist"
+            aria-label={t("studio.debugResults")}
+            className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-0.5"
+          >
+            <TabButton selected={view === "table"} onClick={() => onViewChange("table")} variant="segmented" size="sm">
               {t("studio.viewTable")}
-            </button>
-            <button
-              type="button"
-              onClick={() => onViewChange("json")}
-              className={`rounded px-2 py-0.5 font-medium ${
-                view === "json" ? "bg-[var(--bg-surface)] text-[var(--text-primary)]" : "text-[var(--text-muted)]"
-              }`}
-            >
+            </TabButton>
+            <TabButton selected={view === "json"} onClick={() => onViewChange("json")} variant="segmented" size="sm">
               {t("studio.viewJson")}
-            </button>
+            </TabButton>
           </div>
           <CopyButton value={JSON.stringify(result, null, 2)} />
         </div>

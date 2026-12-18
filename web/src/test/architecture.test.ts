@@ -153,8 +153,8 @@ describe("frontend architecture constraints", () => {
     await i18n.changeLanguage("en");
     try {
       expect(i18n.t("notices.revoked", { id: "cred-9" })).toBe("Revoked: cred-9");
-      expect(i18n.t("components.listTitle", { count: 0 })).toBe("Reusable API Components (0)");
-      expect(i18n.t("components.listTitle", { count: 2 })).toBe("Reusable API Components (2)");
+      expect(i18n.t("components.listTitle", { count: 0 })).toBe("Components (0)");
+      expect(i18n.t("components.listTitle", { count: 2 })).toBe("Components (2)");
       expect(i18n.t("catalogExt.deprecatedBadgeSunset", { prefix: i18n.t("catalogExt.sunsetPrefix"), date: "2027-01-01" }))
         .toBe("Deprecated (Sunset: 2027-01-01)");
       expect(i18n.t("iam.tabUsers")).toBe("Users & Tokens");
@@ -164,10 +164,10 @@ describe("frontend architecture constraints", () => {
       await i18n.changeLanguage("zh");
       expect(i18n.t("notices.revoked", { id: "cred-9" })).toBe("已吊销: cred-9");
       expect(i18n.t("workbench.maskedField", { mask: "email" })).toBe("脱敏 (email)");
-      expect(i18n.t("studioExt.tabParams", { count: 1 })).toBe("参数契约 (1)");
+      expect(i18n.t("studioExt.tabParams", { count: 1 })).toBe("参数 (1)");
       expect(i18n.t("iam.tabUsers")).toBe("用户与令牌");
       expect(i18n.t("iam.usersListTitle", { count: 2 })).toBe("用户与令牌 (2)");
-      expect(i18n.t("studioExt.paramsPanelTitle")).toBe("参数契约");
+      expect(i18n.t("studioExt.paramsPanelTitle")).toBe("参数");
     } finally {
       await i18n.changeLanguage("en");
     }

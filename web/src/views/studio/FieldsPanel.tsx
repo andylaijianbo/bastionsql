@@ -115,11 +115,7 @@ export function FieldsPanel({
           ))}
         </div>
       ) : (
-        <EmptyState
-          icon={<Table2 className="h-5 w-5" />}
-          title={t("common.noData")}
-          description={t("studio.noFieldsHint")}
-        />
+        <EmptyState icon={<Table2 className="h-5 w-5" />} title={t("studio.noFields")} />
       )}
     </Panel>
   );

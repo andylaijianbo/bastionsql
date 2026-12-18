@@ -1,13 +1,13 @@
 import { useTranslation } from "react-i18next";
 import type { APIDefinitionPayload } from "../../api/client";
-import { inputCls } from "../../components/ui";
+import { ActionButton, inputCls } from "../../components/ui";
 
 export interface CacheLifecycleSectionsProps {
   draftDef: APIDefinitionPayload;
   busy: boolean;
   activeId: string;
   onDraftChange: (next: APIDefinitionPayload) => void;
-  onPurgeCache: () => void;
+  onPurgeCache: () => unknown;
 }
 
 export function CacheLifecycleSections({
@@ -27,14 +27,9 @@ export function CacheLifecycleSections({
       {readOnly && <div className="border-t border-[var(--border-subtle)] pt-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[var(--text-secondary)]">{t("studioExt.cacheTitle")}</span>
-          <button
-            type="button"
-            disabled={busy || !activeId}
-            onClick={onPurgeCache}
-            className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-border)] disabled:opacity-50"
-          >
+          <ActionButton className="px-2.5 py-1" disabled={busy || !activeId} onClick={onPurgeCache}>
             {t("studioExt.purgeCacheBtn")}
-          </button>
+          </ActionButton>
         </div>
         <label className="mb-2 flex items-center gap-2 text-xs text-[var(--text-primary)]">
           <input

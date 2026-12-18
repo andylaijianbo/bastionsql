@@ -118,7 +118,7 @@ describe("StudioView draft save flow", () => {
     expect(sql).toHaveValue("SELECT 1 AS id, 2 AS quantity");
     await user.keyboard("{Control>}s{/Control}");
     await screen.findByText("Draft saved");
-    expect(screen.getByText("No unsaved changes")).toBeInTheDocument();
+    expect(screen.getByText("Saved")).toBeInTheDocument();
     expect(save.mock.calls.map(([, draft]) => draft.sql)).toEqual([
       "SELECT 1", "SELECT 1 AS id", "SELECT 1 AS id, 2 AS quantity",
     ]);
@@ -154,9 +154,10 @@ describe("StudioView debug run flow", () => {
 
     await user.click(screen.getByRole("button", { name: "Debug Run" }));
 
-    expect(await screen.findByText("Debug Execution Output")).toBeInTheDocument();
+    expect(await screen.findByText("Debug result")).toBeInTheDocument();
     expect(screen.getByText("Alice")).toBeInTheDocument();
-    expect(screen.getByText("rows=1 | trace=trace-abc")).toBeInTheDocument();
+    expect(screen.getByText("1 rows")).toBeInTheDocument();
+    expect(screen.getByText("Trace · trace-abc")).toBeInTheDocument();
 
     const call = fetchMock.mock.calls.find(([input]) => String(input) === "/api/v1/apis/demo-api/debug-run");
     expect(call).toBeDefined();
@@ -176,8 +177,8 @@ describe("StudioView debug run flow", () => {
     await renderLoadedStudio();
 
     await user.click(screen.getByRole("button", { name: "Debug Run" }));
-    await screen.findByText("Debug Execution Output");
-    await user.click(screen.getByRole("button", { name: "JSON" }));
+    await screen.findByText("Debug result");
+    await user.click(screen.getByRole("tab", { name: "JSON" }));
 
     expect(screen.getByText(/"traceId": "trace-abc"/)).toBeInTheDocument();
   });
@@ -187,7 +188,7 @@ describe("StudioView debug run flow", () => {
     const user = userEvent.setup();
     await renderLoadedStudio();
 
-    const paramsInput = screen.getByPlaceholderText(/Optional JSON params/);
+    const paramsInput = screen.getByPlaceholderText(/JSON params/);
     await user.clear(paramsInput);
     await user.type(paramsInput, "not-json");
 
@@ -222,15 +223,31 @@ describe("StudioView contract panels", () => {
     const user = userEvent.setup();
     await renderLoadedStudio();
 
-    expect(screen.getByText("Field Visibility & Masking Matrix")).toBeInTheDocument();
+    expect(screen.getByText("Fields & masking")).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "Parameters (0)" }));
     expect(screen.getByText("Parameters")).toBeInTheDocument();
-    expect(screen.getByText("No parameters declared yet.")).toBeInTheDocument();
+    expect(screen.getByText("No parameters yet.")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("tab", { name: "Orchestration & Guardrails" }));
-    expect(screen.getByText("OBO & Row-Level Isolation")).toBeInTheDocument();
-    expect(screen.getByText("Execution Guardrails")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(screen.getByText("Row-level isolation")).toBeInTheDocument();
+    expect(screen.getByText("Limits")).toBeInTheDocument();
+  });
+});
+
+describe("StudioView toolbar", () => {
+  it("makes Save Draft the only primary action while there are unsaved edits", async () => {
+    stubFetch(createStudioHandler());
+    const user = userEvent.setup();
+    await renderLoadedStudio();
+
+    expect(screen.getByRole("button", { name: "Propose Candidate" })).toHaveClass("bg-[var(--accent)]");
+    expect(screen.getByRole("button", { name: "Save Draft" })).not.toHaveClass("bg-[var(--accent)]");
+    expect(screen.getByRole("button", { name: "Start editing" })).toBeInTheDocument();
+
+    await user.type(screen.getByTestId("sql-editor"), " ");
+    expect(screen.getByRole("button", { name: "Save Draft" })).toHaveClass("bg-[var(--accent)]");
+    expect(screen.getByRole("button", { name: "Propose Candidate" })).not.toHaveClass("bg-[var(--accent)]");
   });
 });
 

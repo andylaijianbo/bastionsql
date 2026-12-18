@@ -9,7 +9,7 @@ export interface OrchestrationPanelProps {
   activeId: string;
   onApplyComponent: (comp: ComponentRecord | undefined) => void;
   onDraftChange: (next: APIDefinitionPayload) => void;
-  onPurgeCache: () => void;
+  onPurgeCache: () => unknown;
 }
 
 export function OrchestrationPanel(props: OrchestrationPanelProps) {

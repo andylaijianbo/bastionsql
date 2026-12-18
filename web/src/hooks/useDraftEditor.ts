@@ -207,8 +207,8 @@ export function useDraftEditor({ activeId, env, apis, datasources, localDrafts }
   });
 
   const handleSaveDraft = () => {
-    if (!draftDef || !activeId || qc.isMutating({ mutationKey: saveKey, exact: true })) return;
-    void runAction(async () => {
+    if (!draftDef || !activeId || qc.isMutating({ mutationKey: saveKey, exact: true })) return Promise.resolve(false);
+    return runAction(async () => {
       await save.mutateAsync({ id: activeId, env, definition: draftDef });
       setBanner({ kind: "ok", text: t(localDrafts.has(activeId) ? "interaction.savedEarlier" : "interaction.draftSaved") });
     }, true);
@@ -223,24 +223,24 @@ export function useDraftEditor({ activeId, env, apis, datasources, localDrafts }
     });
 
   const acquireLock = () => {
-    if (!activeId) return;
-    void runAction(async () => {
+    if (!activeId) return Promise.resolve(false);
+    return runAction(async () => {
       await api.acquireLock(activeId);
       await qc.invalidateQueries({ queryKey: queryKeys.apiDetail(activeId, env) });
     });
   };
 
   const releaseLock = () => {
-    if (!activeId) return;
-    void runAction(async () => {
+    if (!activeId) return Promise.resolve(false);
+    return runAction(async () => {
       await api.releaseLock(activeId);
       await qc.invalidateQueries({ queryKey: queryKeys.apiDetail(activeId, env) });
     });
   };
 
   const proposeCandidate = () => {
-    if (!draftDef || !activeId) return;
-    void runAction(async () => {
+    if (!draftDef || !activeId) return Promise.resolve(false);
+    return runAction(async () => {
       await api.proposeCandidate(activeId, env, draftDef);
       await qc.invalidateQueries({ queryKey: queryKeys.candidates });
       await qc.invalidateQueries({ queryKey: queryKeys.apiDetail(activeId, env) });
@@ -249,16 +249,16 @@ export function useDraftEditor({ activeId, env, apis, datasources, localDrafts }
   };
 
   const purgeCache = () => {
-    if (!activeId) return;
-    void runAction(async () => {
+    if (!activeId) return Promise.resolve(false);
+    return runAction(async () => {
       const res = await api.purgeAPICache(activeId);
       setBanner({ kind: "ok", text: t("notices.cachePurged", { purged: res.purged }) });
     });
   };
 
   const rollback = (releaseNo: number, environment: string) => {
-    if (!activeId) return;
-    void runAction(async () => {
+    if (!activeId) return Promise.resolve(false);
+    return runAction(async () => {
       await api.rollbackAPI(activeId, releaseNo, environment);
       await qc.invalidateQueries({ queryKey: queryKeys.apiDetail(activeId, env) });
       await qc.invalidateQueries({ queryKey: queryKeys.apis });

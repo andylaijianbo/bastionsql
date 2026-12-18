@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { Lock, Play, Save, Send, Unlock } from "lucide-react";
 import type { APIDefinitionPayload, EditLock, ReleaseEnvironment } from "../../api/client";
 import { EnvironmentOptions } from "../../components/EnvironmentSelect";
-import { Badge, MethodBadge, btnPrimaryCls, btnSecondaryCls, btnSuccessCls, selectCls } from "../../components/ui";
+import { ActionButton, Badge, MethodBadge, selectCls } from "../../components/ui";
 
 export interface StudioToolbarProps {
   draftDef: APIDefinitionPayload;
@@ -14,11 +14,11 @@ export interface StudioToolbarProps {
   releaseNo?: number;
   jsonParamsValid: boolean;
   onEnvChange: (env: ReleaseEnvironment) => void;
-  onAcquireLock: () => void;
-  onReleaseLock: () => void;
-  onSave: () => void;
-  onDebug: () => void;
-  onPropose: () => void;
+  onAcquireLock: () => unknown;
+  onReleaseLock: () => unknown;
+  onSave: () => unknown;
+  onDebug: () => unknown;
+  onPropose: () => unknown;
 }
 
 export function StudioToolbar({
@@ -38,6 +38,7 @@ export function StudioToolbar({
   onPropose,
 }: StudioToolbarProps) {
   const { t } = useTranslation();
+  const savePrimary = dirty;
 
   return (
     <div
@@ -54,13 +55,13 @@ export function StudioToolbar({
           </span>
           <Badge tone="neutral">{releaseNo ? `${env} · v${releaseNo}` : t("workbench.unpublished", { env })}</Badge>
           <Badge tone={dirty ? "warning" : "neutral"}>{t(saving ? "interaction.saving" : dirty ? "workbench.dirty" : "workbench.clean")}</Badge>
-          {lock ? (
-            <Badge tone="warning">
-              <Lock className="h-3 w-3" />
-              {t("studio.lockedBy")}: {lock.holderName} ({lock.holderId})
+          {lock && (
+            <Badge tone="warning" className="[&>svg]:shrink-0">
+              <span className="contents" title={lock.holderId}>
+                <Lock className="h-3 w-3" aria-hidden="true" />
+                {t("studio.lockedBy", { name: lock.holderName })}
+              </span>
             </Badge>
-          ) : (
-            <Badge tone="neutral">{t("studio.unlockedHint")}</Badge>
           )}
         </div>
       </div>
@@ -76,47 +77,44 @@ export function StudioToolbar({
         </select>
 
         {!lock ? (
-          <button type="button" disabled={busy} onClick={onAcquireLock} className={btnSecondaryCls}>
+          <ActionButton disabled={busy} onClick={onAcquireLock}>
             <Lock className="h-3.5 w-3.5" />
             {t("studio.lockAcquire")}
-          </button>
+          </ActionButton>
         ) : (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onReleaseLock}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3 py-1.5 text-xs font-medium text-[var(--warning-fg)]"
-          >
+          <ActionButton disabled={busy} onClick={onReleaseLock}>
             <Unlock className="h-3.5 w-3.5" />
             {t("studio.lockRelease")}
-          </button>
+          </ActionButton>
         )}
 
-        <button type="button" aria-keyshortcuts="Control+S Meta+S" disabled={busy} onClick={onSave} className={btnSecondaryCls}>
+        <ActionButton
+          variant={savePrimary ? "primary" : "secondary"}
+          aria-keyshortcuts="Control+S Meta+S"
+          disabled={busy}
+          onClick={onSave}
+        >
           <Save className="h-3.5 w-3.5" />
           {t("studio.saveDraft")}
-        </button>
+        </ActionButton>
 
-        <button
-          type="button"
+        <ActionButton
           disabled={busy || draftDef.api.kind === "sql-write" || !jsonParamsValid}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           onClick={onDebug}
-          className={btnPrimaryCls}
         >
           <Play className="h-3.5 w-3.5" />
           {t("studio.debugRun")}
-        </button>
+        </ActionButton>
 
-        <button
-          type="button"
+        <ActionButton
+          variant={savePrimary ? "secondary" : "primary"}
           disabled={busy}
           onClick={onPropose}
-          className={btnSuccessCls}
         >
           <Send className="h-3.5 w-3.5" />
           {t("studio.proposeCandidate")}
-        </button>
+        </ActionButton>
       </div>
     </div>
   );
