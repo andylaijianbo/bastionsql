@@ -108,7 +108,6 @@ type CompiledCatalog struct {
 	forceGen        atomic.Uint64
 	consumerCache   cacheMap[string, cachedConsumer]
 	bindingCache    cacheMap[bindingKey, *store.AccessBindingRecord]
-	openAPICache    cacheMap[apiEnvKey, []byte]
 	oboCache        cacheMap[string, *guardrails.OBOIdentity]
 	cancelSub       context.CancelFunc
 	subWG           sync.WaitGroup
@@ -168,11 +167,9 @@ func (c *CompiledCatalog) handleEvent(ev store.DomainEvent) {
 	case strings.HasPrefix(t, "consumer."), strings.HasPrefix(t, "credential."):
 		c.consumerCache.clear()
 		c.bindingCache.clear()
-		c.openAPICache.clear()
 		return
 	case strings.HasPrefix(t, "binding."):
 		c.bindingCache.clear()
-		c.openAPICache.clear()
 		if ev.APIID != "" && c.onInvalidateAPI != nil {
 			c.onInvalidateAPI(ev.APIID)
 		}
@@ -180,7 +177,6 @@ func (c *CompiledCatalog) handleEvent(ev store.DomainEvent) {
 	case strings.HasPrefix(t, "release."), strings.HasPrefix(t, "api."), strings.HasPrefix(t, "datasource."):
 		c.forceGen.Add(1)
 		c.snap.Store(nil)
-		c.openAPICache.clear()
 		if ev.APIID != "" && c.onInvalidateAPI != nil {
 			c.onInvalidateAPI(ev.APIID)
 		} else if c.onInvalidate != nil {
@@ -197,7 +193,6 @@ func (c *CompiledCatalog) Invalidate() {
 	c.snap.Store(nil)
 	c.consumerCache.clear()
 	c.bindingCache.clear()
-	c.openAPICache.clear()
 	c.oboCache.clear()
 	if c.onInvalidate != nil {
 		c.onInvalidate()
@@ -415,35 +410,6 @@ func (c *CompiledCatalog) GetBindingCached(ctx context.Context, consumerID, apiI
 	}
 	c.bindingCache.set(key, b, now, seq, gen)
 	return b, nil
-}
-
-func (c *CompiledCatalog) GetOrBuildOpenAPI(ctx context.Context, env, consumerID string, builder func([]*CompiledRoute) ([]byte, error)) ([]byte, error) {
-	if env = environment.Normalize(env); !environment.Valid(env) {
-		env = environment.Prod
-	}
-	s, err := c.snapshot(ctx)
-	if err != nil {
-		return nil, err
-	}
-	key, now, seq, gen := apiEnvKey{env: env, apiID: consumerID}, time.Now().UnixNano(), c.storeSeq(), c.forceGen.Load()
-	if payload, ok := c.openAPICache.get(key, now, seq, gen); ok {
-		return payload, nil
-	}
-	routes := s.routes
-	if env != "" {
-		routes = make([]*CompiledRoute, 0, len(s.routes))
-		for _, rt := range s.routes {
-			if rt.Environment == env {
-				routes = append(routes, rt)
-			}
-		}
-	}
-	payload, err := builder(routes)
-	if err != nil {
-		return nil, err
-	}
-	c.openAPICache.set(key, payload, now, seq, gen)
-	return payload, nil
 }
 
 func (c *CompiledCatalog) GetOBOAuthorCached(tokenHash string) (*guardrails.OBOIdentity, bool) {

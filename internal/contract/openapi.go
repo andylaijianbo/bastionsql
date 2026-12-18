@@ -11,6 +11,11 @@ import (
 	"github.com/pb33f/libopenapi"
 )
 
+const (
+	HeaderIdempotencyKey = "Idempotency-Key"
+	HeaderApprovalTicket = "X-Approval-Ticket"
+)
+
 var colonSegRe = regexp.MustCompile(`/:([A-Za-z_][A-Za-z0-9_]*)`)
 
 func BuildConsumerOpenAPI(serverURL string, contracts []EffectiveContract) ([]byte, error) {
@@ -87,7 +92,9 @@ func buildOperationSpec(c EffectiveContract) map[string]any {
 		oapiParams = append(oapiParams, oapiParam("X-Delegated-User-Token", "header", ir.Agentic.OBORequired, strSchema))
 	}
 	if ir.Kind == KindSQLWrite {
-		oapiParams = append(oapiParams, oapiParam("Idempotency-Key", "header", true, strSchema))
+		ticket := oapiParam(HeaderApprovalTicket, "header", false, strSchema)
+		ticket["description"] = "Required when the estimated affected row count exceeds the batch threshold."
+		oapiParams = append(oapiParams, oapiParam(HeaderIdempotencyKey, "header", true, strSchema), ticket)
 	}
 	if ir.Pagination != nil && strings.EqualFold(ir.Pagination.Mode, "keyset") {
 		oapiParams = append(oapiParams, oapiParam("cursor", "query", false, strSchema), oapiParam("pageSize", "query", false, map[string]any{"type": "integer"}))

@@ -51,18 +51,26 @@ func (h *Handler) Mount(r chi.Router) {
 	r.HandleFunc("/svc/*", h.handleInvoke)
 }
 
-func (h *Handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
+// Discovery and OpenAPI must project current grants on every request.
+// Routes and bindings are cached independently of the request origin.
+func (h *Handler) discover(r *http.Request, env string) (string, []contract.EffectiveContract, error) {
 	cons, err := h.execSvc.AuthorizeConsumer(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy))
 	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
+		return "", nil, err
 	}
-	routes, err := h.execSvc.Catalog().Routes(r.Context(), strings.TrimSpace(r.URL.Query().Get("env")))
+	routes, err := h.execSvc.Catalog().Routes(r.Context(), env)
+	if err != nil {
+		return "", nil, err
+	}
+	return cons.ID, h.filterBoundContracts(r.Context(), cons.ID, routes), nil
+}
+
+func (h *Handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
+	id, contracts, err := h.discover(r, r.URL.Query().Get("env"))
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	contracts := h.filterBoundContracts(r.Context(), cons.ID, routes)
 	items := make([]map[string]any, 0, len(contracts))
 	for _, c := range contracts {
 		items = append(items, map[string]any{
@@ -71,11 +79,15 @@ func (h *Handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
 			"environment": c.Environment, "toolset": c.IR.Toolset,
 		})
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"consumerId": cons.ID, "apis": items})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"consumerId": id, "apis": items})
 }
 
 func (h *Handler) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
-	cons, err := h.execSvc.AuthorizeConsumer(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy))
+	env := r.URL.Query().Get("env")
+	if !environment.Valid(env) {
+		env = environment.Prod
+	}
+	_, contracts, err := h.discover(r, env)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -88,9 +100,7 @@ func (h *Handler) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		baseURL = scheme + "://" + r.Host
 	}
-	raw, err := h.execSvc.Catalog().GetOrBuildOpenAPI(r.Context(), strings.TrimSpace(r.URL.Query().Get("env")), cons.ID, func(routes []*engine.CompiledRoute) ([]byte, error) {
-		return contract.BuildConsumerOpenAPI(baseURL, h.filterBoundContracts(r.Context(), cons.ID, routes))
-	})
+	raw, err := contract.BuildConsumerOpenAPI(baseURL, contracts)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -143,7 +153,7 @@ func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 		ExpectedRelease: r.Header.Get("X-Bastion-Expected-Release"), ExpectedConsumer: r.Header.Get("X-Bastion-Expected-Consumer"),
 		CompiledRouteOverride: route, Params: inputParams,
 		RequestedFields: requestedFields, DelegatedUserToken: r.Header.Get("X-Delegated-User-Token"),
-		IdempotencyKey: r.Header.Get("Idempotency-Key"), ApprovalTicketID: r.Header.Get("X-Approval-Ticket"),
+		IdempotencyKey: r.Header.Get(contract.HeaderIdempotencyKey), ApprovalTicketID: r.Header.Get(contract.HeaderApprovalTicket),
 		AgentSessionID: r.Header.Get("X-Agent-Session-Id"), ClientIP: clientIP,
 		Cursor: q.Get("cursor"), PageSize: pageSize, MaxResponseBytes: maxRespBytes, Mode: mode,
 	})

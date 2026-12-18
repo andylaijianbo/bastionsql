@@ -64,3 +64,38 @@ func TestCapabilityIRAndConsumerScopedOpenAPI31(t *testing.T) {
 		t.Fatalf("expected openapi 3.1.0, got %v", parsed["openapi"])
 	}
 }
+
+func TestConsumerWriteHeaders(t *testing.T) {
+	raw, err := contract.BuildConsumerOpenAPI("https://example.org", []contract.EffectiveContract{
+		{IR: &contract.CapabilityIR{Path: "/orders", Method: "GET", Kind: contract.KindSQLRead, ToolName: "read"}},
+		{IR: &contract.CapabilityIR{Path: "/orders", Method: "POST", Kind: contract.KindSQLWrite, ToolName: "write"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Parameters []struct {
+				Name, In string
+				Required bool
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"get", "post"} {
+		headers := map[string]bool{}
+		for _, p := range doc.Paths["/orders"][method].Parameters {
+			if p.In == "header" {
+				headers[p.Name] = p.Required
+			}
+		}
+		ticketRequired, hasTicket := headers["X-Approval-Ticket"]
+		idemRequired, hasIdem := headers["Idempotency-Key"]
+		write := method == "post"
+		if hasTicket != write || ticketRequired || hasIdem != write || idemRequired != write {
+			t.Errorf("%s headers: %v", method, headers)
+		}
+	}
+}

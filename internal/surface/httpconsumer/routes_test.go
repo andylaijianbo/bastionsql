@@ -28,7 +28,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func setupConsumerHTTPFixture(t *testing.T) (chi.Router, string, string, string, string) {
+func setupConsumerHTTPFixture(t *testing.T, serverURL string) (chi.Router, string, string, string, string) {
 	t.Helper()
 	ctx := context.Background()
 	kr, _ := crypto.NewKeyRing("k1", []byte("http-consumer-secret-32-bytes!!!"))
@@ -122,7 +122,7 @@ func setupConsumerHTTPFixture(t *testing.T) (chi.Router, string, string, string,
 	_ = st.CreateConsumerCredential(ctx, store.ConsumerCredentialRecord{ID: "cc-2", ConsumerID: "demo-orders-reader", Name: "k2", Prefix: "bsql_c_ord", SecretHash: hash.SHA256Hex([]byte(readerSecret))})
 	_ = st.UpsertBinding(ctx, store.AccessBindingRecord{ID: "b-3", ConsumerID: "demo-orders-reader", APIID: "commerce-orders", Environment: "prod", AllowedFields: []string{"order_id", "status", "amount"}, RateLimitPerMin: 120, ApprovedBy: "admin"})
 
-	h, err := httpconsumer.NewHandler(ctx, st, execSvc, "http://127.0.0.1:4174")
+	h, err := httpconsumer.NewHandler(ctx, st, execSvc, serverURL)
 	if err != nil {
 		t.Fatalf("httpconsumer.NewHandler: %v", err)
 	}
@@ -132,7 +132,7 @@ func setupConsumerHTTPFixture(t *testing.T) (chi.Router, string, string, string,
 }
 
 func TestHTTPConsumerKeysetOpenAPIOBOAndBoundaries(t *testing.T) {
-	r, fullSecret, readerSecret, aliceTok, bobTok := setupConsumerHTTPFixture(t)
+	r, fullSecret, readerSecret, aliceTok, bobTok := setupConsumerHTTPFixture(t, "http://127.0.0.1:4174")
 
 	// 1. Keyset pagination + Denied field hidden
 	req1 := httptest.NewRequest(http.MethodGet, "/svc/v1/orders?status=paid", nil)
@@ -267,5 +267,19 @@ func TestHTTPConsumerKeysetOpenAPIOBOAndBoundaries(t *testing.T) {
 	_ = gr.Close()
 	if !strings.Contains(string(plain), "us-west") {
 		t.Fatalf("decompressed gzip payload missing expected data: %s", string(plain))
+	}
+}
+
+func TestOpenAPIServerFollowsRequestOrigin(t *testing.T) {
+	router, _, secret, _, _ := setupConsumerHTTPFixture(t, "")
+	for _, origin := range []string{"http://one.example", "https://two.example", "http://one.example"} {
+		req := httptest.NewRequest(http.MethodGet, origin+"/svc/_openapi", nil)
+		req.Header.Set("Authorization", "Bearer "+secret)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		var doc struct{ Servers []struct{ URL string } }
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil || len(doc.Servers) != 1 || doc.Servers[0].URL != origin+"/svc" {
+			t.Fatalf("origin %s: servers=%v err=%v", origin, doc.Servers, err)
+		}
 	}
 }
