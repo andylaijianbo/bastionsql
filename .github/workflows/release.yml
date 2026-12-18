@@ -29,8 +29,14 @@ jobs:
 
       - name: Verify go.mod and go.sum are tidy
         run: |
-          go vet ./...
+          go mod tidy
           git diff --exit-code go.mod go.sum
+
+      # A tag is released only from code that passes the same checks as `make`.
+      - name: Build web assets and run checks
+        run: |
+          make web
+          make fmt-check vet test
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6

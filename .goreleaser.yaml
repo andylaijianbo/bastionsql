@@ -4,8 +4,10 @@ project_name: bastionsql
 
 before:
   hooks:
+    # Same steps as `make web`.
     - npm --prefix web ci
     - npm --prefix web run typecheck
+    - npm --prefix web test
     - npm --prefix web run build
 
 builds:
@@ -14,6 +16,11 @@ builds:
     binary: bastionsql
     env:
       - CGO_ENABLED=0
+    # Match `make build`, the Dockerfile and CI: no local paths in binaries,
+    # reproducible file times.
+    flags:
+      - -trimpath
+    mod_timestamp: "{{ .CommitTimestamp }}"
     goos:
       - linux
       - darwin
