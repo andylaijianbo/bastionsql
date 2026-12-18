@@ -43,7 +43,7 @@ func ResolveOBOWithOIDC(ctx context.Context, st store.Store, cfg *contract.Agent
 	}
 	acc, err := st.AuthenticateAuthorByTokenHash(ctx, authn.HashToken(tok))
 	if err != nil {
-		return nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Verify delegated user token: %v", err))
+		return nil, berr.Internal(berr.CodeExecutionFailed, "Verify delegated user token", err)
 	}
 	if acc == nil {
 		return nil, berr.New(berr.CodeOBORequired, "Delegated user token is invalid, expired, or revoked")

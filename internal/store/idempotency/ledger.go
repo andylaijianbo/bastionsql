@@ -99,7 +99,7 @@ func (l *Ledger) Claim(ctx context.Context, req ClaimRequest) (ClaimResult, erro
 	defer l.lockSQLite()()
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
-		return ClaimResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Begin idempotency claim: %v", err), map[string]any{"retry": true})
+		return ClaimResult{}, berr.Internal(berr.CodeDatasourceUnavailable, "Begin idempotency claim", err, map[string]any{"retry": true})
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -110,7 +110,7 @@ func (l *Ledger) Claim(ctx context.Context, req ClaimRequest) (ClaimResult, erro
 		VALUES (?, ?, ?, ?, 'IN_FLIGHT', ?, ?, ?, ?) ON CONFLICT (datasource_id, api_id, idempotency_key) DO NOTHING
 	`), req.DatasourceID, req.APIID, req.Key, req.Fingerprint, req.LeaseOwner, l.timeArg(exp), l.timeArg(now), l.timeArg(now))
 	if err != nil {
-		return ClaimResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Insert idempotency lease: %v", err))
+		return ClaimResult{}, berr.Internal(berr.CodeExecutionFailed, "Insert idempotency lease", err)
 	}
 	if n, _ := res.RowsAffected(); n == 1 {
 		return ClaimResult{Status: ClaimAcquired}, tx.Commit()

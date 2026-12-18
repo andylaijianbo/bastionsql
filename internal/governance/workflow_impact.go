@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
+	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
@@ -62,7 +63,7 @@ func (s *Service) checkAffectedWorkflows(ctx context.Context, c *store.Candidate
 		return nil, err
 	}
 	if base == nil {
-		return nil, fmt.Errorf("missing base release %s v%d", c.APIID, c.BaseReleaseNo)
+		return nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Base release %s v%d is unavailable", c.APIID, c.BaseReleaseNo))
 	}
 	_, old, err := contract.CompileStored(base.APIID, base.DefinitionJSON)
 	if err != nil {
@@ -156,7 +157,7 @@ func (s *Service) releasedAcceptanceCases(ctx context.Context, r store.ReleaseRe
 		return nil, "", err
 	}
 	if a == nil {
-		return nil, "", fmt.Errorf("missing workflow API %s", r.APIID)
+		return nil, "", berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Workflow API %s is unavailable", r.APIID))
 	}
 	cases, err := parseAcceptanceCases(a.AcceptanceCases)
 	return cases, "api", err

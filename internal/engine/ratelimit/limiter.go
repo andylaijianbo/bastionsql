@@ -128,7 +128,7 @@ func (l *Limiter) AllowWithInfo(ctx context.Context, scopeKey string, limitPerMi
 	resetUnix := ((nowUnix / 60) + 1) * 60
 	count, err := l.counter.Increment(ctx, scopeKey, 60)
 	if err != nil {
-		return QuotaInfo{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Shared rate limit check failed: %v", err))
+		return QuotaInfo{}, berr.Internal(berr.CodeExecutionFailed, "Shared rate limit check failed", err)
 	}
 	remaining := limitPerMin - count
 	if remaining < 0 {

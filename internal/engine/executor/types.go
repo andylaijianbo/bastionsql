@@ -89,7 +89,7 @@ func resolveSQLTarget(ctx context.Context, ds *datasource.Registry, an *sqlast.A
 	if dialect == "" || dsEnv == "" {
 		rec, gErr := ds.GetMetadata(ctx, dsID)
 		if gErr != nil {
-			return "", "", "", berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to load datasource %q: %v", dsID, gErr), map[string]any{"retry": true})
+			return "", "", "", berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to load datasource %q", dsID), gErr, map[string]any{"retry": true})
 		}
 		if rec == nil {
 			return "", "", "", berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q not found", dsID))

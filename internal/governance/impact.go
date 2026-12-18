@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
+	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
@@ -68,7 +69,7 @@ func (s *Service) CandidateImpact(ctx context.Context, id string) (*ImpactReport
 			return nil, err
 		}
 		if base == nil {
-			return nil, fmt.Errorf("base release %d is unavailable", cand.BaseReleaseNo)
+			return nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Base release %d is unavailable", cand.BaseReleaseNo))
 		}
 		_, before, err := contract.CompileStored(cand.APIID, base.DefinitionJSON)
 		if err != nil {

@@ -24,7 +24,7 @@ func (h *Handler) resolveAuth(r *http.Request) (*store.AccountRecord, *store.Ses
 		}
 		acc, err := h.store.AuthenticateAuthorByTokenHash(r.Context(), authn.HashToken(tok))
 		if err != nil {
-			return nil, nil, berr.New(berr.CodeExecutionFailed, err.Error())
+			return nil, nil, berr.Internal(berr.CodeExecutionFailed, "Authenticate author token", err)
 		}
 		if !acc.IsActive() {
 			return nil, nil, berr.New(berr.CodeUnauthenticated, "Invalid, disabled, or expired author token")
@@ -37,7 +37,7 @@ func (h *Handler) resolveAuth(r *http.Request) (*store.AccountRecord, *store.Ses
 	}
 	sess, err := h.store.GetSession(r.Context(), cookie.Value)
 	if err != nil {
-		return nil, nil, berr.New(berr.CodeExecutionFailed, err.Error())
+		return nil, nil, berr.Internal(berr.CodeExecutionFailed, "Load session", err)
 	}
 	if sess == nil {
 		return nil, nil, berr.New(berr.CodeUnauthenticated, "Session expired or invalid")
@@ -50,7 +50,7 @@ func (h *Handler) resolveAuth(r *http.Request) (*store.AccountRecord, *store.Ses
 	}
 	acc, err := h.store.GetAccount(r.Context(), sess.AccountID)
 	if err != nil {
-		return nil, nil, berr.New(berr.CodeExecutionFailed, err.Error())
+		return nil, nil, berr.Internal(berr.CodeExecutionFailed, "Load account", err)
 	}
 	if !acc.IsActive() {
 		return nil, nil, berr.New(berr.CodeUnauthenticated, "Account unavailable")

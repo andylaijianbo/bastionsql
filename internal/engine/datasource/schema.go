@@ -46,7 +46,14 @@ func (r *Registry) TestConnection(ctx context.Context, dsID string) (res Connect
 		}
 	}()
 	fail := func(err error) ConnectionTestResult {
-		return ConnectionTestResult{OK: false, LatencyMs: time.Since(start).Milliseconds(), Error: err.Error()}
+		msg := err.Error()
+		if be, ok := berr.AsBastionError(err); ok && be.Cause != nil {
+			// TestConnection is a control-plane diagnostic for datasource
+			// authors, so it still reports the cause that structured API
+			// responses keep off the wire.
+			msg = be.Message + ": " + be.Cause.Error()
+		}
+		return ConnectionTestResult{OK: false, LatencyMs: time.Since(start).Milliseconds(), Error: msg}
 	}
 	rec, connCfg, err := r.store.GetDatasource(ctx, dsID)
 	if err != nil {
@@ -130,7 +137,7 @@ func (r *Registry) IntrospectSchema(ctx context.Context, dsID string) (SchemaRes
 	}
 	rows, err := db.QueryContext(qCtx, q)
 	if err != nil {
-		return SchemaResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("%s schema introspection failed: %v", outDialect, err))
+		return SchemaResult{}, berr.Internal(berr.CodeExecutionFailed, fmt.Sprintf("%s schema introspection failed", outDialect), err)
 	}
 	defer func() { _ = rows.Close() }()
 	grouped, order := map[string]*SchemaTable{}, []string(nil)
@@ -169,7 +176,7 @@ func (r *Registry) introspectSQLite(ctx context.Context, dsID string, conn store
 	}
 	tblRows, err := query(ctx, `SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name ASC`)
 	if err != nil {
-		return SchemaResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("SQLite schema introspection failed: %v", err))
+		return SchemaResult{}, berr.Internal(berr.CodeExecutionFailed, "SQLite schema introspection failed", err)
 	}
 	var names []string
 	for tblRows.Next() {

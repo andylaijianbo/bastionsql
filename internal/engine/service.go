@@ -176,7 +176,7 @@ func (s *ExecutionService) AuthenticateConsumer(ctx context.Context, bearerToken
 	}
 	cons, err := s.catalog.AuthenticateConsumerCached(ctx, authn.HashToken(tok))
 	if err != nil {
-		return nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Authenticate consumer: %v", err))
+		return nil, berr.Internal(berr.CodeExecutionFailed, "Authenticate consumer", err)
 	}
 	if cons == nil {
 		return nil, berr.New(berr.CodeUnauthenticated, "Invalid, expired, or revoked consumer credential")
@@ -400,7 +400,7 @@ func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (
 	if req.DefinitionOverride != nil {
 		def = *req.DefinitionOverride
 	} else if rel, err := s.store.GetActiveRelease(ctx, req.APIID, env); err != nil {
-		return ConsumeResponse{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Load release for debug: %v", err))
+		return ConsumeResponse{}, berr.Internal(berr.CodeExecutionFailed, "Load release for debug", err)
 	} else if rel == nil {
 		return ConsumeResponse{}, berr.New(berr.CodeNotFound, fmt.Sprintf("No active release for API %q in %q", req.APIID, env))
 	} else if def, err = contract.DecodeStored(req.APIID, rel.DefinitionJSON); err != nil {
@@ -552,7 +552,7 @@ func (s *ExecutionService) resolveConsumerAndCheckCIDR(ctx context.Context, req 
 	}
 	cc, err := s.catalog.AuthenticateConsumerDetailCached(ctx, authn.HashToken(tok))
 	if err != nil {
-		return nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Authenticate consumer: %v", err))
+		return nil, berr.Internal(berr.CodeExecutionFailed, "Authenticate consumer", err)
 	}
 	if cc.Consumer == nil {
 		return nil, berr.New(berr.CodeUnauthenticated, "Invalid, expired, or revoked consumer credential")
@@ -571,7 +571,7 @@ func (s *ExecutionService) resolveRelease(ctx context.Context, req ConsumeReques
 	}
 	compiled, err := s.catalog.GetByAPIEnv(ctx, req.APIID, env)
 	if err != nil {
-		return nil, nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Load active release: %v", err))
+		return nil, nil, berr.Internal(berr.CodeExecutionFailed, "Load active release", err)
 	}
 	if compiled != nil {
 		return compiled.Release, compiled, nil
@@ -584,7 +584,7 @@ func (s *ExecutionService) resolveBinding(ctx context.Context, req ConsumeReques
 	}
 	b, err := s.catalog.GetBindingCached(ctx, consumerID, req.APIID, env)
 	if err != nil {
-		return nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Load access binding: %v", err))
+		return nil, berr.Internal(berr.CodeExecutionFailed, "Load access binding", err)
 	}
 	return b, nil
 }

@@ -47,20 +47,20 @@ func (r *Registry) EstimateWriteRows(ctx context.Context, dsID, driverSQL string
 	if dialect == "postgresql" {
 		tx, err := db.BeginTx(qCtx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
-			return 0, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Open PG EXPLAIN tx: %v", err), map[string]any{"retry": true})
+			return 0, berr.Internal(berr.CodeDatasourceUnavailable, "Open PostgreSQL EXPLAIN transaction", err, map[string]any{"retry": true})
 		}
 		defer func() { _ = tx.Rollback() }()
 		_, _ = tx.ExecContext(qCtx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs))
 		var rawPlan string
 		if err := tx.QueryRowContext(qCtx, "EXPLAIN (FORMAT JSON) "+cleanSQL, driverArgs...).Scan(&rawPlan); err != nil {
-			return 0, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("PG EXPLAIN failed: %v", err))
+			return 0, berr.Internal(berr.CodeExecutionFailed, "PostgreSQL EXPLAIN failed", err)
 		}
 		_ = tx.Commit()
 		return extractPGPlanRows(rawPlan), nil
 	}
 	var rawPlan string
 	if err := db.QueryRowContext(qCtx, "EXPLAIN FORMAT=JSON "+cleanSQL, driverArgs...).Scan(&rawPlan); err != nil {
-		return 0, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("MySQL EXPLAIN failed: %v", err))
+		return 0, berr.Internal(berr.CodeExecutionFailed, "MySQL EXPLAIN failed", err)
 	}
 	return extractMySQLRows(rawPlan), nil
 }
@@ -113,12 +113,12 @@ func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string
 
 	tx, err := db.BeginTx(qCtx, nil)
 	if err != nil {
-		return WriteResult{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Open write tx: %v", err), map[string]any{"retry": true})
+		return WriteResult{}, berr.Internal(berr.CodeDatasourceUnavailable, "Open write transaction", err, map[string]any{"retry": true})
 	}
 	defer func() { _ = tx.Rollback() }()
 	if dialect == "postgresql" {
 		if _, err := tx.ExecContext(qCtx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs)); err != nil {
-			return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Set write statement_timeout: %v", err))
+			return WriteResult{}, berr.Internal(berr.CodeExecutionFailed, "Set write statement_timeout", err)
 		}
 	} else if dialect == "mysql" {
 		_, _ = tx.ExecContext(qCtx, fmt.Sprintf(`SET SESSION max_execution_time = %d`, timeoutMs))
@@ -159,7 +159,7 @@ func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string
 			affected, maxAffectedRows), map[string]any{"affectedRows": rowCount, "maxAffectedRows": maxAffectedRows})
 	}
 	if err := tx.Commit(); err != nil {
-		return WriteResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Commit write tx: %v", err)).WithCause(err)
+		return WriteResult{}, berr.Internal(berr.CodeExecutionFailed, "Commit write transaction", err)
 	}
 	if outRows == nil {
 		outRows = []map[string]any{}

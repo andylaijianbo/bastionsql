@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,16 +106,17 @@ func (r *Runner) Transform(ctx context.Context, script string, payload any, time
 
 	dir, err := os.MkdirTemp("", "bastion-py-*")
 	if err != nil {
-		return Result{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("create python sandbox dir: %v", err))
+		return Result{}, berr.Internal(berr.CodeExecutionFailed, "Create python sandbox directory", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	scriptPath := filepath.Join(dir, "transform.py")
 	if err := os.WriteFile(scriptPath, []byte(script), 0o400); err != nil {
-		return Result{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("write python transform: %v", err))
+		return Result{}, berr.Internal(berr.CodeExecutionFailed, "Write python transform script", err)
 	}
 	input, err := json.Marshal(payload)
 	if err != nil {
-		return Result{}, berr.New(berr.CodeValidationFailed, fmt.Sprintf("encode python transform input: %v", err))
+		slog.Warn("encode python transform input", "error", err)
+		return Result{}, berr.Internal(berr.CodeValidationFailed, "Encode python transform input", err)
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, timeout+timeoutGrace)

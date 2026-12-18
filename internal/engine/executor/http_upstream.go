@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -127,7 +128,8 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, method, parsedURL.String(), bodyReader)
 	if err != nil {
-		return ExecutionOutcome{}, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Build upstream request: %v", err))
+		slog.Warn("build upstream request", "error", err)
+		return ExecutionOutcome{}, berr.Internal(berr.CodeValidationFailed, "Invalid upstream request", err)
 	}
 	for k, v := range up.Headers {
 		req.Header.Set(k, v)
@@ -149,14 +151,14 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 		if reqCtx.Err() != nil {
 			return ExecutionOutcome{}, berr.New(berr.CodeTimeout, fmt.Sprintf("Upstream HTTP call timed out after %d ms", timeoutMs), map[string]any{"retry": true})
 		}
-		return ExecutionOutcome{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Upstream HTTP request failed: %v", err))
+		return ExecutionOutcome{}, berr.Internal(berr.CodeExecutionFailed, "Upstream HTTP request failed", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamResponseBytes+1))
 	if err != nil {
 		cbHandled = true
 		e.cb.RecordFailure(cbKey)
-		return ExecutionOutcome{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Read upstream response: %v", err))
+		return ExecutionOutcome{}, berr.Internal(berr.CodeExecutionFailed, "Read upstream response failed", err)
 	}
 	if len(bodyBytes) > maxUpstreamResponseBytes {
 		return ExecutionOutcome{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Upstream response exceeded %d byte limit", maxUpstreamResponseBytes))

@@ -1,10 +1,29 @@
 package errors
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 )
+
+func TestInternalKeepsCauseOffTheWire(t *testing.T) {
+	cause := errors.New("dial tcp 10.0.0.5:5432: connection refused")
+	be := Internal(CodeDatasourceUnavailable, "Data source is unavailable", cause, map[string]any{"retry": true})
+	if be.Code != CodeDatasourceUnavailable || be.HTTPStatus != http.StatusServiceUnavailable || !be.Retryable {
+		t.Fatalf("unexpected BastionError fields: %+v", be)
+	}
+	if be.Message != "Data source is unavailable" {
+		t.Fatalf("Message = %q, want the fixed client-safe message", be.Message)
+	}
+	if be.Cause != cause || !errors.Is(be, cause) {
+		t.Fatalf("Cause not attached: %v", be.Cause)
+	}
+	if strings.Contains(be.Error(), "10.0.0.5") {
+		t.Fatalf("Error() leaked the cause: %q", be.Error())
+	}
+}
 
 func TestErrorsAndStatusMapping(t *testing.T) {
 	cases := []struct {

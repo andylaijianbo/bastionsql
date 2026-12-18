@@ -41,6 +41,11 @@ func TestIsUncertainWriteError(t *testing.T) {
 		{"mysql duplicate entry", &mysql.MySQLError{Number: 1062}, false},
 		{"bastion timeout", berr.New(berr.CodeTimeout, "timeout"), true},
 		{"bastion validation", berr.New(berr.CodeValidationFailed, "bad input"), false},
+		{
+			"bastion datasource unavailable with transport cause",
+			berr.Internal(berr.CodeDatasourceUnavailable, "Open write transaction", context.DeadlineExceeded),
+			false,
+		},
 		{"bastion sql rejected", berr.New(berr.CodeSQLRejected, "rejected"), false},
 		{"bastion execution without cause", berr.New(berr.CodeExecutionFailed, "commit failed"), true},
 		{

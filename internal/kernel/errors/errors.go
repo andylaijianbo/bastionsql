@@ -85,6 +85,14 @@ func New(code, message string, details ...map[string]any) *BastionError {
 	return &BastionError{Code: code, Message: message, HTTPStatus: StatusFor(code), Retryable: retryable, Details: det}
 }
 
+// Internal builds a server-side failure with a fixed, client-safe message.
+// The message is what API and MCP clients receive; cause carries the driver,
+// network or store detail for operators and is never serialized into the
+// response (httpx.WriteError logs the cause of 5xx responses).
+func Internal(code, message string, cause error, details ...map[string]any) *BastionError {
+	return New(code, message, details...).WithCause(cause)
+}
+
 func (e *BastionError) WithCause(err error) *BastionError {
 	if e != nil {
 		e.Cause = err

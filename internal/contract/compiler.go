@@ -47,7 +47,7 @@ func CompileStored(apiID string, raw []byte) (APIDefinition, *CapabilityIR, erro
 func DecodeStored(apiID string, raw []byte) (APIDefinition, error) {
 	var def APIDefinition
 	if err := json.Unmarshal(raw, &def); err != nil {
-		return def, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Corrupt stored definition for %s: %v", apiID, err))
+		return def, berr.Internal(berr.CodeExecutionFailed, fmt.Sprintf("Corrupt stored definition for %s", apiID), err)
 	}
 	return def, nil
 }

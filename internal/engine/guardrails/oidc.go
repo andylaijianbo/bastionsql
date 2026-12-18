@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"strings"
@@ -132,7 +133,8 @@ func (v *OIDCVerifier) VerifyToken(ctx context.Context, rawJWT string) (*OBOIden
 	signingInput := []byte(parts[0] + "." + parts[1])
 	pubKeys, err := v.lookupKeys(ctx, hdr.Kid)
 	if err != nil {
-		return nil, berr.New(berr.CodeOBORequired, fmt.Sprintf("Load OIDC JWKS: %v", err))
+		slog.Warn("load OIDC JWKS", "error", err)
+		return nil, berr.Internal(berr.CodeOBORequired, "OIDC signing keys are unavailable", err)
 	}
 	verified := false
 	for _, pub := range pubKeys {

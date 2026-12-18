@@ -262,12 +262,12 @@ func (s *Service) getCandidateOrErr(ctx context.Context, candID string) (*store.
 	return cand, nil
 }
 
-func requireHumanLifecycle(via, action string, ok bool, roleErr string) error {
+func requireHumanLifecycle(via, action string, ok bool, roleMsg string) error {
 	if via == ViaMCPAuthor {
 		return berr.New(berr.CodeForbidden, fmt.Sprintf("AI authoring tools (/mcp-author) cannot %s releases", action))
 	}
 	if !ok {
-		return berr.New(berr.CodeForbidden, roleErr)
+		return berr.New(berr.CodeForbidden, roleMsg)
 	}
 	return nil
 }

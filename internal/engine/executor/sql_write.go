@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"strings"
 	"time"
@@ -143,7 +144,8 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 	if claim.Status == idempotency.ClaimCompleted {
 		var replayed ExecutionOutcome
 		if err := json.Unmarshal(claim.ResponseJSON, &replayed); err != nil {
-			return ExecutionOutcome{}, berr.New(berr.CodeIdempotencyUncertain, fmt.Sprintf("Corrupt completed idempotency payload for key %q: %v", idemKey, err))
+			slog.Warn("corrupt completed idempotency payload", "key", idemKey, "error", err)
+			return ExecutionOutcome{}, berr.Internal(berr.CodeIdempotencyUncertain, fmt.Sprintf("Corrupt completed idempotency payload for key %q", idemKey), err)
 		}
 		if replayed.Metadata == nil {
 			replayed.Metadata = map[string]any{}
@@ -199,7 +201,7 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 	}
 	if err := e.ledger.Complete(context.Background(), dsID, scopedAPIID, idemKey, 200, rawOutcome, e.leaseOwner); err != nil {
 		_ = e.ledger.MarkUncertain(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeIdempotencyUncertain, e.leaseOwner)
-		return ExecutionOutcome{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Persist completed write idempotency outcome: %v", err))
+		return ExecutionOutcome{}, berr.Internal(berr.CodeExecutionFailed, "Persist completed write idempotency outcome", err)
 	}
 	e.recordAuditSafe(ctx, "write.executed", execCtx.APIID, fmt.Sprintf("Executed write for key %s (rows=%d)", idemKey, outcome.RowCount))
 	return outcome, nil
@@ -212,6 +214,11 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 // errors, policy denials) are definite failures and are not retried.
 func isUncertainWriteError(err error) bool {
 	if err == nil {
+		return false
+	}
+	if be, ok := berr.AsBastionError(err); ok && be.Code == berr.CodeDatasourceUnavailable {
+		// A datasource that could not be opened never sent the statement; an
+		// attached cause is diagnostic and must not make the outcome uncertain.
 		return false
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, driver.ErrBadConn) {

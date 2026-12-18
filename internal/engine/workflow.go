@@ -82,7 +82,13 @@ func (s *ExecutionService) executeWorkflow(ctx context.Context, req ConsumeReque
 		if err != nil {
 			code := errCodeOr(err, berr.CodeExecutionFailed)
 			if step.OnError != "continue" || code == berr.CodeForbidden || code == berr.CodeUnauthenticated || code == berr.CodeOBORequired || code == berr.CodeFieldDenied {
-				return executor.ExecutionOutcome{}, berr.New(code, fmt.Sprintf("Workflow step %q (%s) failed: %s", step.ID, step.APIID, err), map[string]any{"stepId": step.ID, "apiId": step.APIID})
+				msg := fmt.Sprintf("Workflow step %q (%s) failed", step.ID, step.APIID)
+				// Carry the child step's client-safe message; any raw error text
+				// stays in the cause for logs.
+				if be, ok := berr.AsBastionError(err); ok {
+					msg += ": " + be.Message
+				}
+				return executor.ExecutionOutcome{}, berr.Internal(code, msg, err, map[string]any{"stepId": step.ID, "apiId": step.APIID})
 			}
 			states = append(states, workflowStepStatus{ID: step.ID, State: "failed", Code: code})
 			continue
