@@ -63,7 +63,7 @@ func (h *Handler) upsertConsumer(r *http.Request, _ *store.AccountRecord, body s
 		}
 	}
 	id := text.FirstNonEmpty(body.ID, ids.New("cons_", 6))
-	if err := h.store.UpsertConsumer(r.Context(), store.ConsumerRecord{ID: id, Name: body.Name, Kind: text.FirstNonEmpty(body.Kind, "agent"), Team: body.Team, AllowedCIDRs: cleanCIDRs, Status: "active"}); err != nil {
+	if err := h.store.UpsertConsumer(r.Context(), store.ConsumerRecord{ID: id, Name: body.Name, Kind: text.FirstNonEmpty(body.Kind, store.KindAgent), Team: body.Team, AllowedCIDRs: cleanCIDRs, Status: store.StatusActive}); err != nil {
 		return nil, err
 	}
 	if h.execSvc != nil {

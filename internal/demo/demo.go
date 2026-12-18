@@ -82,11 +82,11 @@ func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*Seeded
 		rec   store.AccountRecord
 		token string
 	}{
-		{store.AccountRecord{ID: "admin", Name: "Platform Admin", Kind: "human", Roles: []string{rbac.RoleAdmin, rbac.RoleReviewer, rbac.RoleAuthor}, Team: "platform", Status: "active", PasswordHash: pwHash}, DemoAdminToken},
-		{store.AccountRecord{ID: "reviewer", Name: "Security Reviewer", Kind: "human", Roles: []string{rbac.RoleReviewer}, Team: "security", Status: "active", PasswordHash: pwHash}, DemoReviewerToken},
-		{store.AccountRecord{ID: "author", Name: "API Author", Kind: "human", Roles: []string{rbac.RoleAuthor}, Team: "commerce", Status: "active", PasswordHash: pwHash}, DemoAuthorToken},
-		{store.AccountRecord{ID: "alice", Name: "Alice Chen", Kind: "human", Roles: []string{rbac.RoleAuthor}, Team: "sales", Department: "sales", Region: "cn-east", Status: "active", PasswordHash: pwHash}, DemoAliceOBOToken},
-		{store.AccountRecord{ID: "bob", Name: "Bob Miller", Kind: "human", Roles: []string{rbac.RoleViewer}, Team: "finance", Department: "finance", Region: "us-west", Status: "active", PasswordHash: pwHash}, DemoBobOBOToken},
+		{store.AccountRecord{ID: "admin", Name: "Platform Admin", Kind: store.KindHuman, Roles: []string{rbac.RoleAdmin, rbac.RoleReviewer, rbac.RoleAuthor}, Team: "platform", Status: store.StatusActive, PasswordHash: pwHash}, DemoAdminToken},
+		{store.AccountRecord{ID: "reviewer", Name: "Security Reviewer", Kind: store.KindHuman, Roles: []string{rbac.RoleReviewer}, Team: "security", Status: store.StatusActive, PasswordHash: pwHash}, DemoReviewerToken},
+		{store.AccountRecord{ID: "author", Name: "API Author", Kind: store.KindHuman, Roles: []string{rbac.RoleAuthor}, Team: "commerce", Status: store.StatusActive, PasswordHash: pwHash}, DemoAuthorToken},
+		{store.AccountRecord{ID: "alice", Name: "Alice Chen", Kind: store.KindHuman, Roles: []string{rbac.RoleAuthor}, Team: "sales", Department: "sales", Region: "cn-east", Status: store.StatusActive, PasswordHash: pwHash}, DemoAliceOBOToken},
+		{store.AccountRecord{ID: "bob", Name: "Bob Miller", Kind: store.KindHuman, Roles: []string{rbac.RoleViewer}, Team: "finance", Department: "finance", Region: "us-west", Status: store.StatusActive, PasswordHash: pwHash}, DemoBobOBOToken},
 	}
 	for _, a := range accounts {
 		if err := st.UpsertAccount(ctx, a.rec); err != nil {
@@ -102,8 +102,8 @@ func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*Seeded
 		rec store.ConsumerRecord
 		tok string
 	}{
-		{store.ConsumerRecord{ID: "demo-ai-assistant", Name: "Demo AI Assistant", Kind: "agent", Team: "ai", Status: "active"}, DemoConsumerAIToken},
-		{store.ConsumerRecord{ID: "demo-orders-reader", Name: "Demo Orders Reader", Kind: "service", Team: "commerce", Status: "active"}, DemoConsumerReaderKey},
+		{store.ConsumerRecord{ID: "demo-ai-assistant", Name: "Demo AI Assistant", Kind: store.KindAgent, Team: "ai", Status: store.StatusActive}, DemoConsumerAIToken},
+		{store.ConsumerRecord{ID: "demo-orders-reader", Name: "Demo Orders Reader", Kind: store.KindService, Team: "commerce", Status: store.StatusActive}, DemoConsumerReaderKey},
 	}
 	for _, c := range consumers {
 		if err := st.UpsertConsumer(ctx, c.rec); err != nil {

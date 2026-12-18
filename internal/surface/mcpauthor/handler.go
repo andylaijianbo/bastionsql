@@ -54,7 +54,7 @@ func (h *Handler) authenticateAuthor(r *http.Request) (*store.AccountRecord, int
 	if err != nil || acc == nil {
 		return nil, http.StatusUnauthorized, "Invalid or expired author token"
 	}
-	if !strings.EqualFold(acc.Status, "active") {
+	if !acc.IsActive() {
 		return nil, http.StatusForbidden, "Author account is inactive"
 	}
 	return acc, http.StatusOK, ""

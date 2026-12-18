@@ -179,11 +179,11 @@ func isHumanOnlyPerm(perm string) bool {
 }
 
 func (s *Service) EffectivePermissions(ctx context.Context, acc *store.AccountRecord) []string {
-	if acc == nil || !strings.EqualFold(acc.Status, "active") {
+	if !acc.IsActive() {
 		return nil
 	}
 	rm := s.rolePermissions(ctx)
-	isHuman := strings.EqualFold(acc.Kind, "human")
+	isHuman := strings.EqualFold(acc.Kind, store.KindHuman)
 	set := make(map[string]bool)
 	for _, roleName := range acc.Roles {
 		for p := range rm[strings.ToLower(strings.TrimSpace(roleName))] {
@@ -202,10 +202,10 @@ func (s *Service) EffectivePermissions(ctx context.Context, acc *store.AccountRe
 }
 
 func (s *Service) HasPermission(ctx context.Context, acc *store.AccountRecord, perm string) bool {
-	if acc == nil || !strings.EqualFold(acc.Status, "active") {
+	if !acc.IsActive() {
 		return false
 	}
-	if isHumanOnlyPerm(perm) && !strings.EqualFold(acc.Kind, "human") {
+	if isHumanOnlyPerm(perm) && !strings.EqualFold(acc.Kind, store.KindHuman) {
 		return false
 	}
 	rm := s.rolePermissions(ctx)

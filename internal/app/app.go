@@ -477,7 +477,7 @@ func (r *inProcessAcceptanceRunner) buildReq(env string, capIR *contract.Capabil
 	if err != nil {
 		return engine.ConsumeRequest{}, err
 	}
-	cons := &store.ConsumerRecord{ID: store.AcceptanceRunnerConsumerID, Name: "Acceptance Runner", Kind: "agent", Status: "active"}
+	cons := &store.ConsumerRecord{ID: store.AcceptanceRunnerConsumerID, Name: "Acceptance Runner", Kind: store.KindAgent, Status: store.StatusActive}
 	mode := map[bool]string{true: "dry-run", false: "consume"}[dryRun]
 	return engine.ConsumeRequest{
 		ConsumerOverride: cons, BindingOverride: &store.AccessBindingRecord{ID: store.AcceptanceBindingID, ConsumerID: cons.ID, APIID: capIR.APIID, Environment: env, RateLimitPerMin: 1000, ApprovedBy: "acceptance"},

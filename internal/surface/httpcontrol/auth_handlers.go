@@ -27,7 +27,7 @@ func (h *Handler) resolveAuth(r *http.Request) (*store.AccountRecord, *store.Ses
 		if err != nil {
 			return nil, nil, berr.New(berr.CodeExecutionFailed, err.Error())
 		}
-		if acc == nil || !strings.EqualFold(acc.Status, "active") {
+		if !acc.IsActive() {
 			return nil, nil, berr.New(berr.CodeUnauthenticated, "Invalid, disabled, or expired author token")
 		}
 		return acc, nil, nil
@@ -53,7 +53,7 @@ func (h *Handler) resolveAuth(r *http.Request) (*store.AccountRecord, *store.Ses
 	if err != nil {
 		return nil, nil, berr.New(berr.CodeExecutionFailed, err.Error())
 	}
-	if acc == nil || !strings.EqualFold(acc.Status, "active") {
+	if !acc.IsActive() {
 		return nil, nil, berr.New(berr.CodeUnauthenticated, "Account unavailable")
 	}
 	return acc, sess, nil
@@ -122,7 +122,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, berr.New(berr.CodeUnauthenticated, "Invalid username or password"))
 		return
 	}
-	if !authn.VerifyPassword(matched.PasswordHash, body.Password) || !strings.EqualFold(matched.Kind, "human") || !strings.EqualFold(matched.Status, "active") {
+	if !authn.VerifyPassword(matched.PasswordHash, body.Password) || !matched.IsActiveHuman() {
 		httpx.WriteError(w, r, berr.New(berr.CodeUnauthenticated, "Invalid username or password"))
 		return
 	}
@@ -157,7 +157,7 @@ func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleSession(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookieName); err == nil && strings.TrimSpace(c.Value) != "" {
 		if sess, sErr := h.store.GetSession(r.Context(), c.Value); sErr == nil && sess != nil {
-			if acc, aErr := h.store.GetAccount(r.Context(), sess.AccountID); aErr == nil && acc != nil && strings.EqualFold(acc.Status, "active") {
+			if acc, aErr := h.store.GetAccount(r.Context(), sess.AccountID); aErr == nil && acc != nil && acc.IsActive() {
 				httpx.WriteJSON(w, http.StatusOK, map[string]any{"authenticated": true, "csrfToken": sess.CSRFToken, "account": h.accountPayload(r.Context(), acc)})
 				return
 			}
@@ -196,7 +196,7 @@ func (h *Handler) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) approveDevice(ctx context.Context, acc *store.AccountRecord, userCode string, approve bool) (any, error) {
-	if !strings.EqualFold(acc.Kind, "human") || !strings.EqualFold(acc.Status, "active") {
+	if !acc.IsActiveHuman() {
 		return nil, berr.New(berr.CodeForbidden, "Only active human accounts can approve device flows")
 	}
 	if err := h.loginLimiter.Allow(ctx, "devapprove:"+acc.ID, 15); err != nil {

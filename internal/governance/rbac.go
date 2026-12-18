@@ -9,7 +9,7 @@ import (
 )
 
 func HasAnyRole(acc *store.AccountRecord, allowed ...string) bool {
-	if acc == nil || !strings.EqualFold(acc.Status, "active") {
+	if !acc.IsActive() {
 		return false
 	}
 	for _, r := range acc.Roles {
@@ -20,15 +20,12 @@ func HasAnyRole(acc *store.AccountRecord, allowed ...string) bool {
 	return false
 }
 
-func isActiveHuman(acc *store.AccountRecord) bool {
-	return acc != nil && strings.EqualFold(acc.Status, "active") && strings.EqualFold(acc.Kind, "human")
-}
 func CanManageIAM(acc *store.AccountRecord) bool {
-	return isActiveHuman(acc) && HasAnyRole(acc)
+	return acc.IsActiveHuman() && HasAnyRole(acc)
 }
-func CanRequestAccess(acc *store.AccountRecord) bool { return isActiveHuman(acc) }
+func CanRequestAccess(acc *store.AccountRecord) bool { return acc.IsActiveHuman() }
 func CanApprove(acc *store.AccountRecord, requiredRole string) bool {
-	if !isActiveHuman(acc) {
+	if !acc.IsActiveHuman() {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(requiredRole)) {

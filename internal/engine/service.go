@@ -437,7 +437,7 @@ func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (
 		if err != nil {
 			return ConsumeResponse{}, err
 		}
-		consumer := &store.ConsumerRecord{ID: store.WorkflowDebugIdentityID, Status: "active"}
+		consumer := &store.ConsumerRecord{ID: store.WorkflowDebugIdentityID, Status: store.StatusActive}
 		parent := ConsumeRequest{Environment: env, Channel: store.ChannelDebug, Mode: "debug", ReleaseOverride: &store.ReleaseRecord{}, BindingOverride: &store.AccessBindingRecord{ID: store.WorkflowDebugIdentityID}, OBOAccountOverride: actor}
 		outcome, err = s.executeWorkflow(ctx, parent, consumer, ir, coercedParams)
 		if err != nil {

@@ -19,7 +19,7 @@ func (s *Store) UpsertConsumer(ctx context.Context, c store.ConsumerRecord) erro
 	return s.execBump(ctx, "consumer.upserted", "", c.ID, "", `
 		INSERT INTO consumers (id, name, kind, team, allowed_cidrs_json, status, revoked_at, created_at, updated_at) VALUES (?, ?, ?, ?, `+s.jsonCast("?")+`, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, kind=excluded.kind, team=excluded.team, allowed_cidrs_json=excluded.allowed_cidrs_json, status=excluded.status, revoked_at=excluded.revoked_at, updated_at=excluded.updated_at
-	`, c.ID, c.Name, defStr(c.Kind, "agent"), nullStr(c.Team), cidrsJSON, defStr(c.Status, "active"), s.nullTimeArg(c.RevokedAt), now, now)
+	`, c.ID, c.Name, defStr(c.Kind, store.KindAgent), nullStr(c.Team), cidrsJSON, defStr(c.Status, store.StatusActive), s.nullTimeArg(c.RevokedAt), now, now)
 }
 func scanConsumer(r rowScanner) (store.ConsumerRecord, error) {
 	var c store.ConsumerRecord
@@ -79,7 +79,7 @@ func (s *Store) AuthenticateConsumerCredential(ctx context.Context, secretHash s
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, nil
 	}
-	if err != nil || cRev.Valid || cRev.Invalid || credRev.Valid || credRev.Invalid || c.Status != "active" || credExp.Invalid || (credExp.Valid && !credExp.T.After(time.Now().UTC())) {
+	if err != nil || cRev.Valid || cRev.Invalid || credRev.Valid || credRev.Invalid || c.Status != store.StatusActive || credExp.Invalid || (credExp.Valid && !credExp.T.After(time.Now().UTC())) {
 		return nil, nil, err
 	}
 	if cidrsStr != "" {

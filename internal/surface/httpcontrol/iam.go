@@ -59,12 +59,12 @@ func (h *Handler) upsertAccount(r *http.Request, actor *store.AccountRecord, bod
 	if !slugIDPattern.MatchString(id) || name == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "valid slug id and name are required")
 	}
-	kind := strings.ToLower(text.FirstNonEmpty(body.Kind, "human"))
-	if kind != "human" && kind != "service" {
+	kind := strings.ToLower(text.FirstNonEmpty(body.Kind, store.KindHuman))
+	if kind != store.KindHuman && kind != store.KindService {
 		return nil, berr.New(berr.CodeValidationFailed, "kind must be human or service")
 	}
-	status := strings.ToLower(text.FirstNonEmpty(body.Status, "active"))
-	if status != "active" && status != "disabled" {
+	status := strings.ToLower(text.FirstNonEmpty(body.Status, store.StatusActive))
+	if status != store.StatusActive && status != store.StatusDisabled {
 		return nil, berr.New(berr.CodeValidationFailed, "status must be active or disabled")
 	}
 	if len(body.Roles) == 0 {
@@ -126,10 +126,10 @@ func (h *Handler) updateAccountStatus(r *http.Request, actor *store.AccountRecor
 }) (any, error) {
 	targetID := strings.TrimSpace(chi.URLParam(r, "id"))
 	status := strings.ToLower(strings.TrimSpace(body.Status))
-	if status != "active" && status != "disabled" {
+	if status != store.StatusActive && status != store.StatusDisabled {
 		return nil, berr.New(berr.CodeValidationFailed, "status must be active or disabled")
 	}
-	if targetID == actor.ID && status == "disabled" {
+	if targetID == actor.ID && status == store.StatusDisabled {
 		return nil, berr.New(berr.CodeValidationFailed, "Cannot disable your own active account")
 	}
 	acc, err := h.store.GetAccount(r.Context(), targetID)
@@ -152,7 +152,7 @@ func (h *Handler) updateConsumerStatus(r *http.Request, actor *store.AccountReco
 }) (any, error) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	status := strings.ToLower(strings.TrimSpace(body.Status))
-	if status != "active" && status != "disabled" {
+	if status != store.StatusActive && status != store.StatusDisabled {
 		return nil, berr.New(berr.CodeValidationFailed, "status must be active or disabled")
 	}
 	cons, err := h.store.GetConsumer(r.Context(), id)
@@ -163,7 +163,7 @@ func (h *Handler) updateConsumerStatus(r *http.Request, actor *store.AccountReco
 		return nil, berr.New(berr.CodeNotFound, "Consumer not found")
 	}
 	cons.Status = status
-	if status == "disabled" {
+	if status == store.StatusDisabled {
 		now := time.Now().UTC()
 		cons.RevokedAt = &now
 	} else {

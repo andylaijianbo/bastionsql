@@ -22,7 +22,7 @@ func (s *Store) UpsertAccount(ctx context.Context, acc store.AccountRecord) erro
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, kind=excluded.kind, roles_json=excluded.roles_json, team=excluded.team,
 			department=excluded.department, region=excluded.region, status=excluded.status,
 			password_hash=COALESCE(excluded.password_hash, accounts.password_hash), updated_at=excluded.updated_at
-	`, acc.ID, acc.Name, defStr(acc.Kind, "human"), rolesJSON, nullStr(acc.Team), nullStr(acc.Department), nullStr(acc.Region), defStr(acc.Status, "active"), nullStr(acc.PasswordHash), now, now)
+	`, acc.ID, acc.Name, defStr(acc.Kind, store.KindHuman), rolesJSON, nullStr(acc.Team), nullStr(acc.Department), nullStr(acc.Region), defStr(acc.Status, store.StatusActive), nullStr(acc.PasswordHash), now, now)
 }
 func scanAccount(withPW bool) func(rowScanner) (store.AccountRecord, error) {
 	return func(r rowScanner) (store.AccountRecord, error) {
@@ -64,7 +64,7 @@ func (s *Store) AuthenticateAuthorByTokenHash(ctx context.Context, tokenHash str
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
-	if err != nil || tokRev.Valid || tokRev.Invalid || acc.Status != "active" || tokExp.Invalid || (tokExp.Valid && !tokExp.T.After(time.Now().UTC())) {
+	if err != nil || tokRev.Valid || tokRev.Invalid || acc.Status != store.StatusActive || tokExp.Invalid || (tokExp.Valid && !tokExp.T.After(time.Now().UTC())) {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(rolesStr), &acc.Roles)

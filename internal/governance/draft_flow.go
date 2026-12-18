@@ -93,7 +93,7 @@ func (s *Service) AcquireEditLock(ctx context.Context, actor *store.AccountRecor
 }
 
 func (s *Service) ReleaseEditLock(ctx context.Context, actor *store.AccountRecord, apiID string) error {
-	if actor == nil || !strings.EqualFold(actor.Status, "active") {
+	if !actor.IsActive() {
 		return berr.New(berr.CodeUnauthenticated, "Active authentication required")
 	}
 	if err := s.store.ReleaseEditLock(ctx, apiID, actor.ID, s.HasPermission(ctx, actor, rbac.PermAPIActivate)); errors.Is(err, store.ErrEditLockHeld) {

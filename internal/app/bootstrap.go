@@ -57,9 +57,9 @@ func bootstrapFirstAdmin(ctx context.Context, st store.Store, cfg config.Config)
 	account := store.AccountRecord{
 		ID:           username,
 		Name:         name,
-		Kind:         "human",
+		Kind:         store.KindHuman,
 		Roles:        []string{rbac.RolePlatformAdmin},
-		Status:       "active",
+		Status:       store.StatusActive,
 		PasswordHash: passwordHash,
 	}
 	if err := st.UpsertAccount(ctx, account); err != nil {
