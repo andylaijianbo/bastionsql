@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine"
@@ -21,14 +20,13 @@ import (
 )
 
 type Handler struct {
-	store      store.Store
 	execSvc    *engine.ExecutionService
 	trustProxy bool
 	version    string
 }
 
-func NewHandler(st store.Store, execSvc *engine.ExecutionService) *Handler {
-	return &Handler{store: st, execSvc: execSvc}
+func NewHandler(execSvc *engine.ExecutionService) *Handler {
+	return &Handler{execSvc: execSvc}
 }
 func (h *Handler) SetTrustProxy(trust bool) { h.trustProxy = trust }
 
@@ -118,12 +116,13 @@ func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	ctx := contextWithClientIP(r.Context(), clientIP)
-	resp := h.HandleRPC(ctx, cons, environment.Default(q.Get("env")), text.FirstNonEmpty(q.Get("mode"), "progressive"),
+	resp := h.HandleRPC(ctx, cons, q.Get("env"), text.FirstNonEmpty(q.Get("mode"), "progressive"),
 		r.Header.Get("X-Delegated-User-Token"), text.FirstNonEmpty(r.Header.Get("Mcp-Session-Id"), r.Header.Get("X-Agent-Session-Id")), req)
 	mcptransport.WriteResponse(w, r, resp)
 }
 
 func (h *Handler) HandleRPC(ctx context.Context, consumer *store.ConsumerRecord, env, mode, delegatedToken, sessionID string, req mcptransport.Request) *mcptransport.Response {
+	env = environment.Default(env)
 	caps := map[string]any{"tools": map[string]any{"listChanged": true}, "resources": map[string]any{"listChanged": true}}
 	switch req.Method {
 	case "notifications/initialized":
@@ -172,7 +171,7 @@ func (h *Handler) HandleRPC(ctx context.Context, consumer *store.ConsumerRecord,
 
 func (h *Handler) listTools(ctx context.Context, consumerID, env, mode string) ([]map[string]any, error) {
 	if mode == "direct" {
-		contracts, err := h.loadContracts(ctx, consumerID, env)
+		contracts, err := h.execSvc.Catalog().VisibleContracts(ctx, consumerID, env)
 		if err != nil {
 			return nil, err
 		}
@@ -201,7 +200,7 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 	switch toolName {
 	case "bastion_discover_apis":
 		toolset, _ := args["toolset"].(string)
-		contracts, err := h.loadContracts(ctx, consumer.ID, env)
+		contracts, err := h.execSvc.Catalog().VisibleContracts(ctx, consumer.ID, env)
 		if err != nil {
 			return mcptransport.ToolError(ctx, err, true)
 		}
@@ -218,11 +217,8 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 		if err != nil {
 			return mcptransport.ToolError(ctx, err, true)
 		}
-		if rt != nil && rt.IR != nil {
-			if b, bErr := h.execSvc.Catalog().GetBindingCached(ctx, consumer.ID, rt.APIID, env); bErr == nil && b.ActiveAt(time.Now()) {
-				eff := contract.ProjectEffectiveFields(rt.IR, env, b.AllowedFields, b.RateLimitPerMin)
-				return mcptransport.ToolOK(toConsumerContractDTO(eff))
-			}
+		if eff, ok := h.execSvc.Catalog().VisibleContract(ctx, consumer.ID, rt); ok {
+			return mcptransport.ToolOK(toConsumerContractDTO(eff))
 		}
 		return mcptransport.ToolError(ctx, berr.New(berr.CodeForbidden, fmt.Sprintf("API %q is not authorized or does not exist", apiID)), true)
 	case "bastion_invoke_api":
@@ -275,7 +271,7 @@ func (h *Handler) invokeBoundAPI(ctx context.Context, consumer *store.ConsumerRe
 }
 
 func (h *Handler) listResources(ctx context.Context, consumerID, env string) ([]map[string]any, error) {
-	contracts, err := h.loadContracts(ctx, consumerID, env)
+	contracts, err := h.execSvc.Catalog().VisibleContracts(ctx, consumerID, env)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +283,7 @@ func (h *Handler) listResources(ctx context.Context, consumerID, env string) ([]
 }
 
 func (h *Handler) readResource(ctx context.Context, consumerID, env, uri string) (string, error) {
-	contracts, err := h.loadContracts(ctx, consumerID, env)
+	contracts, err := h.execSvc.Catalog().VisibleContracts(ctx, consumerID, env)
 	if err != nil {
 		return "", err
 	}
@@ -306,24 +302,6 @@ func (h *Handler) readResource(ctx context.Context, consumerID, env, uri string)
 		}
 	}
 	return "", berr.New(berr.CodeNotFound, fmt.Sprintf("Resource %q not found or forbidden", uri))
-}
-
-func (h *Handler) loadContracts(ctx context.Context, consumerID, env string) ([]contract.EffectiveContract, error) {
-	env = environment.Default(env)
-	routes, err := h.execSvc.Catalog().Routes(ctx, env)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]contract.EffectiveContract, 0, len(routes))
-	for _, rt := range routes {
-		if rt.IR == nil {
-			continue
-		}
-		if b, err := h.execSvc.Catalog().GetBindingCached(ctx, consumerID, rt.APIID, env); err == nil && b.ActiveAt(time.Now()) {
-			out = append(out, contract.ProjectEffectiveFields(rt.IR, env, b.AllowedFields, b.RateLimitPerMin))
-		}
-	}
-	return out, nil
 }
 
 func (h *Handler) InvokeToolForAcceptance(ctx context.Context, req engine.ConsumeRequest) (bool, map[string]any, error) {

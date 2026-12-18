@@ -46,9 +46,7 @@ func setupBenchApp(b *testing.B) (*app.App, func()) {
 		b.Fatalf("demo.Seed: %v", err)
 	}
 	rt.Datasources.RegisterSQLiteDB(seeded.Datasource, seeded.BusinessDB)
-	if rt.HTTPConsumer != nil {
-		_ = rt.HTTPConsumer.ReloadRoutes(ctx)
-	}
+	_ = rt.ExecService.Catalog().Reload(ctx)
 	// Bump binding rate limit so benchmarks measure execution path, not 429s.
 	for _, apiID := range []string{"commerce-orders", "regional-orders", "customer-profiles"} {
 		_ = rt.Store.UpsertBinding(ctx, store.AccessBindingRecord{

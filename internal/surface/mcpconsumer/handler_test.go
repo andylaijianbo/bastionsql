@@ -59,6 +59,7 @@ func TestConsumerMCPProgressiveDiscoveryAndResources(t *testing.T) {
 
 	execReg := executor.NewRegistry(executor.NewSQLReadExecutor(dsReg, an))
 	execSvc := engine.NewExecutionService(st, execReg, nil, nil, []byte("mcp-param-key"))
+	t.Cleanup(func() { _ = execSvc.Close() })
 
 	def := contract.APIDefinition{
 		API:    contract.APIMeta{ID: "commerce-orders", Name: "Orders", Kind: contract.KindSQLRead, Method: "GET", Path: "/v1/orders", DataSource: "demo-db", Toolset: "commerce"},
@@ -74,7 +75,7 @@ func TestConsumerMCPProgressiveDiscoveryAndResources(t *testing.T) {
 	_ = st.CreateConsumerCredential(ctx, store.ConsumerCredentialRecord{ID: "cc-1", ConsumerID: "demo-ai", Name: "k1", Prefix: "bsql_c_mcp", SecretHash: hash.SHA256Hex([]byte(secret))})
 	_ = st.UpsertBinding(ctx, store.AccessBindingRecord{ID: "b-1", ConsumerID: "demo-ai", APIID: "commerce-orders", Environment: "prod", AllowedFields: []string{"order_id", "status"}, RateLimitPerMin: 120, ApprovedBy: "admin"})
 
-	h := mcpconsumer.NewHandler(st, execSvc)
+	h := mcpconsumer.NewHandler(execSvc)
 	r := chi.NewRouter()
 	h.Mount(r)
 
@@ -166,7 +167,7 @@ func TestConsumerMCPAuthFailureMapping(t *testing.T) {
 	newRouter := func(s store.Store) chi.Router {
 		svc := engine.NewExecutionService(s, nil, nil, nil, nil)
 		t.Cleanup(func() { _ = svc.Close() })
-		h := mcpconsumer.NewHandler(s, svc)
+		h := mcpconsumer.NewHandler(svc)
 		r := chi.NewRouter()
 		h.Mount(r)
 		return r
@@ -262,7 +263,7 @@ func TestConsumerMCPListErrorsHideStoreErrors(t *testing.T) {
 	failStore := failingCatalogStore{Store: st, err: errors.New(rawErrText)}
 	svc := engine.NewExecutionService(failStore, nil, nil, nil, nil)
 	t.Cleanup(func() { _ = svc.Close() })
-	h := mcpconsumer.NewHandler(failStore, svc)
+	h := mcpconsumer.NewHandler(svc)
 
 	var logs bytes.Buffer
 	prev := slog.Default()
@@ -319,7 +320,7 @@ func TestConsumerMCPResourceNotFoundKeepsStructuredError(t *testing.T) {
 	st, consumer := newLeakCheckStore(t, secret)
 	svc := engine.NewExecutionService(st, nil, nil, nil, nil)
 	t.Cleanup(func() { _ = svc.Close() })
-	h := mcpconsumer.NewHandler(st, svc)
+	h := mcpconsumer.NewHandler(svc)
 
 	resp := h.HandleRPC(context.Background(), consumer, "prod", "", "", "",
 		mcptransport.Request{JSONRPC: "2.0", ID: 9, Method: "resources/read", Params: map[string]any{"uri": "bastionsql://contracts/prod/missing"}})

@@ -43,9 +43,7 @@ func runDemo(parentCtx context.Context, assets app.Assets, host string, port int
 	}
 	defer func() { _ = seeded.Close() }()
 	rt.Datasources.RegisterSQLiteDB(seeded.Datasource, seeded.BusinessDB)
-	if rt.HTTPConsumer != nil {
-		_ = rt.HTTPConsumer.ReloadRoutes(parentCtx)
-	}
+	_ = rt.ExecService.Catalog().Reload(parentCtx)
 	ln, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", cfg.ListenAddr, err)

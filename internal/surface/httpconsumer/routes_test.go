@@ -66,6 +66,7 @@ func setupConsumerHTTPFixture(t *testing.T, serverURL string) (chi.Router, strin
 
 	execReg := executor.NewRegistry(executor.NewSQLReadExecutor(dsReg, an))
 	execSvc := engine.NewExecutionService(st, execReg, nil, nil, []byte("param-key"))
+	t.Cleanup(func() { _ = execSvc.Close() })
 
 	// Seed 2 APIs
 	ordersDef := contract.APIDefinition{
@@ -122,10 +123,7 @@ func setupConsumerHTTPFixture(t *testing.T, serverURL string) (chi.Router, strin
 	_ = st.CreateConsumerCredential(ctx, store.ConsumerCredentialRecord{ID: "cc-2", ConsumerID: "demo-orders-reader", Name: "k2", Prefix: "bsql_c_ord", SecretHash: hash.SHA256Hex([]byte(readerSecret))})
 	_ = st.UpsertBinding(ctx, store.AccessBindingRecord{ID: "b-3", ConsumerID: "demo-orders-reader", APIID: "commerce-orders", Environment: "prod", AllowedFields: []string{"order_id", "status", "amount"}, RateLimitPerMin: 120, ApprovedBy: "admin"})
 
-	h, err := httpconsumer.NewHandler(ctx, st, execSvc, serverURL)
-	if err != nil {
-		t.Fatalf("httpconsumer.NewHandler: %v", err)
-	}
+	h := httpconsumer.NewHandler(execSvc, serverURL)
 	r := chi.NewRouter()
 	h.Mount(r)
 	return r, fullSecret, readerSecret, aliceTok, bobTok

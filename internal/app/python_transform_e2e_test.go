@@ -115,8 +115,8 @@ func TestPythonTransformServedOverHTTP(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpsertBinding: %v", err)
 	}
-	if err := rt.HTTPConsumer.ReloadRoutes(ctx); err != nil {
-		t.Fatalf("ReloadRoutes: %v", err)
+	if err := rt.ExecService.Catalog().Reload(ctx); err != nil {
+		t.Fatalf("Reload catalog: %v", err)
 	}
 
 	rr := doReq(t, rt.Router, http.MethodGet, "/svc/analytics/orders-summary?env=prod", demo.DemoConsumerAIToken, nil, nil, nil)

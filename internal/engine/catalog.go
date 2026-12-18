@@ -346,21 +346,42 @@ func (c *CompiledCatalog) GetByToolNameEnv(ctx context.Context, toolName, env st
 	return s.byToolNameEnv[toolEnvKey{env: environment.Default(env), toolName: toolName}], nil
 }
 
-func (c *CompiledCatalog) Routes(ctx context.Context, env string) ([]*CompiledRoute, error) {
+// Reload refreshes the shared HTTP and MCP snapshot after seeding.
+func (c *CompiledCatalog) Reload(ctx context.Context) error {
+	c.Invalidate()
+	_, err := c.snapshot(ctx)
+	return err
+}
+
+// VisibleContracts projects discovery results. An empty filter spans environments.
+// A failed snapshot fails discovery; a missing or unreadable grant hides only its route.
+func (c *CompiledCatalog) VisibleContracts(ctx context.Context, consumerID, env string) ([]contract.EffectiveContract, error) {
 	s, err := c.snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if env = environment.Normalize(env); env == "" {
-		return s.routes, nil
-	}
-	out := make([]*CompiledRoute, 0, len(s.routes))
+	env = environment.Normalize(env)
+	out := make([]contract.EffectiveContract, 0, len(s.routes))
 	for _, rt := range s.routes {
-		if rt.Environment == env {
-			out = append(out, rt)
+		if env != "" && rt.Environment != env {
+			continue
+		}
+		if eff, ok := c.VisibleContract(ctx, consumerID, rt); ok {
+			out = append(out, eff)
 		}
 	}
 	return out, nil
+}
+
+func (c *CompiledCatalog) VisibleContract(ctx context.Context, consumerID string, rt *CompiledRoute) (contract.EffectiveContract, bool) {
+	if rt == nil || rt.IR == nil {
+		return contract.EffectiveContract{}, false
+	}
+	b, err := c.getBindingCached(ctx, consumerID, rt.APIID, rt.Environment)
+	if err != nil || !b.ActiveAt(time.Now()) {
+		return contract.EffectiveContract{}, false
+	}
+	return contract.ProjectEffectiveFields(rt.IR, rt.Environment, b.AllowedFields, b.RateLimitPerMin), true
 }
 
 func (c *CompiledCatalog) GetDialectHint(ctx context.Context, dsID string) (string, string, bool) {
@@ -392,7 +413,7 @@ func (c *CompiledCatalog) authenticateConsumerCached(ctx context.Context, secret
 	return cc, nil
 }
 
-func (c *CompiledCatalog) GetBindingCached(ctx context.Context, consumerID, apiID, env string) (*store.AccessBindingRecord, error) {
+func (c *CompiledCatalog) getBindingCached(ctx context.Context, consumerID, apiID, env string) (*store.AccessBindingRecord, error) {
 	env = environment.Default(env)
 	key, now, seq, gen := bindingKey{consumerID: consumerID, apiID: apiID, env: env}, time.Now().UnixNano(), c.storeSeq(), c.forceGen.Load()
 	if b, ok := c.bindingCache.get(key, now, seq, gen); ok {

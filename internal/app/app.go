@@ -49,20 +49,18 @@ type Assets struct {
 }
 
 type App struct {
-	Config       config.Config
-	Store        store.Store
-	KeyRing      *crypto.KeyRing
-	Policy       *policy.Policy
-	Analyzer     *sqlast.Analyzer
-	Datasources  *datasource.Registry
-	ExecService  *engine.ExecutionService
-	Governance   *governance.Service
-	HTTPControl  *httpcontrol.Handler
-	MCPAuthor    *mcpauthor.Handler
-	HTTPConsumer *httpconsumer.Handler
-	MCPConsumer  *mcpconsumer.Handler
-	Router       chi.Router
-	Metrics      *ops.Metrics
+	Config      config.Config
+	Store       store.Store
+	KeyRing     *crypto.KeyRing
+	Policy      *policy.Policy
+	Analyzer    *sqlast.Analyzer
+	Datasources *datasource.Registry
+	ExecService *engine.ExecutionService
+	Governance  *governance.Service
+	HTTPControl *httpcontrol.Handler
+	MCPAuthor   *mcpauthor.Handler
+	Router      chi.Router
+	Metrics     *ops.Metrics
 
 	wasmWarmupMs  int64
 	schemaVersion string
@@ -207,19 +205,20 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	a.HTTPControl.SetTrustProxy(cfg.TrustProxy)
 	a.MCPAuthor = mcpauthor.NewHandler(st, govSvc, execSvc, dsReg)
 	a.MCPAuthor.SetVersion(assets.Version)
-	a.MCPConsumer = mcpconsumer.NewHandler(st, execSvc)
-	a.MCPConsumer.SetTrustProxy(cfg.TrustProxy)
-	a.MCPConsumer.SetVersion(assets.Version)
+	mcpHandler := mcpconsumer.NewHandler(execSvc)
+	mcpHandler.SetTrustProxy(cfg.TrustProxy)
+	mcpHandler.SetVersion(assets.Version)
 	dpBaseURL := strings.TrimSpace(cfg.DataPlaneURL)
 	if dpBaseURL == "" && strings.TrimSpace(cfg.ListenAddr) != "" && !strings.HasPrefix(strings.TrimSpace(cfg.ListenAddr), ":") {
 		dpBaseURL = "http://" + strings.TrimSpace(cfg.ListenAddr)
 	}
-	if a.HTTPConsumer, err = httpconsumer.NewHandler(ctx, st, execSvc, dpBaseURL); err != nil {
+	if err = execSvc.Catalog().Reload(ctx); err != nil {
 		_ = a.Close()
 		return nil, err
 	}
-	a.HTTPConsumer.SetTrustProxy(cfg.TrustProxy)
-	govSvc.SetAcceptanceRunner(&inProcessAcceptanceRunner{execSvc: execSvc, mcpConsumer: a.MCPConsumer})
+	httpHandler := httpconsumer.NewHandler(execSvc, dpBaseURL)
+	httpHandler.SetTrustProxy(cfg.TrustProxy)
+	govSvc.SetAcceptanceRunner(&inProcessAcceptanceRunner{execSvc: execSvc, mcpConsumer: mcpHandler})
 
 	r := chi.NewRouter()
 	r.Use(httpx.SecurityAndCORSMiddleware(cfg.CORSOrigins), observability.Middleware(a.otlp), httpx.AccessLogMiddleware, a.Metrics.Middleware, httpx.GzipMiddleware)
@@ -250,8 +249,8 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		}
 	}
 	if cfg.Role == config.RoleAll || cfg.Role == config.RoleData {
-		a.HTTPConsumer.Mount(r)
-		a.MCPConsumer.Mount(r)
+		httpHandler.Mount(r)
+		mcpHandler.Mount(r)
 		if cfg.Role == config.RoleData {
 			for _, p := range []string{"/auth/*", "/api/*", "/mcp-author"} {
 				r.HandleFunc(p, roleDisabled404("Control plane disabled on --role=data"))

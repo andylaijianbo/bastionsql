@@ -1,14 +1,12 @@
 package httpconsumer
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine"
@@ -21,7 +19,6 @@ import (
 )
 
 type Handler struct {
-	store      store.Store
 	execSvc    *engine.ExecutionService
 	serverURL  string
 	trustProxy bool
@@ -29,20 +26,8 @@ type Handler struct {
 
 func (h *Handler) SetTrustProxy(trust bool) { h.trustProxy = trust }
 
-func NewHandler(ctx context.Context, st store.Store, execSvc *engine.ExecutionService, dataPlaneURL string) (*Handler, error) {
-	h := &Handler{store: st, execSvc: execSvc, serverURL: strings.TrimRight(strings.TrimSpace(dataPlaneURL), "/")}
-	if ctx != nil && execSvc != nil && execSvc.Catalog() != nil {
-		if _, err := execSvc.Catalog().Routes(ctx, ""); err != nil {
-			return nil, err
-		}
-	}
-	return h, nil
-}
-
-func (h *Handler) ReloadRoutes(ctx context.Context) error {
-	h.execSvc.InvalidateCatalog()
-	_, err := h.execSvc.Catalog().Routes(ctx, "")
-	return err
+func NewHandler(execSvc *engine.ExecutionService, dataPlaneURL string) *Handler {
+	return &Handler{execSvc: execSvc, serverURL: strings.TrimRight(strings.TrimSpace(dataPlaneURL), "/")}
 }
 
 func (h *Handler) Mount(r chi.Router) {
@@ -58,11 +43,8 @@ func (h *Handler) discover(r *http.Request, env string) (string, []contract.Effe
 	if err != nil {
 		return "", nil, err
 	}
-	routes, err := h.execSvc.Catalog().Routes(r.Context(), env)
-	if err != nil {
-		return "", nil, err
-	}
-	return cons.ID, h.filterBoundContracts(r.Context(), cons.ID, routes), nil
+	contracts, err := h.execSvc.Catalog().VisibleContracts(r.Context(), cons.ID, env)
+	return cons.ID, contracts, err
 }
 
 func (h *Handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
@@ -213,19 +195,6 @@ func matchETag(ifNoneMatch, etag string) bool {
 		}
 	}
 	return false
-}
-
-func (h *Handler) filterBoundContracts(ctx context.Context, consumerID string, routes []*engine.CompiledRoute) []contract.EffectiveContract {
-	out := make([]contract.EffectiveContract, 0, len(routes))
-	for _, rt := range routes {
-		if rt.IR == nil {
-			continue
-		}
-		if b, err := h.execSvc.Catalog().GetBindingCached(ctx, consumerID, rt.APIID, rt.Environment); err == nil && b.ActiveAt(time.Now()) {
-			out = append(out, contract.ProjectEffectiveFields(rt.IR, rt.Environment, b.AllowedFields, b.RateLimitPerMin))
-		}
-	}
-	return out
 }
 
 func extractRequestParams(w http.ResponseWriter, r *http.Request, q map[string][]string, pathParams map[string]string) (map[string]any, error) {

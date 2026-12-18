@@ -157,3 +157,43 @@ func TestMalformedConsumerNetworkDeniedOnCacheHitAndMiss(t *testing.T) {
 		t.Fatalf("cached denial must retain audit identity: consumer=%v err=%v lookups=%d", cons, err, st.lookups)
 	}
 }
+
+type discoveryStore struct{ store.Store }
+
+func (discoveryStore) DataMutationSeq() uint64 { return 1 }
+func (discoveryStore) GetBinding(_ context.Context, consumerID, apiID, env string) (*store.AccessBindingRecord, error) {
+	if consumerID != "reader" {
+		return nil, nil
+	}
+	b := &store.AccessBindingRecord{AllowedFields: []string{env}, RateLimitPerMin: 42}
+	if apiID == "expired" {
+		past := time.Unix(1, 0)
+		b.ExpiresAt = &past
+	}
+	return b, nil
+}
+
+func TestDiscoveryProjectsCurrentGrantsPerEnvironment(t *testing.T) {
+	c := &CompiledCatalog{store: discoveryStore{}}
+	ir := &contract.CapabilityIR{Fields: []contract.FieldDef{{Name: "dev"}, {Name: "prod"}}}
+	c.snap.Store(&catalogSnapshot{seq: 1, builtAtNano: time.Now().UnixNano(), routes: []*CompiledRoute{
+		{APIID: "orders", Environment: "dev", IR: ir},
+		{APIID: "orders", Environment: "prod", IR: ir},
+		{APIID: "expired", Environment: "prod", IR: ir},
+		{APIID: "uncompiled", Environment: "prod"},
+	}})
+	for _, tc := range []struct {
+		consumer, filter string
+		count            int
+	}{{"reader", "", 2}, {"reader", " PROD ", 1}, {"other", "", 0}} {
+		contracts, err := c.VisibleContracts(t.Context(), tc.consumer, tc.filter)
+		if err != nil || len(contracts) != tc.count {
+			t.Fatalf("%v: contracts=%v err=%v", tc, contracts, err)
+		}
+		for _, eff := range contracts {
+			if len(eff.EffectiveFields) != 1 || eff.EffectiveFields[0].Name != eff.Environment || eff.RateLimitPerMin != 42 || (tc.filter != "" && eff.Environment != "prod") {
+				t.Fatalf("wrong projection for %v: %+v", tc, eff)
+			}
+		}
+	}
+}

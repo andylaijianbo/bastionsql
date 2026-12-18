@@ -581,7 +581,7 @@ func (s *ExecutionService) resolveBinding(ctx context.Context, req ConsumeReques
 	if req.BindingOverride != nil {
 		return req.BindingOverride, nil
 	}
-	b, err := s.catalog.GetBindingCached(ctx, consumerID, req.APIID, env)
+	b, err := s.catalog.getBindingCached(ctx, consumerID, req.APIID, env)
 	if err != nil {
 		return nil, berr.Internal(berr.CodeExecutionFailed, "Load access binding", err)
 	}

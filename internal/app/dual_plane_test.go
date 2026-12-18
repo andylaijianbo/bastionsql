@@ -67,9 +67,7 @@ func seedConfiguredTestApp(t *testing.T, cfg bconfig.Config) (*app.App, *demo.Se
 	}
 	t.Cleanup(func() { _ = seeded.Close() })
 	rt.Datasources.RegisterSQLiteDB(seeded.Datasource, seeded.BusinessDB)
-	if rt.HTTPConsumer != nil {
-		_ = rt.HTTPConsumer.ReloadRoutes(ctx)
-	}
+	_ = rt.ExecService.Catalog().Reload(ctx)
 	return rt, seeded
 }
 
