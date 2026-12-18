@@ -65,21 +65,26 @@ console.log(result.structuredContent);
 
 ---
 
-## 3. Official Python SDK (`mcp >= 2.3.0`)
+## 3. Official Python SDK
 
-Verified in [tests/interop/python/test_mcp_interop.py](../../tests/interop/python/test_mcp_interop.py):
+Use the [tested SDK versions](../../tests/interop/python/requirements.txt) from the [interop suite](../../tests/interop/python/test_mcp_interop.py).
 
 ```python
-import httpx
+import asyncio
+
+import httpx2
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-async with httpx.AsyncClient(headers={"Authorization": "Bearer bsql_c_demo_ai_assistant_01"}) as http:
-    async with streamable_http_client("http://127.0.0.1:4174/mcp?env=prod", http_client=http) as (r, w):
-        async with ClientSession(r, w) as session:
-            await session.initialize()
-            res = await session.call_tool("bastion_invoke_api", {"apiId": "commerce-orders", "params": {"status": "paid"}})
-            print(res.structured_content)
+async def main():
+    async with httpx2.AsyncClient(headers={"Authorization": "Bearer bsql_c_demo_ai_assistant_01"}) as http:
+        async with streamable_http_client("http://127.0.0.1:4174/mcp?env=prod", http_client=http) as (r, w, _):
+            async with ClientSession(r, w) as session:
+                await session.initialize()
+                res = await session.call_tool("bastion_invoke_api", {"apiId": "commerce-orders", "params": {"status": "paid"}})
+                print(res.structured_content)
+
+asyncio.run(main())
 ```
 
 ---

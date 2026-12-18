@@ -72,6 +72,12 @@ jobs:
       - name: Verify the CLI publishing and consumer workflow
         run: python3 scripts/acceptance/cli-workflow.py ./bastionsql
 
+      - name: Verify consumer and author MCP with the Python SDK
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r tests/interop/python/requirements.txt
+          python3 scripts/acceptance/demo_server.py ./bastionsql .venv/bin/python tests/interop/python/test_mcp_interop.py
+
       - name: Verify standalone binary in empty temp directory
         run: |
           set -euo pipefail

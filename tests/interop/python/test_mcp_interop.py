@@ -3,6 +3,8 @@ import json
 import os
 import urllib.error
 import urllib.request
+from importlib.metadata import version
+
 import httpx2
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -34,9 +36,12 @@ async def run_checks() -> None:
                     {"apiId": "commerce-orders", "params": {"status": "paid"}},
                 )
                 assert not inv.is_error, f"invoke failed: {inv}"
-                sc = getattr(inv, "structured_content", None) or getattr(inv, "structuredContent", None) or {}
+                sc = inv.structured_content or {}
                 rows = sc.get("data", [])
-                assert len(rows) >= 1 and rows[0].get("customer_email") == "***", f"masking check failed: {rows}"
+                masked = {row["id"]: row["customer_email"] for row in rows}
+                assert masked == {101: "l***@example.com", 103: "z***@example.com", 104: "s***@example.com"}, (
+                    "paid orders must expose only the masked email for each demo customer"
+                )
 
                 resources = await session.list_resources()
                 assert len(resources.resources) >= 1, "expected >= 1 resource"
@@ -58,11 +63,10 @@ async def run_checks() -> None:
                 assert not ds.is_error, f"list datasources failed: {ds}"
 
                 # Forbidden lifecycle tool must fail with BASTION_FORBIDDEN
-                try:
-                    await session.call_tool("rollback_release", {})
-                    raise AssertionError("rollback_release unexpectedly succeeded on /mcp-author")
-                except Exception as exc:
-                    assert "BASTION_FORBIDDEN" in str(exc), f"unexpected error: {exc}"
+                denied = await session.call_tool("rollback_release", {})
+                assert denied.is_error and any(
+                    block.type == "text" and "BASTION_FORBIDDEN" in block.text for block in denied.content
+                ), "rollback_release must return BASTION_FORBIDDEN on /mcp-author"
 
     # 3. Verify consumer token rejected on /mcp-author (stdlib HTTP check)
     req = urllib.request.Request(
@@ -80,7 +84,7 @@ async def run_checks() -> None:
     except urllib.error.HTTPError as err:
         assert err.code == 403, f"expected 403 for bsql_c_* on /mcp-author, got {err.code}"
 
-    print("PYTHON_MCP_SDK_INTEROP_OK: Official Python mcp 2.3.0 Streamable HTTP client verified /mcp & /mcp-author")
+    print(f"PYTHON_MCP_SDK_INTEROP_OK: Official Python mcp {version('mcp')} Streamable HTTP client verified /mcp & /mcp-author")
 
 
 if __name__ == "__main__":
