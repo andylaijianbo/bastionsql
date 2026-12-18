@@ -40,11 +40,11 @@ func (h *Handler) Mount(r chi.Router)  { r.Post("/mcp", h.handlePost); r.Get("/m
 func (h *Handler) handleGet(w http.ResponseWriter, r *http.Request) {
 	cons, err := h.execSvc.AuthenticateConsumer(r.Context(), httpx.ExtractBearerToken(r))
 	if err != nil {
-		httpx.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+		mcptransport.WriteFailure(w, r, err)
 		return
 	}
 	if err := guardrails.CheckCIDRAllowlist(guardrails.ExtractClientIP(r, h.trustProxy), cons.AllowedCIDRs); err != nil {
-		httpx.WriteError(w, r, err)
+		mcptransport.WriteFailure(w, r, err)
 		return
 	}
 	mcptransport.WriteSSEStub(w, "bastion-mcp-stream")
@@ -114,12 +114,12 @@ func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request) {
 	tok := httpx.ExtractBearerToken(r)
 	cons, err := h.execSvc.AuthenticateConsumer(r.Context(), tok)
 	if err != nil {
-		mcptransport.WriteError(w, http.StatusUnauthorized, nil, -32001, err.Error())
+		mcptransport.WriteFailure(w, r, err)
 		return
 	}
 	clientIP := guardrails.ExtractClientIP(r, h.trustProxy)
 	if err := guardrails.CheckCIDRAllowlist(clientIP, cons.AllowedCIDRs); err != nil {
-		mcptransport.WriteError(w, http.StatusForbidden, nil, -32001, err.Error())
+		mcptransport.WriteFailure(w, r, err)
 		return
 	}
 	req, ok := mcptransport.ReadRequest(w, r)

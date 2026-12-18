@@ -42,40 +42,42 @@ func (h *Handler) Mount(r chi.Router) {
 	r.Get("/mcp-author", h.handleGet)
 }
 
-func (h *Handler) authenticateAuthor(r *http.Request) (*store.AccountRecord, int, string) {
+func (h *Handler) authenticateAuthor(r *http.Request) (*store.AccountRecord, error) {
 	tok := httpx.ExtractBearerToken(r)
 	if tok == "" {
-		return nil, http.StatusUnauthorized, "Missing or invalid author bearer token"
+		return nil, berr.New(berr.CodeUnauthenticated, "Missing or invalid author bearer token")
 	}
 	if authn.IsConsumerToken(tok) {
-		return nil, http.StatusForbidden, "BASTION_FORBIDDEN: consumer credentials (bsql_c_*) cannot access /mcp-author"
+		return nil, berr.New(berr.CodeForbidden, "consumer credentials (bsql_c_*) cannot access /mcp-author")
 	}
 	if !authn.IsAuthorToken(tok) {
-		return nil, http.StatusUnauthorized, "Invalid author token format"
+		return nil, berr.New(berr.CodeUnauthenticated, "Invalid author token format")
 	}
 	acc, err := h.store.AuthenticateAuthorByTokenHash(r.Context(), authn.HashToken(tok))
-	if err != nil || acc == nil {
-		return nil, http.StatusUnauthorized, "Invalid or expired author token"
+	if err != nil {
+		return nil, berr.New(berr.CodeExecutionFailed, "Failed to authenticate author token").WithCause(err)
+	}
+	if acc == nil {
+		return nil, berr.New(berr.CodeUnauthenticated, "Invalid or expired author token")
 	}
 	if !acc.IsActive() {
-		return nil, http.StatusForbidden, "Author account is inactive"
+		return nil, berr.New(berr.CodeForbidden, "Author account is inactive")
 	}
-	return acc, http.StatusOK, ""
+	return acc, nil
 }
 
 func (h *Handler) handleGet(w http.ResponseWriter, r *http.Request) {
-	if _, status, msg := h.authenticateAuthor(r); status != http.StatusOK {
-		httpx.WriteJSON(w, status, map[string]string{"error": msg})
+	if _, err := h.authenticateAuthor(r); err != nil {
+		mcptransport.WriteFailure(w, r, err)
 		return
 	}
 	mcptransport.WriteSSEStub(w, "bastion-mcp-author-stream")
 }
 
 func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request) {
-	actor, status, msg := h.authenticateAuthor(r)
-	if status != http.StatusOK {
-		code := map[bool]int{true: -32003, false: -32001}[status == http.StatusForbidden]
-		mcptransport.WriteError(w, status, nil, code, msg)
+	actor, err := h.authenticateAuthor(r)
+	if err != nil {
+		mcptransport.WriteFailure(w, r, err)
 		return
 	}
 	req, ok := mcptransport.ReadRequest(w, r)

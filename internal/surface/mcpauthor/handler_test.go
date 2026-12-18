@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +13,8 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
+	"github.com/bastionsql/bastionsql/internal/kernel/authn"
+	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
@@ -52,13 +56,17 @@ func TestMCPAuthorToolAllowlistAndForbiddenLifecycle(t *testing.T) {
 		return rec
 	}
 
-	// Consumer token must be rejected
-	if rec := callRPC("bsql_c_not_author", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}); rec.Code != http.StatusForbidden {
+	// Consumer token must be rejected, with the same JSON-RPC code as /mcp
+	rec := callRPC("bsql_c_not_author", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+	if rec.Code != http.StatusForbidden {
 		t.Fatalf("consumer token status = %d, want 403", rec.Code)
+	}
+	if errCode, dataCode, _ := decodeRPCError(t, rec.Body.Bytes()); errCode != -32001 || dataCode != berr.CodeForbidden {
+		t.Fatalf("consumer token error code/data.code = %d/%q, want -32001/%s", errCode, dataCode, berr.CodeForbidden)
 	}
 
 	// tools/list returns exactly the 6 safe authoring tools
-	rec := callRPC(tok, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+	rec = callRPC(tok, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("tools/list status = %d", rec.Code)
 	}
@@ -91,5 +99,114 @@ func TestMCPAuthorToolAllowlistAndForbiddenLifecycle(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), "BASTION_FORBIDDEN") {
 			t.Fatalf("expected BASTION_FORBIDDEN for viewer calling %q, got %s", tool, rec.Body.String())
 		}
+	}
+}
+
+// decodeRPCError extracts the JSON-RPC error code, error.data.code, and
+// error.data.traceId.
+func decodeRPCError(t *testing.T, body []byte) (int, string, string) {
+	t.Helper()
+	var payload struct {
+		Error *struct {
+			Code int `json:"code"`
+			Data struct {
+				Code    string `json:"code"`
+				TraceID string `json:"traceId"`
+			} `json:"data"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || payload.Error == nil {
+		t.Fatalf("expected a JSON-RPC error body, got %q (err=%v)", body, err)
+	}
+	return payload.Error.Code, payload.Error.Data.Code, payload.Error.Data.TraceID
+}
+
+// authorAuthStore overrides the author token lookup to simulate an inactive
+// account or a store outage.
+type authorAuthStore struct {
+	store.Store
+	acc *store.AccountRecord
+	err error
+}
+
+func (s authorAuthStore) AuthenticateAuthorByTokenHash(context.Context, string) (*store.AccountRecord, error) {
+	return s.acc, s.err
+}
+
+func TestMCPAuthorAuthFailureMapping(t *testing.T) {
+	ctx := context.Background()
+	kr, _ := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	st, err := sqlite.NewStore(ctx, "file:mcpauthor_auth_test?mode=memory&cache=shared", migrations.FS, kr, []byte("mcpa-hmac-test-secret-0123456789"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.UpsertAccount(ctx, store.AccountRecord{ID: "author-1", Name: "Author", Kind: "human", Roles: []string{rbac.RoleAuthor}, Status: store.StatusActive}); err != nil {
+		t.Fatalf("UpsertAccount: %v", err)
+	}
+	tok := "bsql_a_mcpauthor_auth_01"
+	if err := st.CreateAuthorToken(ctx, store.AuthorTokenRecord{ID: "atok_auth", AccountID: "author-1", Name: "cli", Prefix: tok[:12], TokenHash: authn.HashToken(tok)}); err != nil {
+		t.Fatalf("CreateAuthorToken: %v", err)
+	}
+
+	newRouter := func(s store.Store) chi.Router {
+		h := NewHandler(s, nil, nil, nil)
+		r := chi.NewRouter()
+		h.Mount(r)
+		return r
+	}
+	okRouter := newRouter(st)
+	inactiveRouter := newRouter(authorAuthStore{Store: st, acc: &store.AccountRecord{ID: "disabled-1", Name: "Disabled", Kind: "human", Roles: []string{rbac.RoleAuthor}, Status: "disabled"}})
+	failRouter := newRouter(authorAuthStore{Store: st, err: errors.New("sql: database is locked: driver secret detail")})
+
+	cases := []struct {
+		name       string
+		router     chi.Router
+		method     string
+		bearer     string
+		wantStatus int
+		wantCode   int
+		wantData   string
+	}{
+		{"missing token is 401", okRouter, http.MethodPost, "", http.StatusUnauthorized, -32001, berr.CodeUnauthenticated},
+		{"malformed token is 401", okRouter, http.MethodPost, "not-an-author-token", http.StatusUnauthorized, -32001, berr.CodeUnauthenticated},
+		{"unknown author token is 401", okRouter, http.MethodPost, "bsql_a_unknown_token", http.StatusUnauthorized, -32001, berr.CodeUnauthenticated},
+		{"consumer token is 403", okRouter, http.MethodPost, "bsql_c_not_author", http.StatusForbidden, -32001, berr.CodeForbidden},
+		{"inactive account is 403", inactiveRouter, http.MethodPost, tok, http.StatusForbidden, -32001, berr.CodeForbidden},
+		{"store failure is 500", failRouter, http.MethodPost, tok, http.StatusInternalServerError, -32603, berr.CodeExecutionFailed},
+		{"GET missing token is 401", okRouter, http.MethodGet, "", http.StatusUnauthorized, -32001, berr.CodeUnauthenticated},
+		{"GET consumer token is 403", okRouter, http.MethodGet, "bsql_c_not_author", http.StatusForbidden, -32001, berr.CodeForbidden},
+		{"GET inactive account is 403", inactiveRouter, http.MethodGet, tok, http.StatusForbidden, -32001, berr.CodeForbidden},
+		{"GET store failure is 500", failRouter, http.MethodGet, tok, http.StatusInternalServerError, -32603, berr.CodeExecutionFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var body io.Reader
+			if tc.method == http.MethodPost {
+				raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "ping"})
+				body = bytes.NewReader(raw)
+			}
+			req := httptest.NewRequest(tc.method, "/mcp-author", body)
+			if tc.bearer != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.bearer)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			tc.router.ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			errCode, dataCode, traceID := decodeRPCError(t, rec.Body.Bytes())
+			if errCode != tc.wantCode || dataCode != tc.wantData {
+				t.Fatalf("JSON-RPC code/data.code = %d/%q, want %d/%q", errCode, dataCode, tc.wantCode, tc.wantData)
+			}
+			if traceID == "" || rec.Header().Get("X-Bastion-Trace-Id") == "" {
+				t.Fatalf("expected a trace ID in header and body: %s", rec.Body.String())
+			}
+			if tc.wantStatus == http.StatusInternalServerError && (strings.Contains(rec.Body.String(), "driver secret detail") || strings.Contains(rec.Body.String(), "database is locked")) {
+				t.Fatalf("500 response leaked the store error: %s", rec.Body.String())
+			}
+		})
 	}
 }

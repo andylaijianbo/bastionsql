@@ -97,3 +97,25 @@ curl -s "http://127.0.0.1:4174/svc/commerce/regional-orders?env=prod" \
   -H "Authorization: Bearer bsql_c_demo_ai_assistant_01" \
   -H "X-Delegated-User-Token: bsql_a_demo_alice_01"
 ```
+
+---
+
+## 5. Error Responses
+
+Both MCP endpoints (`/mcp` and `/mcp-author`, `POST` and `GET`) report a failure that happens before the request is dispatched (authentication, authorization, and an internal failure while authenticating) through one mapping. The HTTP status is derived from the structured `BASTION_*` error, so it matches what the HTTP API returns for the same failure. The body is a JSON-RPC error object, and `error.data.code` repeats the `BASTION_*` code:
+
+```json
+{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"BASTION_FORBIDDEN: Client IP 192.0.2.1 is not in consumer allowed CIDRs","data":{"code":"BASTION_FORBIDDEN","retryable":false,"action":"check_ip_allowlist","remediationHint":"...","traceId":"..."}}}
+```
+
+| Failure | HTTP status | JSON-RPC `error.code` | `error.data.code` |
+| --- | --- | --- | --- |
+| Missing, malformed, unknown, expired, or revoked bearer token; wrong token kind on `/mcp` | `401` | `-32001` | `BASTION_UNAUTHENTICATED` |
+| Forbidden: `bsql_c_*` token on `/mcp-author`, consumer CIDR allowlist, inactive author account | `403` | `-32001` | `BASTION_FORBIDDEN` |
+| Internal failure, for example the store failing while the token is looked up | `500` | `-32603` | `BASTION_EXECUTION_FAILED` |
+
+- **`401` and `403` share `-32001` on both endpoints.** Forbidden on `/mcp-author` is `-32001` (previously `-32003`), the same code the public consumer endpoint `/mcp` uses. Clients tell the two apart by the HTTP status and by `error.data.code`.
+- A `500` carries only the generic message `BASTION_EXECUTION_FAILED: Internal server error`. The underlying driver or store error is logged server-side with the trace ID and is never sent to the client. The trace ID is returned in the `X-Bastion-Trace-Id` header and in `error.data.traceId` on every failure.
+- `error.data` can also carry `retryable`, `action`, `remediationHint`, and `details` from the structured error.
+- Errors raised while a request is being handled are unchanged: `tools/call` failures are tool results with `isError: true`, and method or resource errors such as `-32601` and `-32002` are JSON-RPC errors returned with HTTP `200`.
+- The mapping is keyed by `BASTION_*` code in `internal/surface/mcptransport/errors.go`, which also reserves `-32002` for `BASTION_NOT_FOUND`, `-32602` for the validation family, and `-32000` for other client errors.

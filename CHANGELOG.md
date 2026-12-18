@@ -24,6 +24,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Candidate acceptance previews mutating HTTP upstream operations locally.
   A dry run returns the method and `dispatched: false`. Response assertions for
   real upstream writes need a dedicated integration environment.
+- Both MCP endpoints (`/mcp` and `/mcp-author`) now report authentication and
+  authorization failures through one mapping. The HTTP status is derived from
+  the structured `BASTION_*` error, matching the HTTP API, and the JSON-RPC
+  error object repeats the code in `error.data.code`, with the trace ID in
+  `X-Bastion-Trace-Id` and `error.data.traceId`. Error messages carry the
+  `BASTION_*:` prefix on both endpoints, and `GET` failures on both endpoints
+  now use the same JSON-RPC error body as `POST`.
+  - **Externally visible:** a store failure while authenticating a token now
+    returns HTTP `500` (`-32603`, `BASTION_EXECUTION_FAILED`) with a generic
+    `Internal server error` message instead of `401`; the underlying store
+    error is logged server-side and is no longer sent to the client.
+  - **Externally visible:** `Forbidden` on `/mcp-author` now uses JSON-RPC code
+    `-32001`, the code `/mcp` already used, instead of `-32003`. `401` and
+    `403` share `-32001` on both endpoints; clients distinguish them by HTTP
+    status and `error.data.code`. See
+    [docs/guides/mcp-and-obo-integration.md](docs/guides/mcp-and-obo-integration.md#5-error-responses).
 
 ### Security
 - **Breaking for dev setups that started the server with only

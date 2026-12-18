@@ -5,15 +5,19 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine"
 	"github.com/bastionsql/bastionsql/internal/engine/datasource"
 	"github.com/bastionsql/bastionsql/internal/engine/executor"
+	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
 	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
@@ -127,4 +131,112 @@ func TestConsumerMCPProgressiveDiscoveryAndResources(t *testing.T) {
 	if recAllow.Code != 200 || !strings.Contains(recAllow.Body.String(), "ord-1") {
 		t.Fatalf("expected CIDR-restricted consumer on /mcp to succeed from 127.0.0.1, got (%d): %s", recAllow.Code, recAllow.Body.String())
 	}
+}
+
+const consumerAuthSecret = "bsql_c_mcp_auth_secret"
+
+// failingAuthStore makes every consumer credential lookup fail, as a store
+// outage would.
+type failingAuthStore struct {
+	store.Store
+	err error
+}
+
+func (s failingAuthStore) AuthenticateConsumerCredential(context.Context, string) (*store.ConsumerRecord, *time.Time, error) {
+	return nil, nil, s.err
+}
+
+func TestConsumerMCPAuthFailureMapping(t *testing.T) {
+	ctx := context.Background()
+	kr, _ := crypto.NewKeyRing("k1", []byte("mcp-consumer-secret-32-bytes!!!!"))
+	st, err := sqlite.NewStore(ctx, ":memory:", migrations.FS, kr, []byte("mcp-consumer-hmac-32-bytes-len!!"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.UpsertConsumer(ctx, store.ConsumerRecord{ID: "auth-ai", Name: "Auth AI", Kind: "agent", Status: store.StatusActive, AllowedCIDRs: []string{"10.0.0.0/8"}}); err != nil {
+		t.Fatalf("UpsertConsumer: %v", err)
+	}
+	if err := st.CreateConsumerCredential(ctx, store.ConsumerCredentialRecord{ID: "cc-auth", ConsumerID: "auth-ai", Name: "k1", Prefix: "bsql_c_mcp", SecretHash: hash.SHA256Hex([]byte(consumerAuthSecret))}); err != nil {
+		t.Fatalf("CreateConsumerCredential: %v", err)
+	}
+
+	newRouter := func(s store.Store) chi.Router {
+		svc := engine.NewExecutionService(s, nil, nil, nil, nil)
+		t.Cleanup(func() { _ = svc.Close() })
+		h := mcpconsumer.NewHandler(s, svc)
+		r := chi.NewRouter()
+		h.Mount(r)
+		return r
+	}
+	okRouter := newRouter(st)
+	failRouter := newRouter(failingAuthStore{Store: st, err: errors.New("sql: database is locked: driver secret detail")})
+
+	cases := []struct {
+		name       string
+		router     chi.Router
+		method     string
+		bearer     string
+		wantStatus int
+		wantCode   int
+		wantData   string
+	}{
+		{"missing token is 401", okRouter, http.MethodPost, "", http.StatusUnauthorized, -32001, berr.CodeUnauthenticated},
+		{"author token is 401", okRouter, http.MethodPost, "bsql_a_author_token", http.StatusUnauthorized, -32001, berr.CodeUnauthenticated},
+		{"unknown consumer credential is 401", okRouter, http.MethodPost, "bsql_c_unknown", http.StatusUnauthorized, -32001, berr.CodeUnauthenticated},
+		{"CIDR allowlist rejection is 403", okRouter, http.MethodPost, consumerAuthSecret, http.StatusForbidden, -32001, berr.CodeForbidden},
+		{"store failure is 500", failRouter, http.MethodPost, consumerAuthSecret, http.StatusInternalServerError, -32603, berr.CodeExecutionFailed},
+		{"GET missing token is 401", okRouter, http.MethodGet, "", http.StatusUnauthorized, -32001, berr.CodeUnauthenticated},
+		{"GET CIDR allowlist rejection is 403", okRouter, http.MethodGet, consumerAuthSecret, http.StatusForbidden, -32001, berr.CodeForbidden},
+		{"GET store failure is 500", failRouter, http.MethodGet, consumerAuthSecret, http.StatusInternalServerError, -32603, berr.CodeExecutionFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var body io.Reader
+			if tc.method == http.MethodPost {
+				raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "ping"})
+				body = bytes.NewReader(raw)
+			}
+			req := httptest.NewRequest(tc.method, "/mcp", body)
+			if tc.bearer != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.bearer)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			tc.router.ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			errCode, dataCode, traceID := decodeRPCError(t, rec.Body.Bytes())
+			if errCode != tc.wantCode || dataCode != tc.wantData {
+				t.Fatalf("JSON-RPC code/data.code = %d/%q, want %d/%q", errCode, dataCode, tc.wantCode, tc.wantData)
+			}
+			if traceID == "" || rec.Header().Get("X-Bastion-Trace-Id") == "" {
+				t.Fatalf("expected a trace ID in header and body: %s", rec.Body.String())
+			}
+			if tc.wantStatus == http.StatusInternalServerError && (strings.Contains(rec.Body.String(), "driver secret detail") || strings.Contains(rec.Body.String(), "database is locked")) {
+				t.Fatalf("500 response leaked the store error: %s", rec.Body.String())
+			}
+		})
+	}
+}
+
+// decodeRPCError extracts the JSON-RPC error code, error.data.code, and
+// error.data.traceId.
+func decodeRPCError(t *testing.T, body []byte) (int, string, string) {
+	t.Helper()
+	var payload struct {
+		Error *struct {
+			Code int `json:"code"`
+			Data struct {
+				Code    string `json:"code"`
+				TraceID string `json:"traceId"`
+			} `json:"data"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || payload.Error == nil {
+		t.Fatalf("expected a JSON-RPC error body, got %q (err=%v)", body, err)
+	}
+	return payload.Error.Code, payload.Error.Data.Code, payload.Error.Data.TraceID
 }
