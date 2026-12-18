@@ -115,6 +115,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   approve their own ticket. `sql-write` execution uses one store-backed ticket
   verifier, so an expired, consumed, or wrong-API/environment ticket is
   rejected with `BASTION_FORBIDDEN` (403) everywhere.
+- HTTP and MCP error messages for server-side failures no longer include
+  driver, store or network text (for example `Write execution failed:
+  <driver error>` now reads `Write execution failed`). The cause is logged
+  server-side; error codes and HTTP statuses are unchanged.
 
 ## [1.0.0] - 2026-12-08
 
