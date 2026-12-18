@@ -12,20 +12,21 @@ import { usePermissions } from "../components/permissions";
 import AccessRequestCard from "../components/governance/AccessRequestCard";
 import CandidateCard from "../components/governance/CandidateCard";
 import GovernanceFilterBar from "../components/governance/GovernanceFilterBar";
-import GovernanceQueueTabs from "../components/governance/GovernanceQueueTabs";
-import type { FilterState, QueueTab } from "../components/governance/types";
-import { EmptyState, NoticeBanner, PageHeader, btnSecondaryCls } from "../components/ui";
+import GovernanceTabs from "../components/governance/GovernanceTabs";
+import type { FilterState, GovernanceTab } from "../components/governance/types";
+import { EmptyState, NoticeBanner, PageHeader } from "../components/ui";
 import QueryError from "../components/QueryError";
 
 export default function GovernanceView() {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const { canAny } = usePermissions();
-  const [panel, setPanel] = useState<"batches" | "reviews" | null>(null);
+  const canReviewBatches = canAny("api:propose", "api:approve", "api:activate");
+  const canReviewGrants = canAny("api:approve", "consumer:manage");
+  const [tab, setTab] = useState<GovernanceTab>("candidates");
 
   const candsQ = useQuery(queries.candidates());
   const reqsQ = useQuery({ queryKey: queryKeys.accessRequests, queryFn: () => api.listAccessRequests() });
-  const [queueTab, setQueueTab] = useState<QueueTab>("candidates");
   const [commentById, setCommentById] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -48,6 +49,7 @@ export default function GovernanceView() {
   const candidates = candsQ.data?.items || [];
   const accessRequests = reqsQ.data?.items || [];
   const pendingAccessCount = accessRequests.filter((r) => r.state === "PENDING").length;
+  const searchActive = search.trim() !== "";
 
   const filteredAccess = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -89,36 +91,34 @@ export default function GovernanceView() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t("governance.title")} subtitle={t("governance.subtitle")} />
+      <PageHeader title={t("governance.title")} />
 
       <QueryError queries={[candsQ, reqsQ]} />
 
-      <div className="flex flex-wrap gap-2">
-        {canAny("api:propose","api:approve","api:activate") && <button type="button" className={btnSecondaryCls} aria-expanded={panel === "batches"} onClick={() => setPanel(panel === "batches" ? null : "batches")}>{t("ops.batches")}</button>}
-        {canAny("api:approve","consumer:manage") && <button type="button" className={btnSecondaryCls} aria-expanded={panel === "reviews"} onClick={() => setPanel(panel === "reviews" ? null : "reviews")}>{t("ops.reviews")}</button>}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <GovernanceTabs
+          tab={tab}
+          candidateCount={candidates.length}
+          pendingAccessCount={pendingAccessCount}
+          canReviewBatches={canReviewBatches}
+          canReviewGrants={canReviewGrants}
+          onTabChange={setTab}
+        />
+        {(tab === "candidates" || tab === "requests") && (
+          <GovernanceFilterBar
+            queueTab={tab}
+            stateFilter={stateFilter}
+            counts={counts}
+            search={search}
+            onStateFilterChange={setStateFilter}
+            onSearchChange={setSearch}
+          />
+        )}
       </div>
-      {panel === "batches" && <ReleaseBatchesPanel onReview={id => {setPanel(null); setSearch(id); setStateFilter("ALL"); setQueueTab("candidates");}} />}
-      {panel === "reviews" && <GrantReviewPanel />}
-
-      <GovernanceQueueTabs
-        queueTab={queueTab}
-        candidateCount={candidates.length}
-        pendingAccessCount={pendingAccessCount}
-        onQueueTabChange={setQueueTab}
-      />
-
-      <GovernanceFilterBar
-        queueTab={queueTab}
-        stateFilter={stateFilter}
-        counts={counts}
-        search={search}
-        onStateFilterChange={setStateFilter}
-        onSearchChange={setSearch}
-      />
 
       {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
 
-      {queueTab === "candidates" ? (
+      {tab === "candidates" && (
         <div className="space-y-4">
           {filtered.map((cand) => (
             <CandidateCard
@@ -155,10 +155,15 @@ export default function GovernanceView() {
           ))}
 
           {filtered.length === 0 && (
-            <EmptyState icon={<FileCheck2 className="h-5 w-5" />} title={t("common.noData")} />
+            <EmptyState
+              icon={<FileCheck2 className="h-5 w-5" />}
+              title={t(searchActive || stateFilter !== "ALL" ? "governance.noMatches" : "governance.emptyCandidates")}
+            />
           )}
         </div>
-      ) : (
+      )}
+
+      {tab === "requests" && (
         <div className="space-y-4">
           {filteredAccess.map((req) => (
             <AccessRequestCard
@@ -186,10 +191,25 @@ export default function GovernanceView() {
           ))}
 
           {filteredAccess.length === 0 && (
-            <EmptyState icon={<KeyRound className="h-5 w-5" />} title={t("common.noData")} />
+            <EmptyState
+              icon={<KeyRound className="h-5 w-5" />}
+              title={t(searchActive ? "governance.noMatches" : "governance.emptyRequests")}
+            />
           )}
         </div>
       )}
+
+      {tab === "batches" && canReviewBatches && (
+        <ReleaseBatchesPanel
+          onReview={(id) => {
+            setTab("candidates");
+            setSearch(id);
+            setStateFilter("ALL");
+          }}
+        />
+      )}
+
+      {tab === "reviews" && canReviewGrants && <GrantReviewPanel />}
     </div>
   );
 }

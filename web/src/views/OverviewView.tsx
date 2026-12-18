@@ -1,13 +1,12 @@
 import { queries } from "../api/queries";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Activity, ArrowRight, Cpu, Database, FileCheck2, ShieldCheck, Users } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { api, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
-import { dataPlaneBase } from "../api/releaseRequest";
 import { formatDate } from "../i18n/format";
 import type { TabId } from "../App";
-import { Badge, CopyButton, EmptyState, MethodBadge, Panel } from "../components/ui";
+import { Badge, MethodBadge, PageHeader, Panel, type BadgeTone } from "../components/ui";
 import QueryError from "../components/QueryError";
 import { consumerReadPermissions, observabilityReadPermissions, usePermissions } from "../components/permissions";
 
@@ -22,134 +21,138 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
   const canReadConsumers = canAny(...consumerReadPermissions);
   const canReadCalls = canAny(...observabilityReadPermissions);
   const apiTab = canAny("api:edit", "api:approve", "api:activate") ? "studio" : "catalog";
-  const sysQ = useQuery(queries.systemInfo());
-  const apisQ = useQuery(queries.publishedAPIs("prod"));
   const reviewer = canAny("api:approve", "api:activate");
   const author = can("api:edit");
+
+  const apisQ = useQuery(queries.publishedAPIs("prod"));
   const candsQ = useQuery({ ...queries.candidates(), enabled: reviewer });
   const appsQ = useQuery({ queryKey: queryKeys.myApps("prod"), queryFn: () => api.listMyApps("prod"), enabled: canReadConsumers });
   const draftsQ = useQuery({ ...queries.apis(), enabled: author });
   const invQ = useQuery({ queryKey: queryKeys.invocations, queryFn: api.listInvocations, enabled: canReadCalls });
   const audQ = useQuery({ queryKey: queryKeys.audit, queryFn: api.listAudit, enabled: canReadCalls });
 
-  const sys = sysQ.data;
   const apis = apisQ.data?.items || [];
   const candidates = candsQ.data?.items || [];
   const applications = appsQ.data?.items || [];
   const requests = applications.flatMap((app) => app.requests);
-  const drafts = (draftsQ.data?.items || []).filter((a) => a.draftUpdatedBy === accountId && a.draftDefinition &&
-    JSON.stringify(a.draftDefinition) !== JSON.stringify(a.definition));
-  const unknown = t("ops.unavailable");
-  const auditVerified = audQ.data?.verified;
+  const drafts = (draftsQ.data?.items || []).filter(
+    (a) =>
+      a.draftUpdatedBy === accountId &&
+      a.draftDefinition &&
+      JSON.stringify(a.draftDefinition) !== JSON.stringify(a.definition)
+  );
+  const pendingApprovals = candidates.filter((c) => c.state === "PROPOSED").length;
+  const awaitingActivation = candidates.filter((c) => c.state === "APPROVED").length;
   const invocations = (invQ.data?.items || []).slice(0, 6);
+  const audit = audQ.data;
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
-  const base = dataPlaneBase(sys?.dataPlaneUrl);
-  const samplePath = apis.find((a) => a.contract.api.method === "GET" && a.contract.sideEffect === "read")?.contract.api.path;
-  const policyHash = sys?.approvalPolicyHash;
+  const outcomeTone = (outcome: string): BadgeTone =>
+    outcome === "allow" ? "success" : outcome === "deny" ? "warning" : "danger";
+  const outcomeLabel = (outcome: string) =>
+    outcome === "allow" || outcome === "deny" || outcome === "error"
+      ? t(`common.outcomes.${outcome}`)
+      : outcome;
+
+  const stats: Array<{ key: string; label: string; value: string; active: boolean; onClick: () => void }> = [];
+  if (reviewer) {
+    stats.push({
+      key: "proposed",
+      label: t("overview.pendingApprovals"),
+      value: candsQ.data ? String(pendingApprovals) : "—",
+      active: pendingApprovals > 0,
+      onClick: () => onNavigate("governance"),
+    });
+    stats.push({
+      key: "approved",
+      label: t("overview.awaitingActivation"),
+      value: candsQ.data ? String(awaitingActivation) : "—",
+      active: awaitingActivation > 0,
+      onClick: () => onNavigate("governance"),
+    });
+  }
+  if (canReadConsumers) {
+    stats.push({
+      key: "requests",
+      label: t("overview.pendingAccess"),
+      value: appsQ.data ? String(requests.length) : "—",
+      active: requests.length > 0,
+      onClick: () => onNavigate("my-apps", requests[0]?.apiId, "prod", requests[0]?.consumerId),
+    });
+  }
+  if (author) {
+    stats.push({
+      key: "drafts",
+      label: t("overview.unfinishedDrafts"),
+      value: draftsQ.data ? String(drafts.length) : "—",
+      active: drafts.length > 0,
+      onClick: () => onNavigate("studio", drafts[0]?.id),
+    });
+  }
+  if (canReadConsumers) {
+    stats.push({
+      key: "apps",
+      label: t("overview.myApplications"),
+      value: appsQ.data ? String(applications.length) : "—",
+      active: applications.length > 0,
+      onClick: () => onNavigate("my-apps", undefined, "prod"),
+    });
+  }
 
   return (
     <div className="space-y-6">
-      <QueryError queries={[sysQ, apisQ, candsQ, appsQ, draftsQ, invQ, audQ]} />
+      <QueryError queries={[apisQ, candsQ, appsQ, draftsQ, invQ, audQ]} />
 
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">{t("overview.title")}</h1>
-        <p className="mt-1 text-sm text-[var(--text-secondary)]">{t("overview.subtitle")}</p>
-      </div>
-
-      {/* Primary KPI Strip */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {canReadConsumers && <KpiCard icon={<Users className="h-4 w-4" />} label={t("apps.title")}
-          value={appsQ.data ? String(applications.length) : unknown} meta="prod" onClick={() => onNavigate("my-apps", undefined, "prod")} />}
-        {canReadConsumers && <KpiCard icon={<FileCheck2 className="h-4 w-4" />} label={t("apps.pendingAccess")}
-          value={appsQ.data ? String(requests.length) : unknown} meta="prod"
-          onClick={() => onNavigate("my-apps", requests[0]?.apiId, "prod", requests[0]?.consumerId)} />}
-        {author && <KpiCard icon={<FileCheck2 className="h-4 w-4" />} label={t("apps.draftTasks")}
-          value={draftsQ.data ? String(drafts.length) : unknown} meta={drafts[0]?.name || ""}
-          onClick={() => onNavigate("studio", drafts[0]?.id)} />}
-        {reviewer && (["PROPOSED", "APPROVED"] as const).map((state) => <KpiCard key={state}
-          icon={<FileCheck2 className="h-4 w-4" />} label={t(state === "PROPOSED" ? "overview.pendingCard" : "apps.approvedTasks")}
-          value={candsQ.data ? String(candidates.filter((c) => c.state === state).length) : unknown} meta={state}
-          onClick={() => onNavigate("governance")} />)}
-        <KpiCard icon={<Activity className="h-4 w-4 text-[var(--accent-fg)]" />} label={t("overview.apisCard")}
-          value={apisQ.data ? String(apis.length) : unknown} meta="prod · HTTP / MCP" onClick={() => onNavigate(apiTab, undefined, "prod")} />
-        {canReadCalls && <KpiCard
-          icon={<ShieldCheck className="h-4 w-4 text-[var(--success-fg)]" />}
-          label={t("overview.auditCard")}
-          value={auditVerified === undefined ? unknown : t(auditVerified ? "ops.verified" : "ops.verifyFailed")}
-          meta={audQ.data?.verifiedAt ? formatDate(audQ.data.verifiedAt, i18n.language) : unknown}
-          onClick={() => onNavigate("observability")}
-        />}
-      </div>
-
-      {/* Runtime & Security Posture Bar */}
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <div
-          className="shadow-[var(--shadow-card)] flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5"
-        >
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent-fg)]" />
-              <span>{t("overview.policyCard")}</span>
-            </div>
-            <div className="mt-1.5 text-base font-semibold text-[var(--text-primary)]">
-              {sys?.approvalPolicyAdr ? `ADR-${sys.approvalPolicyAdr} v${sys.approvalPolicyVersion || "—"}` : unknown}
-            </div>
-            <div className="mt-0.5 truncate font-mono text-xs text-[var(--text-muted)]">{policyHash || unknown}</div>
-          </div>
-          {policyHash && <CopyButton value={policyHash} />}
-        </div>
-
-        <div
-          className="shadow-[var(--shadow-card)] flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5"
-        >
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-              <Database className="h-4 w-4 shrink-0 text-[var(--success-fg)]" />
-              <span>{t("overview.storeCard")}</span>
-            </div>
-            <div className="mt-1.5 text-base font-semibold text-[var(--text-primary)]">
-              {sys?.storeDialect?.toUpperCase() || unknown}
-            </div>
-            <div className="mt-0.5 truncate font-mono text-xs text-[var(--text-muted)]">
-              {`schema=${sys?.schemaVersion || "—"} | role=${sys?.role || "—"}`}
-            </div>
-          </div>
-          <Badge tone="neutral">{sys?.mode || unknown}</Badge>
-        </div>
-
-        <div
-          className="shadow-[var(--shadow-card)] flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 md:col-span-2 xl:col-span-1"
-        >
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-              <Cpu className="h-4 w-4 shrink-0 text-[var(--violet-fg)]" />
-              <span>{t("overview.wasmCard")}</span>
-            </div>
-            <div className="tabular-nums mt-1.5 text-base font-semibold text-[var(--text-primary)]">
-              {sys?.wasmWarmupMs != null ? `${sys.wasmWarmupMs} ms` : unknown}
-            </div>
-            <div className="mt-0.5 truncate font-mono text-xs text-[var(--text-muted)]">
-              pg_query WASM + TiDB MySQL AST
-            </div>
-          </div>
-          <Badge tone="violet">AST Guard</Badge>
-        </div>
-      </div>
-
-      {/* Operational Split: Active APIs & Recent Feed */}
-      <div className={canReadCalls ? "grid gap-6 xl:grid-cols-[1.35fr_1fr]" : ""}>
-        <Panel
-          title={t("overview.activeApisTitle")}
-          action={
+      <PageHeader
+        title={t("overview.title")}
+        actions={
+          canReadCalls && audit ? (
             <button
               type="button"
-              onClick={() => onNavigate(apiTab, undefined, "prod")}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-fg)] hover:underline"
+              onClick={() => onNavigate("observability")}
+              className="inline-flex items-center gap-2 rounded-md text-xs text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
             >
-              <span>{t(apiTab === "studio" ? "overview.openInStudio" : "nav.catalog")}</span>
-              <ArrowRight className="h-3.5 w-3.5" />
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${audit.verified ? "bg-[var(--success-fg)]" : "bg-[var(--danger-fg)]"}`}
+              />
+              <span>{t(audit.verified ? "overview.auditVerified" : "overview.auditFailed")}</span>
+              {audit.verifiedAt && (
+                <span className="tabular-nums text-[var(--text-muted)]">
+                  {formatDate(audit.verifiedAt, i18n.language, "short")}
+                </span>
+              )}
             </button>
+          ) : undefined
+        }
+      />
+
+      {stats.length > 0 && (
+        <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:flex sm:flex-wrap sm:gap-x-12">
+          {stats.map((stat) => (
+            <button key={stat.key} type="button" onClick={stat.onClick} className="group min-w-0 text-left">
+              <span className="block truncate text-xs text-[var(--text-secondary)] transition group-hover:text-[var(--text-primary)]">
+                {stat.label}
+              </span>
+              <span
+                className={`tabular-nums mt-1 block text-2xl font-semibold tracking-tight transition group-hover:text-[var(--accent-fg)] ${
+                  stat.active ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"
+                }`}
+              >
+                {stat.value}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className={canReadCalls ? "grid gap-6 xl:grid-cols-[1.35fr_1fr]" : ""}>
+        <Panel
+          title={t("overview.activeApisTitle", { count: apis.length })}
+          action={
+            <PanelLink
+              label={t(apiTab === "studio" ? "overview.openInStudio" : "overview.openCatalog")}
+              onClick={() => onNavigate(apiTab, undefined, "prod")}
+            />
           }
           noPad
         >
@@ -194,7 +197,7 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
                         </Badge>
                       </td>
                       <td className="tabular-nums px-4 py-2.5 text-right font-mono font-semibold text-[var(--text-primary)]">
-                        {item.environment} · v{item.activeReleaseNo}
+                        v{item.activeReleaseNo}
                       </td>
                     </tr>
                   ))}
@@ -202,116 +205,56 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
               </table>
             </div>
           ) : (
-            <div className="p-4">
-              <EmptyState icon={<Activity className="h-5 w-5" />} title={t("common.noData")} />
-            </div>
+            <p className="px-4 py-6 text-xs text-[var(--text-muted)]">
+              {t(apisQ.isPending ? "common.loading" : "overview.noApis")}
+            </p>
           )}
         </Panel>
 
-        {canReadCalls && <Panel
-          title={t("overview.recentFeedTitle")}
-          action={
-            <button
-              type="button"
-              onClick={() => onNavigate("observability")}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-fg)] hover:underline"
-            >
-              <span>{t("nav.observability")}</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          }
-        >
-          {invocations.length > 0 ? (
-            <div className="space-y-2.5">
-              {invocations.map((inv) => (
-                <div
-                  key={inv.id}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate font-mono font-medium text-[var(--text-primary)]">{inv.apiId}</span>
-                      <Badge tone="neutral">{inv.channel}</Badge>
+        {canReadCalls && (
+          <Panel
+            title={t("overview.recentActivityTitle")}
+            action={<PanelLink label={t("overview.allCalls")} onClick={() => onNavigate("observability")} />}
+          >
+            {invocations.length > 0 ? (
+              <ul className="divide-y divide-[var(--border-subtle)]">
+                {invocations.map((inv) => (
+                  <li key={inv.id} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate font-mono text-xs font-medium text-[var(--text-primary)]">{inv.apiId}</span>
+                        <span className="text-xs text-[var(--text-muted)]">{inv.channel}</span>
+                      </div>
+                      <div className="tabular-nums mt-0.5 truncate text-xs text-[var(--text-muted)]">
+                        {t("common.rowCount", { count: inv.rowCount })} · {inv.durationMs} ms ·{" "}
+                        {formatDate(inv.createdAt, i18n.language, "short")}
+                      </div>
                     </div>
-                    <div className="tabular-nums mt-0.5 font-mono text-xs text-[var(--text-muted)]">
-                      {`rows=${inv.rowCount} | ${inv.durationMs}ms`}
-                    </div>
-                  </div>
-                  <Badge tone={inv.outcome === "allow" ? "success" : "danger"}>{inv.outcome}</Badge>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <EmptyState icon={<Activity className="h-5 w-5" />} title={t("common.noData")} />
-          )}
-        </Panel>}
-      </div>
-
-      {/* Gateway Integration Reference */}
-      <div>
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          {t("overview.integrationTitle")}
-        </h2>
-        <div className="grid gap-4 xl:grid-cols-3">
-          {samplePath && <SnippetCard
-            title={t("overview.quickHttpTitle")}
-            code={`curl -H "Authorization: Bearer $BASTION_CONSUMER_TOKEN" \\\n  "${base}/svc${samplePath}?env=prod"`}
-          />}
-          <SnippetCard
-            title={t("overview.quickMcpTitle")}
-            code={`POST ${base}/mcp\nAuthorization: Bearer $BASTION_CONSUMER_TOKEN\n{"jsonrpc":"2.0","id":1,"method":"tools/list"}`}
-          />
-          <SnippetCard
-            title={t("overview.authorMcpTitle")}
-            code={`POST ${origin}/mcp-author\nAuthorization: Bearer $BASTION_AUTHOR_TOKEN\n# Exposes 6 safe authoring tools only`}
-          />
-        </div>
+                    <Badge tone={outcomeTone(inv.outcome)}>{outcomeLabel(inv.outcome)}</Badge>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-[var(--text-muted)]">
+                {t(invQ.isPending ? "common.loading" : "overview.noActivity")}
+              </p>
+            )}
+          </Panel>
+        )}
       </div>
     </div>
   );
 }
 
-function KpiCard({
-  icon,
-  label,
-  value,
-  meta,
-  onClick,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  meta: string;
-  onClick: () => void;
-}) {
+function PanelLink({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="shadow-[var(--shadow-card)] group rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 text-left transition hover:border-[var(--accent-border)]"
+      className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-fg)] hover:underline"
     >
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-[var(--text-secondary)]">{label}</span>
-        {icon}
-      </div>
-      <div className="tabular-nums mt-2.5 text-2xl font-semibold tracking-tight text-[var(--text-primary)]">{value}</div>
-      <div className="mt-1 truncate font-mono text-xs text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]">
-        {meta}
-      </div>
+      <span>{label}</span>
+      <ArrowRight className="h-3.5 w-3.5" />
     </button>
-  );
-}
-
-function SnippetCard({ title, code }: { title: string; code: string }) {
-  return (
-    <Panel
-      title={title}
-      action={<CopyButton value={code} />}
-      className="flex flex-col"
-    >
-      <pre className="overflow-x-auto whitespace-pre rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3 font-mono text-xs leading-relaxed text-[var(--accent-fg)]">
-        {code}
-      </pre>
-    </Panel>
   );
 }

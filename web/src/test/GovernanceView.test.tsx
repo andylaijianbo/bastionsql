@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { AccessRequestItem, CandidateItem } from "../api/client";
 import GovernanceView from "../views/GovernanceView";
+import { PermissionProvider } from "../components/permissions";
 import { jsonResponse, renderWithQueryClient, requestMethod, stubFetch, type FetchHandler } from "./helpers";
 
 const candidate: CandidateItem = {
@@ -30,6 +31,29 @@ const candidate: CandidateItem = {
   createdAt: "2026-01-01T00:00:00Z",
 };
 
+const failedCandidate: CandidateItem = {
+  ...candidate,
+  risk: {
+    ...candidate.risk!,
+    acceptance: {
+      executedAt: "2026-01-01T00:00:00Z",
+      passed: false,
+      cases: [
+        {
+          name: "http_get",
+          passed: false,
+          httpStatus: 200,
+          httpOk: true,
+          mcpOk: true,
+          httpPassed: false,
+          mcpPassed: true,
+          error: "http: expected >= 1 row(s), got 0",
+        },
+      ],
+    },
+  },
+};
+
 const accessRequest: AccessRequestItem = {
   id: "req-1",
   consumerId: "reader",
@@ -45,21 +69,25 @@ const accessRequest: AccessRequestItem = {
 };
 
 interface HandlerOverrides {
+  candidate?: CandidateItem;
   onApproveCandidate?: (body: unknown) => Response;
   onApproveAccess?: (body: unknown) => Response;
 }
 
 function baseHandler(overrides: HandlerOverrides = {}): FetchHandler {
+  const current = overrides.candidate ?? candidate;
   return (url, init) => {
     const method = requestMethod(init);
-    if (method === "GET" && url === "/api/v1/candidates") return jsonResponse({ items: [candidate] });
+    if (method === "GET" && url === "/api/v1/candidates") return jsonResponse({ items: [current] });
     if (method === "GET" && url === "/api/v1/access-requests") {
       return jsonResponse({ items: [accessRequest] });
     }
+    if (method === "GET" && url === "/api/v1/release-batches") return jsonResponse({ items: [] });
+    if (method === "GET" && url === "/api/v1/grant-reviews?env=prod") return jsonResponse({ items: [] });
     if (method === "POST" && url === "/api/v1/candidates/cand-1/approve") {
       return overrides.onApproveCandidate
         ? overrides.onApproveCandidate(JSON.parse(String(init.body)))
-        : jsonResponse({ ...candidate, state: "APPROVED" });
+        : jsonResponse({ ...current, state: "APPROVED" });
     }
     if (method === "POST" && url === "/api/v1/access-requests/req-1/approve") {
       return overrides.onApproveAccess
@@ -70,20 +98,26 @@ function baseHandler(overrides: HandlerOverrides = {}): FetchHandler {
   };
 }
 
+function approvedCalls(fetchMock: ReturnType<typeof stubFetch>) {
+  return fetchMock.mock.calls.filter(
+    ([input, init]) =>
+      String(input) === "/api/v1/candidates/cand-1/approve" && requestMethod((init as RequestInit) ?? {}) === "POST"
+  );
+}
+
 describe("GovernanceView", () => {
   it("renders a candidate with risk evaluation and dual-channel acceptance", async () => {
     stubFetch(baseHandler());
     renderWithQueryClient(<GovernanceView />);
 
-    expect(
-      await screen.findByRole("heading", { name: "Human Approval & Release Queue" })
-    ).toBeInTheDocument();
-    expect(await screen.findByText("alice")).toBeInTheDocument();
-    expect(screen.getAllByText("PROPOSED").length).toBeGreaterThan(0);
-    expect(screen.getByText("Impact & Risk Evaluation")).toBeInTheDocument();
-    expect(screen.getByText("SQL template modified")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Governance" })).toBeInTheDocument();
+    expect(await screen.findByText(/alice/)).toBeInTheDocument();
+    expect(screen.getAllByText("Proposed").length).toBeGreaterThan(0);
+    expect(screen.getByText("Impact & risk")).toBeInTheDocument();
+    expect(screen.getByText("SQL changed")).toBeInTheDocument();
     expect(screen.getByText("PASS")).toBeInTheDocument();
     expect(screen.getByText("http_get")).toBeInTheDocument();
+    expect(screen.getByText("HTTP ok · MCP ok")).toBeInTheDocument();
   });
 
   it("approves a candidate with the review comment", async () => {
@@ -98,20 +132,46 @@ describe("GovernanceView", () => {
     const user = userEvent.setup();
     renderWithQueryClient(<GovernanceView />);
 
-    await screen.findByText("alice");
+    await screen.findByText(/alice/);
     await user.type(screen.getByPlaceholderText("Review comment (optional)"), "Looks good");
     await user.click(screen.getByRole("button", { name: "Approve" }));
 
     expect(await screen.findByText("Approved cand-1")).toBeInTheDocument();
-    await waitFor(() => {
-      expect(
-        fetchMock.mock.calls.some(
-          ([input, init]) =>
-            String(input) === "/api/v1/candidates/cand-1/approve" &&
-            requestMethod((init as RequestInit) ?? {}) === "POST"
-        )
-      ).toBe(true);
-    });
+    await waitFor(() => expect(approvedCalls(fetchMock)).toHaveLength(1));
+  });
+
+  it("asks before approving a candidate whose acceptance failed", async () => {
+    const fetchMock = stubFetch(baseHandler({ candidate: failedCandidate }));
+    const user = userEvent.setup();
+    renderWithQueryClient(<GovernanceView />);
+
+    expect(await screen.findByText("No rows returned (expected at least 1)")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Acceptance failed" });
+    expect(dialog).toHaveTextContent("This candidate failed acceptance. Approve it anyway?");
+    expect(approvedCalls(fetchMock)).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Approve anyway" }));
+
+    expect(await screen.findByText("Approved cand-1")).toBeInTheDocument();
+    await waitFor(() => expect(approvedCalls(fetchMock)).toHaveLength(1));
+  });
+
+  it("leaves the candidate unapproved when the failure warning is cancelled", async () => {
+    const fetchMock = stubFetch(baseHandler({ candidate: failedCandidate }));
+    const user = userEvent.setup();
+    renderWithQueryClient(<GovernanceView />);
+
+    await screen.findByText("No rows returned (expected at least 1)");
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await screen.findByRole("dialog", { name: "Acceptance failed" });
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Acceptance failed" })).not.toBeInTheDocument()
+    );
+    expect(approvedCalls(fetchMock)).toHaveLength(0);
   });
 
   it("switches to access requests and grants the binding on approval", async () => {
@@ -119,17 +179,15 @@ describe("GovernanceView", () => {
     const user = userEvent.setup();
     renderWithQueryClient(<GovernanceView />);
 
-    await screen.findByText("alice");
-    await user.click(screen.getByRole("tab", { name: /Access Requests/ }));
+    await screen.findByText(/alice/);
+    await user.click(screen.getByRole("tab", { name: /Access requests/ }));
 
     expect(await screen.findByText("Quarterly reporting")).toBeInTheDocument();
-    expect(screen.getByText("120/min")).toBeInTheDocument();
+    expect(screen.getByText(/120\/min/)).toBeInTheDocument();
     expect(screen.getAllByText("reader").length).toBeGreaterThan(0);
-    await user.click(screen.getByRole("button", { name: "Approve & Grant Binding" }));
+    await user.click(screen.getByRole("button", { name: "Approve access" }));
 
-    expect(
-      await screen.findByText("Approved & granted binding for reader -> orders")
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Gave reader access to orders")).toBeInTheDocument();
     await waitFor(() => {
       expect(
         fetchMock.mock.calls.some(
@@ -139,5 +197,22 @@ describe("GovernanceView", () => {
         )
       ).toBe(true);
     });
+  });
+
+  it("keeps release batches and grant reviews reachable from the same tab row", async () => {
+    stubFetch(baseHandler());
+    const user = userEvent.setup();
+    renderWithQueryClient(
+      <PermissionProvider permissions={["api:approve", "api:edit"]}>
+        <GovernanceView />
+      </PermissionProvider>
+    );
+
+    await screen.findByText(/alice/);
+    await user.click(screen.getByRole("tab", { name: "Batches" }));
+    expect(await screen.findByText("No release batches yet")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Reviews" }));
+    expect(await screen.findByText("No matching grants")).toBeInTheDocument();
   });
 });

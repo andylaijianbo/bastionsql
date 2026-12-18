@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Search } from "lucide-react";
-import { TabButton, inputCls } from "../ui";
+import { inputCls, selectCls } from "../ui";
 import { candidateStates } from "../../api/client";
 import type { FilterState, QueueTab } from "./types";
 
@@ -24,44 +24,38 @@ export default function GovernanceFilterBar({
   onSearchChange,
 }: GovernanceFilterBarProps) {
   const { t } = useTranslation();
+  const searchPlaceholder =
+    queueTab === "candidates"
+      ? t("governance.searchPlaceholder")
+      : t("governance.searchAccessPlaceholder");
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      {queueTab === "candidates" ? (
-        <div
-          role="tablist"
+    <div className="flex flex-wrap items-center gap-2">
+      {queueTab === "candidates" && (
+        <select
           aria-label={t("governance.candidateStateFilter")}
-          className="flex flex-wrap gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
+          value={stateFilter}
+          onChange={(e) => onStateFilterChange(e.target.value as FilterState)}
+          className={selectCls}
         >
           {FILTER_STATES.map((state) => {
-            const active = stateFilter === state;
+            const label = state === "ALL" ? t("governance.allStates") : t(`governance.states.${state}`);
             return (
-              <TabButton
-                key={state}
-                selected={active}
-                onClick={() => onStateFilterChange(state)}
-                size="sm"
-              >
-                <span>{state === "ALL" ? t("common.all") : state}</span>
-                <span className="tabular-nums font-mono text-xs opacity-75">{counts[state]}</span>
-              </TabButton>
+              <option key={state} value={state}>
+                {t("governance.counted", { label, count: counts[state] })}
+              </option>
             );
           })}
-        </div>
-      ) : (
-        <div />
+        </select>
       )}
 
-      <div className="relative w-full sm:w-72">
+      <div className="relative w-full sm:w-64">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
         <input
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
-          placeholder={
-            queueTab === "candidates"
-              ? t("governance.searchPlaceholder")
-              : t("governance.searchAccessPlaceholder")
-          }
+          placeholder={searchPlaceholder}
+          aria-label={searchPlaceholder}
           className={`${inputCls} pl-8`}
         />
       </div>
