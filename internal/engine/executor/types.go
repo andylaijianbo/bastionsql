@@ -88,10 +88,7 @@ func bindOrderedArgs(bindings []sqlast.ParamBinding, params map[string]any) ([]a
 	}
 	args := make([]any, len(bindings))
 	for i, b := range bindings {
-		v, ok := any(nil), false
-		if params != nil {
-			v, ok = params[b.Name]
-		}
+		v, ok := params[b.Name]
 		if !ok {
 			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Missing value for parameter %q", b.Name), map[string]any{"field": b.Name})
 		}

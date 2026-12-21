@@ -423,8 +423,8 @@ func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (
 	dialectHint, dsEnvHint, hasHint := s.catalog.GetDialectHint(ctx, ir.DataSource)
 	execCtx := executor.ExecutionContext{
 		APIID: req.APIID, Environment: env, Kind: ir.Kind, Mode: "debug", DataSourceID: ir.DataSource,
-		SQL: ir.SQL, Params: coercedParams, TimeoutMs: clampPositive(req.TimeoutMs, ir.Limits.TimeoutMs, contract.DefaultTimeoutMs),
-		MaxRows: clampPositive(req.MaxRows, ir.Limits.MaxRows, contract.DefaultMaxRows), Definition: &def,
+		SQL: ir.SQL, Params: coercedParams, TimeoutMs: tightenLimit(req.TimeoutMs, contract.EffectiveTimeoutMs(ir.Limits.TimeoutMs)),
+		MaxRows: tightenLimit(req.MaxRows, contract.EffectiveMaxRows(ir.Limits.MaxRows)), Definition: &def,
 	}
 	if hasHint {
 		execCtx.Dialect, execCtx.DatasourceEnv = dialectHint, dsEnvHint
@@ -693,11 +693,7 @@ func (s *ExecutionService) computeLoopKey(env string, req ConsumeRequest) string
 	return string(hexOut[:])
 }
 
-func clampPositive(reqVal, defVal, floor int) int {
-	v := defVal
-	if v <= 0 {
-		v = floor
-	}
+func tightenLimit(reqVal, v int) int {
 	if reqVal > 0 && reqVal < v {
 		return reqVal
 	}

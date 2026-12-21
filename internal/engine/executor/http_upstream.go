@@ -109,13 +109,8 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 			e.cb.ReleaseProbe(cbKey)
 		}
 	}()
-	timeoutMs, maxRows := max(execCtx.TimeoutMs, 0), max(execCtx.MaxRows, 0)
-	if timeoutMs == 0 {
-		timeoutMs = contract.DefaultTimeoutMs
-	}
-	if maxRows == 0 {
-		maxRows = contract.DefaultMaxRows
-	}
+	timeoutMs := contract.EffectiveTimeoutMs(execCtx.TimeoutMs)
+	maxRows := contract.EffectiveMaxRows(execCtx.MaxRows)
 	var bodyReader io.Reader
 	if method != http.MethodGet && method != http.MethodHead && execCtx.Params != nil {
 		b, err := json.Marshal(execCtx.Params)

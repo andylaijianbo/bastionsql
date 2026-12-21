@@ -108,16 +108,8 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("invalid parameter definition: %s", errs[0]))
 	}
 	limits := def.API.Limits
-	if limits.TimeoutMs <= 0 {
-		limits.TimeoutMs = DefaultTimeoutMs
-	} else if limits.TimeoutMs > MaxAllowedTimeoutMs {
-		limits.TimeoutMs = MaxAllowedTimeoutMs
-	}
-	if limits.MaxRows <= 0 {
-		limits.MaxRows = DefaultMaxRows
-	} else if limits.MaxRows > MaxAllowedRows {
-		limits.MaxRows = MaxAllowedRows
-	}
+	limits.TimeoutMs = min(EffectiveTimeoutMs(limits.TimeoutMs), MaxAllowedTimeoutMs)
+	limits.MaxRows = min(EffectiveMaxRows(limits.MaxRows), MaxAllowedRows)
 	if kind == KindSQLWrite && limits.BatchThreshold <= 0 {
 		limits.BatchThreshold = DefaultBatchThreshold
 	}

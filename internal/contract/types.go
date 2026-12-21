@@ -69,6 +69,22 @@ type LimitsConfig struct {
 	BatchThreshold int `json:"batchThreshold,omitempty"`
 }
 
+// EffectiveTimeoutMs applies the runtime fallback. Compilation separately caps authored limits.
+func EffectiveTimeoutMs(ms int) int {
+	if ms <= 0 {
+		return DefaultTimeoutMs
+	}
+	return ms
+}
+
+// EffectiveMaxRows applies the runtime fallback without capping internal queries.
+func EffectiveMaxRows(rows int) int {
+	if rows <= 0 {
+		return DefaultMaxRows
+	}
+	return rows
+}
+
 type OrderBySpec struct {
 	Column    string `json:"column"`
 	Direction string `json:"direction"`

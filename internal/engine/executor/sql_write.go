@@ -97,17 +97,11 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 	if err != nil {
 		return ExecutionOutcome{}, err
 	}
-	batchThreshold, timeoutMs, maxRows := e.defaultBatchThreshold, execCtx.TimeoutMs, execCtx.MaxRows
+	batchThreshold := e.defaultBatchThreshold
 	if execCtx.Definition != nil && execCtx.Definition.API.Limits.BatchThreshold > 0 {
 		batchThreshold = execCtx.Definition.API.Limits.BatchThreshold
 	}
-	if timeoutMs <= 0 {
-		timeoutMs = contract.DefaultTimeoutMs
-	}
-	if maxRows <= 0 {
-		maxRows = contract.DefaultMaxRows
-	}
-	estRows, err := e.datasources.EstimateWriteRows(ctx, dsID, analysis.DriverSQL, driverArgs, timeoutMs)
+	estRows, err := e.datasources.EstimateWriteRows(ctx, dsID, analysis.DriverSQL, driverArgs, execCtx.TimeoutMs)
 	if err != nil {
 		return ExecutionOutcome{}, err
 	}
@@ -176,7 +170,7 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 			}
 		}
 	}
-	wRes, execErr := e.datasources.ExecuteWrite(ctx, dsID, analysis.DriverSQL, driverArgs, timeoutMs, maxRows, approvedLimit)
+	wRes, execErr := e.datasources.ExecuteWrite(ctx, dsID, analysis.DriverSQL, driverArgs, execCtx.TimeoutMs, execCtx.MaxRows, approvedLimit)
 	if execErr != nil {
 		if isUncertainWriteError(execErr) {
 			_ = e.ledger.MarkUncertain(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeIdempotencyUncertain, e.leaseOwner)

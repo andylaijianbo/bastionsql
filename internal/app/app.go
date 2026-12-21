@@ -125,8 +125,9 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	if pgPool == nil {
 		dsReg.SetProtectedPath(cfg.StoreDSN)
 	}
+	reader := executor.NewSQLReadExecutor(dsReg, analyzer)
 	executors := []executor.CapabilityExecutor{
-		executor.NewSQLReadExecutor(dsReg, analyzer),
+		reader,
 		executor.NewSQLWriteExecutor(executor.SQLWriteOptions{Datasources: dsReg, Analyzer: analyzer, Ledger: ledger, Store: st}),
 		executor.NewHTTPUpstreamExecutor(netGuard),
 	}
@@ -135,7 +136,7 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		if err != nil {
 			return nil, fmt.Errorf("init python transform sandbox: %w", err)
 		}
-		executors = append(executors, executor.NewPythonTransformExecutor(dsReg, analyzer, pyRunner))
+		executors = append(executors, executor.NewPythonTransformExecutor(reader, pyRunner))
 	}
 	execReg := executor.NewRegistry(executors...)
 	limiter := ratelimit.NewLimiter(pgPool)

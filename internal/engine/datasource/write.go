@@ -70,9 +70,7 @@ func (r *Registry) EstimateWriteRows(ctx context.Context, dsID, driverSQL string
 // affects more is rolled back before commit. A non-positive bound disables the
 // check for internal callers that do not go through approval.
 func (r *Registry) ExecuteWrite(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows, maxAffectedRows int) (WriteResult, error) {
-	if maxRows <= 0 {
-		maxRows = contract.DefaultMaxRows
-	}
+	maxRows = contract.EffectiveMaxRows(maxRows)
 	if err := r.cb.Allow(dsID); err != nil {
 		return WriteResult{}, err
 	}

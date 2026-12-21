@@ -22,10 +22,24 @@ func NewSQLReadExecutor(datasources *datasource.Registry, analyzer *sqlast.Analy
 func (e *SQLReadExecutor) Kind() contract.CapabilityKind { return contract.KindSQLRead }
 
 func (e *SQLReadExecutor) Execute(ctx context.Context, execCtx ExecutionContext) (ExecutionOutcome, error) {
-	if execCtx.Mode != "" && execCtx.Mode != "consume" && execCtx.Mode != "debug" {
-		return ExecutionOutcome{}, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported execution mode %q for sql-read", execCtx.Mode))
+	if err := execCtx.validateReadMode(e.Kind()); err != nil {
+		return ExecutionOutcome{}, err
 	}
-	dsID, _, dialect, err := resolveSQLTarget(ctx, e.datasources, e.analyzer, execCtx, "sql-read")
+	return e.read(ctx, execCtx, e.Kind())
+}
+
+func (execCtx ExecutionContext) validateReadMode(kind contract.CapabilityKind) error {
+	if execCtx.Mode != "" && execCtx.Mode != "consume" && execCtx.Mode != "debug" {
+		return berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported execution mode %q for %s", execCtx.Mode, kind))
+	}
+	return nil
+}
+
+func (e *SQLReadExecutor) read(ctx context.Context, execCtx ExecutionContext, kind contract.CapabilityKind) (ExecutionOutcome, error) {
+	if e == nil {
+		return ExecutionOutcome{}, berr.New(berr.CodeDatasourceUnavailable, string(kind)+" executor is not initialized")
+	}
+	dsID, _, dialect, err := resolveSQLTarget(ctx, e.datasources, e.analyzer, execCtx, string(kind))
 	if err != nil {
 		return ExecutionOutcome{}, err
 	}
@@ -37,14 +51,7 @@ func (e *SQLReadExecutor) Execute(ctx context.Context, execCtx ExecutionContext)
 	if err != nil {
 		return ExecutionOutcome{}, err
 	}
-	timeoutMs, maxRows := execCtx.TimeoutMs, execCtx.MaxRows
-	if timeoutMs <= 0 {
-		timeoutMs = contract.DefaultTimeoutMs
-	}
-	if maxRows <= 0 {
-		maxRows = contract.DefaultMaxRows
-	}
-	res, err := e.datasources.ExecuteReadOnly(ctx, dsID, analysis.DriverSQL, driverArgs, timeoutMs, maxRows)
+	res, err := e.datasources.ExecuteReadOnly(ctx, dsID, analysis.DriverSQL, driverArgs, execCtx.TimeoutMs, execCtx.MaxRows)
 	if err != nil {
 		return ExecutionOutcome{}, err
 	}
