@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
-	"sync/atomic"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine/datasource"
@@ -35,9 +33,9 @@ type CapabilityExecutor interface {
 	Execute(ctx context.Context, execCtx ExecutionContext) (ExecutionOutcome, error)
 }
 
+// Registry is built once at startup. Concurrent calls only read the dispatch table.
 type Registry struct {
-	mu   sync.Mutex
-	snap atomic.Pointer[map[contract.CapabilityKind]CapabilityExecutor]
+	executors map[contract.CapabilityKind]CapabilityExecutor
 }
 
 func NewRegistry(executors ...CapabilityExecutor) *Registry {
@@ -47,31 +45,12 @@ func NewRegistry(executors ...CapabilityExecutor) *Registry {
 			m[ex.Kind()] = ex
 		}
 	}
-	reg := &Registry{}
-	reg.snap.Store(&m)
-	return reg
-}
-
-func (r *Registry) Register(ex CapabilityExecutor) {
-	if ex == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	cur := r.snap.Load()
-	next := make(map[contract.CapabilityKind]CapabilityExecutor, len(*cur)+1)
-	for k, v := range *cur {
-		next[k] = v
-	}
-	next[ex.Kind()] = ex
-	r.snap.Store(&next)
+	return &Registry{executors: m}
 }
 
 func (r *Registry) Execute(ctx context.Context, execCtx ExecutionContext) (ExecutionOutcome, error) {
-	if m := r.snap.Load(); m != nil {
-		if ex, ok := (*m)[execCtx.Kind]; ok {
-			return ex.Execute(ctx, execCtx)
-		}
+	if ex, ok := r.executors[execCtx.Kind]; ok {
+		return ex.Execute(ctx, execCtx)
 	}
 	return ExecutionOutcome{}, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported or unregistered capability kind %q", execCtx.Kind))
 }

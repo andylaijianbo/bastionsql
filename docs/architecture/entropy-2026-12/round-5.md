@@ -1,0 +1,17 @@
+# 第五轮治理 · 2026-12-21
+
+隔离分支 codex/governance-1221 从 afc8a1c 开始。前端构建成功，Go 290 项、Vitest 83 项通过。沿用[第四轮地图](round-4.md)和 internal/architecture 的依赖约束。决策见 [ADR 0047](../../adr/0047-execution-ownership.md)。
+
+## 依赖与状态所有权
+
+- CLI 和 React 工作台通过控制面管理定义、组件和发布。HTTP 与 MCP 消费入口共用 engine 服务的认证、绑定、限流、投影与审计。发布快照由治理层生成，元数据和写入账本由 store 持久化。
+- app 组装执行器，engine → executor → datasource。执行器选择表随实例创建，数据源连接、缓存与熔断状态归 datasource。Python 沙箱仅处理已经通过只读校验的查询结果。HTTP 上游独立维护网络策略和熔断器。
+- Web 的查询缓存与表单草稿分开管理。契约由 contract 定义，跨语言常量通过 internal/architecture 校验。配置加载、日志、部署和验证入口沿用前轮清单。
+
+## 任务池
+
+优先核查执行器运行期写入、只读 SQL 与转换的重复逻辑、数据源探针回收、CLI/HTTP/Web 组件契约。保留前轮待确认的身份标识兼容、代理信任和密钥故障策略。
+
+## 验证与迁移记录
+
+- 5A 复核 ADR 0038 及所有构造点，删除无调用方的动态注册。旧实现和新实现均通过分派契约，executor 和 app 通过。
