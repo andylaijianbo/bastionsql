@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -184,11 +183,11 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	whDisp := governance.NewWebhookDispatcher(st, whClient, func(rawURL string) error {
-		u, err := url.Parse(strings.TrimSpace(rawURL))
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		host := governance.WebhookHost(rawURL)
+		if host == "" {
 			return berr.New(berr.CodeValidationFailed, "Webhook URL must use http or https scheme")
 		}
-		return netGuard.ValidateHost(u.Hostname())
+		return netGuard.ValidateHost(host)
 	})
 	a := &App{
 		Config: cfg, Store: st, KeyRing: kr, Policy: pol, Analyzer: analyzer, Datasources: dsReg,

@@ -188,7 +188,8 @@ func (r *Registry) isProtectedSQLitePath(dsn string) bool {
 	return r.protectedPaths[p]
 }
 
-func (r *Registry) NetGuard() *NetGuard { return r.netGuard }
+// ValidateHost applies the outbound policy without exposing mutable network settings.
+func (r *Registry) ValidateHost(host string) error { return r.netGuard.ValidateHost(host) }
 
 func (r *Registry) RegisterSQLiteDB(dsID string, db *sql.DB) {
 	r.mu.Lock()
@@ -429,7 +430,7 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, dialect, dsID stri
 		if err != nil {
 			return nil, err
 		}
-		if err := r.netGuard.ValidateHost(host); err != nil {
+		if err := r.ValidateHost(host); err != nil {
 			return nil, err
 		}
 		cfg, err := pgxpool.ParseConfig(connStr)
@@ -454,7 +455,7 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, dialect, dsID stri
 		if err != nil {
 			return nil, err
 		}
-		if err := r.netGuard.ValidateHost(host); err != nil {
+		if err := r.ValidateHost(host); err != nil {
 			return nil, err
 		}
 		if conn.SSL != nil && conn.SSL.Enabled {

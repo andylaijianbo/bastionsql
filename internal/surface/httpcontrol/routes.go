@@ -39,11 +39,19 @@ type SystemInfoProvider interface {
 	DataPlaneURL() string
 }
 
+// Author routes manage connections and inspect schemas. SQL runs via ExecutionService.
+type datasourceAdmin interface {
+	Evict(string)
+	IntrospectSchema(context.Context, string) (datasource.SchemaResult, error)
+	TestConnection(context.Context, string) datasource.ConnectionTestResult
+	ValidateHost(string) error
+}
+
 type Handler struct {
 	store        store.Store
 	gov          *governance.Service
 	execSvc      *engine.ExecutionService
-	dsRegistry   *datasource.Registry
+	dsRegistry   datasourceAdmin
 	sysInfo      SystemInfoProvider
 	webhookDisp  *governance.WebhookDispatcher
 	loginLimiter *ratelimit.Limiter
@@ -61,7 +69,7 @@ func (h *Handler) Close() {
 	h.closeOnce.Do(func() { close(h.closeCh) })
 }
 
-func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.ExecutionService, dsRegistry *datasource.Registry, sysInfo SystemInfoProvider, optLimiter ...*ratelimit.Limiter) *Handler {
+func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.ExecutionService, dsRegistry datasourceAdmin, sysInfo SystemInfoProvider, optLimiter ...*ratelimit.Limiter) *Handler {
 	lim := ratelimit.NewLimiter(nil)
 	if len(optLimiter) > 0 && optLimiter[0] != nil {
 		lim = optLimiter[0]

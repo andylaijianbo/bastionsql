@@ -23,15 +23,19 @@ import (
 
 var forbiddenLifecycleToolPattern = regexp.MustCompile(`(?i)(approve|reject|activate|rollback|publish|delete_release)`)
 
+type schemaReader interface {
+	IntrospectSchema(context.Context, string) (datasource.SchemaResult, error)
+}
+
 type Handler struct {
 	store      store.Store
 	gov        *governance.Service
 	execSvc    *engine.ExecutionService
-	dsRegistry *datasource.Registry
+	dsRegistry schemaReader
 	version    string
 }
 
-func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.ExecutionService, dsRegistry *datasource.Registry) *Handler {
+func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.ExecutionService, dsRegistry schemaReader) *Handler {
 	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry}
 }
 

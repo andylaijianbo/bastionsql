@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,6 +40,16 @@ type WebhookDispatcher struct {
 	hooksLoaded bool
 	hooksSeq    uint64
 	hooksAt     time.Time
+}
+
+// WebhookHost returns the host to check against the outbound policy, or an
+// empty string for an invalid target. Both registration and delivery check it.
+func WebhookHost(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return u.Hostname()
 }
 
 func NewWebhookDispatcher(st store.Store, client *http.Client, validateURL func(string) error) *WebhookDispatcher {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
+	"github.com/bastionsql/bastionsql/internal/governance"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
@@ -53,12 +54,12 @@ func (h *Handler) deleteComponent(r *http.Request, actor *store.AccountRecord, _
 }
 
 func (h *Handler) validateWebhookURL(rawURL string) error {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+	host := governance.WebhookHost(rawURL)
+	if host == "" {
 		return berr.New(berr.CodeValidationFailed, "Webhook URL must use http or https scheme with a valid host")
 	}
-	if h.dsRegistry != nil && h.dsRegistry.NetGuard() != nil {
-		return h.dsRegistry.NetGuard().ValidateHost(u.Hostname())
+	if h.dsRegistry != nil {
+		return h.dsRegistry.ValidateHost(host)
 	}
 	return nil
 }

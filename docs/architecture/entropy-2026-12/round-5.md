@@ -20,3 +20,4 @@
 - 5D [ADR 0048](../../adr/0048-component-contract.md) 统一组件提交字段、种类、显示顺序与小写 ID 格式。CLI、bundle、HTTP、架构及 SQLite 往返测试通过。Web 类型检查与 20 项定向测试通过。
 - 5E [ADR 0049](../../adr/0049-review-queues.md) 在旧代码上复现同 ID 草稿串用和并发审批提前解锁。分队列维护评论与进行中集合，验证两个请求依次结束。前端类型、构建及 85 项测试通过。
 - 5F 真实 CLI 客户端和 HTTP 控制面复现 spec 为 null 时应用后仍返回 CHANGED。提取请求默认值规则并删除旧函数，复测为 UNCHANGED，cli、app、httpcontrol 通过。
+- 5G 以 webhook 地址校验用例对照旧实现。HTTP 和 MCP 的数据源接口分别收窄，删除网络策略 getter。架构、两个入口、数据源、治理及应用组装测试通过。

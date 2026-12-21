@@ -38,6 +38,10 @@ func forbiddenImport(from, to string) string {
 	switch {
 	case concreteStore(to) && from != "app" && !concreteStore(from):
 		return "only app and metadata adapters may depend on concrete stores"
+	case under(from, "surface") && (under(to, "engine/executor") || under(to, "engine/pythonsandbox")):
+		return "surface requests must execute through ExecutionService"
+	case under(to, "engine/datasource") && under(from, "surface") && !under(from, "surface/httpcontrol") && !under(from, "surface/mcpauthor"):
+		return "only author endpoints may access datasource management and schema types"
 	case under(to, "kernel/sqlast") && under(from, "surface"):
 		return "SQL analysis belongs to engine and governance"
 	case (under(from, "surface/httpconsumer") || under(from, "surface/mcpconsumer")) &&
