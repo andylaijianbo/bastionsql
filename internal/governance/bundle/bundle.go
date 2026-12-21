@@ -256,9 +256,7 @@ func Import(ctx context.Context, st store.Store, actorID string, b *SnapshotBund
 		sum.ImportedBindings++
 	}
 	for _, comp := range b.Components {
-		switch comp.Kind {
-		case "param_schema", "mask_profile", "row_scope", "guardrail_profile":
-		default:
+		if !contract.IsComponentKind(comp.Kind) {
 			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported component kind %q for %s", comp.Kind, comp.ID))
 		}
 		if len(comp.SpecJSON) > 0 && !json.Valid(comp.SpecJSON) {

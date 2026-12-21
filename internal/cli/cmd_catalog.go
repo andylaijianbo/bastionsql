@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
@@ -160,7 +161,7 @@ func newComponentCmd(opts *cliOpts) *cobra.Command {
 			})
 		},
 	}
-	lsCmd.Flags().StringVar(&lsKind, "kind", "", "Filter by kind (param_schema|mask_profile|row_scope|guardrail_profile)")
+	lsCmd.Flags().StringVar(&lsKind, "kind", "", "Filter by kind ("+strings.Join(contract.ComponentKinds(), "|")+")")
 
 	var applyFile string
 	applyCmd := &cobra.Command{
@@ -170,13 +171,7 @@ func newComponentCmd(opts *cliOpts) *cobra.Command {
 			if applyFile == "" {
 				return errors.New("--file (-f) is required")
 			}
-			var body struct {
-				ID          string          `json:"id"`
-				Kind        string          `json:"kind"`
-				Name        string          `json:"name"`
-				Description string          `json:"description"`
-				Spec        json.RawMessage `json:"spec"`
-			}
+			var body contract.ComponentSpec
 			if err := readStructuredFile(applyFile, &body); err != nil {
 				return err
 			}

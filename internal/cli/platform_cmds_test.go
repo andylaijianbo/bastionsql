@@ -395,3 +395,29 @@ func TestCLIWave3SubcommandsFixesAndBackup(t *testing.T) {
 		t.Fatalf("audit verify --checkpoint failed: %v", err)
 	}
 }
+
+func TestProjectComponentContract(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "component.yaml")
+	for _, tc := range []struct {
+		id, kind string
+		valid    bool
+	}{
+		{"a.b-c_d", "mask_profile", true}, {"a", "row_scope", false}, {"UPPER", "row_scope", false},
+		{"ab", "other", false}, {"ab", " row_scope ", false},
+	} {
+		raw := "id: " + tc.id + "\nkind: '" + tc.kind + "'\nname: '  Component  '\ncreatedBy: ignored\n"
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := readComponent(path)
+		if tc.valid != (err == nil) {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+		if tc.valid {
+			body, err := json.Marshal(c)
+			if err != nil || c.Name != "Component" || string(c.Spec) != "{}" || bytes.Contains(body, []byte("createdBy")) {
+				t.Fatalf("author fields: %s %v", body, err)
+			}
+		}
+	}
+}

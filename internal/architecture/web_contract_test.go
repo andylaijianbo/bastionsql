@@ -105,3 +105,9 @@ func TestWebAPIKindsMatchContract(t *testing.T) {
 		t.Fatalf("web apiKinds = %v, contract kinds = %v", web, want)
 	}
 }
+
+func TestWebComponentKindsMatchContract(t *testing.T) {
+	if web := webConstList(t, "componentKinds"); !slices.Equal(web, contract.ComponentKinds()) {
+		t.Fatalf("web componentKinds = %v, contract.ComponentKinds() = %v", web, contract.ComponentKinds())
+	}
+}

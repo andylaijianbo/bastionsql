@@ -10,27 +10,17 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"sort"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/governance"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
-
-// Only authored component fields participate in plans. Store audit fields never
-// enter the equality check or the request payload.
-type componentSpec struct {
-	ID          string          `json:"id"`
-	Kind        string          `json:"kind"`
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Spec        json.RawMessage `json:"spec"`
-}
 
 type projectResource struct {
 	File      string   `json:"file"`
@@ -40,7 +30,7 @@ type projectResource struct {
 	Changes   []string `json:"changes,omitempty"`
 	Error     string   `json:"error,omitempty"`
 	api       contractDocument
-	component componentSpec
+	component contract.ComponentSpec
 }
 
 func manifestFiles(root string, patterns []string) ([]string, error) {
@@ -68,21 +58,17 @@ func manifestFiles(root string, patterns []string) ([]string, error) {
 	return files, nil
 }
 
-var componentID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
-
-func readComponent(path string) (componentSpec, error) {
-	var c componentSpec
+func readComponent(path string) (contract.ComponentSpec, error) {
+	var c contract.ComponentSpec
 	if err := readStructuredFile(path, &c); err != nil {
 		return c, err
 	}
 	c.Name = strings.TrimSpace(c.Name)
 	c.Description = strings.TrimSpace(c.Description)
-	if !componentID.MatchString(c.ID) || c.Name == "" {
+	if !ids.ValidSlug(c.ID) || c.Name == "" {
 		return c, errors.New("component requires a stable lowercase id and a name")
 	}
-	switch c.Kind {
-	case "param_schema", "mask_profile", "row_scope", "guardrail_profile":
-	default:
+	if !contract.IsComponentKind(c.Kind) {
 		return c, fmt.Errorf("unknown component kind %q", c.Kind)
 	}
 	if len(c.Spec) == 0 {
@@ -152,19 +138,19 @@ func readProject(dialect string) (projectConfig, []projectResource, error) {
 
 // Compare with editable drafts. Applying a project never promotes a release.
 func (c *apiClient) planResources(ctx context.Context, items []projectResource) error {
-	var components map[string]componentSpec
+	var components map[string]contract.ComponentSpec
 	for i := range items {
 		it := &items[i]
 		it.Status = "UNCHANGED"
 		if it.Kind == "component" {
 			if components == nil {
 				var res struct {
-					Items []componentSpec `json:"items"`
+					Items []contract.ComponentSpec `json:"items"`
 				}
 				if _, err := c.do(ctx, http.MethodGet, "/api/v1/components", nil, &res); err != nil {
 					return err
 				}
-				components = make(map[string]componentSpec, len(res.Items))
+				components = make(map[string]contract.ComponentSpec, len(res.Items))
 				for _, rec := range res.Items {
 					components[rec.ID] = rec
 				}

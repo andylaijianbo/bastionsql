@@ -17,3 +17,4 @@
 - 5A 复核 ADR 0038 及所有构造点，删除无调用方的动态注册。旧实现和新实现均通过分派契约，executor 和 app 通过。
 - 5B 新用例先在旧实现通过。复核写入估算、调试收紧、错误顺序和截断行为。contract、engine 全部子包、app 及架构测试通过。
 - 5C 旧实现和新实现均通过不可用数据源测试。检查缓存命中、首次加载和并发等待路径，移除重复状态判断、六返回值和重复结果结构。datasource、executor、engine 通过。
+- 5D [ADR 0048](../../adr/0048-component-contract.md) 统一组件提交字段、种类、显示顺序与小写 ID 格式。CLI、bundle、HTTP、架构及 SQLite 往返测试通过。Web 类型检查与 20 项定向测试通过。

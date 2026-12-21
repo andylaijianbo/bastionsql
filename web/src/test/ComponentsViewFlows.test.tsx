@@ -1,7 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import type { ComponentRecord } from "../api/client";
+import { componentKinds, type ComponentRecord } from "../api/client";
 import ComponentsView from "../views/ComponentsView";
 import { jsonResponse, renderWithQueryClient, requestMethod, stubFetch, type FetchHandler } from "./helpers";
 
@@ -53,6 +53,8 @@ describe("ComponentsView", () => {
     expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "New component" }));
+    const options = screen.getAllByRole("option") as HTMLOptionElement[];
+    expect(options.map((option) => option.value)).toEqual(componentKinds);
     await user.type(screen.getByLabelText("Name"), "Email mask");
     await user.click(screen.getByRole("button", { name: "Save component" }));
 

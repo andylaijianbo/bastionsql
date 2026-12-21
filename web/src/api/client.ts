@@ -520,14 +520,19 @@ export interface AuditEventItem {
   createdAt: string;
 }
 
-export type ComponentKind = "param_schema" | "mask_profile" | "row_scope" | "guardrail_profile";
+export const componentKinds = ["param_schema", "mask_profile", "row_scope", "guardrail_profile"] as const;
+export type ComponentKind = (typeof componentKinds)[number];
 
-export interface ComponentRecord {
-  id: string;
+export interface ComponentSpec {
+  id?: string;
   kind: ComponentKind;
   name: string;
   description?: string;
   spec: Record<string, unknown>;
+}
+
+export interface ComponentRecord extends ComponentSpec {
+  id: string;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -779,7 +784,7 @@ export const api = {
 
   listComponents: (kind = "") =>
     apiFetch<{ items: ComponentRecord[] }>(`/api/v1/components${kind ? `?kind=${encodeURIComponent(kind)}` : ""}`),
-  upsertComponent: (payload: { id?: string; kind: ComponentKind; name: string; description?: string; spec: Record<string, unknown> }) =>
+  upsertComponent: (payload: ComponentSpec) =>
     apiFetch<ComponentRecord>("/api/v1/components", { method: "POST", body: JSON.stringify(payload) }),
   deleteComponent: (id: string) =>
     apiFetch<{ deleted: boolean; id: string }>(`/api/v1/components/${encodeURIComponent(id)}`, { method: "DELETE" }),

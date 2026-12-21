@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/bastionsql/bastionsql/internal/contract"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
@@ -15,25 +16,19 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-func (h *Handler) upsertComponent(r *http.Request, actor *store.AccountRecord, body struct {
-	ID          string          `json:"id"`
-	Kind        string          `json:"kind"`
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Spec        json.RawMessage `json:"spec"`
-}) (any, error) {
+func (h *Handler) upsertComponent(r *http.Request, actor *store.AccountRecord, body contract.ComponentSpec) (any, error) {
 	kind := strings.TrimSpace(body.Kind)
-	switch kind {
-	case "param_schema", "mask_profile", "row_scope", "guardrail_profile":
-	default:
-		return nil, berr.New(berr.CodeValidationFailed, "kind must be param_schema, mask_profile, row_scope, or guardrail_profile")
+	if !contract.IsComponentKind(kind) {
+		kinds := contract.ComponentKinds()
+		last := len(kinds) - 1
+		return nil, berr.New(berr.CodeValidationFailed, "kind must be "+strings.Join(kinds[:last], ", ")+", or "+kinds[last])
 	}
 	name := strings.TrimSpace(body.Name)
 	if name == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "component name is required")
 	}
 	id := strings.ToLower(strings.TrimSpace(text.FirstNonEmpty(body.ID, ids.New("comp_", 6))))
-	if !slugIDPattern.MatchString(id) {
+	if !ids.ValidSlug(id) {
 		return nil, berr.New(berr.CodeValidationFailed, "component id must be lowercase alphanumeric slug")
 	}
 	spec := bytesTrimOrEmpty(body.Spec)
@@ -94,7 +89,7 @@ func (h *Handler) upsertWebhook(r *http.Request, actor *store.AccountRecord, bod
 		return nil, err
 	}
 	id := strings.ToLower(strings.TrimSpace(text.FirstNonEmpty(body.ID, ids.New("wh_", 6))))
-	if !slugIDPattern.MatchString(id) {
+	if !ids.ValidSlug(id) {
 		return nil, berr.New(berr.CodeValidationFailed, "webhook id must be lowercase alphanumeric slug")
 	}
 	enabled := body.Enabled == nil || *body.Enabled

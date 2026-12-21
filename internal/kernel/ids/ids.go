@@ -6,6 +6,7 @@ package ids
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"regexp"
 )
 
 // Hex returns n cryptographically random bytes encoded as lowercase hex.
@@ -22,3 +23,8 @@ func Hex(n int) string {
 func New(prefix string, n int) string {
 	return prefix + Hex(n)
 }
+
+var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+
+// ValidSlug checks a lowercase control-plane ID without normalizing the input.
+func ValidSlug(id string) bool { return slugPattern.MatchString(id) }

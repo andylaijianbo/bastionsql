@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -33,8 +32,6 @@ func (h *Handler) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-var slugIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
-
 func mapNotFoundErr(err error, msg string) error {
 	if errors.Is(err, store.ErrNotFound) {
 		return berr.New(berr.CodeNotFound, msg)
@@ -55,7 +52,7 @@ func (h *Handler) upsertAccount(r *http.Request, actor *store.AccountRecord, bod
 }) (any, error) {
 	id := strings.ToLower(strings.TrimSpace(text.FirstNonEmpty(body.ID, ids.New("acc_", 5))))
 	name := strings.TrimSpace(body.Name)
-	if !slugIDPattern.MatchString(id) || name == "" {
+	if !ids.ValidSlug(id) || name == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "valid slug id and name are required")
 	}
 	kind := strings.ToLower(text.FirstNonEmpty(body.Kind, store.KindHuman))
@@ -284,7 +281,7 @@ func (h *Handler) upsertRole(r *http.Request, actor *store.AccountRecord, body s
 }) (any, error) {
 	id := strings.ToLower(strings.TrimSpace(body.ID))
 	name := strings.TrimSpace(body.Name)
-	if !slugIDPattern.MatchString(id) || name == "" || len(body.Permissions) == 0 {
+	if !ids.ValidSlug(id) || name == "" || len(body.Permissions) == 0 {
 		return nil, berr.New(berr.CodeValidationFailed, "valid role id, name, and at least one permission are required")
 	}
 	if governance.IsBuiltinRole(id) {

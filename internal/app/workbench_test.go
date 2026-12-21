@@ -359,3 +359,15 @@ func checkInvocationTrends(t *testing.T, rt *app.App) {
 		t.Fatalf("monthly totals: %+v", month)
 	}
 }
+
+func TestComponentKindsRoundTrip(t *testing.T) {
+	testWorkbenchStores(t, func(t *testing.T, rt *app.App) {
+		for _, kind := range contract.ComponentKinds() {
+			body := contract.ComponentSpec{ID: " TEST." + strings.ToUpper(kind) + " ", Kind: " " + kind + " ", Name: " Demo ", Spec: json.RawMessage("null")}
+			rec := readResult[store.ComponentRecord](t, doReq(t, rt.Router, "POST", "/api/v1/components", demo.DemoAdminToken, nil, nil, body))
+			if rec.ID != "test."+kind || rec.Kind != kind || rec.Name != "Demo" || string(rec.SpecJSON) != "{}" || rec.CreatedBy == "" {
+				t.Fatalf("round trip %s: %+v", kind, rec)
+			}
+		}
+	})
+}

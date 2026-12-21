@@ -4,7 +4,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Blocks, Pencil, Plus, Trash2 } from "lucide-react";
-import { api, errorMessage, type ComponentKind, type ComponentRecord } from "../api/client";
+import { api, componentKinds, errorMessage, type ComponentKind, type ComponentRecord } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import {
   ActionButton,
@@ -64,6 +64,9 @@ const STARTER_SPECS: Record<ComponentKind, Record<string, unknown>> = {
   },
 };
 
+const defaultKind = componentKinds[0];
+const starterSpec = (kind: ComponentKind) => JSON.stringify(STARTER_SPECS[kind], null, 2);
+
 export default function ComponentsView() {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -78,10 +81,10 @@ export default function ComponentsView() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editingId, setEditingId] = useState("");
   const [formId, setFormId] = useState("");
-  const [formKind, setFormKind] = useState<ComponentKind>("param_schema");
+  const [formKind, setFormKind] = useState<ComponentKind>(defaultKind);
   const [formName, setFormName] = useState("");
   const [formDesc, setFormDesc] = useState("");
-  const [formSpec, setFormSpec] = useState(() => JSON.stringify(STARTER_SPECS.param_schema, null, 2));
+  const [formSpec, setFormSpec] = useState(() => starterSpec(defaultKind));
   const [busy, setBusy] = useState(false);
 
   const filtered = useMemo(() => {
@@ -92,39 +95,20 @@ export default function ComponentsView() {
   const active: ComponentRecord | undefined =
     filtered.find((it) => it.id === selectedId) || filtered[0] || items[0];
 
-  const kindLabel = (k: ComponentKind) => {
-    switch (k) {
-      case "param_schema":
-        return t("components.kindParam");
-      case "mask_profile":
-        return t("components.kindMask");
-      case "row_scope":
-        return t("components.kindRowScope");
-      case "guardrail_profile":
-        return t("components.kindGuardrail");
-    }
-  };
-
-  const kindTone = (k: ComponentKind) => {
-    switch (k) {
-      case "param_schema":
-        return "accent" as const;
-      case "mask_profile":
-        return "warning" as const;
-      case "row_scope":
-        return "violet" as const;
-      case "guardrail_profile":
-        return "success" as const;
-    }
-  };
+  const presentation = {
+    param_schema: { label: t("components.kindParam"), tone: "accent" },
+    mask_profile: { label: t("components.kindMask"), tone: "warning" },
+    row_scope: { label: t("components.kindRowScope"), tone: "violet" },
+    guardrail_profile: { label: t("components.kindGuardrail"), tone: "success" },
+  } as const satisfies Record<ComponentKind, { label: string; tone: string }>;
 
   const openCreate = () => {
     setEditingId("");
     setFormId("");
-    setFormKind("param_schema");
+    setFormKind(defaultKind);
     setFormName("");
     setFormDesc("");
-    setFormSpec(JSON.stringify(STARTER_SPECS.param_schema, null, 2));
+    setFormSpec(starterSpec(defaultKind));
     setNotice(null);
     setSheetOpen(true);
   };
@@ -194,10 +178,7 @@ export default function ComponentsView() {
 
   const tabs: { id: string; label: string }[] = [
     { id: "all", label: t("components.filterAll") },
-    { id: "param_schema", label: t("components.kindParam") },
-    { id: "mask_profile", label: t("components.kindMask") },
-    { id: "row_scope", label: t("components.kindRowScope") },
-    { id: "guardrail_profile", label: t("components.kindGuardrail") },
+    ...componentKinds.map((id) => ({ id, label: presentation[id].label })),
   ];
 
   return (
@@ -256,7 +237,7 @@ export default function ComponentsView() {
                       >
                         <span className="flex flex-wrap items-center gap-2">
                           <span className="text-xs font-semibold text-[var(--text-primary)]">{comp.name}</span>
-                          <Badge tone={kindTone(comp.kind)}>{kindLabel(comp.kind)}</Badge>
+                          <Badge tone={presentation[comp.kind]?.tone}>{presentation[comp.kind]?.label}</Badge>
                         </span>
                         {comp.description && (
                           <span className="mt-1 block text-xs text-[var(--text-secondary)]">{comp.description}</span>
@@ -287,7 +268,7 @@ export default function ComponentsView() {
             title={
               <span className="flex flex-wrap items-center gap-2">
                 {active.name}
-                <Badge tone={kindTone(active.kind)}>{kindLabel(active.kind)}</Badge>
+                <Badge tone={presentation[active.kind]?.tone}>{presentation[active.kind]?.label}</Badge>
               </span>
             }
             action={
@@ -345,15 +326,14 @@ export default function ComponentsView() {
                   const nextKind = e.target.value as ComponentKind;
                   setFormKind(nextKind);
                   if (!editingId) {
-                    setFormSpec(JSON.stringify(STARTER_SPECS[nextKind], null, 2));
+                    setFormSpec(starterSpec(nextKind));
                   }
                 }}
                 className={`${selectCls} w-full`}
               >
-                <option value="param_schema">{t("components.kindParam")}</option>
-                <option value="mask_profile">{t("components.kindMask")}</option>
-                <option value="row_scope">{t("components.kindRowScope")}</option>
-                <option value="guardrail_profile">{t("components.kindGuardrail")}</option>
+                {componentKinds.map((kind) => (
+                  <option key={kind} value={kind}>{presentation[kind].label}</option>
+                ))}
               </select>
             </div>
           </div>
@@ -389,7 +369,7 @@ export default function ComponentsView() {
               </label>
               <button
                 type="button"
-                onClick={() => setFormSpec(JSON.stringify(STARTER_SPECS[formKind], null, 2))}
+                onClick={() => setFormSpec(starterSpec(formKind))}
                 className={`${btnSecondaryCls} mb-1 px-2 py-0.5`}
               >
                 {t("components.loadTemplate")}
