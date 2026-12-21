@@ -191,6 +191,12 @@ bastionsql audit verify
 
 ---
 
+### 如何解读运行结果
+
+- 当近 30 天的调用记录存在已知缺口时，`bastionsql review impact <candidate-id>` 会提示记录不完整。此时 `incomplete` 为真，名单可能遗漏调用方。
+- 调用 `GET /api/v1/audit?full=true` 后，即使 HTTP 返回 200，也应分别检查链校验结果 `verified` 和缺失记录列表 `missingGovernanceAudit`。
+- Webhook 尽力投递。可按实例监控 `bastionsql_webhook_events_dropped_total`。队列满时丢弃的事件不会进入该实例的重试流程。
+
 ## 基准性能与容器部署
 
 在 Windows/amd64（`Intel Core i5-6300HQ` 4 核，`CGO_ENABLED=0 go test -run '^$' -bench=. -benchmem -benchtime=500ms`）实测结果：

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Full audit checks update the Workbench verification status independently of missing evidence. The control API documents both results.
+- Candidate impact reports flag incomplete invocation history. The overview translates denied calls consistently with the activity view.
+- Invocation refreshes honor cancellation and a two-second deadline. Webhook queue overflows increment a Prometheus counter and emit rate-limited warnings.
+
 - The CLI can publish a new API from a saved draft, run HTTP and MCP acceptance
   cases from the contract file, and inspect consumer impact before activation.
   `api debug` and `api propose` also support an explicit file or environment

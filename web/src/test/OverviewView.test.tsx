@@ -72,6 +72,10 @@ const handler: FetchHandler = (url) => {
     return jsonResponse({
       items: [
         {
+          id: "inv-2", apiId: "blocked", releaseNo: 1, environment: "prod", channel: "http",
+          outcome: "denied", durationMs: 1, rowCount: 0, traceId: "t2", createdAt: "2026-01-01T00:00:01Z",
+        },
+        {
           id: "inv-1",
           apiId: "orders",
           releaseNo: 2,
@@ -123,6 +127,7 @@ describe("OverviewView", () => {
 
     expect(await screen.findByText("v2")).toBeInTheDocument();
     expect(screen.getByText("Active APIs (1)")).toBeInTheDocument();
+    expect(await screen.findByText("Denied")).toBeInTheDocument();
     expect(await screen.findByText("Allowed")).toBeInTheDocument();
     expect(screen.getByText(/3 rows/)).toBeInTheDocument();
 

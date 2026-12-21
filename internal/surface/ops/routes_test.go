@@ -18,12 +18,13 @@ func TestOpsMetricsHistogramsReadyzVersionAndCORS(t *testing.T) {
 	r := chi.NewRouter()
 	r.Use(httpx.SecurityAndCORSMiddleware("https://app.example.com"), m.Middleware)
 	ops.Mount(r, ops.ReadinessInfo{
-		Version: "1.2.3-test",
-		Mode:    "server",
-		Role:    "all",
-		Dialect: "sqlite",
-		Policy:  &policy.Policy{Version: "1", ADR: "0031", Hash: "h1", Source: "embedded"},
-		Store:   store.MigrationStatus{Dialect: "sqlite", MigrationsApplied: 6, LatestVersion: "0006_platform_iam_components"},
+		DroppedWebhookEvents: func() uint64 { return 3 },
+		Version:              "1.2.3-test",
+		Mode:                 "server",
+		Role:                 "all",
+		Dialect:              "sqlite",
+		Policy:               &policy.Policy{Version: "1", ADR: "0031", Hash: "h1", Source: "embedded"},
+		Store:                store.MigrationStatus{Dialect: "sqlite", MigrationsApplied: 6, LatestVersion: "0006_platform_iam_components"},
 	}, m)
 	r.Get("/svc/demo", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -64,6 +65,7 @@ func TestOpsMetricsHistogramsReadyzVersionAndCORS(t *testing.T) {
 		`bastionsql_http_requests_by_plane_total{plane="data_http",status_class="2xx"}`,
 		`bastionsql_http_request_duration_seconds_bucket{le="+Inf"}`,
 		`bastionsql_http_request_duration_seconds_count`,
+		`bastionsql_webhook_events_dropped_total 3`,
 		`bastionsql_go_goroutines`,
 		`bastionsql_process_heap_alloc_bytes`,
 	} {

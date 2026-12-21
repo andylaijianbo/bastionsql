@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -20,26 +22,34 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
-const webhookLeaseTTL = 2 * time.Minute
+// WebhookMaxAttempts is the number of delivery attempts made for an event or
+// a test delivery before it is recorded as failed.
+const WebhookMaxAttempts = 3
+
+const (
+	webhookLeaseTTL = 2 * time.Minute
+)
 
 // WebhookDispatcher delivers control-plane domain events asynchronously to subscribed HMAC-signed webhook endpoints.
 type WebhookDispatcher struct {
 	// owner identifies this process in cross-replica delivery leases.
-	owner       string
-	store       store.Store
-	client      *http.Client
-	validateURL func(string) error
-	ch          chan store.DomainEvent
-	stopCh      chan struct{}
-	stopOnce    sync.Once
-	closed      atomic.Bool
-	cancelSub   context.CancelFunc
-	wg          sync.WaitGroup
-	hookMu      sync.RWMutex
-	hooks       []store.WebhookRecord
-	hooksLoaded bool
-	hooksSeq    uint64
-	hooksAt     time.Time
+	owner           string
+	store           store.Store
+	client          *http.Client
+	validateURL     func(string) error
+	ch              chan store.DomainEvent
+	stopCh          chan struct{}
+	stopOnce        sync.Once
+	closed          atomic.Bool
+	dropped         atomic.Uint64
+	lastDropWarning atomic.Int64
+	cancelSub       context.CancelFunc
+	wg              sync.WaitGroup
+	hookMu          sync.RWMutex
+	hooks           []store.WebhookRecord
+	hooksLoaded     bool
+	hooksSeq        uint64
+	hooksAt         time.Time
 }
 
 // WebhookHost returns the host to check against the outbound policy, or an
@@ -94,6 +104,9 @@ func NewWebhookDispatcher(st store.Store, client *http.Client, validateURL func(
 	return d
 }
 
+// DroppedEvents counts local queue overflows before per-hook delivery begins.
+func (d *WebhookDispatcher) DroppedEvents() uint64 { return d.dropped.Load() }
+
 func (d *WebhookDispatcher) Enqueue(ev store.DomainEvent) {
 	if d == nil || d.closed.Load() || ev.Type == "" {
 		return
@@ -101,6 +114,11 @@ func (d *WebhookDispatcher) Enqueue(ev store.DomainEvent) {
 	select {
 	case d.ch <- ev:
 	default:
+		total := d.dropped.Add(1)
+		now, last := time.Now().Unix(), d.lastDropWarning.Load()
+		if now-last >= 60 && d.lastDropWarning.CompareAndSwap(last, now) {
+			slog.Warn("Webhook queue full, event dropped", "dropped_total", total, "capacity", cap(d.ch))
+		}
 	}
 }
 
@@ -213,7 +231,7 @@ func (d *WebhookDispatcher) dispatchEvent(ctx context.Context, ev store.DomainEv
 		if !d.claimDelivery(ctx, hk, ev) {
 			continue
 		}
-		status, _ := d.deliverWithRetry(ctx, hk, ev.Type, payload, 3)
+		status, _ := d.deliverWithRetry(ctx, hk, ev.Type, payload, WebhookMaxAttempts)
 		outcome := "failed"
 		if status >= 200 && status < 300 {
 			outcome = "delivered"
@@ -262,7 +280,9 @@ func (d *WebhookDispatcher) SendTest(ctx context.Context, webhookID string) (int
 	if err != nil {
 		return 0, err
 	}
-	return d.deliverWithRetry(ctx, *hk, ev.Type, payload, 1)
+	// Test deliveries retry like event deliveries so a transient upstream
+	// failure does not make the endpoint look permanently broken.
+	return d.deliverWithRetry(ctx, *hk, ev.Type, payload, WebhookMaxAttempts)
 }
 
 func (d *WebhookDispatcher) deliverWithRetry(ctx context.Context, hk store.WebhookRecord, evType string, payload []byte, maxAttempts int) (int, error) {
@@ -304,6 +324,13 @@ func (d *WebhookDispatcher) deliverWithRetry(ctx context.Context, hk store.Webho
 			}
 			lastErr = fmt.Errorf("webhook returned HTTP %d", resp.StatusCode)
 		} else {
+			// Unwrap *url.Error so the error text carries only the transport
+			// failure, never the webhook URL (which may embed a secret in its
+			// path or query).
+			var urlErr *url.Error
+			if errors.As(err, &urlErr) && urlErr.Err != nil {
+				err = urlErr.Err
+			}
 			lastErr = err
 		}
 	}

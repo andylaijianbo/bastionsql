@@ -35,6 +35,7 @@ func TestErrorsAndStatusMapping(t *testing.T) {
 		{CodeForbidden, http.StatusForbidden},
 		{CodeFieldDenied, http.StatusForbidden},
 		{CodeNotFound, http.StatusNotFound},
+		{CodeMethodNotAllowed, http.StatusMethodNotAllowed},
 		{CodeLockHeld, http.StatusConflict},
 		{CodeApprovalStale, http.StatusConflict},
 		{CodeCompatibilityBlocked, http.StatusConflict},

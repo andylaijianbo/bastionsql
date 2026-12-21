@@ -39,6 +39,7 @@ type ImpactReport struct {
 	Permissions       []ContractChange   `json:"permissions"`
 	Bindings          []ConsumerImpact   `json:"bindings"`
 	ObservedSince     time.Time          `json:"observedSince"`
+	Incomplete        bool               `json:"incomplete"`
 	ObservedConsumers []string           `json:"observedConsumers"`
 }
 
@@ -100,6 +101,10 @@ func (s *Service) CandidateImpact(ctx context.Context, id string) (*ImpactReport
 	}
 	sort.Slice(out.Bindings, func(i, j int) bool { return out.Bindings[i].BindingID < out.Bindings[j].BindingID })
 	out.ObservedConsumers, err = s.store.ListRecentConsumers(ctx, cand.APIID, cand.Environment, out.ObservedSince)
+	if err != nil {
+		return nil, err
+	}
+	out.Incomplete, err = s.store.InvocationWindowIncomplete(ctx, cand.Environment, out.ObservedSince, now)
 	if out.ObservedConsumers == nil {
 		out.ObservedConsumers = []string{}
 	}

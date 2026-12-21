@@ -2,6 +2,7 @@ package httpcontrol
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -128,7 +129,13 @@ func (h *Handler) testWebhook(r *http.Request, _ *store.AccountRecord, _ struct{
 	id := chi.URLParam(r, "id")
 	status, err := h.webhookDisp.SendTest(r.Context(), id)
 	if err != nil {
-		return nil, mapNotFoundErr(err, "Webhook not found")
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, berr.New(berr.CodeNotFound, "Webhook not found")
+		}
+		if status > 0 {
+			return nil, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Webhook endpoint returned HTTP %d", status), map[string]any{"upstreamStatus": status, "attempts": governance.WebhookMaxAttempts})
+		}
+		return nil, berr.Internal(berr.CodeExecutionFailed, "Webhook endpoint is unreachable", err, map[string]any{"attempts": governance.WebhookMaxAttempts})
 	}
 	return map[string]any{"delivered": true, "status": status, "id": id}, nil
 }

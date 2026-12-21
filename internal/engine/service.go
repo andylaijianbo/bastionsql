@@ -233,6 +233,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		return ConsumeResponse{}, err
 	}
 	if err := guardrails.RejectSpoofedActorParams(req.Params); err != nil {
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeValidationFailed), started, 0, nil, paramHash, traceID)
 		return ConsumeResponse{}, err
 	}
 	def, ir, err := compileRelease(req.APIID, rel, compiled)
@@ -240,7 +241,9 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		return ConsumeResponse{}, err
 	}
 	if smoke && ir.SideEffect != "read" {
-		return ConsumeResponse{}, berr.New(berr.CodeValidationFailed, "Application smoke checks require a read-only release")
+		err := berr.New(berr.CodeValidationFailed, "Application smoke checks require a read-only release")
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, berr.CodeValidationFailed, started, 0, nil, paramHash, traceID)
+		return ConsumeResponse{}, err
 	}
 	eff := contract.ProjectEffectiveFields(ir, env, binding.AllowedFields, binding.RateLimitPerMin)
 	obo, err := s.resolveOBO(ctx, req, ir)
@@ -250,6 +253,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	}
 	coercedParams, err := params.CoerceAndValidate(ir.Params, req.Params)
 	if err != nil {
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeValidationFailed), started, 0, nil, paramHash, traceID)
 		return ConsumeResponse{}, err
 	}
 	if _, err := guardrails.ValidateRequestedFields(eff, req.RequestedFields); err != nil {

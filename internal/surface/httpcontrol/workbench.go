@@ -47,8 +47,9 @@ func (h *Handler) mountWorkbench(api chi.Router) {
 			writeRes(w, r, nil, berr.New(berr.CodeValidationFailed, "Select a valid environment and a 7- or 30-day window"))
 			return
 		}
-		if h.execSvc != nil {
-			h.execSvc.FlushInvocations()
+		if err := h.flushInvocations(r); err != nil {
+			writeRes(w, r, nil, err)
+			return
 		}
 		now := time.Now().UTC()
 		start := now.Truncate(24*time.Hour).AddDate(0, 0, 1-days)

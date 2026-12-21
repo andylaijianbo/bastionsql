@@ -188,6 +188,12 @@ See [examples/gitops-starter](./examples/gitops-starter/README.md) for a complet
 
 ---
 
+### Interpreting operational results
+
+- `bastionsql review impact <candidate-id>` warns when the last 30 days overlap known gaps in invocation history. With `incomplete: true`, the observed consumer list may omit callers.
+- `GET /api/v1/audit?full=true` reports chain verification in `verified` and missing evidence in `missingGovernanceAudit`. Check both even on HTTP 200.
+- Webhook delivery is best effort. Monitor `bastionsql_webhook_events_dropped_total` on each instance. An event dropped from a full queue never enters that instance's retry loop.
+
 ## Benchmarks & Deployment
 
 Observed on Windows/amd64 (`Intel Core i5-6300HQ`, 4 cores, `CGO_ENABLED=0 go test -run '^$' -bench=. -benchmem -benchtime=500ms`):

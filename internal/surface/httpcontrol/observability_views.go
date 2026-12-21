@@ -13,14 +13,18 @@ import (
 )
 
 func (h *Handler) handleListInvocations(w http.ResponseWriter, r *http.Request) {
-	if h.execSvc != nil {
-		h.execSvc.FlushInvocations()
+	if err := h.flushInvocations(r); err != nil {
+		writeRes(w, r, nil, err)
+		return
 	}
 	limit := 100
 	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 500 {
 		limit = n
 	}
 	items, err := h.store.ListInvocationsByTrace(r.Context(), r.URL.Query().Get("traceId"), r.URL.Query().Get("apiId"), limit)
+	if items == nil && err == nil {
+		items = []store.InvocationRecord{}
+	}
 	writeRes(w, r, map[string]any{"items": items}, err)
 }
 

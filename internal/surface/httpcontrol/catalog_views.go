@@ -323,8 +323,9 @@ func (h *Handler) handleGetAPI(w http.ResponseWriter, r *http.Request, actor *st
 }
 
 func (h *Handler) handleCandidateImpact(w http.ResponseWriter, r *http.Request) {
-	if h.execSvc != nil {
-		h.execSvc.FlushInvocations()
+	if err := h.flushInvocations(r); err != nil {
+		writeRes(w, r, nil, err)
+		return
 	}
 	report, err := h.gov.CandidateImpact(r.Context(), chi.URLParam(r, "id"))
 	writeRes(w, r, report, err)

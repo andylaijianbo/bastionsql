@@ -582,6 +582,7 @@ export const zh = {
       },
       observability: {
         title: "活动与审计",
+        fullCheck: "全量校验",
         chainVerified: "审计哈希链校验通过",
         chainTampered: "警告：审计哈希链校验异常",
         exportSnapshot: "导出快照",

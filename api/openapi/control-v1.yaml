@@ -1440,7 +1440,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [candidateId, apiId, environment, baseRelease, compatibility, permissions, bindings, observedSince, observedConsumers]
+                required: [candidateId, apiId, environment, baseRelease, compatibility, permissions, bindings, observedSince, observedConsumers, incomplete]
                 properties:
                   candidateId: { type: string }
                   apiId: { type: string }
@@ -1450,6 +1450,7 @@ paths:
                   permissions: { type: array, items: { type: object } }
                   bindings: { type: array, items: { type: object } }
                   observedSince: { type: string, format: date-time }
+                  incomplete: { type: boolean, description: The observation window overlaps a known invocation history gap. }
                   observedConsumers: { type: array, items: { type: string } }
                   applicationSmoke:
                     type: array
@@ -1808,6 +1809,12 @@ paths:
     get:
       tags: [Observability]
       summary: List audit trail events and HMAC chain verification status
+      description: A successful HTTP response can report a failed chain check. Check verified independently of missing governance evidence.
+      parameters:
+        - name: full
+          in: query
+          description: Verify the entire chain and reconcile governance evidence. By default the chain check may use a previous verification checkpoint.
+          schema: { type: boolean, default: false }
       responses:
         '200':
           description: Audit events and chain integrity status
@@ -1815,9 +1822,23 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [verified, verifiedAt, count, items]
                 properties:
                   verified:
                     type: boolean
+                  verifiedAt: { type: string, format: date-time }
+                  verifyError:
+                    type: string
+                    description: Present when chain verification fails.
+                  missingGovernanceAudit:
+                    type: array
+                    description: Returned only for full=true, including an empty list when no evidence is missing.
+                    items:
+                      type: object
+                      required: [action, resource]
+                      properties:
+                        action: { type: string }
+                        resource: { type: string }
                   count:
                     type: integer
                   items:

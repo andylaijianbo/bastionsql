@@ -353,6 +353,7 @@ export interface CandidateImpact {
   compatibility: ContractChange[];
   permissions: ContractChange[];
   bindings: { consumerId: string; bindingId: string; changes: ContractChange[] }[];
+  incomplete: boolean;
   observedConsumers: string[];
 }
 
@@ -806,7 +807,7 @@ export const api = {
   findInvocations: (traceId: string) => apiFetch<{ items: InvocationItem[] }>(
     `/api/v1/invocations?${new URLSearchParams({ traceId, limit: "500" })}`),
   listInvocations: () => apiFetch<{ items: InvocationItem[] }>("/api/v1/invocations?limit=100"),
-  reconcileAudit: () => apiFetch<{ verified: boolean; verifiedAt: string; missingGovernanceAudit: {action: string; resource: string}[] }>("/api/v1/audit?full=true"),
+  reconcileAudit: () => apiFetch<{ verified: boolean; verifiedAt: string; count: number; items: AuditEventItem[]; verifyError?: string; missingGovernanceAudit: {action: string; resource: string}[] }>("/api/v1/audit?full=true"),
   listAudit: () => apiFetch<{ verified: boolean; verifiedAt?: string; count: number; items: AuditEventItem[]; verifyError?: string }>("/api/v1/audit"),
   exportSnapshot: () => apiFetch<Record<string, unknown>>("/api/v1/snapshot/export"),
   importSnapshot: (payload: Record<string, unknown>) =>

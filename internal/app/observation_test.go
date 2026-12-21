@@ -72,7 +72,9 @@ func TestInvocationOutage(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected access denial for this application")
 			}
-			service.FlushInvocations()
+			if err := service.FlushInvocations(ctx); err != nil {
+				t.Fatal(err)
+			}
 		}
 		backend.failures.Store(1)
 		call()
@@ -84,7 +86,9 @@ func TestInvocationOutage(t *testing.T) {
 		backend.gapOffline.Store(true)
 		call()
 		backend.gapOffline.Store(false)
-		service.FlushInvocations()
+		if err := service.FlushInvocations(ctx); err != nil {
+			t.Fatal(err)
+		}
 		failed, recovered, lost = service.InvocationWriteStats()
 		if failed != 3 || recovered != 1 || lost != 1 {
 			t.Fatalf("outage counters %d/%d/%d", failed, recovered, lost)
@@ -133,4 +137,37 @@ func TestInventoryPreviewAndReplay(t *testing.T) {
 			t.Fatalf("commit/replay: %+v stock=%d", result.Meta, stock())
 		}
 	}
+}
+
+func TestImpactAfterInvocationRetention(t *testing.T) {
+	testWorkbenchStores(t, func(t *testing.T, rt *app.App) {
+		ctx := context.Background()
+		candidates, err := rt.Store.ListCandidates(ctx, "customer-profiles")
+		if err != nil || len(candidates) == 0 {
+			t.Fatalf("seed candidate: %v", err)
+		}
+		c := candidates[0]
+		now := time.Now().UTC()
+		for name, days := range map[string]int{"older": 10, "recent": 1} {
+			err := rt.Store.RecordInvocation(ctx, store.InvocationRecord{
+				ID: name, APIID: c.APIID, ConsumerID: name, Environment: c.Environment,
+				Channel: store.ChannelHTTP, Outcome: store.OutcomeAllow, ReleaseNo: 1,
+				CreatedAt: now.AddDate(0, 0, -days),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		before, err := rt.Governance.CandidateImpact(ctx, c.ID)
+		if err != nil || before.Incomplete || !slices.Contains(before.ObservedConsumers, "older") {
+			t.Fatalf("before retention: %+v, %v", before, err)
+		}
+		if _, err := rt.Store.PurgeInvocations(ctx, now.AddDate(0, 0, -7), 500); err != nil {
+			t.Fatal(err)
+		}
+		after, err := rt.Governance.CandidateImpact(ctx, c.ID)
+		if err != nil || !after.Incomplete || slices.Contains(after.ObservedConsumers, "older") || !slices.Contains(after.ObservedConsumers, "recent") {
+			t.Fatalf("after retention: %+v, %v", after, err)
+		}
+	})
 }

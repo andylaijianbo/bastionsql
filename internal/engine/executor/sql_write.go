@@ -150,24 +150,26 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 		return replayed, nil
 	}
 	ticketID := strings.TrimSpace(execCtx.ApprovalTicketID)
-	// Without a ticket the batch threshold is the approved bound; with a ticket
-	// the ticket's own maximum applies. The executor compares the rows actually
-	// changed against this bound and rolls back if the statement overshoots.
+	// Without a ticket the batch threshold is the approved bound. A supplied
+	// ticket always authorizes up to its own row limit, even when the estimate
+	// is at or below the threshold: row-count estimates are heuristics (SQLite
+	// reports 1 row for any WHERE-filtered write), so a caller holding an
+	// approved ticket must not be blocked by an underestimate. The executor
+	// compares the rows actually changed against this bound and rolls back if
+	// the statement overshoots.
 	approvedLimit := batchThreshold
-	if estRows > batchThreshold {
-		if ticketID == "" {
+	if ticketID == "" && estRows > batchThreshold {
+		_ = e.ledger.Abort(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeWriteApprovalRequired, e.leaseOwner)
+		return ExecutionOutcome{}, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write affecting estimated %d row(s) exceeds batch threshold (%d) and requires an approval ticket", estRows, batchThreshold), map[string]any{"estimatedRows": estRows, "batchThreshold": batchThreshold})
+	}
+	if ticketID != "" && e.verifyTicket != nil {
+		maxApproved, err := e.verifyTicket(ctx, ticketID, execCtx.APIID, env, estRows)
+		if err != nil {
 			_ = e.ledger.Abort(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeWriteApprovalRequired, e.leaseOwner)
-			return ExecutionOutcome{}, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write affecting estimated %d row(s) exceeds batch threshold (%d) and requires an approval ticket", estRows, batchThreshold), map[string]any{"estimatedRows": estRows, "batchThreshold": batchThreshold})
+			return ExecutionOutcome{}, err
 		}
-		if e.verifyTicket != nil {
-			maxApproved, err := e.verifyTicket(ctx, ticketID, execCtx.APIID, env, estRows)
-			if err != nil {
-				_ = e.ledger.Abort(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeWriteApprovalRequired, e.leaseOwner)
-				return ExecutionOutcome{}, err
-			}
-			if maxApproved > 0 {
-				approvedLimit = maxApproved
-			}
+		if maxApproved > approvedLimit {
+			approvedLimit = maxApproved
 		}
 	}
 	wRes, execErr := e.datasources.ExecuteWrite(ctx, dsID, analysis.DriverSQL, driverArgs, execCtx.TimeoutMs, execCtx.MaxRows, approvedLimit)

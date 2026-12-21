@@ -11,6 +11,7 @@ const (
 	CodeUnauthenticated       = "BASTION_UNAUTHENTICATED"
 	CodeForbidden             = "BASTION_FORBIDDEN"
 	CodeNotFound              = "BASTION_NOT_FOUND"
+	CodeMethodNotAllowed      = "BASTION_METHOD_NOT_ALLOWED"
 	CodeValidationFailed      = "BASTION_VALIDATION_FAILED"
 	CodeSQLRejected           = "BASTION_SQL_REJECTED"
 	CodeTimeout               = "BASTION_TIMEOUT"
@@ -35,6 +36,7 @@ var codeHTTPStatus = map[string]int{
 	CodeForbidden:             http.StatusForbidden,
 	CodeFieldDenied:           http.StatusForbidden,
 	CodeNotFound:              http.StatusNotFound,
+	CodeMethodNotAllowed:      http.StatusMethodNotAllowed,
 	CodeLockHeld:              http.StatusConflict,
 	CodeApprovalStale:         http.StatusConflict,
 	CodeCompatibilityBlocked:  http.StatusConflict,

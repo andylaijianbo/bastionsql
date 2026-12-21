@@ -25,6 +25,7 @@ type ReadinessInfo struct {
 	Policy                       *policy.Policy
 	Store                        store.MigrationStatus
 	Ping                         func(context.Context) error
+	DroppedWebhookEvents         func() uint64
 	DroppedInvocations           func() uint64
 	InvocationWriteStats         func() (failed, recovered, lost uint64)
 	PGPoolWait                   func() (int64, time.Duration)
@@ -179,6 +180,9 @@ func Mount(r chi.Router, info ReadinessInfo, metrics ...*Metrics) {
 		fmt.Fprintf(&b, "bastionsql_http_request_duration_seconds_count %d\n", m.durationCount.Load())
 
 		var dropped uint64
+		if info.DroppedWebhookEvents != nil {
+			fmt.Fprintf(&b, "# HELP bastionsql_webhook_events_dropped_total Local webhook events dropped before dispatch due to queue overflow.\n# TYPE bastionsql_webhook_events_dropped_total counter\nbastionsql_webhook_events_dropped_total %d\n", info.DroppedWebhookEvents())
+		}
 		if info.DroppedInvocations != nil {
 			dropped = info.DroppedInvocations()
 		}

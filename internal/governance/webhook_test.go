@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -124,5 +126,106 @@ func TestWebhookDispatcherDeliveryAndSignature(t *testing.T) {
 	defer mu.Unlock()
 	if len(gotEvents) < 2 || gotEvents[1] != "candidate.proposed" {
 		t.Fatalf("expected async candidate.proposed delivery, got %+v", gotEvents)
+	}
+}
+
+func TestWebhookSendTestRetriesAndReportsUpstreamStatus(t *testing.T) {
+	ctx := context.Background()
+	kr, _ := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	st, err := sqlite.NewStore(ctx, "file:gov_webhook_test_retry?mode=memory&cache=shared", migrations.FS, kr, []byte("gov-webhook-hmac-retry-012345678"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	var mu sync.Mutex
+	hits := 0
+	recv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		hits++
+		n := hits
+		mu.Unlock()
+		// Fail the first attempt, succeed afterwards, to prove the test
+		// delivery retries transient upstream failures.
+		if n == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer recv.Close()
+	if err := st.UpsertWebhook(ctx, store.WebhookRecord{
+		ID: "wh_retry", Name: "Retry", URL: recv.URL, Events: []string{"webhook.test"},
+		Enabled: true, CreatedBy: "admin",
+	}); err != nil {
+		t.Fatalf("UpsertWebhook: %v", err)
+	}
+	disp := NewWebhookDispatcher(st, recv.Client(), nil)
+	defer func() { _ = disp.Close() }()
+	status, err := disp.SendTest(ctx, "wh_retry")
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("expected retry to recover after a transient 500: status=%d err=%v", status, err)
+	}
+	mu.Lock()
+	got := hits
+	mu.Unlock()
+	if got != 2 {
+		t.Fatalf("expected 2 attempts (one failure, one success), got %d", got)
+	}
+
+	// An endpoint that keeps failing is attempted WebhookMaxAttempts times and
+	// reports the upstream status rather than a transport error.
+	var failHits atomic.Int32
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		failHits.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer failing.Close()
+	if err := st.UpsertWebhook(ctx, store.WebhookRecord{
+		ID: "wh_fail", Name: "Fail", URL: failing.URL, Events: []string{"webhook.test"},
+		Enabled: true, CreatedBy: "admin",
+	}); err != nil {
+		t.Fatalf("UpsertWebhook: %v", err)
+	}
+	status, err = disp.SendTest(ctx, "wh_fail")
+	if err == nil || status != http.StatusBadGateway {
+		t.Fatalf("expected upstream status 502 with an error, got status=%d err=%v", status, err)
+	}
+	if err.Error() != "webhook returned HTTP 502" {
+		t.Fatalf("unexpected error text: %v", err)
+	}
+	if got := failHits.Load(); got != WebhookMaxAttempts {
+		t.Fatalf("expected %d attempts, got %d", WebhookMaxAttempts, got)
+	}
+
+	// Transport errors must not leak the webhook URL (which may carry a secret).
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closed.URL + "/hook?token=topsecret"
+	closed.Close()
+	if err := st.UpsertWebhook(ctx, store.WebhookRecord{
+		ID: "wh_closed", Name: "Closed", URL: closedURL, Events: []string{"webhook.test"},
+		Enabled: true, CreatedBy: "admin",
+	}); err != nil {
+		t.Fatalf("UpsertWebhook: %v", err)
+	}
+	_, err = disp.SendTest(ctx, "wh_closed")
+	if err == nil {
+		t.Fatal("expected an error for an unreachable endpoint")
+	}
+	if strings.Contains(err.Error(), "topsecret") || strings.Contains(err.Error(), closedURL) {
+		t.Fatalf("transport error must not include the webhook URL: %v", err)
+	}
+}
+
+func TestWebhookQueueOverflow(t *testing.T) {
+	d := &WebhookDispatcher{ch: make(chan store.DomainEvent, 1)}
+	d.Enqueue(store.DomainEvent{ID: "first", Type: "test"})
+	d.Enqueue(store.DomainEvent{ID: "second", Type: "test"})
+	if d.DroppedEvents() != 1 || (<-d.ch).ID != "first" || d.lastDropWarning.Load() == 0 {
+		t.Fatal("queue overflow must preserve the queued event and report one drop")
+	}
+	d.Enqueue(store.DomainEvent{ID: "third", Type: "test"})
+	if d.DroppedEvents() != 1 {
+		t.Fatal("accepted events must not count as drops")
 	}
 }

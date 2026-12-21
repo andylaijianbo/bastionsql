@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -156,7 +157,7 @@ func (c *CompiledCatalog) storeSeq() uint64 { return c.store.DataMutationSeq() }
 func (c *CompiledCatalog) handleEvent(ev store.DomainEvent) {
 	t := ev.Type
 	switch {
-	case strings.HasPrefix(t, "webhook."), strings.HasPrefix(t, "access_request."), strings.HasPrefix(t, "component."), strings.HasPrefix(t, "role."):
+	case strings.HasPrefix(t, "webhook."), strings.HasPrefix(t, "access_request."), strings.HasPrefix(t, "component."), strings.HasPrefix(t, "role."), strings.HasPrefix(t, "write_ticket."):
 		return
 	case strings.HasPrefix(t, "account."), strings.HasPrefix(t, "author_token."):
 		c.oboCache.clear()
@@ -304,6 +305,41 @@ func (c *CompiledCatalog) MatchRoute(ctx context.Context, method, rawPath, env s
 		}
 	}
 	return nil, nil, nil
+}
+
+// AllowedMethods returns the active HTTP methods routed to rawPath in env,
+// including HEAD whenever GET is allowed. It lets the data plane answer a
+// wrong-method request with 405 and an Allow header instead of 404.
+func (c *CompiledCatalog) AllowedMethods(ctx context.Context, rawPath, env string) ([]string, error) {
+	s, err := c.snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	env, norm := environment.Default(env), strings.Trim(rawPath, "/")
+	var segs []string
+	if norm != "" {
+		segs = strings.Split(norm, "/")
+	}
+	seen := map[string]bool{}
+	var methods []string
+	for _, rt := range s.routes {
+		if rt.Environment != env || len(rt.Segments) != len(segs) {
+			continue
+		}
+		matched := rt.NormalizedPath == norm
+		if !matched && len(rt.ParamIndices) > 0 {
+			matched = matchSegments(rt, segs) != nil
+		}
+		if matched && !seen[rt.Method] {
+			seen[rt.Method] = true
+			methods = append(methods, rt.Method)
+		}
+	}
+	if seen[http.MethodGet] && !seen[http.MethodHead] {
+		methods = append(methods, http.MethodHead)
+	}
+	sort.Strings(methods)
+	return methods, nil
 }
 
 func matchSegments(rt *CompiledRoute, reqSegs []string) map[string]string {

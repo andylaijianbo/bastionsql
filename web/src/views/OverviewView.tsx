@@ -6,7 +6,8 @@ import { api, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import { formatDate } from "../i18n/format";
 import type { TabId } from "../components/app/route";
-import { Badge, MethodBadge, PageHeader, Panel, type BadgeTone } from "../components/ui";
+import { Badge, MethodBadge, PageHeader, Panel } from "../components/ui";
+import InvocationOutcome from "../components/InvocationOutcome";
 import QueryError from "../components/QueryError";
 import { consumerReadPermissions, observabilityReadPermissions, usePermissions } from "../components/permissions";
 
@@ -45,13 +46,6 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
   const awaitingActivation = candidates.filter((c) => c.state === "APPROVED").length;
   const invocations = (invQ.data?.items || []).slice(0, 6);
   const audit = audQ.data;
-
-  const outcomeTone = (outcome: string): BadgeTone =>
-    outcome === "allow" ? "success" : outcome === "deny" ? "warning" : "danger";
-  const outcomeLabel = (outcome: string) =>
-    outcome === "allow" || outcome === "deny" || outcome === "error"
-      ? t(`common.outcomes.${outcome}`)
-      : outcome;
 
   const stats: Array<{ key: string; label: string; value: string; active: boolean; onClick: () => void }> = [];
   if (reviewer) {
@@ -230,7 +224,7 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
                         {formatDate(inv.createdAt, i18n.language, "short")}
                       </div>
                     </div>
-                    <Badge tone={outcomeTone(inv.outcome)}>{outcomeLabel(inv.outcome)}</Badge>
+                    <InvocationOutcome outcome={inv.outcome} />
                   </li>
                 ))}
               </ul>

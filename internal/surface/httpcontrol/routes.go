@@ -60,6 +60,15 @@ type Handler struct {
 	closeCh      chan struct{}
 }
 
+func (h *Handler) flushInvocations(r *http.Request) error {
+	if h.execSvc != nil {
+		if err := h.execSvc.FlushInvocations(r.Context()); err != nil {
+			return berr.New(berr.CodeTimeout, "Invocation history refresh interrupted. Recent records may be delayed.").WithCause(err)
+		}
+	}
+	return nil
+}
+
 func (h *Handler) SetWebhookDispatcher(d *governance.WebhookDispatcher) { h.webhookDisp = d }
 func (h *Handler) SetTrustProxy(trust bool)                             { h.trustProxy = trust }
 func (h *Handler) Close() {
@@ -309,8 +318,8 @@ func (h *Handler) Mount(r chi.Router) {
 		}))
 		api.Get("/candidates/{id}/impact", h.requireAnyPerm("api:approve permission required to inspect downstream impact", h.handleCandidateImpact, rbac.PermAPIApprove))
 		api.Post("/candidates/{id}/application-smoke", jsonEP(h, nil, "", 0, func(r *http.Request, a *store.AccountRecord, in governance.SmokeRequest) (any, error) {
-			if h.execSvc != nil {
-				h.execSvc.FlushInvocations()
+			if err := h.flushInvocations(r); err != nil {
+				return nil, err
 			}
 			return h.gov.RecordApplicationSmoke(r.Context(), a, chi.URLParam(r, "id"), in)
 		}))

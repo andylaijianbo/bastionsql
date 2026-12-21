@@ -18,6 +18,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
 	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
+	"github.com/bastionsql/bastionsql/internal/observability"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
 	"github.com/bastionsql/bastionsql/internal/store/migrations"
@@ -28,7 +29,23 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+type consumerHTTPFixture struct {
+	router       chi.Router
+	store        *sqlite.Store
+	execSvc      *engine.ExecutionService
+	fullSecret   string
+	readerSecret string
+	aliceTok     string
+	bobTok       string
+}
+
 func setupConsumerHTTPFixture(t *testing.T, serverURL string) (chi.Router, string, string, string, string) {
+	t.Helper()
+	f := newConsumerHTTPFixture(t, serverURL)
+	return f.router, f.fullSecret, f.readerSecret, f.aliceTok, f.bobTok
+}
+
+func newConsumerHTTPFixture(t *testing.T, serverURL string) consumerHTTPFixture {
 	t.Helper()
 	ctx := context.Background()
 	kr, _ := crypto.NewKeyRing("k1", []byte("http-consumer-secret-32-bytes!!!"))
@@ -126,7 +143,7 @@ func setupConsumerHTTPFixture(t *testing.T, serverURL string) (chi.Router, strin
 	h := httpconsumer.NewHandler(execSvc, serverURL)
 	r := chi.NewRouter()
 	h.Mount(r)
-	return r, fullSecret, readerSecret, aliceTok, bobTok
+	return consumerHTTPFixture{router: r, store: st, execSvc: execSvc, fullSecret: fullSecret, readerSecret: readerSecret, aliceTok: aliceTok, bobTok: bobTok}
 }
 
 func TestHTTPConsumerKeysetOpenAPIOBOAndBoundaries(t *testing.T) {
@@ -265,6 +282,103 @@ func TestHTTPConsumerKeysetOpenAPIOBOAndBoundaries(t *testing.T) {
 	_ = gr.Close()
 	if !strings.Contains(string(plain), "us-west") {
 		t.Fatalf("decompressed gzip payload missing expected data: %s", string(plain))
+	}
+}
+
+func TestConsumerParamValidationFailureIsRecordedInInvocationLog(t *testing.T) {
+	f := newConsumerHTTPFixture(t, "http://127.0.0.1:4174")
+	router := observability.Middleware(nil)(f.router)
+	traceID := "0123456789abcdef0123456789abcdef"
+
+	req := httptest.NewRequest(http.MethodGet, "/svc/v1/orders", nil) // missing required "status"
+	req.Header.Set("Authorization", "Bearer "+f.fullSecret)
+	req.Header.Set("traceparent", "00-"+traceID+"-0123456789abcdef-01")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for missing required param, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Error struct{ Code string } `json:"error"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if body.Error.Code != "BASTION_VALIDATION_FAILED" {
+		t.Fatalf("expected BASTION_VALIDATION_FAILED, got %q", body.Error.Code)
+	}
+	if got := rec.Header().Get("X-Bastion-Trace-Id"); got != traceID {
+		t.Fatalf("expected X-Bastion-Trace-Id %q, got %q", traceID, got)
+	}
+	if err := f.execSvc.FlushInvocations(context.Background()); err != nil {
+		t.Fatalf("FlushInvocations: %v", err)
+	}
+	items, err := f.store.ListInvocationsByTrace(context.Background(), traceID, "", 100)
+	if err != nil {
+		t.Fatalf("ListInvocationsByTrace: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("expected 1 invocation record for trace %s, got %d", traceID, len(items))
+	}
+	got := items[0]
+	if got.Outcome != store.OutcomeError || got.ErrorCode != "BASTION_VALIDATION_FAILED" || got.APIID != "commerce-orders" || got.ConsumerID != "demo-ai-assistant" {
+		t.Fatalf("unexpected invocation record: %+v", got)
+	}
+}
+
+func TestConsumerWrongMethodReturns405WithAllowHeader(t *testing.T) {
+	f := newConsumerHTTPFixture(t, "http://127.0.0.1:4174")
+
+	for _, method := range []string{http.MethodPost, http.MethodDelete, http.MethodPut} {
+		req := httptest.NewRequest(method, "/svc/v1/orders?status=paid", strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer "+f.fullSecret)
+		rec := httptest.NewRecorder()
+		f.router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s: expected 405, got %d: %s", method, rec.Code, rec.Body.String())
+		}
+		if allow := rec.Header().Get("Allow"); allow != "GET, HEAD" {
+			t.Fatalf("%s: expected Allow \"GET, HEAD\", got %q", method, allow)
+		}
+		var body struct {
+			Error struct {
+				Code    string `json:"code"`
+				Details struct {
+					AllowedMethods []string `json:"allowedMethods"`
+				} `json:"details"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if body.Error.Code != "BASTION_METHOD_NOT_ALLOWED" {
+			t.Fatalf("%s: expected BASTION_METHOD_NOT_ALLOWED, got %q", method, body.Error.Code)
+		}
+		if len(body.Error.Details.AllowedMethods) != 2 || body.Error.Details.AllowedMethods[0] != "GET" || body.Error.Details.AllowedMethods[1] != "HEAD" {
+			t.Fatalf("%s: unexpected allowedMethods: %+v", method, body.Error.Details.AllowedMethods)
+		}
+	}
+
+	// An unknown path still returns 404 without an Allow header.
+	req := httptest.NewRequest(http.MethodGet, "/svc/v1/does-not-exist", nil)
+	req.Header.Set("Authorization", "Bearer "+f.fullSecret)
+	rec := httptest.NewRecorder()
+	f.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound || rec.Header().Get("Allow") != "" {
+		t.Fatalf("unknown path: expected 404 without Allow, got %d allow=%q", rec.Code, rec.Header().Get("Allow"))
+	}
+}
+
+func TestConsumerHeadIsServedByGetRoute(t *testing.T) {
+	f := newConsumerHTTPFixture(t, "http://127.0.0.1:4174")
+	req := httptest.NewRequest(http.MethodHead, "/svc/v1/orders?status=paid", nil)
+	req.Header.Set("Authorization", "Bearer "+f.fullSecret)
+	rec := httptest.NewRecorder()
+	f.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HEAD to reuse the GET route and return 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("HEAD response must not include a body, got %q", rec.Body.String())
+	}
+	if rec.Header().Get("ETag") == "" {
+		t.Fatalf("expected GET response headers (ETag) on HEAD response")
 	}
 }
 

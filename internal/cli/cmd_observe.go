@@ -31,6 +31,9 @@ func newImpactCmd(opts *cliOpts) *cobra.Command {
 			for _, b := range res.Bindings {
 				fmt.Fprintf(w, "%s\t%d\n", b.ConsumerID, len(b.Changes))
 			}
+			if res.Incomplete {
+				fmt.Fprintln(w, "Warning: invocation history is incomplete for this period.")
+			}
 			fmt.Fprintf(w, "Observed since %s: %v\n", res.ObservedSince.Format("2006-01-02"), res.ObservedConsumers)
 		})
 	}}

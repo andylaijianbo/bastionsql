@@ -49,7 +49,7 @@ const auditEvent: AuditEventItem = {
 };
 
 function mockObservabilityApi(
-  options: { invocations?: InvocationItem[]; audit?: AuditEventItem[]; trace?: InvocationItem[] } = {},
+  options: { full?: { verified: boolean; verifyError?: string; missingGovernanceAudit: { action: string; resource: string }[] }; invocations?: InvocationItem[]; audit?: AuditEventItem[]; trace?: InvocationItem[] } = {},
 ): void {
   const invocations = options.invocations ?? [];
   const audit = options.audit ?? [];
@@ -60,6 +60,9 @@ function mockObservabilityApi(
     }
     if (method === "GET" && url.startsWith("/api/v1/invocations?traceId=")) {
       return jsonResponse({ items: options.trace ?? [] });
+    }
+    if (url === "/api/v1/audit?full=true" && options.full) {
+      return jsonResponse({ ...options.full, verifiedAt: "2026-12-21T00:00:00Z", count: audit.length, items: audit });
     }
     if (method === "GET" && url === "/api/v1/audit") {
       return jsonResponse({ verified: true, count: audit.length, items: audit });
@@ -97,6 +100,25 @@ describe("permission-gated snapshot actions", () => {
 });
 
 describe("activity and audit", () => {
+  it("replaces the earlier success when a full check fails with no missing evidence", async () => {
+    mockObservabilityApi({ full: { verified: false, verifyError: "Chain check failed", missingGovernanceAudit: [] } });
+    renderObservability(["iam:manage"]);
+    await screen.findByText("Audit Hash Chain Verified");
+    await userEvent.click(screen.getByRole("button", { name: "Reconcile audit" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Chain check failed");
+    expect(screen.queryByText("Audit Hash Chain Verified")).not.toBeInTheDocument();
+    expect(screen.getByText(/Missing audit evidence.*0/)).toBeInTheDocument();
+  });
+
+  it("shows missing evidence independently of a successful chain check", async () => {
+    mockObservabilityApi({ full: { verified: true, missingGovernanceAudit: [{ action: "approve", resource: "candidate-1" }] } });
+    renderObservability(["iam:manage"]);
+    await userEvent.click(await screen.findByRole("button", { name: "Reconcile audit" }));
+    expect(await screen.findByText(/candidate-1/)).toBeInTheDocument();
+    expect(screen.queryByText("Audit Chain Integrity Failure")).not.toBeInTheDocument();
+    expect(screen.getByText(/Missing audit evidence.*1/)).toBeInTheDocument();
+  });
+
   it("shows translated outcomes and row counts, hiding consumer and release until details open", async () => {
     mockObservabilityApi({ invocations: [invocation, deniedInvocation] });
     const user = userEvent.setup();

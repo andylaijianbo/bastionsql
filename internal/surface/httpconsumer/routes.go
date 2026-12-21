@@ -114,7 +114,27 @@ func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	if route == nil && method == http.MethodHead {
+		// HEAD is served by the GET route; the response path omits the body.
+		route, pathParams, err = h.execSvc.Catalog().MatchRoute(r.Context(), http.MethodGet, apiPath, env)
+		if err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+	}
 	if route == nil {
+		allowed, aErr := h.execSvc.Catalog().AllowedMethods(r.Context(), apiPath, env)
+		if aErr != nil {
+			httpx.WriteError(w, r, aErr)
+			return
+		}
+		if len(allowed) > 0 {
+			w.Header().Set("Allow", strings.Join(allowed, ", "))
+			httpx.WriteError(w, r, berr.New(berr.CodeMethodNotAllowed,
+				fmt.Sprintf("Method %s is not allowed for %s (%s); allowed: %s", method, apiPath, env, strings.Join(allowed, ", ")),
+				map[string]any{"allowedMethods": allowed}))
+			return
+		}
 		httpx.WriteError(w, r, berr.New(berr.CodeNotFound, fmt.Sprintf("No active API route for %s %s (%s)", method, apiPath, env)))
 		return
 	}

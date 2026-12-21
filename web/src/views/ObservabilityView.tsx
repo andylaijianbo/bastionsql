@@ -17,22 +17,10 @@ import {
   Panel,
   inputCls,
   selectCls,
-  type BadgeTone,
 } from "../components/ui";
+import InvocationOutcome, { normalizeOutcome } from "../components/InvocationOutcome";
 import InvocationTrendsPanel from "./observability/InvocationTrendsPanel";
 import QueryError from "../components/QueryError";
-
-function outcomeLabelKey(outcome: string): "common.outcomes.allow" | "common.outcomes.deny" | "common.outcomes.error" | null {
-  const key = outcome === "denied" ? "deny" : outcome;
-  if (key === "allow" || key === "deny" || key === "error") return `common.outcomes.${key}`;
-  return null;
-}
-
-function outcomeTone(outcome: string): BadgeTone {
-  if (outcome === "allow") return "success";
-  if (outcome === "error") return "warning";
-  return "danger";
-}
 
 export default function ObservabilityView({ trace, onTraceChange }: { trace?: string; onTraceChange?: (id?: string) => void } = {}) {
   const { t, i18n } = useTranslation();
@@ -50,6 +38,14 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
   const audQ = useQuery({ queryKey: queryKeys.audit, queryFn: api.listAudit, enabled: canRead });
 
   const reconciliation = useQuery({ queryKey: queryKeys.auditReconciliation, queryFn: api.reconcileAudit, enabled: false });
+  async function reconcile() {
+    const result = await reconciliation.refetch();
+    if (result.isSuccess) {
+      // A slower ordinary check must not overwrite this full verification.
+      await qc.cancelQueries({ queryKey: queryKeys.audit, exact: true });
+      qc.setQueryData(queryKeys.audit, result.data);
+    }
+  }
   const [outcomeFilter, setOutcomeFilter] = useState("ALL");
   const [channelFilter, setChannelFilter] = useState("ALL");
   const [search, setSearch] = useState("");
@@ -114,7 +110,7 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
     const q = search.trim().toLowerCase();
     if (exact) return traceQ.data?.items || [];
     return invItems.filter((inv) => {
-      const outcome = inv.outcome === "denied" ? "deny" : inv.outcome;
+      const outcome = normalizeOutcome(inv.outcome);
       if (outcomeFilter !== "ALL" && outcome !== outcomeFilter) return false;
       if (channelFilter !== "ALL" && inv.channel !== channelFilter) return false;
       if (!q) return true;
@@ -135,7 +131,7 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
         title={t("observability.title")}
         actions={
           <>
-            {audQ.isSuccess && (
+            {audQ.isSuccess && !reconciliation.isFetching && !reconciliation.isError && (
               <Badge tone={verified ? "success" : "danger"}>
                 {verified ? <ShieldCheck className="h-3.5 w-3.5" /> : <ShieldAlert className="h-3.5 w-3.5" />}
                 {verified ? t("observability.chainVerified") : t("observability.chainTampered")}
@@ -269,8 +265,6 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
               <tbody>
                 {filteredInv.map((inv) => {
                   const open = expandedInv === inv.id;
-                  const labelKey = outcomeLabelKey(inv.outcome);
-                  const label = labelKey ? t(labelKey) : inv.outcome;
                   return (
                     <Fragment key={inv.id}>
                       <tr className="border-b border-[var(--border-subtle)]/60 hover:bg-[var(--bg-hover)]">
@@ -291,7 +285,7 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
                         </td>
                         <td className="px-3 py-2">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <Badge tone={outcomeTone(inv.outcome)}>{label}</Badge>
+                            <InvocationOutcome outcome={inv.outcome} />
                             {inv.errorCode && <span className="font-mono text-[var(--text-muted)]">{inv.errorCode}</span>}
                           </div>
                         </td>
@@ -339,7 +333,7 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
       <Panel
         title={t("observability.auditTitle", { count: auditItems.length })}
         action={canRead && (
-          <ActionButton variant="secondary" pending={reconciliation.isFetching} onClick={() => reconciliation.refetch()}>
+          <ActionButton variant="secondary" pending={reconciliation.isFetching} onClick={() => void reconcile()}>
             {t("ops.reconcile")}
           </ActionButton>
         )}
@@ -347,9 +341,17 @@ export default function ObservabilityView({ trace, onTraceChange }: { trace?: st
       >
         {canRead && reconciliation.isSuccess && (
           <div role="status" className="space-y-1.5 border-b border-[var(--border-subtle)] px-4 py-3 text-xs text-[var(--text-secondary)]">
-            <div>
-              {t("ops.auditGaps", { count: reconciliation.data.missingGovernanceAudit.length })} · {formatDate(reconciliation.data.verifiedAt, i18n.language)}
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{t("observability.fullCheck")}</span>
+              <Badge tone={reconciliation.data.verified ? "success" : "danger"}>
+                {t(reconciliation.data.verified ? "observability.chainVerified" : "observability.chainTampered")}
+              </Badge>
+              <span>{formatDate(reconciliation.data.verifiedAt, i18n.language)}</span>
             </div>
+            {!reconciliation.data.verified && reconciliation.data.verifyError && (
+              <p role="alert" className="break-words text-[var(--danger-fg)]">{reconciliation.data.verifyError}</p>
+            )}
+            <div>{t("ops.auditGaps", { count: reconciliation.data.missingGovernanceAudit.length })}</div>
             {reconciliation.data.missingGovernanceAudit.length > 0 && (
               <ul className="list-inside list-disc space-y-0.5 font-mono text-[var(--text-primary)]">
                 {reconciliation.data.missingGovernanceAudit.map((row) => (

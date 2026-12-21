@@ -209,3 +209,101 @@ func TestSQLWriteExecutorDefaultVerifierEnforcesTickets(t *testing.T) {
 		t.Fatalf("consumed ticket: want %s, got %v", berr.CodeForbidden, err)
 	}
 }
+
+// TestSQLWriteExecutorTicketAuthorizesWhereFilteredWrite covers the sqlite
+// row-count heuristic, which reports an estimate of 1 for any WHERE-filtered
+// write. A ticket issued for such an API must still authorize the write when
+// the statement actually changes more rows than the estimate and the batch
+// threshold; the executor enforces the ticket's own row bound instead.
+func TestSQLWriteExecutorTicketAuthorizesWhereFilteredWrite(t *testing.T) {
+	ctx := context.Background()
+	kr, err := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatalf("NewKeyRing: %v", err)
+	}
+	st, err := sqlite.NewStore(ctx, "file:write_ticket_where_test?mode=memory&cache=shared", migrations.FS, kr, []byte("write-ticket-where-hmac-0123456789"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	bizDB, err := sql.Open("sqlite", "file:write_ticket_where_biz?mode=memory&cache=shared")
+	if err != nil {
+		t.Fatalf("open business db: %v", err)
+	}
+	defer func() { _ = bizDB.Close() }()
+	if _, err := bizDB.Exec(`CREATE TABLE orders (order_id TEXT PRIMARY KEY, status TEXT NOT NULL);
+		INSERT INTO orders VALUES ('ord-1', 'pending'), ('ord-2', 'pending'), ('ord-3', 'pending');`); err != nil {
+		t.Fatalf("seed business db: %v", err)
+	}
+	if err := st.UpsertDatasource(ctx, store.DatasourceRecord{
+		ID: "biz", Name: "Biz", Dialect: "sqlite", Environment: "prod", Status: "connected",
+	}, store.DatasourceConnection{RawPath: ":memory:"}); err != nil {
+		t.Fatalf("UpsertDatasource: %v", err)
+	}
+	dsReg := datasource.NewRegistry(st, datasource.NewNetGuard([]string{"127.0.0.1", "localhost"}, true))
+	defer func() { _ = dsReg.Close() }()
+	dsReg.RegisterSQLiteDB("biz", bizDB)
+	an, err := sqlast.NewAnalyzer(128, 2)
+	if err != nil {
+		t.Fatalf("NewAnalyzer: %v", err)
+	}
+	exec := executor.NewSQLWriteExecutor(executor.SQLWriteOptions{
+		Datasources: dsReg, Analyzer: an, Ledger: idempotency.NewSQLiteLedger(st.DB()), Store: st,
+	})
+	run := func(idemKey, ticketID string) (executor.ExecutionOutcome, error) {
+		return exec.Execute(ctx, executor.ExecutionContext{
+			APIID: "ship-pending", Environment: "prod", Kind: contract.KindSQLWrite, Mode: "consume",
+			DataSourceID: "biz", SQL: "UPDATE orders SET status = :status WHERE status = :from", Params: map[string]any{"status": "shipped", "from": "pending"},
+			IdempotencyKey: idemKey, ApprovalTicketID: ticketID, MaxRows: 10, TimeoutMs: 3000,
+			Definition: &contract.APIDefinition{API: contract.APIMeta{ID: "ship-pending", Limits: contract.LimitsConfig{BatchThreshold: 1}}},
+		})
+	}
+	shipped := func() int {
+		t.Helper()
+		var n int
+		if err := bizDB.QueryRow(`SELECT COUNT(*) FROM orders WHERE status = 'shipped'`).Scan(&n); err != nil {
+			t.Fatalf("count shipped: %v", err)
+		}
+		return n
+	}
+
+	// Without a ticket the write overshoots the threshold of 1 and must roll back.
+	if _, err := run("k-where-no-ticket", ""); err == nil {
+		t.Fatalf("expected a WHERE write affecting 3 rows to exceed the threshold of 1 without a ticket")
+	}
+	if n := shipped(); n != 0 {
+		t.Fatalf("rolled-back write must not change data, %d row(s) shipped", n)
+	}
+
+	exp := time.Now().UTC().Add(time.Hour)
+	if err := st.CreateWriteTicket(ctx, store.WriteTicketRecord{
+		ID: "bsql_wtk_where_ok", APIID: "ship-pending", Environment: "prod", MaxEstimatedRows: 50,
+		RequestedBy: "author", ApprovedBy: "reviewer", Reason: "test", ExpiresAt: &exp,
+	}); err != nil {
+		t.Fatalf("CreateWriteTicket: %v", err)
+	}
+	dry, err := exec.Execute(ctx, executor.ExecutionContext{
+		APIID: "ship-pending", Environment: "prod", Kind: contract.KindSQLWrite, Mode: "dry-run",
+		DataSourceID: "biz", SQL: "UPDATE orders SET status = :status WHERE status = :from", Params: map[string]any{"status": "shipped", "from": "pending"},
+		IdempotencyKey: "k-where-dry", MaxRows: 10, TimeoutMs: 3000,
+		Definition: &contract.APIDefinition{API: contract.APIMeta{ID: "ship-pending", Limits: contract.LimitsConfig{BatchThreshold: 1}}},
+	})
+	if err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	if n := shipped(); n != 0 {
+		t.Fatalf("dry run must not change data, %d row(s) shipped", n)
+	}
+	_ = dry
+	out, err := run("k-where-ticket", "bsql_wtk_where_ok")
+	if err != nil {
+		t.Fatalf("approved ticket should authorize a WHERE write whose estimate is 1: %v", err)
+	}
+	if out.RowCount != 3 || shipped() != 3 {
+		t.Fatalf("expected 3 rows shipped, outcome=%+v shipped=%d", out, shipped())
+	}
+	if rec, err := st.GetWriteTicket(ctx, "bsql_wtk_where_ok"); err != nil || rec == nil || rec.ConsumedAt == nil {
+		t.Fatalf("ticket should be consumed after use, rec=%+v err=%v", rec, err)
+	}
+}

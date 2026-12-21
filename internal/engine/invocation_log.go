@@ -82,15 +82,27 @@ func (s *ExecutionService) writeInvocationBatch(batch []store.InvocationRecord) 
 	}
 }
 
-func (s *ExecutionService) FlushInvocations() {
-	if s.store == nil || s.closed.Load() {
-		return
+// FlushInvocations bounds both queue admission and completion. The worker
+// finishes accepted writes even if the caller stops waiting.
+func (s *ExecutionService) FlushInvocations(ctx context.Context) error {
+	if s.store == nil {
+		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	done := make(chan struct{})
 	select {
 	case s.flushReq <- done:
-		<-done
-	case <-time.After(2 * time.Second):
+	case <-s.stopCh:
+		return context.Canceled
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -173,10 +185,15 @@ func (s *ExecutionService) runInvocationFlusher() {
 			drain()
 			flush()
 		case done := <-s.flushReq:
-			for len(s.invCh) > 0 || len(batch) > 0 {
-				drain()
-				flush()
+			// Only this goroutine consumes invCh. Snapshot its backlog so
+			// newly arriving traffic cannot extend this flush indefinitely.
+			for remaining := len(s.invCh); remaining > 0; remaining-- {
+				batch = append(batch, <-s.invCh)
+				if len(batch) == maxBatch {
+					flush()
+				}
 			}
+			flush()
 			s.persistGaps()
 			close(done)
 		case <-s.stopCh:

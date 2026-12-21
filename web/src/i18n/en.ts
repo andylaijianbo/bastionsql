@@ -582,6 +582,7 @@ export const en = {
       },
       observability: {
         title: "Activity & audit",
+        fullCheck: "Full chain check",
         chainVerified: "Audit Hash Chain Verified",
         chainTampered: "Audit Chain Integrity Failure",
         exportSnapshot: "Export snapshot",

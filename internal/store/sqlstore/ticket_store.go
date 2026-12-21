@@ -76,6 +76,22 @@ func (s *Store) ApproveWriteTicket(ctx context.Context, id, approverID string, e
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 1 {
+		if t, err := s.GetWriteTicket(ctx, id); err == nil && t != nil {
+			s.bumpEvent(ctx, store.DomainEvent{
+				Type:        "write_ticket.approved",
+				APIID:       t.APIID,
+				Environment: t.Environment,
+				Payload: map[string]any{
+					"ticketId":         t.ID,
+					"apiId":            t.APIID,
+					"environment":      t.Environment,
+					"requestedBy":      t.RequestedBy,
+					"approvedBy":       t.ApprovedBy,
+					"maxEstimatedRows": t.MaxEstimatedRows,
+					"reason":           t.Reason,
+				},
+			})
+		}
 		return nil
 	}
 	t, err := s.GetWriteTicket(ctx, id)

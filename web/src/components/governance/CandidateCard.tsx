@@ -193,6 +193,7 @@ export default function CandidateCard({
               </div>
               <div className="space-y-1">
                 <h4 className="font-semibold text-[var(--text-primary)]">{t("governance.observedTitle")}</h4>
+                {impact.data.incomplete && <p role="status" className="text-[var(--warning-fg)]">{t("ops.flags.incomplete")}</p>}
                 <p className="text-[var(--text-secondary)]">{impact.data.observedConsumers.join(", ") || t("common.noData")}</p>
               </div>
               {candidate.state === "ACTIVATED" && (
