@@ -218,18 +218,37 @@ describe("StudioView contract panels", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   });
 
-  it("renders extracted field, params, and orchestration panels", async () => {
-    stubFetch(createStudioHandler());
+  it("offers only applicable components in each panel and resets the picker after applying", async () => {
+    const fallback = createStudioHandler();
+    const items = [
+      { id: "mask", kind: "mask_profile", name: "Private", spec: { fields: [] } },
+      { id: "params", kind: "param_schema", name: "Paging", spec: { params: [{ name: "page", type: "INTEGER" }] } },
+      { id: "scope", kind: "row_scope", name: "Sales", spec: {} },
+      { id: "limits", kind: "guardrail_profile", name: "Fast", spec: {} },
+    ];
+    stubFetch((url, init) => url === "/api/v1/components" ? jsonResponse({ items }) : fallback(url, init));
+    const picker = (label: string, id: string) => {
+      const select = screen.getByLabelText(label) as HTMLSelectElement;
+      expect(Array.from(select.options, (option) => option.value)).toEqual(["", id]);
+      return select;
+    };
     const user = userEvent.setup();
     await renderLoadedStudio();
 
     expect(screen.getByText("Fields & masking")).toBeInTheDocument();
+    picker("Apply mask profile…", "mask");
 
     await user.click(screen.getByRole("tab", { name: "Parameters (0)" }));
     expect(screen.getByText("Parameters")).toBeInTheDocument();
     expect(screen.getByText("No parameters yet.")).toBeInTheDocument();
+    const params = picker("Apply param schema…", "params");
+    await user.selectOptions(params, "params");
+    expect(params).toHaveValue("");
+    expect(screen.getByRole("tab", { name: "Parameters (1)" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "Settings" }));
+    picker("Apply row scope…", "scope");
+    picker("Apply guardrails…", "limits");
     expect(screen.getByText("Row-level isolation")).toBeInTheDocument();
     expect(screen.getByText("Limits")).toBeInTheDocument();
   });

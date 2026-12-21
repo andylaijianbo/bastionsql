@@ -164,8 +164,8 @@ export function useDraftEditor({ activeId, env, apis, datasources, localDrafts }
     setRemovals((history) => history.filter((entry) => entry !== lastRemoval));
   };
 
-  const handleApplyComponent = (comp: ComponentRecord | undefined) => {
-    if (!comp || !draftDef) return;
+  const handleApplyComponent = (comp: ComponentRecord) => {
+    if (!draftDef) return;
     const result = mergeComponentIntoDraft(draftDef, comp);
     if (!result) return;
     setDraftDef(result.draft);

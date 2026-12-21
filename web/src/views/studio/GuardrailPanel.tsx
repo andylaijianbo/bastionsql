@@ -1,24 +1,24 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { APIDefinitionPayload, ComponentRecord } from "../../api/client";
+import type { APIDefinitionPayload } from "../../api/client";
 import { Panel, inputCls, selectCls } from "../../components/ui";
 import { CacheLifecycleSections } from "./CacheLifecycleSections";
+import type { DraftUpdater } from "./types";
 
 export interface GuardrailPanelProps {
   draftDef: APIDefinitionPayload;
-  components: ComponentRecord[];
+  componentPicker: ReactNode;
   busy: boolean;
   activeId: string;
-  onApplyComponent: (comp: ComponentRecord | undefined) => void;
-  onDraftChange: (next: APIDefinitionPayload) => void;
+  onDraftChange: DraftUpdater;
   onPurgeCache: () => unknown;
 }
 
 export function GuardrailPanel({
   draftDef,
-  components,
+  componentPicker,
   busy,
   activeId,
-  onApplyComponent,
   onDraftChange,
   onPurgeCache,
 }: GuardrailPanelProps) {
@@ -31,23 +31,7 @@ export function GuardrailPanel({
   return (
     <Panel
       title={t("studioExt.limitsTitle")}
-      action={
-        <select
-          value=""
-          aria-label={t("studioExt.applyGuardrailComponent")}
-          onChange={(e) => onApplyComponent(components.find((c) => c.id === e.target.value))}
-          className={selectCls}
-        >
-          <option value="">{t("studioExt.applyGuardrailComponent")}</option>
-          {components
-            .filter((c) => c.kind === "guardrail_profile")
-            .map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-        </select>
-      }
+      action={componentPicker}
     >
       <div className="space-y-3 text-xs">
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">

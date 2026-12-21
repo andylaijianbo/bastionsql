@@ -1,12 +1,13 @@
 import { useTranslation } from "react-i18next";
 import type { APIDefinitionPayload } from "../../api/client";
 import { ActionButton, inputCls } from "../../components/ui";
+import type { DraftUpdater } from "./types";
 
 export interface CacheLifecycleSectionsProps {
   draftDef: APIDefinitionPayload;
   busy: boolean;
   activeId: string;
-  onDraftChange: (next: APIDefinitionPayload) => void;
+  onDraftChange: DraftUpdater;
   onPurgeCache: () => unknown;
 }
 

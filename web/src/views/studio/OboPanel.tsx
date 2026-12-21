@@ -1,17 +1,18 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { APIDefinitionPayload, ComponentRecord } from "../../api/client";
-import { Panel, inputCls, selectCls } from "../../components/ui";
+import type { APIDefinitionPayload } from "../../api/client";
+import { Panel, inputCls } from "../../components/ui";
+import type { DraftUpdater } from "./types";
 
 export interface OboPanelProps {
   draftDef: APIDefinitionPayload;
-  components: ComponentRecord[];
-  onApplyComponent: (comp: ComponentRecord | undefined) => void;
-  onDraftChange: (next: APIDefinitionPayload) => void;
+  componentPicker: ReactNode;
+  onDraftChange: DraftUpdater;
 }
 
 type AgenticConfig = NonNullable<APIDefinitionPayload["api"]["agentic"]>;
 
-export function OboPanel({ draftDef, components, onApplyComponent, onDraftChange }: OboPanelProps) {
+export function OboPanel({ draftDef, componentPicker, onDraftChange }: OboPanelProps) {
   const { t } = useTranslation();
   const agentic = draftDef.api.agentic;
 
@@ -22,23 +23,7 @@ export function OboPanel({ draftDef, components, onApplyComponent, onDraftChange
   return (
     <Panel
       title={t("studioExt.oboTitle")}
-      action={
-        <select
-          value=""
-          aria-label={t("studioExt.applyRowScopeComponent")}
-          onChange={(e) => onApplyComponent(components.find((c) => c.id === e.target.value))}
-          className={selectCls}
-        >
-          <option value="">{t("studioExt.applyRowScopeComponent")}</option>
-          {components
-            .filter((c) => c.kind === "row_scope")
-            .map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-        </select>
-      }
+      action={componentPicker}
     >
       <div className="space-y-3 text-xs">
         <label className="flex items-center gap-2 text-[var(--text-primary)]">

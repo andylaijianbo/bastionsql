@@ -1,28 +1,27 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Table2, Trash2 } from "lucide-react";
-import type { APIDefinitionPayload, ComponentRecord, FieldDef } from "../../api/client";
+import type { APIDefinitionPayload, FieldDef } from "../../api/client";
 import { Badge, EmptyState, Panel, btnSecondaryCls, selectCls } from "../../components/ui";
 
 export interface FieldsPanelProps {
   draftDef: APIDefinitionPayload;
-  components: ComponentRecord[];
+  componentPicker: ReactNode;
   newFieldName: string;
   onNewFieldNameChange: (name: string) => void;
   onAddField: () => void;
   onFieldChange: (idx: number, patch: Partial<FieldDef>) => void;
   onRemoveField: (idx: number) => void;
-  onApplyComponent: (comp: ComponentRecord | undefined) => void;
 }
 
 export function FieldsPanel({
   draftDef,
-  components,
+  componentPicker,
   newFieldName,
   onNewFieldNameChange,
   onAddField,
   onFieldChange,
   onRemoveField,
-  onApplyComponent,
 }: FieldsPanelProps) {
   const { t } = useTranslation();
   const fields = draftDef.fields || [];
@@ -33,21 +32,7 @@ export function FieldsPanel({
       title={t("studio.fieldsTitle")}
       action={
         <div className="flex flex-wrap items-center gap-1.5">
-          <select
-            value=""
-            onChange={(e) => onApplyComponent(components.find((c) => c.id === e.target.value))}
-            className={`${selectCls} max-w-[200px]`}
-            aria-label={t("studioExt.applyMaskComponent")}
-          >
-            <option value="">{t("studioExt.applyMaskComponent")}</option>
-            {components
-              .filter((c) => c.kind === "mask_profile")
-              .map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-          </select>
+          {componentPicker}
           <input
             value={newFieldName}
             aria-invalid={duplicate || undefined} aria-describedby={duplicate ? "duplicate-field" : undefined}

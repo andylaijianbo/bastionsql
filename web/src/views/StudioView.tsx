@@ -13,11 +13,13 @@ import SandboxCaseForm from "../components/consumers/SandboxCaseForm";
 import { useCan } from "../components/permissions";
 import { useDraftEditor } from "./studio/useDraftEditor";
 import { ApiCatalogRail } from "./studio/ApiCatalogRail";
+import { ComponentPicker } from "./studio/ComponentPicker";
 import { ContractTabs } from "./studio/ContractTabs";
 import { DebugResultsPanel } from "./studio/DebugResultsPanel";
 import { FieldsPanel } from "./studio/FieldsPanel";
 import { NewApiPanel } from "./studio/NewApiPanel";
-import { OrchestrationPanel } from "./studio/OrchestrationPanel";
+import { GuardrailPanel } from "./studio/GuardrailPanel";
+import { OboPanel } from "./studio/OboPanel";
 import { ParamsPanel } from "./studio/ParamsPanel";
 import { ReleasesPanel } from "./studio/ReleasesPanel";
 import { SqlPanel } from "./studio/SqlPanel";
@@ -80,6 +82,7 @@ export default function StudioView({ initialApiId, initialEnv = "prod", onTarget
 
   const [ownDrafts] = useState(() => new Map<string, APIDefinitionPayload>());
   const editor = useDraftEditor({ activeId, env, apis, datasources, localDrafts: localDrafts || ownDrafts });
+  const picker = { components, onApply: editor.handleApplyComponent };
   const debug = useDebugRun({
     activeId,
     env,
@@ -290,39 +293,43 @@ export default function StudioView({ initialApiId, initialEnv = "prod", onTarget
               {contractTab === "fields" && (
                 <FieldsPanel
                   draftDef={editor.draftDef}
-                  components={components}
+                  componentPicker={<ComponentPicker {...picker} kind="mask_profile" />}
                   newFieldName={editor.newFieldName}
                   onNewFieldNameChange={editor.setNewFieldName}
                   onAddField={editor.handleAddField}
                   onFieldChange={editor.handleFieldChange}
                   onRemoveField={editor.handleRemoveField}
-                  onApplyComponent={editor.handleApplyComponent}
                 />
               )}
 
               {contractTab === "params" && (
                 <ParamsPanel
                   draftDef={editor.draftDef}
-                  components={components}
+                  componentPicker={<ComponentPicker {...picker} kind="param_schema" />}
                   newParamName={editor.newParamName}
                   onNewParamNameChange={editor.setNewParamName}
                   onAddParam={editor.handleAddParam}
                   onParamChange={editor.handleParamChange}
                   onRemoveParam={editor.handleRemoveParam}
-                  onApplyComponent={editor.handleApplyComponent}
                 />
               )}
 
               {contractTab === "orchestration" && (
-                <OrchestrationPanel
-                  draftDef={editor.draftDef}
-                  components={components}
-                  busy={editor.busy}
-                  activeId={activeId}
-                  onApplyComponent={editor.handleApplyComponent}
-                  onDraftChange={editor.setDraftDef}
-                  onPurgeCache={editor.purgeCache}
-                />
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))] items-start gap-5">
+                  <OboPanel
+                    draftDef={editor.draftDef}
+                    componentPicker={<ComponentPicker {...picker} kind="row_scope" />}
+                    onDraftChange={editor.setDraftDef}
+                  />
+                  <GuardrailPanel
+                    draftDef={editor.draftDef}
+                    componentPicker={<ComponentPicker {...picker} kind="guardrail_profile" />}
+                    busy={editor.busy}
+                    activeId={activeId}
+                    onDraftChange={editor.setDraftDef}
+                    onPurgeCache={editor.purgeCache}
+                  />
+                </div>
               )}
 
               {contractTab === "releases" && (

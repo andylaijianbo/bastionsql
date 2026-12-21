@@ -4,6 +4,7 @@ import type { APIDefinitionPayload, ReleaseEnvironment } from "../../api/client"
 import SqlEditor from "../../components/SqlEditor";
 import { Badge, Panel, inputCls, selectCls } from "../../components/ui";
 import type { ThemeMode } from "../../theme";
+import type { DraftUpdater } from "./types";
 
 export interface SqlPanelProps {
   draftDef: APIDefinitionPayload;
@@ -12,7 +13,7 @@ export interface SqlPanelProps {
   dialect: string;
   paramsInput: string;
   onSqlChange: (sql: string) => void;
-  onDraftChange: (next: APIDefinitionPayload) => void;
+  onDraftChange: DraftUpdater;
   onParamsInputChange: (value: string) => void;
   jsonValid: boolean;
 }

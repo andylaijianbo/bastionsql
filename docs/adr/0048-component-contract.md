@@ -7,3 +7,5 @@ contract.ComponentSpec 仅含作者可提交的字段，CLI 的项目计划、�
 contract.ComponentKinds 给出类型及展示顺序。CLI 帮助、项目校验、控制面和快照导入均由它驱动。工作台根据受契约测试约束的只读列表生成类型、标签页和选择项，模板和文案由视图负责。新增类型时须通过两种真实存储的控制面往返测试，保留已发布迁移。
 
 控制面已将请求中缺失和显式 null 的 spec 保存为 {}。项目计划按同一规则计算期望值，避免应用成功后反复报告差异。非空 JSON 保留原始数字精度，快照导入的历史记录仍按原值读取。
+
+Studio 的四个面板通过插槽接收 ComponentPicker。选择器统一过滤种类、生成无障碍名称并在应用后复位。草稿合并保持在 mergeComponentIntoDraft，视图负责布局。原 OrchestrationPanel 只转发参数和排列两个面板，已删除。

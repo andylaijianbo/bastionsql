@@ -1,29 +1,28 @@
+import type { ReactNode } from "react";
 import { splitCSV } from "../../text";
 import { useTranslation } from "react-i18next";
 import { Plus, Trash2 } from "lucide-react";
-import type { APIDefinitionPayload, ComponentRecord, ParamDef } from "../../api/client";
+import type { APIDefinitionPayload, ParamDef } from "../../api/client";
 import { Panel, btnSecondaryCls, inputCls, selectCls } from "../../components/ui";
 
 export interface ParamsPanelProps {
   draftDef: APIDefinitionPayload;
-  components: ComponentRecord[];
+  componentPicker: ReactNode;
   newParamName: string;
   onNewParamNameChange: (name: string) => void;
   onAddParam: () => void;
   onParamChange: (idx: number, patch: Partial<ParamDef>) => void;
   onRemoveParam: (idx: number) => void;
-  onApplyComponent: (comp: ComponentRecord | undefined) => void;
 }
 
 export function ParamsPanel({
   draftDef,
-  components,
+  componentPicker,
   newParamName,
   onNewParamNameChange,
   onAddParam,
   onParamChange,
   onRemoveParam,
-  onApplyComponent,
 }: ParamsPanelProps) {
   const { t } = useTranslation();
   const params = draftDef.params || [];
@@ -34,21 +33,7 @@ export function ParamsPanel({
       title={t("studioExt.paramsPanelTitle")}
       action={
         <div className="flex flex-wrap items-center gap-1.5">
-          <select
-            value=""
-            onChange={(e) => onApplyComponent(components.find((c) => c.id === e.target.value))}
-            className={selectCls}
-            aria-label={t("studioExt.applyParamComponent")}
-          >
-            <option value="">{t("studioExt.applyParamComponent")}</option>
-            {components
-              .filter((c) => c.kind === "param_schema")
-              .map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-          </select>
+          {componentPicker}
           <input
             value={newParamName} aria-label={t("studioExt.paramNamePlaceholder")}
             aria-invalid={duplicate || undefined} aria-describedby={duplicate ? "duplicate-param" : undefined}
