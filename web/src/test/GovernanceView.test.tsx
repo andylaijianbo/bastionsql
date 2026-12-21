@@ -106,6 +106,57 @@ function approvedCalls(fetchMock: ReturnType<typeof stubFetch>) {
 }
 
 describe("GovernanceView", () => {
+  it("keeps review drafts separate when both queues contain the same ID", async () => {
+    stubFetch(baseHandler({ candidate: { ...candidate, id: accessRequest.id } }));
+    const user = userEvent.setup();
+    renderWithQueryClient(<GovernanceView />);
+    const comment = () => screen.getByPlaceholderText("Review comment (optional)");
+    await screen.findByText(/alice/);
+    await user.type(comment(), "release only");
+    await user.click(screen.getByRole("tab", { name: /Access requests/ }));
+    await screen.findByText("Quarterly reporting");
+    expect(comment()).toHaveValue("");
+    await user.type(comment(), "grant only");
+    await user.click(screen.getByRole("tab", { name: /Candidates/ }));
+    expect(comment()).toHaveValue("release only");
+  });
+
+  it("keeps both cards locked during concurrent decisions", async () => {
+    const fallback = baseHandler();
+    const fetchMock = stubFetch((url, init) =>
+      url === "/api/v1/candidates"
+        ? jsonResponse({ items: [candidate, { ...candidate, id: "cand-2" }] })
+        : fallback(url, init)
+    );
+    const user = userEvent.setup();
+    renderWithQueryClient(<GovernanceView />);
+    const approve = await screen.findAllByRole("button", { name: "Approve" });
+    const decision = () => {
+      let finish!: () => void;
+      const response = new Promise<Response>((resolve) => {
+        finish = () => resolve(jsonResponse({ ...candidate, state: "APPROVED" }));
+      });
+      fetchMock.mockReturnValueOnce(response);
+      return finish;
+    };
+    const finishFirst = decision();
+    const finishSecond = decision();
+    await user.click(approve[0]);
+    await user.click(approve[1]);
+    const reject = screen.getAllByRole("button", { name: "Request changes" });
+    try {
+      expect(reject[0]).toBeDisabled();
+      expect(reject[1]).toBeDisabled();
+      finishFirst();
+      await waitFor(() => expect(reject[0]).toBeEnabled());
+      expect(reject[1]).toBeDisabled();
+    } finally {
+      finishFirst();
+      finishSecond();
+    }
+    await waitFor(() => expect(reject[1]).toBeEnabled());
+  });
+
   it("renders a candidate with risk evaluation and dual-channel acceptance", async () => {
     stubFetch(baseHandler());
     renderWithQueryClient(<GovernanceView />);

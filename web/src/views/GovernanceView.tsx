@@ -17,9 +17,41 @@ import type { FilterState, GovernanceTab } from "../components/governance/types"
 import { EmptyState, NoticeBanner, PageHeader } from "../components/ui";
 import QueryError from "../components/QueryError";
 
+// Each queue owns its drafts across tab switches. A decision locks only its own card.
+function useReviewQueue(setNotice: (notice: Notice | null) => void) {
+  const qc = useQueryClient();
+  const [comments, setComments] = useState(new Map<string, string>());
+  const [pending, setPending] = useState(new Set<string>());
+
+  const cardProps = (id: string) => ({
+    busy: pending.has(id),
+    comment: comments.get(id) ?? "",
+    onCommentChange: (value: string) => setComments((prev) => new Map(prev).set(id, value)),
+  });
+
+  const act = async (id: string, run: (comment: string) => Promise<unknown>, success: string) => {
+    setPending((prev) => new Set(prev).add(id));
+    setNotice(null);
+    try {
+      await run(comments.get(id) ?? "");
+      setNotice({ kind: "ok", text: success });
+      await invalidateAreas(qc, "releases", "access", "activity");
+    } catch (err) {
+      setNotice({ kind: "err", text: errorMessage(err) });
+    } finally {
+      setPending((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+
+  return { cardProps, act };
+}
+
 export default function GovernanceView() {
   const { t } = useTranslation();
-  const qc = useQueryClient();
   const { canAny } = usePermissions();
   const canReviewBatches = canAny("api:propose", "api:approve", "api:activate");
   const canReviewGrants = canAny("api:approve", "consumer:manage");
@@ -27,24 +59,11 @@ export default function GovernanceView() {
 
   const candsQ = useQuery(queries.candidates());
   const reqsQ = useQuery({ queryKey: queryKeys.accessRequests, queryFn: () => api.listAccessRequests() });
-  const [commentById, setCommentById] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const releases = useReviewQueue(setNotice);
+  const requests = useReviewQueue(setNotice);
   const [stateFilter, setStateFilter] = useState<FilterState>("ALL");
   const [search, setSearch] = useState("");
-
-  const act = async (id: string, fn: () => Promise<void>) => {
-    setBusyId(id);
-    setNotice(null);
-    try {
-      await fn();
-      await invalidateAreas(qc, "releases", "access", "activity");
-    } catch (err) {
-      setNotice({ kind: "err", text: errorMessage(err) });
-    } finally {
-      setBusyId(null);
-    }
-  };
 
   const candidates = candsQ.data?.items || [];
   const accessRequests = reqsQ.data?.items || [];
@@ -124,32 +143,34 @@ export default function GovernanceView() {
             <CandidateCard
               key={cand.id}
               candidate={cand}
-              busy={busyId === cand.id}
-              comment={commentById[cand.id] || ""}
-              onCommentChange={(value) => setCommentById({ ...commentById, [cand.id]: value })}
+              {...releases.cardProps(cand.id)}
               onRerunAcceptance={() =>
-                act(cand.id, async () => {
-                  await api.runAcceptance(cand.id);
-                  setNotice({ kind: "ok", text: t("notices.acceptanceRerun", { id: cand.id }) });
-                })
+                releases.act(
+                  cand.id,
+                  () => api.runAcceptance(cand.id),
+                  t("notices.acceptanceRerun", { id: cand.id })
+                )
               }
               onApprove={() =>
-                act(cand.id, async () => {
-                  await api.approveCandidate(cand.id, commentById[cand.id] || "");
-                  setNotice({ kind: "ok", text: t("notices.candidateApproved", { id: cand.id }) });
-                })
+                releases.act(
+                  cand.id,
+                  (comment) => api.approveCandidate(cand.id, comment),
+                  t("notices.candidateApproved", { id: cand.id })
+                )
               }
               onReject={() =>
-                act(cand.id, async () => {
-                  await api.rejectCandidate(cand.id, commentById[cand.id] || t("notices.defaultRevisionComment"));
-                  setNotice({ kind: "ok", text: t("notices.changesRequested", { id: cand.id }) });
-                })
+                releases.act(
+                  cand.id,
+                  (comment) => api.rejectCandidate(cand.id, comment || t("notices.defaultRevisionComment")),
+                  t("notices.changesRequested", { id: cand.id })
+                )
               }
               onActivate={() =>
-                act(cand.id, async () => {
-                  await api.activateCandidate(cand.id);
-                  setNotice({ kind: "ok", text: t("notices.releaseActivated", { api: cand.apiId }) });
-                })
+                releases.act(
+                  cand.id,
+                  () => api.activateCandidate(cand.id),
+                  t("notices.releaseActivated", { api: cand.apiId })
+                )
               }
             />
           ))}
@@ -169,23 +190,20 @@ export default function GovernanceView() {
             <AccessRequestCard
               key={req.id}
               request={req}
-              busy={busyId === req.id}
-              comment={commentById[req.id] || ""}
-              onCommentChange={(value) => setCommentById({ ...commentById, [req.id]: value })}
+              {...requests.cardProps(req.id)}
               onApprove={() =>
-                act(req.id, async () => {
-                  await api.approveAccessRequest(req.id, commentById[req.id] || "");
-                  setNotice({
-                    kind: "ok",
-                    text: t("notices.accessGranted", { consumer: req.consumerId, api: req.apiId }),
-                  });
-                })
+                requests.act(
+                  req.id,
+                  (comment) => api.approveAccessRequest(req.id, comment),
+                  t("notices.accessGranted", { consumer: req.consumerId, api: req.apiId })
+                )
               }
               onReject={() =>
-                act(req.id, async () => {
-                  await api.rejectAccessRequest(req.id, commentById[req.id] || t("notices.defaultDenialComment"));
-                  setNotice({ kind: "ok", text: t("notices.accessRejected", { id: req.id }) });
-                })
+                requests.act(
+                  req.id,
+                  (comment) => api.rejectAccessRequest(req.id, comment || t("notices.defaultDenialComment")),
+                  t("notices.accessRejected", { id: req.id })
+                )
               }
             />
           ))}
