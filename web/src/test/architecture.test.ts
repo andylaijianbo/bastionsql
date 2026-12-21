@@ -34,7 +34,7 @@ describe("frontend architecture constraints", () => {
 
   it("fetches shared queries through api/queries", () => {
     // These keys must always be filled by the same request.
-    const shared = /queryKey:\s*queryKeys\.(systemInfo|apis|publishedAPIs|candidates|datasources|components)\b[^}]*queryFn/;
+    const shared = /queryKey:\s*queryKeys\.(systemInfo|apis|publishedAPIs|candidates|accessRequests|pendingAccessRequests|datasources|components)\b[^}]*queryFn/;
     const queriesFile = join(srcRoot, "api", "queries.ts");
     expect(offenders(shared).filter((file) => join(srcRoot, file) !== queriesFile)).toEqual([]);
   });

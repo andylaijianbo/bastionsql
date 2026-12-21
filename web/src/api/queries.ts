@@ -12,7 +12,13 @@ export const queries = {
   apis: () => queryOptions({ queryKey: queryKeys.apis, queryFn: api.listAPIs }),
   publishedAPIs: (env: Parameters<typeof api.listPublishedAPIs>[0]) =>
     queryOptions({ queryKey: queryKeys.publishedAPIs(env), queryFn: () => api.listPublishedAPIs(env) }),
-  candidates: () => queryOptions({ queryKey: queryKeys.candidates, queryFn: () => api.listCandidates() }),
+  candidates: () =>
+    queryOptions({ queryKey: queryKeys.candidates, queryFn: ({ signal }) => api.listCandidates("", signal) }),
+  accessRequests: (state: "" | "PENDING" = "") =>
+    queryOptions({
+      queryKey: state ? queryKeys.pendingAccessRequests : queryKeys.accessRequests,
+      queryFn: ({ signal }) => api.listAccessRequests(state, signal),
+    }),
   datasources: () => queryOptions({ queryKey: queryKeys.datasources, queryFn: api.listDatasources }),
   components: () => queryOptions({ queryKey: queryKeys.components, queryFn: () => api.listComponents() }),
 };

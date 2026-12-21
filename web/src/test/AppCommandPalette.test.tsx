@@ -85,3 +85,31 @@ describe("command palette keyboard behavior", () => {
     expect(trigger).toHaveFocus();
   });
 });
+
+it("cancels pending access queries before signing out", async () => {
+  let pending: AbortSignal | null | undefined;
+  let cancelledAtLogout = false;
+  let finish!: (body: string) => void;
+  const body = new Promise<string>((resolve) => { finish = resolve; });
+  stubFetch((url, init) => {
+    if (url === "/auth/session") return jsonResponse(session);
+    if (url === "/api/v1/access-requests?state=PENDING") {
+      pending = init.signal;
+      const response = jsonResponse({});
+      response.text = () => body;
+      return response;
+    }
+    if (url === "/auth/logout") cancelledAtLogout = pending?.aborted === true;
+    return jsonResponse({ items: [] });
+  });
+  const user = userEvent.setup();
+  renderWithQueryClient(<App />);
+  try {
+    const buttons = await screen.findAllByRole("button", { name: "Sign out" });
+    await user.click(buttons[0]);
+    await screen.findByRole("button", { name: "Sign in" });
+    expect(cancelledAtLogout).toBe(true);
+  } finally {
+    finish(JSON.stringify({ items: [] }));
+  }
+});

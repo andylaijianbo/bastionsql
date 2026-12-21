@@ -646,8 +646,8 @@ export const api = {
       method: "POST",
     }),
 
-  listCandidates: (apiId = "") =>
-    apiFetch<{ items: CandidateItem[] }>(`/api/v1/candidates${apiId ? `?apiId=${encodeURIComponent(apiId)}` : ""}`),
+  listCandidates: (apiId = "", signal?: AbortSignal) =>
+    apiFetch<{ items: CandidateItem[] }>(`/api/v1/candidates${apiId ? `?apiId=${encodeURIComponent(apiId)}` : ""}`, { signal }),
   proposeCandidate: (apiId: string, environment: string, definition: APIDefinitionPayload) =>
     apiFetch<{ candidate: CandidateItem }>("/api/v1/candidates", {
       method: "POST",
@@ -721,8 +721,8 @@ export const api = {
     for (const field of fields) query.append("field", field);
     return apiFetch<{ fields: CatalogField[]; explicitFields: boolean; releaseNo: number }>(`/api/v1/catalog/field-scope?${query}`);
   },
-  listAccessRequests: (state: AccessRequestState | "" = "") =>
-    apiFetch<{ items: AccessRequestItem[] }>(`/api/v1/access-requests${state ? `?state=${encodeURIComponent(state)}` : ""}`),
+  listAccessRequests: (state: AccessRequestState | "" = "", signal?: AbortSignal) =>
+    apiFetch<{ items: AccessRequestItem[] }>(`/api/v1/access-requests${state ? `?state=${encodeURIComponent(state)}` : ""}`, { signal }),
   createAccessRequest: (payload: {
     consumerId: string;
     apiId: string;

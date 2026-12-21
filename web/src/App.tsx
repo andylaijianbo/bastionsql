@@ -1,5 +1,5 @@
 import { queries } from "./api/queries";
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Shield } from "lucide-react";
@@ -48,17 +48,30 @@ export default function App() {
   });
 
   const authenticated = Boolean(sessionQ.data?.authenticated && sessionQ.data?.account);
-  useDomainEvents(authenticated);
+  const [signingOut, setSigningOut] = useState(false);
+  useDomainEvents(authenticated && !signingOut);
+
+  const clearSession = useCallback(() => {
+    setCsrfToken("");
+    qc.setQueryData(queryKeys.session, { authenticated: false });
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== queryKeys.session[0] });
+  }, [qc]);
 
   useEffect(() => {
-    const onUnauth = () => {
-      setCsrfToken("");
-      qc.setQueryData(queryKeys.session, { authenticated: false });
-      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== queryKeys.session[0] });
-    };
-    window.addEventListener("bastion:unauthorized", onUnauth);
-    return () => window.removeEventListener("bastion:unauthorized", onUnauth);
-  }, [qc]);
+    window.addEventListener("bastion:unauthorized", clearSession);
+    return () => window.removeEventListener("bastion:unauthorized", clearSession);
+  }, [clearSession]);
+
+  const handleLogout = async () => {
+    setSigningOut(true);
+    try {
+      await qc.cancelQueries();
+      await api.logout();
+    } finally {
+      clearSession();
+      setSigningOut(false);
+    }
+  };
 
   const toggleLanguage = () => {
     const next: SupportedLocale = locale === "en" ? "zh" : "en";
@@ -72,7 +85,7 @@ export default function App() {
     setTheme(next);
   };
 
-  if (sessionQ.isLoading) {
+  if (sessionQ.isLoading || signingOut) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] text-sm text-[var(--text-secondary)]">
         <div className="flex items-center gap-2.5">
@@ -101,6 +114,7 @@ export default function App() {
     <PermissionProvider permissions={account.permissions || []} roles={account.roles || []}>
       <AuthenticatedShell key={account.id}
         account={account}
+        onLogout={() => void handleLogout()}
         locale={locale}
         theme={theme}
         onToggleLanguage={toggleLanguage}
@@ -112,12 +126,14 @@ export default function App() {
 
 function AuthenticatedShell({
   account,
+  onLogout,
   locale,
   theme,
   onToggleLanguage,
   onToggleTheme,
 }: {
   account: AccountInfo;
+  onLogout: () => void;
   locale: SupportedLocale;
   theme: ThemeMode;
   onToggleLanguage: () => void;
@@ -160,8 +176,7 @@ function AuthenticatedShell({
 
   const candsQ = useQuery(queries.candidates());
   const reqsQ = useQuery({
-    queryKey: queryKeys.pendingAccessRequests,
-    queryFn: () => api.listAccessRequests("PENDING"),
+    ...queries.accessRequests("PENDING"),
     enabled: canViewGovernanceQueue,
   });
   const canEdit = usePermissions().can("api:edit");
@@ -248,16 +263,6 @@ function AuthenticatedShell({
   const allNavItems = navGroups.flatMap((g) => g.items);
   const activeNavLabel = allNavItems.find((item) => item.id === activeTab)?.label || t("nav.overview");
 
-  const handleLogout = async () => {
-    try {
-      await api.logout();
-    } finally {
-      setCsrfToken("");
-      qc.setQueryData(queryKeys.session, { authenticated: false });
-      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== queryKeys.session[0] });
-    }
-  };
-
   const deviceInitialCode =
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("code") || "" : "";
 
@@ -273,7 +278,7 @@ function AuthenticatedShell({
           account={account}
           onNavigate={navigate}
           onCloseMobile={() => mobileDrawer.current?.close()}
-          onLogout={() => void handleLogout()}
+          onLogout={onLogout}
         />
       </aside>
 
@@ -287,7 +292,7 @@ function AuthenticatedShell({
           account={account}
           onNavigate={navigate}
           onCloseMobile={() => mobileDrawer.current?.close()}
-          onLogout={() => void handleLogout()}
+          onLogout={onLogout}
         />
       </dialog>
 

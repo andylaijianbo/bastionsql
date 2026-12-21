@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { FileCheck2, KeyRound } from "lucide-react";
 import { api, candidateStates, errorMessage } from "../api/client";
-import { invalidateAreas, queryKeys } from "../api/queryKeys";
+import { invalidateAreas } from "../api/queryKeys";
 import ReleaseBatchesPanel from "./governance/ReleaseBatchesPanel";
 import GrantReviewPanel from "./governance/GrantReviewPanel";
 import { usePermissions } from "../components/permissions";
@@ -58,7 +58,7 @@ export default function GovernanceView() {
   const [tab, setTab] = useState<GovernanceTab>("candidates");
 
   const candsQ = useQuery(queries.candidates());
-  const reqsQ = useQuery({ queryKey: queryKeys.accessRequests, queryFn: () => api.listAccessRequests() });
+  const reqsQ = useQuery(queries.accessRequests());
   const [notice, setNotice] = useState<Notice | null>(null);
   const releases = useReviewQueue(setNotice);
   const requests = useReviewQueue(setNotice);
