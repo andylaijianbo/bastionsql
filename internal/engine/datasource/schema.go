@@ -112,19 +112,20 @@ func (r *Registry) TestConnection(ctx context.Context, dsID string) (res Connect
 }
 
 func (r *Registry) IntrospectSchema(ctx context.Context, dsID string) (SchemaResult, error) {
-	dialect, connCfg, err := r.loadDatasource(ctx, dsID, false)
+	ent, err := r.loadDatasourceEntry(ctx, dsID)
 	if err != nil {
 		return SchemaResult{}, err
 	}
+	dialect := ent.dialect
 	qCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	if dialect == "sqlite" {
-		return r.introspectSQLite(qCtx, dsID, *connCfg)
+		return r.introspectSQLite(qCtx, dsID, *ent.conn)
 	}
 	if dialect != "postgresql" && dialect != "mysql" {
 		return SchemaResult{DatasourceID: dsID, Dialect: dialect, Tables: []SchemaTable{}}, nil
 	}
-	db, err := r.getNetworkSQLDB(qCtx, dialect, dsID, *connCfg)
+	db, err := r.getNetworkSQLDBWithFP(qCtx, dialect, dsID, *ent.conn, ent.fp)
 	if err != nil {
 		return SchemaResult{}, err
 	}

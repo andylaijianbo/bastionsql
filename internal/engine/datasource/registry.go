@@ -254,15 +254,12 @@ func (r *Registry) GetMetadata(ctx context.Context, dsID string) (*store.Datasou
 	return rec, err
 }
 
-func (r *Registry) loadDatasourceEntry(ctx context.Context, dsID string, checkStatus bool) (dsCacheEntry, error) {
+func (r *Registry) loadDatasourceEntry(ctx context.Context, dsID string) (dsCacheEntry, error) {
 	seq, now := r.storeSeq(), time.Now().UnixNano()
 	r.dsMu.RLock()
 	ent, ok := r.dsCache[dsID]
 	r.dsMu.RUnlock()
 	if ok && ent.seq == seq && now < ent.expNano {
-		if checkStatus && ent.status == "unavailable" {
-			return dsCacheEntry{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is currently unavailable", dsID), map[string]any{"retry": true})
-		}
 		return ent, nil
 	}
 
@@ -273,9 +270,6 @@ func (r *Registry) loadDatasourceEntry(ctx context.Context, dsID string, checkSt
 		case <-call.done:
 			if call.err != nil {
 				return dsCacheEntry{}, call.err
-			}
-			if checkStatus && call.ent.status == "unavailable" {
-				return dsCacheEntry{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is currently unavailable", dsID), map[string]any{"retry": true})
 			}
 			return call.ent, nil
 		case <-ctx.Done():
@@ -314,76 +308,64 @@ func (r *Registry) loadDatasourceEntry(ctx context.Context, dsID string, checkSt
 	r.dsMu.Lock()
 	r.dsCache[dsID] = ent
 	r.dsMu.Unlock()
-	if checkStatus && rec.Status == "unavailable" {
-		return dsCacheEntry{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is currently unavailable", dsID), map[string]any{"retry": true})
-	}
 	return ent, nil
 }
 
-func (r *Registry) loadDatasource(ctx context.Context, dsID string, checkStatus bool) (string, *store.DatasourceConnection, error) {
-	ent, err := r.loadDatasourceEntry(ctx, dsID, checkStatus)
+func (r *Registry) prepareSQL(ctx context.Context, dsID, driverSQL string, checkStatus bool) (dsCacheEntry, string, error) {
+	ent, err := r.loadDatasourceEntry(ctx, dsID)
 	if err != nil {
-		return "", nil, err
+		return dsCacheEntry{}, "", err
 	}
-	return ent.dialect, ent.conn, nil
-}
-
-func (r *Registry) prepareSQL(ctx context.Context, dsID, driverSQL string, timeoutMs int, checkStatus bool) (string, *store.DatasourceConnection, string, string, int, error) {
-	timeoutMs = contract.EffectiveTimeoutMs(timeoutMs)
-	ent, err := r.loadDatasourceEntry(ctx, dsID, checkStatus)
-	if err != nil {
-		return "", nil, "", "", 0, err
+	if checkStatus && ent.status == "unavailable" {
+		return dsCacheEntry{}, "", berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is currently unavailable", dsID), map[string]any{"retry": true})
 	}
 	cleanSQL, err := sqlast.StripTrailingSemicolon(driverSQL, ent.dialect)
 	if err != nil {
-		return "", nil, "", "", 0, berr.New(berr.CodeSQLRejected, err.Error())
+		return dsCacheEntry{}, "", berr.New(berr.CodeSQLRejected, err.Error())
 	}
-	return ent.dialect, ent.conn, ent.fp, cleanSQL, timeoutMs, nil
+	return ent, cleanSQL, nil
 }
 
-func (r *Registry) recordCircuitOutcome(dsID string, err error) bool {
-	if r.cb == nil || dsID == "" {
-		return true
-	}
-	if err == nil {
-		r.cb.RecordSuccess(dsID)
-		return true
-	}
-	if be, ok := berr.AsBastionError(err); ok && (be.Code == berr.CodeDatasourceUnavailable || be.Code == berr.CodeTimeout) {
-		r.cb.RecordFailure(dsID)
-		return true
-	}
-	r.cb.ReleaseProbe(dsID)
-	return true
-}
-
-func (r *Registry) ExecuteReadOnly(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows int) (QueryResult, error) {
-	maxRows = contract.EffectiveMaxRows(maxRows)
+func (r *Registry) withCircuit(dsID string, run func() (QueryResult, error)) (QueryResult, error) {
 	if err := r.cb.Allow(dsID); err != nil {
 		return QueryResult{}, err
 	}
-	cbHandled := false
+	// A panic must release a half-open probe without recording success.
+	completed := false
 	defer func() {
-		if !cbHandled {
+		if !completed {
 			r.cb.ReleaseProbe(dsID)
 		}
 	}()
-	res, err := r.executeReadOnlyInner(ctx, dsID, driverSQL, driverArgs, timeoutMs, maxRows)
-	cbHandled = r.recordCircuitOutcome(dsID, err)
-	return res, err
+	result, err := run()
+	if err == nil {
+		r.cb.RecordSuccess(dsID)
+	} else if be, ok := berr.AsBastionError(err); ok && (be.Code == berr.CodeDatasourceUnavailable || be.Code == berr.CodeTimeout) {
+		r.cb.RecordFailure(dsID)
+	} else {
+		r.cb.ReleaseProbe(dsID)
+	}
+	completed = true
+	return result, err
+}
+
+func (r *Registry) ExecuteReadOnly(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows int) (QueryResult, error) {
+	return r.withCircuit(dsID, func() (QueryResult, error) {
+		return r.executeReadOnlyInner(ctx, dsID, driverSQL, driverArgs, contract.EffectiveTimeoutMs(timeoutMs), contract.EffectiveMaxRows(maxRows))
+	})
 }
 
 func (r *Registry) executeReadOnlyInner(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows int) (QueryResult, error) {
-	dialect, connCfg, fp, cleanSQL, timeoutMs, err := r.prepareSQL(ctx, dsID, driverSQL, timeoutMs, true)
+	ent, cleanSQL, err := r.prepareSQL(ctx, dsID, driverSQL, true)
 	if err != nil {
 		return QueryResult{}, err
 	}
 	qCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
-	if dialect == "sqlite" {
-		return r.execSQLiteReadOnly(qCtx, dsID, *connCfg, cleanSQL, driverArgs, maxRows)
+	if ent.dialect == "sqlite" {
+		return r.execSQLiteReadOnly(qCtx, dsID, *ent.conn, cleanSQL, driverArgs, maxRows)
 	}
-	db, err := r.getNetworkSQLDBWithFP(qCtx, dialect, dsID, *connCfg, fp)
+	db, err := r.getNetworkSQLDBWithFP(qCtx, ent.dialect, dsID, *ent.conn, ent.fp)
 	if err != nil {
 		return QueryResult{}, err
 	}
@@ -393,7 +375,7 @@ func (r *Registry) executeReadOnlyInner(ctx context.Context, dsID, driverSQL str
 	}
 	defer func() { _ = tx.Rollback() }()
 	var boundedSQL string
-	if dialect == "postgresql" {
+	if ent.dialect == "postgresql" {
 		if _, err := tx.ExecContext(qCtx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs)); err != nil {
 			return QueryResult{}, berr.Internal(berr.CodeExecutionFailed, "Set statement_timeout on read-only transaction", err)
 		}

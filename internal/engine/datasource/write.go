@@ -20,31 +20,25 @@ var (
 	returningWordRe  = regexp.MustCompile(`(?i)\bRETURNING\b`)
 )
 
-type WriteResult struct {
-	Rows      []map[string]any `json:"rows"`
-	RowCount  int              `json:"rowCount"`
-	Truncated bool             `json:"truncated"`
-	DriverSQL string           `json:"driverSql,omitempty"`
-}
-
 func (r *Registry) EstimateWriteRows(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs int) (int, error) {
-	dialect, connCfg, fp, cleanSQL, timeoutMs, err := r.prepareSQL(ctx, dsID, driverSQL, timeoutMs, false)
+	ent, cleanSQL, err := r.prepareSQL(ctx, dsID, driverSQL, false)
 	if err != nil {
 		return 0, err
 	}
-	if dialect == "sqlite" {
+	if ent.dialect == "sqlite" {
 		if whereWordRe.MatchString(cleanSQL) && !whereTautologyRe.MatchString(strings.TrimSpace(cleanSQL)) {
 			return 1, nil
 		}
 		return 10, nil
 	}
+	timeoutMs = contract.EffectiveTimeoutMs(timeoutMs)
 	qCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
-	db, err := r.getNetworkSQLDBWithFP(qCtx, dialect, dsID, *connCfg, fp)
+	db, err := r.getNetworkSQLDBWithFP(qCtx, ent.dialect, dsID, *ent.conn, ent.fp)
 	if err != nil {
 		return 0, err
 	}
-	if dialect == "postgresql" {
+	if ent.dialect == "postgresql" {
 		tx, err := db.BeginTx(qCtx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return 0, berr.Internal(berr.CodeDatasourceUnavailable, "Open PostgreSQL EXPLAIN transaction", err, map[string]any{"retry": true})
@@ -69,35 +63,25 @@ func (r *Registry) EstimateWriteRows(ctx context.Context, dsID, driverSQL string
 // approved upper bound for rows the statement may change; a statement that
 // affects more is rolled back before commit. A non-positive bound disables the
 // check for internal callers that do not go through approval.
-func (r *Registry) ExecuteWrite(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows, maxAffectedRows int) (WriteResult, error) {
-	maxRows = contract.EffectiveMaxRows(maxRows)
-	if err := r.cb.Allow(dsID); err != nil {
-		return WriteResult{}, err
-	}
-	cbHandled := false
-	defer func() {
-		if !cbHandled {
-			r.cb.ReleaseProbe(dsID)
-		}
-	}()
-	res, err := r.executeWriteInner(ctx, dsID, driverSQL, driverArgs, timeoutMs, maxRows, maxAffectedRows)
-	cbHandled = r.recordCircuitOutcome(dsID, err)
-	return res, err
+func (r *Registry) ExecuteWrite(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows, maxAffectedRows int) (QueryResult, error) {
+	return r.withCircuit(dsID, func() (QueryResult, error) {
+		return r.executeWriteInner(ctx, dsID, driverSQL, driverArgs, contract.EffectiveTimeoutMs(timeoutMs), contract.EffectiveMaxRows(maxRows), maxAffectedRows)
+	})
 }
 
-func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows, maxAffectedRows int) (WriteResult, error) {
-	dialect, connCfg, fp, cleanSQL, timeoutMs, err := r.prepareSQL(ctx, dsID, driverSQL, timeoutMs, true)
+func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows, maxAffectedRows int) (QueryResult, error) {
+	ent, cleanSQL, err := r.prepareSQL(ctx, dsID, driverSQL, true)
 	if err != nil {
-		return WriteResult{}, err
+		return QueryResult{}, err
 	}
 	qCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
 
 	var db *sql.DB
-	if dialect == "sqlite" {
-		entry, sErr := r.getSQLiteEntry(dsID, *connCfg)
+	if ent.dialect == "sqlite" {
+		entry, sErr := r.getSQLiteEntry(dsID, *ent.conn)
 		if sErr != nil {
-			return WriteResult{}, sErr
+			return QueryResult{}, sErr
 		}
 		if entry.roDB == nil {
 			entry.mu.Lock()
@@ -105,41 +89,41 @@ func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string
 			entry.releaseROConnLocked()
 		}
 		db = entry.db
-	} else if db, err = r.getNetworkSQLDBWithFP(qCtx, dialect, dsID, *connCfg, fp); err != nil {
-		return WriteResult{}, err
+	} else if db, err = r.getNetworkSQLDBWithFP(qCtx, ent.dialect, dsID, *ent.conn, ent.fp); err != nil {
+		return QueryResult{}, err
 	}
 
 	tx, err := db.BeginTx(qCtx, nil)
 	if err != nil {
-		return WriteResult{}, berr.Internal(berr.CodeDatasourceUnavailable, "Open write transaction", err, map[string]any{"retry": true})
+		return QueryResult{}, berr.Internal(berr.CodeDatasourceUnavailable, "Open write transaction", err, map[string]any{"retry": true})
 	}
 	defer func() { _ = tx.Rollback() }()
-	if dialect == "postgresql" {
+	if ent.dialect == "postgresql" {
 		if _, err := tx.ExecContext(qCtx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs)); err != nil {
-			return WriteResult{}, berr.Internal(berr.CodeExecutionFailed, "Set write statement_timeout", err)
+			return QueryResult{}, berr.Internal(berr.CodeExecutionFailed, "Set write statement_timeout", err)
 		}
-	} else if dialect == "mysql" {
+	} else if ent.dialect == "mysql" {
 		_, _ = tx.ExecContext(qCtx, fmt.Sprintf(`SET SESSION max_execution_time = %d`, timeoutMs))
 	}
 
 	var outRows []map[string]any
 	var rowCount int
 	var truncated bool
-	if dialect != "mysql" && returningWordRe.MatchString(cleanSQL) {
+	if ent.dialect != "mysql" && returningWordRe.MatchString(cleanSQL) {
 		rows, err := tx.QueryContext(qCtx, cleanSQL, driverArgs...)
 		if err != nil {
-			return WriteResult{}, wrapQueryErr(qCtx, err, timeoutMs, "Write query failed")
+			return QueryResult{}, wrapQueryErr(qCtx, err, timeoutMs, "Write query failed")
 		}
 		res, colErr := collectRows(rows, maxRows, maxAffectedRows, cleanSQL)
 		_ = rows.Close()
 		if colErr != nil {
-			return WriteResult{}, colErr
+			return QueryResult{}, colErr
 		}
 		outRows, rowCount, truncated = res.Rows, res.RowCount, res.Truncated
 	} else {
 		res, err := tx.ExecContext(qCtx, cleanSQL, driverArgs...)
 		if err != nil {
-			return WriteResult{}, wrapQueryErr(qCtx, err, timeoutMs, "Write execution failed")
+			return QueryResult{}, wrapQueryErr(qCtx, err, timeoutMs, "Write execution failed")
 		}
 		n, _ := res.RowsAffected()
 		rowCount = int(n)
@@ -152,17 +136,17 @@ func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string
 		if truncated {
 			affected = fmt.Sprintf("at least %d", rowCount)
 		}
-		return WriteResult{}, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf(
+		return QueryResult{}, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf(
 			"Write affected %s row(s), exceeding the approved limit of %d; transaction rolled back",
 			affected, maxAffectedRows), map[string]any{"affectedRows": rowCount, "maxAffectedRows": maxAffectedRows})
 	}
 	if err := tx.Commit(); err != nil {
-		return WriteResult{}, berr.Internal(berr.CodeExecutionFailed, "Commit write transaction", err)
+		return QueryResult{}, berr.Internal(berr.CodeExecutionFailed, "Commit write transaction", err)
 	}
 	if outRows == nil {
 		outRows = []map[string]any{}
 	}
-	return WriteResult{Rows: outRows, RowCount: rowCount, Truncated: truncated, DriverSQL: cleanSQL}, nil
+	return QueryResult{Rows: outRows, RowCount: rowCount, Truncated: truncated, DriverSQL: cleanSQL}, nil
 }
 
 func extractPGPlanRows(raw string) int {
