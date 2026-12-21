@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 )
@@ -22,4 +23,14 @@ type ComponentSpec struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	Spec        json.RawMessage `json:"spec"`
+}
+
+// EffectiveSpec matches the control plane's representation of an empty component.
+// Keep non-empty JSON raw to preserve exact numbers in project manifests.
+func (c ComponentSpec) EffectiveSpec() json.RawMessage {
+	spec := bytes.TrimSpace(c.Spec)
+	if len(spec) == 0 || bytes.Equal(spec, []byte("null")) {
+		return json.RawMessage("{}")
+	}
+	return spec
 }

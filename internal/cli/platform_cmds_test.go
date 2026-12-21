@@ -135,6 +135,27 @@ func TestCLIPlatformLiveCommands(t *testing.T) {
 	if out, err := runCLI(t, "component", "ls"); err != nil || !strings.Contains(out, "comp_cli_guard") {
 		t.Fatalf("component ls failed: err=%v out=%s", err, out)
 	}
+	t.Run("project plan converges after explicit null spec", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "empty.json")
+		if err := os.WriteFile(path, []byte(`{"id":"empty_spec","name":"Empty","kind":"row_scope","spec":null}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := readComponent(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := newAPIClient(&cliOpts{Server: srv.URL, Token: adminTok})
+		items := []projectResource{{Kind: "component", ID: c.ID, component: c}}
+		if err := client.applyResources(ctx, items); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.planResources(ctx, items); err != nil {
+			t.Fatal(err)
+		}
+		if items[0].Status != "UNCHANGED" {
+			t.Fatalf("plan after apply: %s %v", items[0].Status, items[0].Changes)
+		}
+	})
 	if out, err := runCLI(t, "user", "create", "--id", "eng1", "--name", "Engineer One", "--roles", "author"); err != nil || !strings.Contains(out, "eng1") {
 		t.Fatalf("user create failed: err=%v out=%s", err, out)
 	}

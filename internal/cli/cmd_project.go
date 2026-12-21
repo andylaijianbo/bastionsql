@@ -71,9 +71,7 @@ func readComponent(path string) (contract.ComponentSpec, error) {
 	if !contract.IsComponentKind(c.Kind) {
 		return c, fmt.Errorf("unknown component kind %q", c.Kind)
 	}
-	if len(c.Spec) == 0 {
-		c.Spec = json.RawMessage("{}")
-	}
+	c.Spec = c.EffectiveSpec()
 	return c, nil
 }
 

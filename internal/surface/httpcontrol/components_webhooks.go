@@ -31,10 +31,7 @@ func (h *Handler) upsertComponent(r *http.Request, actor *store.AccountRecord, b
 	if !ids.ValidSlug(id) {
 		return nil, berr.New(berr.CodeValidationFailed, "component id must be lowercase alphanumeric slug")
 	}
-	spec := bytesTrimOrEmpty(body.Spec)
-	if len(spec) == 0 {
-		spec = json.RawMessage(`{}`)
-	}
+	spec := body.EffectiveSpec()
 	if !json.Valid(spec) {
 		return nil, berr.New(berr.CodeValidationFailed, "component spec must be valid JSON")
 	}
@@ -53,14 +50,6 @@ func (h *Handler) deleteComponent(r *http.Request, actor *store.AccountRecord, _
 	}
 	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "component.deleted", ResourceType: "component", ResourceID: id, Summary: "Deleted API component"})
 	return map[string]any{"deleted": true, "id": id}, nil
-}
-
-func bytesTrimOrEmpty(raw json.RawMessage) json.RawMessage {
-	s := strings.TrimSpace(string(raw))
-	if s == "" || s == "null" {
-		return nil
-	}
-	return json.RawMessage(s)
 }
 
 func (h *Handler) validateWebhookURL(rawURL string) error {
