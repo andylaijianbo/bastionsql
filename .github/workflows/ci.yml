@@ -33,6 +33,11 @@ jobs:
             exit 1
           fi
 
+      - name: Run TypeScript and Python SDK tests
+        run: |
+          node --test sdk/typescript/bastionsql.test.ts
+          python3 -m unittest discover -s sdk/python -p "test_*.py" -v
+
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod

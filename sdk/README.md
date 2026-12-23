@@ -7,8 +7,21 @@ Thin, dependency-free clients for the governed data plane (`/svc/*` and
 
 ## TypeScript
 
-Copy [`typescript/bastionsql.ts`](./typescript/bastionsql.ts) into your project
-(or bundle it with your existing build).
+Package metadata lives in [`typescript/package.json`](./typescript/package.json)
+and [`typescript/tsconfig.json`](./typescript/tsconfig.json) (`@bastionsql/sdk`,
+zero runtime dependencies). You can also copy
+[`typescript/bastionsql.ts`](./typescript/bastionsql.ts) directly into your
+project.
+
+```bash
+# Run the native Node 22 test suite (no install required)
+node --test sdk/typescript/bastionsql.test.ts
+
+# Typecheck / build declaration & ESM output (after installing devDependencies)
+npm --prefix sdk/typescript install
+npm --prefix sdk/typescript run typecheck
+npm --prefix sdk/typescript run build
+```
 
 ```ts
 import { BastionClient, BastionError } from "./bastionsql";
@@ -41,8 +54,18 @@ and supply `headers: { "Idempotency-Key": crypto.randomUUID() }`.
 
 ## Python
 
-Copy [`python/bastionsql.py`](./python/bastionsql.py) into your project
-(standard library only, Python 3.8+).
+Package metadata lives in [`python/pyproject.toml`](./python/pyproject.toml)
+(`bastionsql-sdk`, standard library only, Python 3.8+). You can install it
+directly or copy [`python/bastionsql.py`](./python/bastionsql.py) into your
+project.
+
+```bash
+# Run the standard-library unittest suite
+python3 -m unittest discover -s sdk/python -p "test_*.py" -v
+
+# Install locally (editable or regular)
+python3 -m pip install ./sdk/python
+```
 
 ```python
 import os

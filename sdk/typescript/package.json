@@ -1,0 +1,32 @@
+{
+  "name": "@bastionsql/sdk",
+  "version": "1.0.0",
+  "description": "Zero-dependency consumer SDK for BastionSQL governed data-plane APIs.",
+  "license": "ISC",
+  "type": "module",
+  "main": "./dist/bastionsql.js",
+  "types": "./dist/bastionsql.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/bastionsql.d.ts",
+      "default": "./dist/bastionsql.js"
+    }
+  },
+  "files": [
+    "dist",
+    "bastionsql.ts"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "node --test bastionsql.test.ts",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.3"
+  }
+}
