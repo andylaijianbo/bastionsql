@@ -46,6 +46,7 @@ type Config struct {
 	OIDCClientID, OIDCClientSecret                                  string
 	OIDCAuthURL, OIDCTokenURL, OIDCRedirectURL, OIDCScopes          string
 	OIDCGroupClaim, OIDCGroupRoleMap                                string
+	SCIMToken, SCIMGroupRoleMap                                     string
 	AllowedHosts                                                    []string
 	AllowPrivateIP, AllowSelfApproval, TrustProxy                   bool
 	AllowEphemeralKeys                                              bool
@@ -105,6 +106,7 @@ func LoadFromEnv() Config {
 		OIDCAuthURL: os.Getenv("BASTION_OIDC_AUTH_URL"), OIDCTokenURL: os.Getenv("BASTION_OIDC_TOKEN_URL"),
 		OIDCRedirectURL: os.Getenv("BASTION_OIDC_REDIRECT_URL"), OIDCScopes: firstEnv("BASTION_OIDC_SCOPES", "openid profile email"),
 		OIDCGroupClaim: firstEnv("BASTION_OIDC_GROUP_CLAIM", "groups"), OIDCGroupRoleMap: os.Getenv("BASTION_OIDC_GROUP_ROLE_MAP"),
+		SCIMToken: os.Getenv("BASTION_SCIM_TOKEN"), SCIMGroupRoleMap: os.Getenv("BASTION_SCIM_GROUP_ROLE_MAP"),
 		AllowedHosts:   text.SplitCSV(os.Getenv("BASTION_ALLOWED_HOSTS")),
 		AllowPrivateIP: envBool("BASTION_ALLOW_PRIVATE_IP"), AllowSelfApproval: envBool("BASTION_ALLOW_SELF_APPROVAL"), TrustProxy: envBool("BASTION_TRUST_PROXY"), AllowEphemeralKeys: envBool("BASTION_ALLOW_EPHEMERAL_KEYS"),
 		BootstrapAdminUsername: firstEnv("BASTION_BOOTSTRAP_ADMIN_USERNAME", "admin"),

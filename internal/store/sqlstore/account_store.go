@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/store"
@@ -15,14 +16,20 @@ func (s *Store) UpsertAccount(ctx context.Context, acc store.AccountRecord) erro
 	if err != nil {
 		return err
 	}
+	extID := strings.TrimSpace(acc.ExternalID)
+	managedBy := strings.TrimSpace(acc.ManagedBy)
+	managedInsert := defStr(managedBy, "local")
 	now := s.timeArg(time.Now().UTC())
 	return s.execBump(ctx, "account.upserted", "", "", "", `
-		INSERT INTO accounts (id, name, kind, roles_json, team, department, region, status, password_hash, created_at, updated_at)
-		VALUES (?, ?, ?, `+s.jsonCast("?")+`, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO accounts (id, name, kind, roles_json, team, department, region, status, password_hash, external_id, managed_by, created_at, updated_at)
+		VALUES (?, ?, ?, `+s.jsonCast("?")+`, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, kind=excluded.kind, roles_json=excluded.roles_json, team=excluded.team,
 			department=excluded.department, region=excluded.region, status=excluded.status,
-			password_hash=COALESCE(excluded.password_hash, accounts.password_hash), updated_at=excluded.updated_at
-	`, acc.ID, acc.Name, defStr(acc.Kind, store.KindHuman), rolesJSON, nullStr(acc.Team), nullStr(acc.Department), nullStr(acc.Region), defStr(acc.Status, store.StatusActive), nullStr(acc.PasswordHash), now, now)
+			password_hash=COALESCE(excluded.password_hash, accounts.password_hash),
+			external_id=CASE WHEN excluded.external_id <> '' THEN excluded.external_id ELSE accounts.external_id END,
+			managed_by=CASE WHEN ? <> '' THEN ? ELSE accounts.managed_by END,
+			updated_at=excluded.updated_at
+	`, acc.ID, acc.Name, defStr(acc.Kind, store.KindHuman), rolesJSON, nullStr(acc.Team), nullStr(acc.Department), nullStr(acc.Region), defStr(acc.Status, store.StatusActive), nullStr(acc.PasswordHash), extID, managedInsert, now, now, managedBy, managedBy)
 }
 func scanAccount(withPW bool) func(rowScanner) (store.AccountRecord, error) {
 	return func(r rowScanner) (store.AccountRecord, error) {
@@ -32,9 +39,9 @@ func scanAccount(withPW bool) func(rowScanner) (store.AccountRecord, error) {
 		var revBefore, cAt, uAt flexTime
 		var err error
 		if withPW {
-			err = r.Scan(&a.ID, &a.Name, &a.Kind, &rolesStr, &team, &dept, &reg, &a.Status, &pw, &revBefore, &cAt, &uAt)
+			err = r.Scan(&a.ID, &a.Name, &a.Kind, &rolesStr, &team, &dept, &reg, &a.Status, &pw, &revBefore, &a.ExternalID, &a.ManagedBy, &cAt, &uAt)
 		} else {
-			err = r.Scan(&a.ID, &a.Name, &a.Kind, &rolesStr, &team, &dept, &reg, &a.Status, &revBefore, &cAt, &uAt)
+			err = r.Scan(&a.ID, &a.Name, &a.Kind, &rolesStr, &team, &dept, &reg, &a.Status, &revBefore, &a.ExternalID, &a.ManagedBy, &cAt, &uAt)
 		}
 		_ = json.Unmarshal([]byte(rolesStr), &a.Roles)
 		a.Team, a.Department, a.Region, a.PasswordHash, a.TokensRevokedBefore, a.CreatedAt, a.UpdatedAt = team.String, dept.String, reg.String, pw.String, revBefore.Ptr(), cAt.T, uAt.T
@@ -42,10 +49,10 @@ func scanAccount(withPW bool) func(rowScanner) (store.AccountRecord, error) {
 	}
 }
 func (s *Store) GetAccount(ctx context.Context, id string) (*store.AccountRecord, error) {
-	return queryOne(ctx, s.db, s.q(`SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, password_hash, tokens_revoked_before, created_at, updated_at FROM accounts WHERE id = ?`), scanAccount(true), id)
+	return queryOne(ctx, s.db, s.q(`SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, password_hash, tokens_revoked_before, external_id, managed_by, created_at, updated_at FROM accounts WHERE id = ?`), scanAccount(true), id)
 }
 func (s *Store) ListAccounts(ctx context.Context) ([]store.AccountRecord, error) {
-	return queryAll(ctx, s.db, `SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, tokens_revoked_before, created_at, updated_at FROM accounts ORDER BY id ASC`, scanAccount(false))
+	return queryAll(ctx, s.db, `SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, tokens_revoked_before, external_id, managed_by, created_at, updated_at FROM accounts ORDER BY id ASC`, scanAccount(false))
 }
 func (s *Store) CreateAuthorToken(ctx context.Context, tok store.AuthorTokenRecord) error {
 	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO author_tokens (id, account_id, name, prefix, token_hash, revoked_at, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -58,9 +65,9 @@ func (s *Store) AuthenticateAuthorByTokenHash(ctx context.Context, tokenHash str
 	var team, dept, region sql.NullString
 	var revBefore, tokRev, tokExp, cAt, uAt flexTime
 	err := s.db.QueryRowContext(ctx, s.q(`
-		SELECT a.id, a.name, a.kind, `+s.textCast("a.roles_json")+`, a.team, a.department, a.region, a.status, a.tokens_revoked_before, a.created_at, a.updated_at, t.revoked_at, t.expires_at
+		SELECT a.id, a.name, a.kind, `+s.textCast("a.roles_json")+`, a.team, a.department, a.region, a.status, a.tokens_revoked_before, a.external_id, a.managed_by, a.created_at, a.updated_at, t.revoked_at, t.expires_at
 		FROM author_tokens t INNER JOIN accounts a ON a.id = t.account_id WHERE t.token_hash = ?
-	`), tokenHash).Scan(&acc.ID, &acc.Name, &acc.Kind, &rolesStr, &team, &dept, &region, &acc.Status, &revBefore, &cAt, &uAt, &tokRev, &tokExp)
+	`), tokenHash).Scan(&acc.ID, &acc.Name, &acc.Kind, &rolesStr, &team, &dept, &region, &acc.Status, &revBefore, &acc.ExternalID, &acc.ManagedBy, &cAt, &uAt, &tokRev, &tokExp)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

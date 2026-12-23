@@ -208,8 +208,19 @@ type AccountRecord struct {
 	Status              string     `json:"status"`
 	PasswordHash        string     `json:"-"`
 	TokensRevokedBefore *time.Time `json:"tokensRevokedBefore,omitempty"`
+	ExternalID          string     `json:"externalId,omitempty"`
+	ManagedBy           string     `json:"managedBy,omitempty"`
 	CreatedAt           time.Time  `json:"createdAt"`
 	UpdatedAt           time.Time  `json:"updatedAt"`
+}
+
+type SCIMGroupRecord struct {
+	ID          string    `json:"id"`
+	ExternalID  string    `json:"externalId,omitempty"`
+	DisplayName string    `json:"displayName"`
+	Members     []string  `json:"members"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 type AuthorTokenRecord struct {
@@ -504,7 +515,15 @@ type Store interface {
 	AuthenticateConsumerCredential(ctx context.Context, secretHash string) (*ConsumerRecord, *time.Time, error)
 	UpsertAccount(ctx context.Context, acc AccountRecord) error
 	GetAccount(ctx context.Context, id string) (*AccountRecord, error)
+	GetAccountByExternalID(ctx context.Context, externalID string) (*AccountRecord, error)
+	CountActivePlatformAdmins(ctx context.Context) (int, error)
 	ListAccounts(ctx context.Context) ([]AccountRecord, error)
+	UpsertSCIMGroup(ctx context.Context, rec SCIMGroupRecord) error
+	GetSCIMGroup(ctx context.Context, id string) (*SCIMGroupRecord, error)
+	ListSCIMGroups(ctx context.Context) ([]SCIMGroupRecord, error)
+	DeleteSCIMGroup(ctx context.Context, id string) error
+	ReplaceSCIMGroupMembers(ctx context.Context, groupID string, memberIDs []string) error
+	ListAccountSCIMGroups(ctx context.Context, accountID string) ([]SCIMGroupRecord, error)
 	CreateAuthorToken(ctx context.Context, tok AuthorTokenRecord) error
 	ListAuthorTokens(ctx context.Context, accountID string) ([]AuthorTokenRecord, error)
 	RevokeAuthorToken(ctx context.Context, id, actor string) error

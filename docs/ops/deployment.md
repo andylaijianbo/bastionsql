@@ -67,6 +67,8 @@ Required in every mode unless local development explicitly sets `BASTION_ALLOW_E
 | `BASTION_OIDC_SCOPES` | Space-separated scopes requested at login (default `openid profile email`) |
 | `BASTION_OIDC_GROUP_CLAIM` | ID-token claim holding group names (default `groups`) |
 | `BASTION_OIDC_GROUP_ROLE_MAP` | JSON object mapping IdP group names to platform roles, e.g. `{"data-platform":"author","ops":"admin"}` |
+| `BASTION_SCIM_TOKEN` | Bearer token enabling SCIM 2.0 directory sync under `/scim/v2/*` (unset disables all SCIM routes with 404) |
+| `BASTION_SCIM_GROUP_ROLE_MAP` | JSON object mapping SCIM group names or external IDs to platform roles (falls back to `BASTION_OIDC_GROUP_ROLE_MAP` when empty) |
 | `BASTION_KEY_PROVIDER` | Data-key provider: `env` (default, uses `BASTION_MASTER_KEY`), `vault` (Transit) or `aws-kms` |
 | `BASTION_VAULT_ADDR` / `BASTION_VAULT_TOKEN` | Vault address and token used to decrypt the data key at startup |
 | `BASTION_VAULT_TRANSIT_KEY` / `BASTION_VAULT_CIPHERTEXT` | Transit key name and wrapped active data key (`vault:vN:...`) |

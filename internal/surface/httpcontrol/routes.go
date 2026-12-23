@@ -58,6 +58,7 @@ type Handler struct {
 	trustProxy   bool
 	oidc         *oidcLoginState
 	oauth        *oauthState
+	scim         *scimState
 	closeOnce    sync.Once
 	closeCh      chan struct{}
 }
@@ -85,7 +86,7 @@ func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.Executi
 	if len(optLimiter) > 0 && optLimiter[0] != nil {
 		lim = optLimiter[0]
 	}
-	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry, sysInfo: sysInfo, loginLimiter: lim, oidc: newOIDCLoginState(), oauth: newOAuthState(), closeCh: make(chan struct{})}
+	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry, sysInfo: sysInfo, loginLimiter: lim, oidc: newOIDCLoginState(), oauth: newOAuthState(), scim: newSCIMState(), closeCh: make(chan struct{})}
 }
 
 type actorCtxKey struct{}
@@ -191,6 +192,7 @@ func writeRes(w http.ResponseWriter, r *http.Request, payload any, err error) {
 }
 
 func (h *Handler) Mount(r chi.Router) {
+	h.mountSCIM(r)
 	r.Post("/auth/login", h.handleLogin)
 	r.Post("/auth/logout", h.handleLogout)
 	r.Get("/auth/session", h.handleSession)

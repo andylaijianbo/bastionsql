@@ -23,8 +23,8 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	if st1.MigrationsApplied < 14 {
 		t.Fatalf("expected >= 14 applied migrations, got %d", st1.MigrationsApplied)
 	}
-	if st1.LatestVersion != "0018_durable_oauth_oidc_state" {
-		t.Fatalf("expected latest version 0018_durable_oauth_oidc_state, got %q", st1.LatestVersion)
+	if st1.LatestVersion != "0019_scim_directory" {
+		t.Fatalf("expected latest version 0019_scim_directory, got %q", st1.LatestVersion)
 	}
 
 	st2, err := sqlite.Migrate(ctx, db, migrations.FS)
@@ -67,7 +67,7 @@ func TestMigrateIsIdempotent(t *testing.T) {
 		t.Fatalf("pragma table_info(accounts): %v", err)
 	}
 	defer func() { _ = rows.Close() }()
-	foundCol := false
+	foundCols := map[string]bool{}
 	for rows.Next() {
 		var cid int
 		var name, ctype string
@@ -76,11 +76,22 @@ func TestMigrateIsIdempotent(t *testing.T) {
 		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
 			t.Fatalf("scan pragma row: %v", err)
 		}
-		if name == "tokens_revoked_before" {
-			foundCol = true
+		foundCols[name] = true
+	}
+	for _, col := range []string{"tokens_revoked_before", "external_id", "managed_by"} {
+		if !foundCols[col] {
+			t.Fatalf("expected accounts.%s column to exist", col)
 		}
 	}
-	if !foundCol {
-		t.Fatalf("expected accounts.tokens_revoked_before column to exist")
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='accounts' AND name='idx_accounts_external_id'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected idx_accounts_external_id index, count=%d, err=%v", count, err)
+	}
+	for _, tbl := range []string{"scim_groups", "scim_group_members"} {
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("expected %s table to exist, count=%d, err=%v", tbl, count, err)
+		}
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='scim_group_members' AND name='idx_scim_group_members_account'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected idx_scim_group_members_account index, count=%d, err=%v", count, err)
 	}
 }

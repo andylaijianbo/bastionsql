@@ -250,6 +250,20 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 				HTTPClient: netGuard.NewHTTPClient(10*time.Second, 3),
 			})
 		}
+		scimGroupRoles := map[string]string{}
+		rawSCIMMap := strings.TrimSpace(cfg.SCIMGroupRoleMap)
+		if rawSCIMMap == "" {
+			rawSCIMMap = strings.TrimSpace(cfg.OIDCGroupRoleMap)
+		}
+		if rawSCIMMap != "" {
+			if err := json.Unmarshal([]byte(rawSCIMMap), &scimGroupRoles); err != nil {
+				slog.Warn("Invalid SCIM group role map JSON; ignoring", "error", err)
+			}
+		}
+		a.control.SetSCIMConfig(httpcontrol.SCIMConfig{
+			Token:      cfg.SCIMToken,
+			GroupRoles: scimGroupRoles,
+		})
 		authorHandler := mcpauthor.NewHandler(st, govSvc, execSvc, dsReg)
 		authorHandler.SetVersion(assets.Version)
 		a.control.Mount(r)
