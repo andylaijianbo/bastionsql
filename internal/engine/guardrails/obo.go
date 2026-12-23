@@ -16,7 +16,7 @@ type OBOIdentity struct{ AccountID, Department, Region string }
 
 func RejectSpoofedActorParams(params map[string]any) error {
 	for k := range params {
-		if strings.HasPrefix(k, "__actor_") || strings.HasPrefix(k, "__bastion_obo_") || strings.HasPrefix(k, "__bastion_ks_") {
+		if strings.HasPrefix(k, "__actor_") || strings.HasPrefix(k, "__bastion_obo_") || strings.HasPrefix(k, "__bastion_ks_") || strings.HasPrefix(k, "__bastion_qf_") {
 			return berr.New(berr.CodeForbidden, fmt.Sprintf("Reserved internal identity/system parameter %q cannot be supplied by caller", k))
 		}
 	}
@@ -87,5 +87,5 @@ func ApplyOBORowScope(rawSQL, dialect string, cfg *contract.AgenticConfig, obo *
 	if len(preds) == 0 {
 		return rawSQL, params, nil
 	}
-	return fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_obo WHERE %s", cleanSQL, strings.Join(preds, " AND ")), outParams, nil
+	return fmt.Sprintf("SELECT * FROM (\n%s\n) %s WHERE %s", cleanSQL, derivedTableAlias(dialect, "bastion_obo"), strings.Join(preds, " AND ")), outParams, nil
 }

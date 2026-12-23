@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -53,6 +54,22 @@ func (r *RedisCounter) Now() time.Time { return r.now() }
 
 func (r *RedisCounter) Increment(ctx context.Context, key string, winSecs int64) (int, error) {
 	return r.Add(ctx, key, winSecs, 1)
+}
+
+func (r *RedisCounter) Get(ctx context.Context, key string, winSecs int64) (int, error) {
+	if winSecs < 1 {
+		winSecs = 1
+	}
+	bucket := r.now().Unix() / winSecs
+	windowKey := r.prefix + key + ":" + strconv.FormatInt(bucket, 10)
+	n, err := r.client.Get(ctx, windowKey).Int64()
+	if errors.Is(err, redis.Nil) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return int(n), nil
 }
 
 func (r *RedisCounter) Add(ctx context.Context, key string, winSecs int64, delta int) (int, error) {

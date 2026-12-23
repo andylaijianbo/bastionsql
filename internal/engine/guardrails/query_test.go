@@ -138,6 +138,20 @@ func TestApplyDeclaredQueryRejectsUnsafeInput(t *testing.T) {
 
 func TestApplyDeclaredQueryDialectQuoting(t *testing.T) {
 	cfg := &contract.QueryConfig{Filters: []contract.FilterField{{Name: "status", Column: "order_status", Type: "STRING", Operators: []string{"eq"}}}}
+	pgSQL, _, err := guardrails.ApplyDeclaredQuery("SELECT * FROM orders", "postgresql", cfg, map[string]any{"status": "paid"}, map[string]any{})
+	if err != nil {
+		t.Fatalf("postgresql: %v", err)
+	}
+	if !strings.Contains(pgSQL, `) AS bastion_query WHERE "order_status" = :__bastion_qf_0_eq`) {
+		t.Fatalf("unexpected postgresql SQL:\n%s", pgSQL)
+	}
+	mySQL, _, err := guardrails.ApplyDeclaredQuery("SELECT * FROM orders", "mysql", cfg, map[string]any{"status": "paid"}, map[string]any{})
+	if err != nil {
+		t.Fatalf("mysql: %v", err)
+	}
+	if !strings.Contains(mySQL, ") AS bastion_query WHERE `order_status` = :__bastion_qf_0_eq") {
+		t.Fatalf("unexpected mysql SQL:\n%s", mySQL)
+	}
 	msSQL, _, err := guardrails.ApplyDeclaredQuery("SELECT * FROM orders", "sqlserver", cfg, map[string]any{"status": "paid"}, map[string]any{})
 	if err != nil {
 		t.Fatalf("sqlserver: %v", err)

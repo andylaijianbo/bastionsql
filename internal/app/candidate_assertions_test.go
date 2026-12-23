@@ -58,4 +58,37 @@ func TestCandidateBusinessAssertions(t *testing.T) {
 		strings.Count(c.Error, berr.CodeDatasourceUnavailable) != 2 {
 		t.Fatalf("wrong business error must fail both channels: %+v", c)
 	}
+
+	// Verify inProcessAcceptanceRunner.buildReq preserves Query config on both HTTP and MCP.
+	rel, err = rt.Store.GetActiveRelease(ctx, "commerce-orders", "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var qdef contract.APIDefinition
+	if err := json.Unmarshal(rel.DefinitionJSON, &qdef); err != nil {
+		t.Fatal(err)
+	}
+	qdef.API.Query = &contract.QueryConfig{
+		Filters: []contract.FilterField{{Name: "order_status_filter", Column: "status", Type: "STRING", Operators: []string{"eq"}}},
+	}
+	checks = propose(qdef,
+		governance.AcceptanceCase{
+			Name:            "query-disallowed-operator",
+			Params:          map[string]any{"order_status_filter": "like:p%"},
+			ExpectOK:        &no,
+			ExpectErrorCode: berr.CodeValidationFailed,
+		},
+	)
+	var foundQueryCheck bool
+	for _, qc := range checks {
+		if qc.Name == "query-disallowed-operator" {
+			foundQueryCheck = true
+			if !qc.Passed || qc.HTTPPassed == nil || !*qc.HTTPPassed || qc.MCPPassed == nil || !*qc.MCPPassed {
+				t.Fatalf("expected declared Query config to be enforced on both HTTP and MCP acceptance channels: %+v", qc)
+			}
+		}
+	}
+	if !foundQueryCheck {
+		t.Fatalf("missing query-disallowed-operator check: %+v", checks)
+	}
 }

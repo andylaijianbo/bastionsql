@@ -2,11 +2,13 @@ package ratelimit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -25,10 +27,11 @@ type counterShard struct {
 	buckets map[string]windowBucket
 }
 type WindowCounter struct {
-	pgPool  *pgxpool.Pool
-	pgQuery string
-	now     func() time.Time
-	shards  [counterShards]counterShard
+	pgPool     *pgxpool.Pool
+	pgQuery    string
+	pgGetQuery string
+	now        func() time.Time
+	shards     [counterShards]counterShard
 }
 
 func NewWindowCounter(pgPool *pgxpool.Pool, pgQuery string) *WindowCounter {
@@ -49,6 +52,29 @@ func counterShardIdx(key string) int {
 
 func (w *WindowCounter) Increment(ctx context.Context, key string, winSecs int64) (int, error) {
 	return w.Add(ctx, key, winSecs, 1)
+}
+
+func (w *WindowCounter) Get(ctx context.Context, key string, winSecs int64) (int, error) {
+	bucket := w.now().Unix() / max(winSecs, 1)
+	if w.pgPool != nil && w.pgGetQuery != "" {
+		var count int
+		err := w.pgPool.QueryRow(ctx, w.pgGetQuery, key, bucket).Scan(&count)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		return count, err
+	}
+	if w.pgPool != nil && w.pgQuery != "" {
+		return 0, fmt.Errorf("window counter read query is not configured")
+	}
+	sh := &w.shards[counterShardIdx(key)]
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	b, ok := sh.buckets[key]
+	if !ok || b.windowStart != bucket {
+		return 0, nil
+	}
+	return b.count, nil
 }
 
 func (w *WindowCounter) Add(ctx context.Context, key string, winSecs int64, delta int) (int, error) {
@@ -101,6 +127,7 @@ type QuotaInfo struct {
 type Counter interface {
 	Increment(ctx context.Context, key string, winSecs int64) (int, error)
 	Add(ctx context.Context, key string, winSecs int64, delta int) (int, error)
+	Get(ctx context.Context, key string, winSecs int64) (int, error)
 	Now() time.Time
 }
 
@@ -109,7 +136,9 @@ func (w *WindowCounter) Now() time.Time { return w.now() }
 type Limiter struct{ counter Counter }
 
 func NewLimiter(pgPool *pgxpool.Pool) *Limiter {
-	return NewLimiterWithCounter(NewWindowCounter(pgPool, `INSERT INTO rate_limit_windows (scope_key, window_start, count) VALUES ($1, $2, $3) ON CONFLICT (scope_key, window_start) DO UPDATE SET count = rate_limit_windows.count + $3 RETURNING count`))
+	wc := NewWindowCounter(pgPool, `INSERT INTO rate_limit_windows (scope_key, window_start, count) VALUES ($1, $2, $3) ON CONFLICT (scope_key, window_start) DO UPDATE SET count = rate_limit_windows.count + $3 RETURNING count`)
+	wc.pgGetQuery = `SELECT count FROM rate_limit_windows WHERE scope_key = $1 AND window_start = $2`
+	return NewLimiterWithCounter(wc)
 }
 
 func NewLimiterWithCounter(c Counter) *Limiter { return &Limiter{counter: c} }
@@ -184,39 +213,72 @@ func (l *Limiter) allowWindow(ctx context.Context, key string, limit int, winSec
 	return info, nil
 }
 
+type budgetWindow struct {
+	key    string
+	win    int64
+	limit  int64
+	window string
+	unit   string
+}
+
+func budgetWindows(rowDaily, rowMonthly, byteDaily int64) [3]budgetWindow {
+	return [3]budgetWindow{
+		{"rows", 86_400, rowDaily, "day", "rows"},
+		{"rows", 2_592_000, rowMonthly, "month", "rows"},
+		{"bytes", 86_400, byteDaily, "day", "bytes"},
+	}
+}
+
+func (l *Limiter) budgetExceededErr(b budgetWindow, used int64) error {
+	now := l.counter.Now().UTC().Unix()
+	reset := ((now / b.win) + 1) * b.win
+	return berr.New(berr.CodeRateLimited, fmt.Sprintf("%s %s budget exceeded (%d/%d)", b.window, b.unit, used, b.limit), map[string]any{
+		"retry": true, "window": b.window, "budget": b.unit, "used": used, "limit": b.limit,
+		"resetUnix": reset, "retryAfterSec": int(max(reset-now, 1)),
+	}).WithRemediation("backoff", "Wait for the "+b.window+" budget to reset or ask an administrator for a larger quota.", true)
+}
+
+// PrecheckBudgets rejects a call before execution when any configured daily or
+// monthly row/byte budget for the binding is already exhausted.
+func (l *Limiter) PrecheckBudgets(ctx context.Context, bindingID string, rowDaily, rowMonthly, byteDaily int64) error {
+	if bindingID == "" {
+		return nil
+	}
+	for _, b := range budgetWindows(rowDaily, rowMonthly, byteDaily) {
+		if b.limit <= 0 {
+			continue
+		}
+		used, err := l.counter.Get(ctx, "budget:"+bindingID+":"+b.window+":"+b.key, b.win)
+		if err != nil {
+			return berr.Internal(berr.CodeExecutionFailed, "Quota budget check failed", err)
+		}
+		if u := int64(used); u >= b.limit {
+			return l.budgetExceededErr(b, u)
+		}
+	}
+	return nil
+}
+
 // CheckBudgets adds this call's rows and response bytes to the binding's
 // daily/monthly budgets and rejects the call after it has consumed its share.
 func (l *Limiter) CheckBudgets(ctx context.Context, bindingID string, rows, bytes int64, rowDaily, rowMonthly, byteDaily int64) error {
 	if bindingID == "" {
 		return nil
 	}
-	for _, b := range []struct {
-		key    string
-		win    int64
-		delta  int64
-		limit  int64
-		window string
-		unit   string
-	}{
-		{"rows", 86_400, rows, rowDaily, "day", "rows"},
-		{"rows", 2_592_000, rows, rowMonthly, "month", "rows"},
-		{"bytes", 86_400, bytes, byteDaily, "day", "bytes"},
-	} {
-		if b.limit <= 0 || b.delta <= 0 {
+	for _, b := range budgetWindows(rowDaily, rowMonthly, byteDaily) {
+		delta := bytes
+		if b.key == "rows" {
+			delta = rows
+		}
+		if b.limit <= 0 || delta <= 0 {
 			continue
 		}
-		used, err := l.counter.Add(ctx, "budget:"+bindingID+":"+b.window+":"+b.key, b.win, int(b.delta))
+		used, err := l.counter.Add(ctx, "budget:"+bindingID+":"+b.window+":"+b.key, b.win, int(delta))
 		if err != nil {
 			return berr.Internal(berr.CodeExecutionFailed, "Quota budget check failed", err)
 		}
-		u := int64(used)
-		if u > b.limit {
-			now := l.counter.Now().UTC().Unix()
-			reset := ((now / b.win) + 1) * b.win
-			return berr.New(berr.CodeRateLimited, fmt.Sprintf("%s %s budget exceeded (%d/%d)", b.window, b.unit, u, b.limit), map[string]any{
-				"retry": true, "window": b.window, "budget": b.unit, "used": u, "limit": b.limit,
-				"resetUnix": reset, "retryAfterSec": int(max(reset-now, 1)),
-			}).WithRemediation("backoff", "Wait for the "+b.window+" budget to reset or ask an administrator for a larger quota.", true)
+		if u := int64(used); u > b.limit {
+			return l.budgetExceededErr(b, u)
 		}
 	}
 	return nil

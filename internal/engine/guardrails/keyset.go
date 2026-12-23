@@ -91,6 +91,13 @@ func signCursorBytes(hmacKey []byte, payloadB64 string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+func derivedTableAlias(dialect, alias string) string {
+	if sqlast.NormalizeDialect(dialect) == "oracle" {
+		return alias
+	}
+	return "AS " + alias
+}
+
 func quoteIdent(dialect, col string) (string, error) {
 	switch sqlast.NormalizeDialect(dialect) {
 	case "mysql":
@@ -174,7 +181,7 @@ func ApplyKeysetPagination(rawSQL, dialect string, cfg *contract.PaginationConfi
 			whereClause = "WHERE (" + strings.Join(conds, " OR ") + ")"
 		}
 	}
-	return fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_ks %s ORDER BY %s", cleanSQL, whereClause, strings.Join(orderParts, ", ")), pageSize, outParams, nil
+	return fmt.Sprintf("SELECT * FROM (\n%s\n) %s %s ORDER BY %s", cleanSQL, derivedTableAlias(dialect, "bastion_ks"), whereClause, strings.Join(orderParts, ", ")), pageSize, outParams, nil
 }
 
 func ExtractNextCursorValues(lastRow map[string]any, cfg *contract.PaginationConfig) ([]any, bool) {

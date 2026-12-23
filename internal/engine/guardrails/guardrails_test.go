@@ -137,9 +137,11 @@ func TestOBOResolutionAndRowScope(t *testing.T) {
 		t.Fatalf("expected BASTION_OBO_REQUIRED, got %v", err)
 	}
 
-	// Spoofed __actor_ param rejected
-	if err := guardrails.RejectSpoofedActorParams(map[string]any{"__actor_department": "finance"}); err == nil {
-		t.Fatal("expected spoofed __actor_ rejection")
+	// Spoofed internal params rejected
+	for _, key := range []string{"__actor_department", "__bastion_obo_dept", "__bastion_ks_0", "__bastion_qf_0_eq"} {
+		if err := guardrails.RejectSpoofedActorParams(map[string]any{key: "finance"}); err == nil {
+			t.Fatalf("expected spoofed %q rejection", key)
+		}
 	}
 
 	// Valid Alice token wraps SQL with department & region params
@@ -151,7 +153,46 @@ func TestOBOResolutionAndRowScope(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyOBORowScope failed: %v", err)
 	}
-	if !strings.Contains(wrapped, `"department" = :__bastion_obo_dept`) || params["__bastion_obo_region"] != "cn-east" {
+	if !strings.Contains(wrapped, ") AS bastion_obo WHERE") || !strings.Contains(wrapped, `"department" = :__bastion_obo_dept`) || params["__bastion_obo_region"] != "cn-east" {
 		t.Fatalf("unexpected OBO SQL/params: %s | %#v", wrapped, params)
+	}
+	mysqlOBO, _, err := guardrails.ApplyOBORowScope("SELECT * FROM orders", "mysql", cfg, obo, map[string]any{})
+	if err != nil {
+		t.Fatalf("ApplyOBORowScope mysql failed: %v", err)
+	}
+	if !strings.Contains(mysqlOBO, ") AS bastion_obo WHERE") {
+		t.Fatalf("expected AS bastion_obo for mysql: %s", mysqlOBO)
+	}
+	oracleOBO, _, err := guardrails.ApplyOBORowScope("SELECT * FROM orders", "oracle", cfg, obo, map[string]any{})
+	if err != nil {
+		t.Fatalf("ApplyOBORowScope oracle failed: %v", err)
+	}
+	if !strings.Contains(oracleOBO, ") bastion_obo WHERE") || strings.Contains(oracleOBO, "AS bastion_obo") {
+		t.Fatalf("expected oracle OBO alias without AS: %s", oracleOBO)
+	}
+}
+
+func TestDerivedTableAliasAcrossDialects(t *testing.T) {
+	pgCfg := &contract.PaginationConfig{
+		Mode:            "keyset",
+		OrderBy:         []contract.OrderBySpec{{Column: "id", Direction: "asc"}},
+		DefaultPageSize: 10,
+	}
+	for _, tc := range []struct {
+		dialect string
+		want    string
+		forbid  string
+	}{
+		{dialect: "postgresql", want: ") AS bastion_ks ", forbid: ""},
+		{dialect: "mysql", want: ") AS bastion_ks ", forbid: ""},
+		{dialect: "oracle", want: ") bastion_ks ", forbid: "AS bastion_ks"},
+	} {
+		sql, _, _, err := guardrails.ApplyKeysetPagination("SELECT * FROM orders", tc.dialect, pgCfg, nil, 10, nil)
+		if err != nil {
+			t.Fatalf("ApplyKeysetPagination(%s): %v", tc.dialect, err)
+		}
+		if !strings.Contains(sql, tc.want) || (tc.forbid != "" && strings.Contains(sql, tc.forbid)) {
+			t.Fatalf("unexpected keyset SQL for %s: %s", tc.dialect, sql)
+		}
 	}
 }

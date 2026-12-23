@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 )
 
 func TestRedisCounterSharesWindowAcrossClients(t *testing.T) {
@@ -83,5 +84,43 @@ func TestLimiterWithRedisCounterEnforcesQuota(t *testing.T) {
 	}
 	if err := lim.Allow(ctx, "scope", 2); err == nil {
 		t.Fatalf("third request should be rate limited")
+	}
+}
+
+func TestRedisCounterGetAndPrecheckBudgets(t *testing.T) {
+	mr := miniredis.RunT(t)
+	c, err := NewRedisCounter("redis://" + mr.Addr())
+	if err != nil {
+		t.Fatalf("NewRedisCounter: %v", err)
+	}
+	defer func() { _ = c.Close() }()
+	fixed := time.Date(2026, 12, 8, 12, 0, 5, 0, time.UTC)
+	c.now = func() time.Time { return fixed }
+
+	ctx := context.Background()
+	if got, err := c.Get(ctx, "budget:rb-1:day:rows", 86_400); err != nil || got != 0 {
+		t.Fatalf("absent key should return 0, got %d err=%v", got, err)
+	}
+	lim := NewLimiterWithCounter(c)
+	if err := lim.CheckBudgets(ctx, "rb-1", 10, 200, 10, 100, 500); err != nil {
+		t.Fatalf("CheckBudgets failed: %v", err)
+	}
+	if got, err := c.Get(ctx, "budget:rb-1:day:rows", 86_400); err != nil || got != 10 {
+		t.Fatalf("expected Get=10, got %d err=%v", got, err)
+	}
+	err = lim.PrecheckBudgets(ctx, "rb-1", 10, 100, 500)
+	be, ok := berr.AsBastionError(err)
+	if !ok || be.Code != berr.CodeRateLimited || be.HTTPStatus != 429 ||
+		be.Details["window"] != "day" || be.Details["budget"] != "rows" ||
+		be.Details["used"] != int64(10) || be.Details["limit"] != int64(10) {
+		t.Fatalf("expected Redis precheck 429 error, got %v", err)
+	}
+	// Roll forward one day: Get returns 0 and PrecheckBudgets allows again.
+	c.now = func() time.Time { return fixed.Add(24 * time.Hour) }
+	if got, err := c.Get(ctx, "budget:rb-1:day:rows", 86_400); err != nil || got != 0 {
+		t.Fatalf("rolled-over key should return 0, got %d err=%v", got, err)
+	}
+	if err := lim.PrecheckBudgets(ctx, "rb-1", 10, 100, 500); err != nil {
+		t.Fatalf("expected precheck to pass after window rollover: %v", err)
 	}
 }

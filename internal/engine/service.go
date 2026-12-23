@@ -243,6 +243,13 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeRateLimited, started, 0, nil, "", traceID, req.AgentSessionID, 0)
 		return ConsumeResponse{}, err
 	}
+	if !smoke {
+		if err := s.rateLimiter.PrecheckBudgets(ctx, binding.ID, binding.DailyRowBudget, binding.MonthlyRowBudget, binding.DailyByteBudget); err != nil {
+			s.publishRateLimitAlert(ctx, consumer.ID, binding.ID, req.APIID, env, err)
+			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeRateLimited, started, 0, nil, "", traceID, req.AgentSessionID, 0)
+			return ConsumeResponse{}, err
+		}
+	}
 	paramHash := s.computeLoopKey(env, req)
 	if err := s.loopBreaker.Check(ctx, consumer.ID, req.AgentSessionID, req.APIID, paramHash); err != nil {
 		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeLoopDetected, started, 0, nil, paramHash, traceID, req.AgentSessionID, 0)
@@ -455,9 +462,16 @@ func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (
 		return ConsumeResponse{}, err
 	}
 	dialectHint, dsEnvHint, hasHint := s.catalog.GetDialectHint(ctx, ir.DataSource)
+	execSQL, execParams := ir.SQL, coercedParams
+	if ir.Kind == contract.KindSQLRead || ir.Kind == contract.KindPythonTransform {
+		dialect := text.FirstNonEmpty(dialectHint, "postgresql")
+		if execSQL, execParams, err = guardrails.ApplyDeclaredQuery(execSQL, dialect, ir.Query, req.Params, execParams); err != nil {
+			return ConsumeResponse{}, err
+		}
+	}
 	execCtx := executor.ExecutionContext{
 		APIID: req.APIID, Environment: env, Kind: ir.Kind, Mode: "debug", DataSourceID: ir.DataSource,
-		SQL: ir.SQL, Params: coercedParams, TimeoutMs: tightenLimit(req.TimeoutMs, contract.EffectiveTimeoutMs(ir.Limits.TimeoutMs)),
+		SQL: execSQL, Params: execParams, TimeoutMs: tightenLimit(req.TimeoutMs, contract.EffectiveTimeoutMs(ir.Limits.TimeoutMs)),
 		MaxRows: tightenLimit(req.MaxRows, contract.EffectiveMaxRows(ir.Limits.MaxRows)), Definition: &def,
 	}
 	if hasHint {

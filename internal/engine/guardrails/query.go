@@ -42,15 +42,11 @@ func ApplyDeclaredQuery(rawSQL, dialect string, cfg *contract.QueryConfig, reque
 	if err != nil {
 		return "", nil, berr.New(berr.CodeSQLRejected, "Query filters and sorting require a single read-only SQL statement")
 	}
-	alias := "AS bastion_query"
-	if sqlast.NormalizeDialect(dialect) == "oracle" {
-		alias = "bastion_query"
-	}
 	var b strings.Builder
 	b.WriteString("SELECT * FROM (\n")
 	b.WriteString(cleanSQL)
 	b.WriteString("\n) ")
-	b.WriteString(alias)
+	b.WriteString(derivedTableAlias(dialect, "bastion_query"))
 	if len(preds) > 0 {
 		b.WriteString(" WHERE ")
 		b.WriteString(strings.Join(preds, " AND "))

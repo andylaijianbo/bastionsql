@@ -486,7 +486,7 @@ func (r *inProcessAcceptanceRunner) buildReq(env string, capIR *contract.Capabil
 	defBytes, err := json.Marshal(contract.APIDefinition{
 		API: contract.APIMeta{
 			ID: capIR.APIID, Name: capIR.Name, Description: capIR.Desc, Kind: capIR.Kind, Toolset: capIR.Toolset,
-			Method: capIR.Method, Path: capIR.Path, DataSource: capIR.DataSource, Pagination: capIR.Pagination, Agentic: capIR.Agentic, Limits: capIR.Limits, Upstream: capIR.Upstream, Python: capIR.Python, Cache: capIR.Cache, Workflow: capIR.Workflow, Deprecated: capIR.Deprecated, SunsetAt: capIR.SunsetAt,
+			Method: capIR.Method, Path: capIR.Path, DataSource: capIR.DataSource, Pagination: capIR.Pagination, Query: capIR.Query, Agentic: capIR.Agentic, Limits: capIR.Limits, Upstream: capIR.Upstream, Python: capIR.Python, Cache: capIR.Cache, Workflow: capIR.Workflow, Deprecated: capIR.Deprecated, SunsetAt: capIR.SunsetAt,
 		},
 		SQL: capIR.SQL, Params: capIR.Params, Fields: capIR.Fields,
 	})
