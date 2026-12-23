@@ -65,6 +65,26 @@ var roSQLServerLockHints = map[string]bool{
 	"PAGLOCK":  true,
 }
 
+var roSQLServerReadHints = map[string]bool{
+	"NOLOCK":                   true,
+	"READUNCOMMITTED":          true,
+	"READCOMMITTED":            true,
+	"READCOMMITTEDLOCK":        true,
+	"READPAST":                 true,
+	"NOEXPAND":                 true,
+	"FORCESEEK":                true,
+	"FORCESCAN":                true,
+	"NOWAIT":                   true,
+	"INDEX":                    true,
+	"SNAPSHOT":                 true,
+	"SPATIAL_WINDOW_MAX_CELLS": true,
+	"KEEPIDENTITY":             true,
+	"KEEPDEFAULTS":             true,
+	"FASTFIRSTROW":             true,
+	"IGNORE_CONSTRAINTS":       true,
+	"IGNORE_TRIGGERS":          true,
+}
+
 var roSQLServerSystemSchemas = map[string]bool{
 	"sys":    true,
 	"master": true,
@@ -274,9 +294,32 @@ func (a *Analyzer) analyzeReadOnlyDialect(rawSQL, dialect string) Analysis {
 
 		// Extract table references after FROM, JOIN, APPLY.
 		if tok.isKeyword("FROM") && !isIgnoredFrom(tokens, i, ignoreFromAtClose) {
-			extractFromTables(tokens, i+1, tableSet)
+			if badHint := extractFromTables(tokens, i+1, isSQLServer, tableSet); badHint != "" {
+				return Analysis{
+					HasLockingClause: true,
+					DriverSQL:        driverSQL,
+					Bindings:         bindings,
+					Error:            fmt.Sprintf("SQL Server locking table hint %s is not permitted in read-only SQL", badHint),
+				}
+			}
 		} else if tok.isKeyword("JOIN") || tok.isKeyword("APPLY") {
-			extractSingleTable(tokens, i+1, tableSet)
+			next, added := extractSingleTable(tokens, i+1, isSQLServer, tableSet)
+			if isSQLServer {
+				var badHint string
+				if added {
+					badHint = checkSQLServerBareTableHint(tokens, next, tokens[i].depth)
+				} else if next < len(tokens) && tokens[next].kind == roTokLParen && tokens[next].depth == tokens[i].depth {
+					badHint = checkSQLServerTableHints(tokens, next)
+				}
+				if badHint != "" {
+					return Analysis{
+						HasLockingClause: true,
+						DriverSQL:        driverSQL,
+						Bindings:         bindings,
+						Error:            fmt.Sprintf("SQL Server locking table hint %s is not permitted in read-only SQL", badHint),
+					}
+				}
+			}
 		}
 	}
 
@@ -473,9 +516,63 @@ func isIgnoredFrom(tokens []roToken, fromIdx int, ignoreFromAtClose map[int]bool
 	return false
 }
 
-func extractFromTables(tokens []roToken, start int, tableSet map[string]bool) {
+func isFromClauseBoundary(t roToken) bool {
+	if t.quoted {
+		return false
+	}
+	return t.isKeyword("JOIN") || t.isKeyword("APPLY") || t.isKeyword("CROSS") ||
+		t.isKeyword("INNER") || t.isKeyword("LEFT") || t.isKeyword("RIGHT") || t.isKeyword("FULL") ||
+		t.isKeyword("OUTER") || t.isKeyword("NATURAL") || t.isKeyword("ON") || t.isKeyword("USING") ||
+		roFromTerminators[t.upper]
+}
+
+func isSQLServerTableHintList(tokens []roToken, lparenIdx int) bool {
+	closeIdx := tokens[lparenIdx].close
+	depth := tokens[lparenIdx].depth + 1
+	sawIdent := false
+	expectHint := true
+	for j := lparenIdx + 1; j < closeIdx; j++ {
+		t := tokens[j]
+		if t.depth > depth {
+			continue
+		}
+		if t.kind == roTokComma {
+			expectHint = true
+			continue
+		}
+		if t.kind == roTokLParen {
+			j = t.close
+			continue
+		}
+		if expectHint {
+			if t.kind != roTokIdent || t.quoted || (!roSQLServerReadHints[t.upper] && !roSQLServerLockHints[t.upper]) {
+				return false
+			}
+			sawIdent = true
+			expectHint = false
+		}
+	}
+	return sawIdent
+}
+
+func checkSQLServerBareTableHint(tokens []roToken, start, depth int) string {
+	j := start
+	if j < len(tokens) && tokens[j].isKeyword("AS") {
+		j++
+	}
+	if j < len(tokens) && tokens[j].kind == roTokIdent &&
+		(tokens[j].quoted || (!isFromClauseBoundary(tokens[j]) && !tokens[j].isKeyword("WITH"))) {
+		j++
+	}
+	if j < len(tokens) && tokens[j].kind == roTokLParen && tokens[j].depth == depth {
+		return checkSQLServerTableHints(tokens, j)
+	}
+	return ""
+}
+
+func extractFromTables(tokens []roToken, start int, isSQLServer bool, tableSet map[string]bool) string {
 	if start >= len(tokens) {
-		return
+		return ""
 	}
 	depth := tokens[start].depth
 	j := start
@@ -484,9 +581,20 @@ func extractFromTables(tokens []roToken, start int, tableSet map[string]bool) {
 			// Skip derived subquery body here; inner FROM clauses are scanned by the main loop.
 			j = tokens[j].close + 1
 		} else {
-			next := extractSingleTable(tokens, j, tableSet)
+			next, added := extractSingleTable(tokens, j, isSQLServer, tableSet)
 			if next == j {
 				break
+			}
+			if isSQLServer {
+				var badHint string
+				if added {
+					badHint = checkSQLServerBareTableHint(tokens, next, depth)
+				} else if next < len(tokens) && tokens[next].kind == roTokLParen && tokens[next].depth == depth {
+					badHint = checkSQLServerTableHints(tokens, next)
+				}
+				if badHint != "" {
+					return badHint
+				}
 			}
 			j = next
 		}
@@ -501,57 +609,61 @@ func extractFromTables(tokens []roToken, start int, tableSet map[string]bool) {
 				j = t.close + 1
 				continue
 			}
-			if t.depth == depth && (t.isKeyword("JOIN") || t.isKeyword("APPLY") || t.isKeyword("CROSS") ||
-				t.isKeyword("INNER") || t.isKeyword("LEFT") || t.isKeyword("RIGHT") || t.isKeyword("FULL") ||
-				t.isKeyword("OUTER") || t.isKeyword("NATURAL") || t.isKeyword("ON") || t.isKeyword("USING") ||
-				roFromTerminators[t.upper] && !t.quoted) {
-				return
+			if t.depth == depth && isFromClauseBoundary(t) {
+				return ""
 			}
 			if t.kind == roTokSemi || t.kind == roTokRParen {
-				return
+				return ""
 			}
 			j++
 		}
 		if j >= len(tokens) || tokens[j].depth < depth {
-			return
+			return ""
 		}
 		// If we did not break on a comma, stop.
 		if tokens[j-1].kind != roTokComma {
-			return
+			return ""
 		}
 	}
+	return ""
 }
 
-func extractSingleTable(tokens []roToken, start int, tableSet map[string]bool) int {
+func extractSingleTable(tokens []roToken, start int, isSQLServer bool, tableSet map[string]bool) (int, bool) {
 	if start >= len(tokens) {
-		return start
+		return start, false
 	}
 	t := tokens[start]
 	// Ignore derived subqueries FROM ( ... ). Inner FROM clauses are scanned by the main loop.
 	if t.kind == roTokLParen {
-		return start
+		return start, false
 	}
 	// Ignore Trino LATERAL (...) / TABLE (...) / UNNEST (...).
 	if t.isKeyword("LATERAL") {
-		return extractSingleTable(tokens, start+1, tableSet)
+		return extractSingleTable(tokens, start+1, isSQLServer, tableSet)
 	}
 	if t.kind != roTokIdent {
-		return start
+		return start, false
 	}
 	parts, endIdx := readDottedIdent(tokens, start)
 	// Ignore table functions like UNNEST(...) or tvf(...); side-effect checks already inspect them.
+	// Exception: in SQL Server, legacy bare table hints like [sys].[objects] (NOLOCK) follow
+	// a real table name directly with '(' and must still be extracted for system-table checks.
 	if endIdx+1 < len(tokens) && tokens[endIdx+1].kind == roTokLParen {
-		if strings.EqualFold(parts[0], "UNNEST") && len(parts) == 1 {
-			return endIdx + 1
+		if isSQLServer && isSQLServerTableHintList(tokens, endIdx+1) {
+			tableSet[strings.Join(parts, ".")] = true
+			return endIdx + 1, true
 		}
-		return endIdx + 1
+		if strings.EqualFold(parts[0], "UNNEST") && len(parts) == 1 {
+			return endIdx + 1, false
+		}
+		return endIdx + 1, false
 	}
 	// Skip non-table keywords (e.g. ONLY in some dialects).
 	if len(parts) == 1 && !t.quoted && (t.isKeyword("ONLY") || t.isKeyword("TABLE")) {
-		return extractSingleTable(tokens, endIdx+1, tableSet)
+		return extractSingleTable(tokens, endIdx+1, isSQLServer, tableSet)
 	}
 	tableSet[strings.Join(parts, ".")] = true
-	return endIdx + 1
+	return endIdx + 1, true
 }
 
 func readDottedIdent(tokens []roToken, start int) ([]string, int) {
@@ -606,7 +718,7 @@ func checkBlockedDialectTable(dialect, table string) string {
 	last := parts[len(parts)-1]
 	switch dialect {
 	case "sqlserver":
-		if len(parts) >= 2 && roSQLServerSystemSchemas[first] {
+		if (len(parts) >= 2 && roSQLServerSystemSchemas[first]) || (len(parts) >= 3 && parts[1] == "sys") {
 			return fmt.Sprintf("SQL Server system tables are not permitted in consumer SQL: %s", table)
 		}
 	case "oracle":

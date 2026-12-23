@@ -64,6 +64,7 @@ func TestSecurityReadOnlyDialectFirewalls(t *testing.T) {
 		{"oracle", "/* FOR UPDATE */ SELECT q'[DROP TABLE orders; DELETE FROM x; :ignored]' AS decoy FROM app.orders WHERE status = :status -- UTL_HTTP.REQUEST('x')"},
 		{"trino", "/* INSERT INTO x */ SELECT 'DROP TABLE orders' AS decoy, filter(items, x -> x > :v) FROM hive.sales.orders -- system.runtime.nodes"},
 		{"sqlserver", "(SELECT id FROM [dbo].[Orders] WITH (NOLOCK))"},
+		{"sqlserver", "SELECT id FROM [dbo].[Orders] (NOLOCK) WHERE (id = :id)"},
 		{"oracle", "SELECT id FROM app.orders WHERE status = :s;"},
 		{"trino", "SELECT id FROM hive.sales.orders WHERE status = :s;"},
 	}
@@ -106,6 +107,9 @@ func TestSecurityReadOnlyDialectFirewalls(t *testing.T) {
 		{"sqlserver rowlock", "sqlserver", "SELECT * FROM [dbo].[Orders] WITH (ROWLOCK)"},
 		{"sqlserver paglock", "sqlserver", "SELECT * FROM [dbo].[Orders] WITH (PAGLOCK)"},
 		{"sqlserver mixed nolock updlock", "sqlserver", "SELECT * FROM [dbo].[Orders] WITH (NOLOCK, UPDLOCK)"},
+		{"sqlserver bare updlock", "sqlserver", "SELECT * FROM [dbo].[Orders] (UPDLOCK)"},
+		{"sqlserver bare alias updlock", "sqlserver", "SELECT * FROM [dbo].[Orders] o (HOLDLOCK)"},
+		{"sqlserver bare join xlock", "sqlserver", "SELECT * FROM [dbo].[Orders] o JOIN [dbo].[Items] i (XLOCK) ON o.id = i.order_id"},
 
 		// DML / DDL / procedural keywords & nested CTEs
 		{"sqlserver nested cte delete", "sqlserver", "WITH outer_c AS (WITH inner_c AS (DELETE FROM dbo.orders) SELECT * FROM inner_c) SELECT * FROM outer_c"},
@@ -126,6 +130,9 @@ func TestSecurityReadOnlyDialectFirewalls(t *testing.T) {
 
 		// Dialect-specific system tables & side-effect functions
 		{"sqlserver sys objects", "sqlserver", "SELECT * FROM sys.objects"},
+		{"sqlserver sys bare nolock", "sqlserver", "SELECT * FROM [sys].[objects] (NOLOCK)"},
+		{"sqlserver 3-part sys objects", "sqlserver", "SELECT * FROM mydb.sys.objects"},
+		{"sqlserver 3-part bracket sys", "sqlserver", "SELECT * FROM [mydb].[sys].[dm_exec_sessions]"},
 		{"sqlserver sys comma join", "sqlserver", "SELECT * FROM (SELECT 1 AS id) s, sys.objects"},
 		{"sqlserver master", "sqlserver", "SELECT * FROM master.dbo.syslogins"},
 		{"sqlserver openrowset", "sqlserver", "SELECT * FROM OPENROWSET('SQLNCLI', 'Server=evil;', 'SELECT 1')"},
