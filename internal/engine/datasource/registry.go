@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +31,12 @@ import (
 const dsCacheTTL = 15 * time.Second
 
 var dialerSeq atomic.Uint64
+
+var networkSQLDrivers = []string{"postgresql", "mysql", "starrocks", "clickhouse", "trino", "sqlserver", "oracle"}
+
+func isNetworkSQLDriver(driver string) bool {
+	return slices.Contains(networkSQLDrivers, driver)
+}
 
 // driverKind maps a persisted datasource dialect to the execution driver.
 // StarRocks and Doris speak the MySQL wire protocol but do not share MySQL's
@@ -137,9 +144,9 @@ func (r *Registry) Evict(dsID string) {
 	delete(r.dsCache, dsID)
 	r.dsMu.Unlock()
 	r.mu.Lock()
-	for _, prefix := range []string{"postgresql:", "mysql:", "starrocks:", "clickhouse:", "trino:", "sqlserver:", "oracle:"} {
-		if e, ok := r.sqlDBs[prefix+dsID]; ok {
-			delete(r.sqlDBs, prefix+dsID)
+	for _, driver := range networkSQLDrivers {
+		if e, ok := r.sqlDBs[driver+":"+dsID]; ok {
+			delete(r.sqlDBs, driver+":"+dsID)
 			retirePoolAsync(e)
 		}
 	}
@@ -278,9 +285,7 @@ func (r *Registry) getNetworkSQLDB(ctx context.Context, dialect, dsID string, co
 }
 
 func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, driver, dsID string, conn store.DatasourceConnection, fp string) (*sql.DB, error) {
-	switch driver {
-	case "postgresql", "mysql", "starrocks", "clickhouse", "trino", "sqlserver", "oracle":
-	default:
+	if !isNetworkSQLDriver(driver) {
 		return nil, berr.New(berr.CodeSQLRejected, fmt.Sprintf("Unsupported dialect %q", driver))
 	}
 	key := driver + ":" + dsID

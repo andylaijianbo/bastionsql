@@ -27,11 +27,10 @@ type NotificationLine struct{ Label, Value string }
 // WebhookFormatForURL detects chat providers from the webhook host. Unknown
 // hosts keep the generic signed JSON event payload.
 func WebhookFormatForURL(rawURL string) string {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
+	host := strings.ToLower(WebhookHost(rawURL))
+	if host == "" {
 		return "generic"
 	}
-	host := strings.ToLower(u.Hostname())
 	switch {
 	case strings.Contains(host, "feishu.cn"), strings.Contains(host, "larksuite.com"), strings.Contains(host, "larkoffice.com"):
 		return "feishu"
