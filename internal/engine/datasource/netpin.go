@@ -6,8 +6,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"strings"
 	"time"
@@ -141,6 +143,36 @@ func (g *NetGuard) DialContext(ctx context.Context, network, addr string) (net.C
 		}
 	}
 	return nil, lastErr
+}
+
+// NewHTTPClient returns an *http.Client whose dialing and redirect hops are
+// enforced by this NetGuard. Pass maxRedirects <= 0 to forbid redirects
+// altogether; otherwise up to maxRedirects-1 redirects are followed (matching
+// Go's len(via) >= maxRedirects convention) while validating each target
+// scheme/host and stripping Authorization on cross-host redirects.
+func (g *NetGuard) NewHTTPClient(timeout time.Duration, maxRedirects int) *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{DialContext: g.DialContext},
+		Timeout:   timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if maxRedirects <= 0 {
+				return http.ErrUseLastResponse
+			}
+			if len(via) >= maxRedirects {
+				return errors.New("too many redirects")
+			}
+			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+				return berr.New(berr.CodeForbidden, "Unsupported redirect scheme")
+			}
+			if err := g.ValidateHost(req.URL.Hostname()); err != nil {
+				return err
+			}
+			if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+				req.Header.Del("Authorization")
+			}
+			return nil
+		},
+	}
 }
 
 func (g *NetGuard) isHostAllowed(h string) bool {

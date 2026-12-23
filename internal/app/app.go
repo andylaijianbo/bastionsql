@@ -156,41 +156,17 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	}
 	execSvc := engine.NewExecutionService(st, execReg, limiter, guardrails.NewLoopBreaker(pgPool, 30*time.Second, 5), []byte(cfg.ParamHashKey))
 	if strings.TrimSpace(cfg.OIDCJWKSURL) != "" {
-		oidcClient := &http.Client{
-			Transport: &http.Transport{DialContext: netGuard.DialContext},
-			Timeout:   5 * time.Second,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 3 {
-					return errors.New("too many OIDC JWKS redirects")
-				}
-				if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-					return berr.New(berr.CodeForbidden, "Unsupported redirect scheme")
-				}
-				if err := netGuard.ValidateHost(req.URL.Hostname()); err != nil {
-					return err
-				}
-				if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
-					req.Header.Del("Authorization")
-				}
-				return nil
-			},
-		}
 		execSvc.SetOIDCVerifier(guardrails.NewOIDCVerifier(guardrails.OIDCConfig{
 			JWKSURL:     cfg.OIDCJWKSURL,
 			Issuer:      cfg.OIDCIssuer,
 			Audience:    cfg.OIDCAudience,
 			DeptClaim:   cfg.OIDCDeptClaim,
 			RegionClaim: cfg.OIDCRegionClaim,
-			HTTPClient:  oidcClient,
+			HTTPClient:  netGuard.NewHTTPClient(5*time.Second, 3),
 		}))
 	}
 	govSvc := governance.NewService(st, pol, governance.Options{InvocationRetentionDays: cfg.InvocationRetentionDays, AllowSelfApproval: cfg.AllowSelfApproval, Analyzer: analyzer})
-	whClient := &http.Client{
-		Transport:     &http.Transport{DialContext: netGuard.DialContext},
-		Timeout:       5 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	whDisp := governance.NewWebhookDispatcher(st, whClient, func(rawURL string) error {
+	whDisp := governance.NewWebhookDispatcher(st, netGuard.NewHTTPClient(5*time.Second, 0), func(rawURL string) error {
 		host := governance.WebhookHost(rawURL)
 		if host == "" {
 			return berr.New(berr.CodeValidationFailed, "Webhook URL must use http or https scheme")
@@ -259,6 +235,7 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 				Scopes: cfg.OIDCScopes, Issuer: cfg.OIDCIssuer, JWKSURL: cfg.OIDCJWKSURL,
 				DeptClaim: cfg.OIDCDeptClaim, RegionClaim: cfg.OIDCRegionClaim,
 				GroupClaim: cfg.OIDCGroupClaim, GroupRoles: groupRoles,
+				HTTPClient: netGuard.NewHTTPClient(10*time.Second, 3),
 			})
 		}
 		authorHandler := mcpauthor.NewHandler(st, govSvc, execSvc, dsReg)
@@ -360,11 +337,7 @@ func (a *App) startAuditCheckpoint(parent context.Context, path, sinkURL, sinkTo
 	}
 	var client *http.Client
 	if sinkURL != "" {
-		client = &http.Client{
-			Transport:     &http.Transport{DialContext: a.netGuard.DialContext},
-			Timeout:       10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}
+		client = a.netGuard.NewHTTPClient(10*time.Second, 0)
 	}
 	ctx, cancel := context.WithCancel(parent)
 	a.checkpointCancel = cancel
