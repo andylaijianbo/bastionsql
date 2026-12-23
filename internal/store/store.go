@@ -168,6 +168,24 @@ type WebhookDeliveryRecord struct {
 	Owner       string
 }
 
+// WebhookOutboxRecord is a durably persisted domain event waiting for async
+// webhook delivery. Replicas claim due rows with a lease so bursts, restarts,
+// and failovers never drop events.
+type WebhookOutboxRecord struct {
+	ID            string
+	EventType     string
+	APIID         string
+	ResourceID    string
+	PayloadJSON   string
+	Status        string
+	Attempts      int
+	NextAttemptAt time.Time
+	LeaseOwner    string
+	LeaseUntil    *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
 type ConsumerCredentialRecord struct {
 	ID         string     `json:"id"`
 	ConsumerID string     `json:"consumerId"`
@@ -457,6 +475,17 @@ type Store interface {
 	ClaimWebhookDelivery(ctx context.Context, rec WebhookDeliveryRecord, now, leaseUntil time.Time) (bool, error)
 	CompleteWebhookDelivery(ctx context.Context, deliveryKey, owner, status string, now time.Time) error
 	PruneWebhookDeliveries(ctx context.Context, before time.Time) (int, error)
+
+	// Alert deduplication keys survive restarts and prevent duplicate anomaly
+	// alerts across replicas within their TTL window.
+	ClaimAlertDedup(ctx context.Context, key string, expiresAt time.Time) (bool, error)
+
+	// Durable webhook outbox persists domain events before async delivery so
+	// queue spikes, restarts, and replica failovers never drop events.
+	EnqueueWebhookOutbox(ctx context.Context, rec WebhookOutboxRecord) error
+	ClaimWebhookOutbox(ctx context.Context, owner string, now, leaseUntil time.Time, limit int) ([]WebhookOutboxRecord, error)
+	CompleteWebhookOutbox(ctx context.Context, id, owner string, now time.Time) error
+	RescheduleWebhookOutbox(ctx context.Context, id, owner string, attempts int, nextAttemptAt time.Time, failed bool, now time.Time) error
 	CreateAccessRequest(ctx context.Context, req AccessRequestRecord) error
 	GetAccessRequest(ctx context.Context, id string) (*AccessRequestRecord, error)
 	ListAccessRequests(ctx context.Context, state string) ([]AccessRequestRecord, error)

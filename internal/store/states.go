@@ -25,6 +25,13 @@ const (
 	AccessRequestRejected = "REJECTED"
 )
 
+// Webhook outbox lifecycle states, persisted in webhook_outbox.status.
+const (
+	OutboxPending   = "pending"
+	OutboxDelivered = "delivered"
+	OutboxFailed    = "failed"
+)
+
 // Principal status, persisted in accounts.status and consumers.status.
 const (
 	StatusActive   = "active"

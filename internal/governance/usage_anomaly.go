@@ -84,16 +84,11 @@ func (s *Service) NotifyUsageAnomalies(ctx context.Context, now time.Time) error
 	day := now.UTC().Format(time.DateOnly)
 	for _, a := range DetectUsageAnomalies(cur, prev) {
 		key := day + "|" + a.ConsumerID + "|" + a.Rule
-		s.anomalyMu.Lock()
-		if s.anomalySeen == nil {
-			s.anomalySeen = map[string]bool{}
+		claimed, err := s.claimAnomalyAlert(ctx, key, now)
+		if err != nil {
+			return err
 		}
-		seen := s.anomalySeen[key]
-		if !seen {
-			s.anomalySeen[key] = true
-		}
-		s.anomalyMu.Unlock()
-		if seen {
+		if !claimed {
 			continue
 		}
 		s.publish(ctx, "usage.anomaly", "", "", map[string]any{
@@ -103,4 +98,26 @@ func (s *Service) NotifyUsageAnomalies(ctx context.Context, now time.Time) error
 		})
 	}
 	return nil
+}
+
+const anomalyAlertDedupTTL = 48 * time.Hour
+
+func (s *Service) claimAnomalyAlert(ctx context.Context, key string, now time.Time) (bool, error) {
+	if s.store != nil {
+		expiresAt := now.UTC().Add(anomalyAlertDedupTTL)
+		if floor := time.Now().UTC().Add(anomalyAlertDedupTTL); expiresAt.Before(floor) {
+			expiresAt = floor
+		}
+		return s.store.ClaimAlertDedup(ctx, key, expiresAt)
+	}
+	s.anomalyMu.Lock()
+	defer s.anomalyMu.Unlock()
+	if s.anomalySeen == nil {
+		s.anomalySeen = map[string]bool{}
+	}
+	if s.anomalySeen[key] {
+		return false, nil
+	}
+	s.anomalySeen[key] = true
+	return true, nil
 }

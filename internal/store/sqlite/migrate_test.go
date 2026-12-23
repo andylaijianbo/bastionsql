@@ -23,8 +23,8 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	if st1.MigrationsApplied < 14 {
 		t.Fatalf("expected >= 14 applied migrations, got %d", st1.MigrationsApplied)
 	}
-	if st1.LatestVersion != "0016_usage_accounting" {
-		t.Fatalf("expected latest version 0016_usage_accounting, got %q", st1.LatestVersion)
+	if st1.LatestVersion != "0017_durable_runtime_state" {
+		t.Fatalf("expected latest version 0017_durable_runtime_state, got %q", st1.LatestVersion)
 	}
 
 	st2, err := sqlite.Migrate(ctx, db, migrations.FS)
@@ -44,5 +44,13 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	}
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='invocations' AND name='idx_invocations_trace_created'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("expected invocation trace index, count=%d, err=%v", count, err)
+	}
+	for _, tbl := range []string{"alert_dedup", "webhook_outbox"} {
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("expected %s table to exist, count=%d, err=%v", tbl, count, err)
+		}
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='webhook_outbox' AND name='idx_webhook_outbox_due'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected idx_webhook_outbox_due index, count=%d, err=%v", count, err)
 	}
 }

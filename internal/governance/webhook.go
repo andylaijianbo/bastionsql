@@ -27,7 +27,8 @@ import (
 const WebhookMaxAttempts = 3
 
 const (
-	webhookLeaseTTL = 2 * time.Minute
+	webhookLeaseTTL           = 2 * time.Minute
+	webhookOutboxPollInterval = time.Second
 )
 
 // WebhookDispatcher delivers control-plane domain events asynchronously to subscribed HMAC-signed webhook endpoints.
@@ -38,6 +39,8 @@ type WebhookDispatcher struct {
 	client          *http.Client
 	validateURL     func(string) error
 	ch              chan store.DomainEvent
+	wakeupCh        chan struct{}
+	pollInterval    time.Duration
 	stopCh          chan struct{}
 	stopOnce        sync.Once
 	closed          atomic.Bool
@@ -68,12 +71,14 @@ func NewWebhookDispatcher(st store.Store, client *http.Client, validateURL func(
 		client = &http.Client{Timeout: 5 * time.Second}
 	}
 	d := &WebhookDispatcher{
-		store:       st,
-		client:      client,
-		validateURL: validateURL,
-		owner:       ids.New("inst_", 16),
-		ch:          make(chan store.DomainEvent, 256),
-		stopCh:      make(chan struct{}),
+		store:        st,
+		client:       client,
+		validateURL:  validateURL,
+		owner:        ids.New("inst_", 16),
+		ch:           make(chan store.DomainEvent, 256),
+		wakeupCh:     make(chan struct{}, 1),
+		pollInterval: webhookOutboxPollInterval,
+		stopCh:       make(chan struct{}),
 	}
 	for i := 0; i < 2; i++ {
 		d.wg.Add(1)
@@ -120,13 +125,62 @@ func (d *WebhookDispatcher) Enqueue(ev store.DomainEvent) {
 	if d == nil || d.closed.Load() || ev.Type == "" {
 		return
 	}
+	if d.store != nil {
+		ev.EnsureID()
+		if ev.EmittedAt.IsZero() {
+			ev.EmittedAt = time.Now().UTC()
+		}
+		raw, err := json.Marshal(ev)
+		if err != nil {
+			d.recordDrop("Failed to marshal webhook event for outbox", err)
+			return
+		}
+		now := time.Now().UTC()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err = d.store.EnqueueWebhookOutbox(ctx, store.WebhookOutboxRecord{
+			ID:            ev.ID,
+			EventType:     ev.Type,
+			APIID:         ev.APIID,
+			ResourceID:    ev.ConsumerID,
+			PayloadJSON:   string(raw),
+			Status:        store.OutboxPending,
+			NextAttemptAt: now,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		})
+		cancel()
+		if err != nil {
+			d.recordDrop("Failed to persist webhook event in outbox", err)
+			return
+		}
+		d.signalOutbox()
+		return
+	}
 	select {
 	case d.ch <- ev:
 	default:
-		total := d.dropped.Add(1)
-		now, last := time.Now().Unix(), d.lastDropWarning.Load()
-		if now-last >= 60 && d.lastDropWarning.CompareAndSwap(last, now) {
-			slog.Warn("Webhook queue full, event dropped", "dropped_total", total, "capacity", cap(d.ch))
+		d.recordDrop("Webhook queue full, event dropped", nil)
+	}
+}
+
+func (d *WebhookDispatcher) signalOutbox() {
+	if d.wakeupCh == nil {
+		return
+	}
+	select {
+	case d.wakeupCh <- struct{}{}:
+	default:
+	}
+}
+
+func (d *WebhookDispatcher) recordDrop(msg string, err error) {
+	total := d.dropped.Add(1)
+	now, last := time.Now().Unix(), d.lastDropWarning.Load()
+	if now-last >= 60 && d.lastDropWarning.CompareAndSwap(last, now) {
+		if err != nil {
+			slog.Warn(msg, "dropped_total", total, "error", err)
+		} else {
+			slog.Warn(msg, "dropped_total", total, "capacity", cap(d.ch))
 		}
 	}
 }
@@ -148,9 +202,13 @@ func (d *WebhookDispatcher) Close() error {
 
 func (d *WebhookDispatcher) worker() {
 	defer d.wg.Done()
+	if d.store != nil {
+		d.outboxWorker()
+		return
+	}
 	handle := func(ev store.DomainEvent) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		d.dispatchEvent(ctx, ev)
+		_ = d.dispatchEvent(ctx, ev, WebhookMaxAttempts)
 		cancel()
 	}
 	for {
@@ -168,6 +226,87 @@ func (d *WebhookDispatcher) worker() {
 			}
 		}
 	}
+}
+
+func (d *WebhookDispatcher) outboxWorker() {
+	interval := d.pollInterval
+	if interval <= 0 {
+		interval = webhookOutboxPollInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	d.drainOutbox()
+	for {
+		select {
+		case <-d.wakeupCh:
+			d.drainOutbox()
+		case <-ticker.C:
+			d.drainOutbox()
+		case <-d.stopCh:
+			return
+		}
+	}
+}
+
+func (d *WebhookDispatcher) drainOutbox() {
+	for !d.closed.Load() {
+		now := time.Now().UTC()
+		claimCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		rows, err := d.store.ClaimWebhookOutbox(claimCtx, d.owner, now, now.Add(webhookLeaseTTL), 1)
+		cancel()
+		if err != nil {
+			if !d.closed.Load() {
+				slog.Warn("Claim webhook outbox failed", "error", err)
+			}
+			return
+		}
+		if len(rows) == 0 {
+			return
+		}
+		d.processOutboxRecord(rows[0])
+	}
+}
+
+func (d *WebhookDispatcher) processOutboxRecord(rec store.WebhookOutboxRecord) {
+	var ev store.DomainEvent
+	if err := json.Unmarshal([]byte(rec.PayloadJSON), &ev); err != nil {
+		slog.Warn("Invalid webhook outbox payload, marking failed", "outbox_id", rec.ID, "error", err)
+		now := time.Now().UTC()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = d.store.RescheduleWebhookOutbox(ctx, rec.ID, d.owner, rec.Attempts, now, true, now)
+		cancel()
+		return
+	}
+	if ev.ID == "" {
+		ev.ID = rec.ID
+	}
+	if ev.Type == "" {
+		ev.Type = rec.EventType
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	dispatchErr := d.dispatchEvent(ctx, ev, 1)
+	cancel()
+	now := time.Now().UTC()
+	doneCtx, doneCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer doneCancel()
+	if dispatchErr == nil {
+		_ = d.store.CompleteWebhookOutbox(doneCtx, rec.ID, d.owner, now)
+		return
+	}
+	failed := rec.Attempts >= WebhookMaxAttempts
+	nextAt := now
+	if !failed {
+		nextAt = now.Add(webhookOutboxBackoff(rec.Attempts))
+	}
+	_ = d.store.RescheduleWebhookOutbox(doneCtx, rec.ID, d.owner, rec.Attempts, nextAt, failed, now)
+}
+
+func webhookOutboxBackoff(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	return time.Duration(attempt*attempt) * time.Second
 }
 
 func (d *WebhookDispatcher) InvalidateCache() {
@@ -213,9 +352,9 @@ func (d *WebhookDispatcher) loadEnabledHooks(ctx context.Context, forceRefresh b
 	return resolved, nil
 }
 
-func (d *WebhookDispatcher) dispatchEvent(ctx context.Context, ev store.DomainEvent) {
+func (d *WebhookDispatcher) dispatchEvent(ctx context.Context, ev store.DomainEvent, maxAttempts int) error {
 	if d.store == nil {
-		return
+		return nil
 	}
 	ev.EnsureID()
 	force := strings.HasPrefix(ev.Type, "webhook.")
@@ -223,9 +362,13 @@ func (d *WebhookDispatcher) dispatchEvent(ctx context.Context, ev store.DomainEv
 		d.InvalidateCache()
 	}
 	hooks, err := d.loadEnabledHooks(ctx, force)
-	if err != nil || len(hooks) == 0 {
-		return
+	if err != nil {
+		return err
 	}
+	if len(hooks) == 0 {
+		return nil
+	}
+	var lastErr error
 	for _, hk := range hooks {
 		if !hk.Enabled || !webhookMatchesEvent(hk.Events, ev.Type) {
 			continue
@@ -237,13 +380,18 @@ func (d *WebhookDispatcher) dispatchEvent(ctx context.Context, ev store.DomainEv
 		if !d.claimDelivery(ctx, hk, ev) {
 			continue
 		}
-		status, _ := d.deliverWithRetry(ctx, hk, ev.Type, payload, WebhookMaxAttempts)
+		status, err := d.deliverWithRetry(ctx, hk, ev.Type, payload, maxAttempts)
 		outcome := "failed"
 		if status >= 200 && status < 300 {
 			outcome = "delivered"
+		} else if err != nil {
+			lastErr = err
+		} else {
+			lastErr = fmt.Errorf("webhook returned HTTP %d", status)
 		}
 		d.completeDelivery(hk.ID, ev.ID, outcome)
 	}
+	return lastErr
 }
 
 // claimDelivery reserves the (webhook, event) pair for this replica. Another

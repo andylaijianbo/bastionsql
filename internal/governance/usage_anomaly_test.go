@@ -1,9 +1,15 @@
 package governance
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/bastionsql/bastionsql/internal/store/crypto"
+	"github.com/bastionsql/bastionsql/internal/store/migrations"
+	"github.com/bastionsql/bastionsql/internal/store/sqlite"
 )
 
 func intPtr(v int) *int { return &v }
@@ -41,5 +47,113 @@ func TestDetectUsageAnomalies(t *testing.T) {
 	}
 	if none := DetectUsageAnomalies([]store.ConsumerUsageRow{{ConsumerID: "c", Requests: 2, Allowed: 2}}, nil); len(none) != 0 {
 		t.Fatalf("tiny samples must not alert: %+v", none)
+	}
+}
+
+func seedSurgeInvocations(t *testing.T, st *sqlite.Store, now time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	var batch []store.InvocationRecord
+	for i := 0; i < 60; i++ {
+		batch = append(batch, store.InvocationRecord{
+			ID:          "inv_cur_" + string(rune('a'+i%26)) + "_" + time.Unix(0, int64(i)).UTC().Format("150405.000000000"),
+			ConsumerID:  "c-surge",
+			APIID:       "orders",
+			ReleaseNo:   1,
+			Environment: "prod",
+			Channel:     store.ChannelHTTP,
+			Outcome:     store.OutcomeAllow,
+			DurationMs:  10,
+			RowCount:    1,
+			ParamHash:   "h",
+			TraceID:     "tr",
+			CreatedAt:   now.Add(-time.Hour),
+		})
+	}
+	if err := st.RecordInvocationsBatch(ctx, batch); err != nil {
+		t.Fatalf("RecordInvocationsBatch: %v", err)
+	}
+}
+
+func drainEvents(ch <-chan store.DomainEvent) []store.DomainEvent {
+	var out []store.DomainEvent
+	for {
+		select {
+		case ev := <-ch:
+			if ev.Type == "usage.anomaly" {
+				out = append(out, ev)
+			}
+		case <-time.After(50 * time.Millisecond):
+			return out
+		}
+	}
+}
+
+func TestNotifyUsageAnomaliesDedupAcrossInstancesAndRestarts(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "anomaly.db")
+	kr, err := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatalf("NewKeyRing: %v", err)
+	}
+	hmacKey := []byte("anomaly-dedup-hmac-0123456789012")
+	st, err := sqlite.NewStore(ctx, dbPath, migrations.FS, kr, hmacKey)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+
+	now := time.Now().UTC()
+	seedSurgeInvocations(t, st, now)
+
+	ch, err := st.EventBus().Subscribe(ctx)
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+
+	svcA := NewService(st, nil, Options{})
+	svcB := NewService(st, nil, Options{})
+
+	if err := svcA.NotifyUsageAnomalies(ctx, now); err != nil {
+		t.Fatalf("svcA.NotifyUsageAnomalies: %v", err)
+	}
+	if err := svcB.NotifyUsageAnomalies(ctx, now); err != nil {
+		t.Fatalf("svcB.NotifyUsageAnomalies: %v", err)
+	}
+	events := drainEvents(ch)
+	if len(events) != 1 {
+		t.Fatalf("expected exactly 1 usage.anomaly event across two Service instances, got %d: %+v", len(events), events)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+
+	// Simulate restart: reopen the same SQLite database with a brand-new Service.
+	st2, err := sqlite.NewStore(ctx, dbPath, migrations.FS, kr, hmacKey)
+	if err != nil {
+		t.Fatalf("reopen NewStore: %v", err)
+	}
+	defer func() { _ = st2.Close() }()
+	ch2, err := st2.EventBus().Subscribe(ctx)
+	if err != nil {
+		t.Fatalf("Subscribe after restart: %v", err)
+	}
+	svcRestart := NewService(st2, nil, Options{})
+	if err := svcRestart.NotifyUsageAnomalies(ctx, now); err != nil {
+		t.Fatalf("svcRestart.NotifyUsageAnomalies: %v", err)
+	}
+	if got := drainEvents(ch2); len(got) != 0 {
+		t.Fatalf("expected 0 duplicate usage.anomaly events after restart, got %d: %+v", len(got), got)
+	}
+}
+
+func TestClaimAnomalyAlertInMemoryFallback(t *testing.T) {
+	svc := &Service{}
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if ok, err := svc.claimAnomalyAlert(ctx, "k1", now); err != nil || !ok {
+		t.Fatalf("first nil-store claim should succeed: ok=%v err=%v", ok, err)
+	}
+	if ok, err := svc.claimAnomalyAlert(ctx, "k1", now); err != nil || ok {
+		t.Fatalf("second nil-store claim should be deduped: ok=%v err=%v", ok, err)
 	}
 }
