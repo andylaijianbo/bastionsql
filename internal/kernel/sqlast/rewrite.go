@@ -22,9 +22,10 @@ func RewritePlaceholders(sql, dialect string) (string, []ParamBinding, error) {
 	return driverSQL, bindings, err
 }
 
-// skipNonCode advances past comments, string literals, quoted identifiers, and PG dollar-quotes.
+// skipNonCode advances past comments, string literals, quoted identifiers,
+// SQL Server brackets, Oracle alternative quotes, and PG dollar-quotes.
 // Returns (nextIdx, true, err) if sql[i] began a non-code segment.
-func skipNonCode(sql string, i int, isPG, isMySQL, isSQLite bool) (int, bool, error) {
+func skipNonCode(sql string, i int, isPG, isMySQL, isSQLite, isSQLServer, isOracle bool) (int, bool, error) {
 	n, ch := len(sql), sql[i]
 	if ch == '-' && i+1 < n && sql[i+1] == '-' && (!isMySQL || i+2 == n || isSpace(sql[i+2])) {
 		if j := strings.IndexByte(sql[i+2:], '\n'); j >= 0 {
@@ -59,6 +60,10 @@ func skipNonCode(sql string, i int, isPG, isMySQL, isSQLite bool) (int, bool, er
 		}
 		return j, true, nil
 	}
+	if isOracle && isOracleAltQuotePrefix(sql, i) {
+		j, err := scanOracleAltQuote(sql, i)
+		return j, true, err
+	}
 	if ch == '\'' {
 		j, err := scanQuoted(sql, i, '\'', isMySQL || (isPG && isPgEscapePrefix(sql, i)))
 		return j, true, err
@@ -83,6 +88,10 @@ func skipNonCode(sql string, i int, isPG, isMySQL, isSQLite bool) (int, bool, er
 			return 0, false, errors.New("unterminated bracketed identifier")
 		}
 		return i + 1 + end + 1, true, nil
+	}
+	if isSQLServer && ch == '[' {
+		j, err := scanSQLServerBracket(sql, i)
+		return j, true, err
 	}
 	if isPG && ch == '$' && (i == 0 || !isIdentBefore(sql[:i])) {
 		if tag, ok := matchDollarTag(sql[i:]); ok {
@@ -113,7 +122,7 @@ func scanAndRewrite(sql, dialect string, alsoPG bool) (driverSQL, pgSQL string, 
 	}
 	norm := NormalizeDialect(dialect)
 	isPG, isMySQL, isSQLite := norm == "postgresql", norm == "mysql", norm == "sqlite"
-	isOracle := norm == "oracle"
+	isSQLServer, isOracle := norm == "sqlserver", norm == "oracle"
 	var out, pgOut strings.Builder
 	chunkStart, pgChunkStart := 0, 0
 	var inlineNames [8]string
@@ -123,11 +132,11 @@ func scanAndRewrite(sql, dialect string, alsoPG bool) (driverSQL, pgSQL string, 
 	for i, n := 0, len(sql); i < n; {
 		ch := sql[i]
 		// Fast skip for normal ASCII code bytes that cannot start comments/quotes/colons.
-		if ch != ':' && ch != '\'' && ch != '"' && ch != '-' && ch != '/' && ch != '`' && ch != '#' && ch != '[' && ch != '$' {
+		if ch != ':' && ch != '\'' && ch != '"' && ch != '-' && ch != '/' && ch != '`' && ch != '#' && ch != '[' && ch != '$' && !(isOracle && (ch == 'q' || ch == 'Q')) {
 			i++
 			continue
 		}
-		if next, skipped, sErr := skipNonCode(sql, i, isPG, isMySQL, isSQLite); sErr != nil {
+		if next, skipped, sErr := skipNonCode(sql, i, isPG, isMySQL, isSQLite, isSQLServer, isOracle); sErr != nil {
 			return "", "", nil, sErr
 		} else if skipped {
 			i = next
@@ -247,10 +256,11 @@ func StripTrailingSemicolon(sql, dialect string) (string, error) {
 	}
 	norm := NormalizeDialect(dialect)
 	isPG, isMySQL, isSQLite := norm == "postgresql", norm == "mysql", norm == "sqlite"
+	isSQLServer, isOracle := norm == "sqlserver", norm == "oracle"
 	lastSemi, seenAfter := -1, false
 	for i, n := 0, len(sql); i < n; {
 		ch := sql[i]
-		if next, skipped, err := skipNonCode(sql, i, isPG, isMySQL, isSQLite); err != nil {
+		if next, skipped, err := skipNonCode(sql, i, isPG, isMySQL, isSQLite, isSQLServer, isOracle); err != nil {
 			return "", err
 		} else if skipped {
 			i = next
@@ -330,6 +340,67 @@ func matchDollarTag(s string) (string, bool) {
 		i += w
 	}
 	return "", false
+}
+
+func scanSQLServerBracket(sql string, start int) (int, error) {
+	for j, n := start+1, len(sql); j < n; j++ {
+		if sql[j] == ']' {
+			if j+1 < n && sql[j+1] == ']' {
+				j++
+				continue
+			}
+			return j + 1, nil
+		}
+	}
+	return 0, errors.New("unterminated bracketed identifier")
+}
+
+func isOracleAltQuotePrefix(sql string, i int) bool {
+	if i+2 >= len(sql) {
+		return false
+	}
+	ch := sql[i]
+	if (ch != 'q' && ch != 'Q') || sql[i+1] != '\'' {
+		return false
+	}
+	if i == 0 || !isIdentBefore(sql[:i]) {
+		return true
+	}
+	prev := sql[i-1]
+	return (prev == 'n' || prev == 'N') && (i == 1 || !isIdentBefore(sql[:i-1]))
+}
+
+func oracleAltQuoteCloser(open byte) (byte, bool) {
+	switch open {
+	case '[':
+		return ']', true
+	case '{':
+		return '}', true
+	case '(':
+		return ')', true
+	case '<':
+		return '>', true
+	case '!':
+		return '!', true
+	default:
+		if open > ' ' && open < 0x7f {
+			return open, true
+		}
+		return 0, false
+	}
+}
+
+func scanOracleAltQuote(sql string, i int) (int, error) {
+	closer, ok := oracleAltQuoteCloser(sql[i+2])
+	if !ok {
+		return 0, errors.New("invalid Oracle alternative quote delimiter")
+	}
+	for j, n := i+3, len(sql); j < n; j++ {
+		if sql[j] == closer && j+1 < n && sql[j+1] == '\'' {
+			return j + 2, nil
+		}
+	}
+	return 0, errors.New("unterminated Oracle alternative quote literal")
 }
 
 func isIdentStart(b byte) bool { return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' }

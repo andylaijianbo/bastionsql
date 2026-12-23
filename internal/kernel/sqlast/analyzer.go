@@ -609,59 +609,15 @@ func isClickHouseSideEffectFunction(name string) bool {
 }
 
 func (a *Analyzer) analyzeSQLServer(rawSQL string) Analysis {
-	driverSQL, pgSQL, bindings, err := scanAndRewrite(rawSQL, "sqlserver", true)
-	if err != nil {
-		return Analysis{Error: err.Error()}
-	}
-	res := a.analyzeWithPgQuery(pgSQL, driverSQL, bindings, true)
-	if !res.IsValid {
-		return res
-	}
-	for _, table := range res.Tables {
-		first := strings.ToLower(strings.SplitN(table, ".", 2)[0])
-		switch first {
-		case "sys", "master", "msdb", "tempdb":
-			return Analysis{Error: fmt.Sprintf("SQL Server system tables are not permitted in consumer SQL: %s", table)}
-		}
-	}
-	return res
+	return a.analyzeReadOnlyDialect(rawSQL, "sqlserver")
 }
 
 func (a *Analyzer) analyzeOracle(rawSQL string) Analysis {
-	driverSQL, pgSQL, bindings, err := scanAndRewrite(rawSQL, "oracle", true)
-	if err != nil {
-		return Analysis{Error: err.Error()}
-	}
-	res := a.analyzeWithPgQuery(pgSQL, driverSQL, bindings, true)
-	if !res.IsValid {
-		return res
-	}
-	for _, table := range res.Tables {
-		first := strings.ToLower(strings.SplitN(table, ".", 2)[0])
-		switch first {
-		case "sys", "system":
-			return Analysis{Error: fmt.Sprintf("Oracle system schemas are not permitted in consumer SQL: %s", table)}
-		}
-	}
-	return res
+	return a.analyzeReadOnlyDialect(rawSQL, "oracle")
 }
 
 func (a *Analyzer) analyzeTrino(rawSQL string) Analysis {
-	driverSQL, pgSQL, bindings, err := scanAndRewrite(rawSQL, "trino", true)
-	if err != nil {
-		return Analysis{Error: err.Error()}
-	}
-	res := a.analyzeWithPgQuery(pgSQL, driverSQL, bindings, true)
-	if !res.IsValid {
-		return res
-	}
-	for _, table := range res.Tables {
-		lower := strings.ToLower(table)
-		if lower == "system" || strings.HasPrefix(lower, "system.") {
-			return Analysis{Error: fmt.Sprintf("Trino system tables are not permitted in consumer SQL: %s", table)}
-		}
-	}
-	return res
+	return a.analyzeReadOnlyDialect(rawSQL, "trino")
 }
 
 func classifyMySQLStmt(stmt ast.StmtNode) (string, bool) {
