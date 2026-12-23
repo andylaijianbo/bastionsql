@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
@@ -29,6 +30,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
+	trinodriver "github.com/trinodb/trino-go-client/trino"
 	_ "modernc.org/sqlite"
 )
 
@@ -43,12 +45,41 @@ type QueryResult struct {
 	DriverSQL string           `json:"driverSql,omitempty"`
 }
 
+// driverKind maps a persisted datasource dialect to the execution driver.
+// StarRocks and Doris speak the MySQL wire protocol but do not share MySQL's
+// transaction semantics, so they keep their own driver kind while the SQL
+// parser still normalizes them to mysql.
+func driverKind(dialect string) string {
+	switch strings.ToLower(strings.TrimSpace(dialect)) {
+	case "", "postgresql", "postgres", "pg":
+		return "postgresql"
+	case "mysql", "mariadb", "tidb":
+		return "mysql"
+	case "starrocks", "doris":
+		return "starrocks"
+	case "sqlite", "sqlite3":
+		return "sqlite"
+	case "clickhouse", "ch":
+		return "clickhouse"
+	case "trino", "presto":
+		return "trino"
+	case "sqlserver", "mssql":
+		return "sqlserver"
+	case "oracle", "ora":
+		return "oracle"
+	case "http", "http-upstream", "http_upstream":
+		return "http"
+	default:
+		return strings.ToLower(strings.TrimSpace(dialect))
+	}
+}
+
 type dsCacheEntry struct {
-	dialect, status string
-	fp              string
-	conn            *store.DatasourceConnection
-	seq             uint64
-	expNano         int64
+	dialect, driver, status string
+	fp                      string
+	conn                    *store.DatasourceConnection
+	seq                     uint64
+	expNano                 int64
 }
 
 type dsLoadCall struct {
@@ -215,7 +246,7 @@ func (r *Registry) Evict(dsID string) {
 	delete(r.dsCache, dsID)
 	r.dsMu.Unlock()
 	r.mu.Lock()
-	for _, prefix := range []string{"postgresql:", "mysql:"} {
+	for _, prefix := range []string{"postgresql:", "mysql:", "starrocks:", "clickhouse:", "trino:", "sqlserver:", "oracle:"} {
 		if e, ok := r.sqlDBs[prefix+dsID]; ok {
 			delete(r.sqlDBs, prefix+dsID)
 			retirePoolAsync(e)
@@ -299,6 +330,7 @@ func (r *Registry) loadDatasourceEntry(ctx context.Context, dsID string) (dsCach
 	}
 	ent = dsCacheEntry{
 		dialect: sqlast.NormalizeDialect(rec.Dialect),
+		driver:  driverKind(rec.Dialect),
 		status:  rec.Status,
 		fp:      connFingerprint(*connCfg),
 		conn:    connCfg,
@@ -363,12 +395,33 @@ func (r *Registry) executeReadOnlyInner(ctx context.Context, dsID, driverSQL str
 	}
 	qCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
-	if ent.dialect == "sqlite" {
+	switch ent.driver {
+	case "sqlite":
 		return r.execSQLiteReadOnly(qCtx, dsID, *ent.conn, cleanSQL, driverArgs, maxRows)
+	case "clickhouse":
+		return r.execClickHouseReadOnly(qCtx, dsID, *ent.conn, ent.fp, cleanSQL, driverArgs, timeoutMs, maxRows)
+	case "trino":
+		return r.execTrinoReadOnly(qCtx, dsID, *ent.conn, ent.fp, cleanSQL, driverArgs, timeoutMs, maxRows)
+	case "sqlserver":
+		return r.execSQLServerReadOnly(qCtx, dsID, *ent.conn, ent.fp, cleanSQL, driverArgs, timeoutMs, maxRows)
+	case "oracle":
+		return r.execOracleReadOnly(qCtx, dsID, *ent.conn, ent.fp, cleanSQL, driverArgs, timeoutMs, maxRows)
 	}
-	db, err := r.getNetworkSQLDBWithFP(qCtx, ent.dialect, dsID, *ent.conn, ent.fp)
+	db, err := r.getNetworkSQLDBWithFP(qCtx, ent.driver, dsID, *ent.conn, ent.fp)
 	if err != nil {
 		return QueryResult{}, err
+	}
+	if ent.driver == "starrocks" {
+		// StarRocks and Doris do not expose MySQL's read-only transaction
+		// semantics. The AST firewall still restricts the statement to SELECT
+		// and the datasource account should be read-only.
+		boundedSQL := fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT %d", cleanSQL, maxRows+1)
+		rows, err := db.QueryContext(qCtx, boundedSQL, driverArgs...)
+		if err != nil {
+			return QueryResult{}, wrapQueryErr(qCtx, err, timeoutMs, "Database query execution failed")
+		}
+		defer func() { _ = rows.Close() }()
+		return collectSQLRows(rows, maxRows, boundedSQL)
 	}
 	tx, err := db.BeginTx(qCtx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -376,7 +429,7 @@ func (r *Registry) executeReadOnlyInner(ctx context.Context, dsID, driverSQL str
 	}
 	defer func() { _ = tx.Rollback() }()
 	var boundedSQL string
-	if ent.dialect == "postgresql" {
+	if ent.driver == "postgresql" {
 		if _, err := tx.ExecContext(qCtx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs)); err != nil {
 			return QueryResult{}, berr.Internal(berr.CodeExecutionFailed, "Set statement_timeout on read-only transaction", err)
 		}
@@ -401,6 +454,76 @@ func (r *Registry) executeReadOnlyInner(ctx context.Context, dsID, driverSQL str
 	return res, nil
 }
 
+func (r *Registry) execClickHouseReadOnly(ctx context.Context, dsID string, conn store.DatasourceConnection, fp, cleanSQL string, driverArgs []any, timeoutMs, maxRows int) (QueryResult, error) {
+	db, err := r.getNetworkSQLDBWithFP(ctx, "clickhouse", dsID, conn, fp)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	// ClickHouse has no MySQL-style transaction here, and the SQL is already
+	// restricted to SELECT by the AST firewall.
+	boundedSQL := fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT %d", cleanSQL, maxRows+1)
+	rows, err := db.QueryContext(ctx, boundedSQL, driverArgs...)
+	if err != nil {
+		return QueryResult{}, wrapQueryErr(ctx, err, timeoutMs, "ClickHouse query execution failed")
+	}
+	defer func() { _ = rows.Close() }()
+	return collectSQLRows(rows, maxRows, boundedSQL)
+}
+
+func (r *Registry) execTrinoReadOnly(ctx context.Context, dsID string, conn store.DatasourceConnection, fp, cleanSQL string, driverArgs []any, timeoutMs, maxRows int) (QueryResult, error) {
+	db, err := r.getNetworkSQLDBWithFP(ctx, "trino", dsID, conn, fp)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return QueryResult{}, berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to open read-only transaction on datasource %q", dsID), err, map[string]any{"retry": true})
+	}
+	defer func() { _ = tx.Rollback() }()
+	boundedSQL := fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT %d", cleanSQL, maxRows+1)
+	rows, err := tx.QueryContext(ctx, boundedSQL, driverArgs...)
+	if err != nil {
+		return QueryResult{}, wrapQueryErr(ctx, err, timeoutMs, "Trino query execution failed")
+	}
+	res, err := collectSQLRows(rows, maxRows, boundedSQL)
+	_ = rows.Close()
+	if err != nil {
+		return QueryResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return QueryResult{}, berr.Internal(berr.CodeExecutionFailed, fmt.Sprintf("Commit read-only transaction on datasource %q", dsID), err)
+	}
+	return res, nil
+}
+
+func (r *Registry) execSQLServerReadOnly(ctx context.Context, dsID string, conn store.DatasourceConnection, fp, cleanSQL string, driverArgs []any, timeoutMs, maxRows int) (QueryResult, error) {
+	db, err := r.getNetworkSQLDBWithFP(ctx, "sqlserver", dsID, conn, fp)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	boundedSQL := fmt.Sprintf("SELECT TOP (%d) * FROM (\n%s\n) AS bastion_bounded", maxRows+1, cleanSQL)
+	rows, err := db.QueryContext(ctx, boundedSQL, driverArgs...)
+	if err != nil {
+		return QueryResult{}, wrapQueryErr(ctx, err, timeoutMs, "SQL Server query execution failed")
+	}
+	defer func() { _ = rows.Close() }()
+	return collectSQLRows(rows, maxRows, boundedSQL)
+}
+
+func (r *Registry) execOracleReadOnly(ctx context.Context, dsID string, conn store.DatasourceConnection, fp, cleanSQL string, driverArgs []any, timeoutMs, maxRows int) (QueryResult, error) {
+	db, err := r.getNetworkSQLDBWithFP(ctx, "oracle", dsID, conn, fp)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	boundedSQL := fmt.Sprintf("SELECT * FROM (\n%s\n) bastion_bounded WHERE ROWNUM <= %d", cleanSQL, maxRows+1)
+	rows, err := db.QueryContext(ctx, boundedSQL, driverArgs...)
+	if err != nil {
+		return QueryResult{}, wrapQueryErr(ctx, err, timeoutMs, "Oracle query execution failed")
+	}
+	defer func() { _ = rows.Close() }()
+	return collectSQLRows(rows, maxRows, boundedSQL)
+}
+
 func appendArg(driverArgs []any, tail any) []any {
 	args := make([]any, len(driverArgs)+1)
 	copy(args, driverArgs)
@@ -412,11 +535,13 @@ func (r *Registry) getNetworkSQLDB(ctx context.Context, dialect, dsID string, co
 	return r.getNetworkSQLDBWithFP(ctx, dialect, dsID, conn, connFingerprint(conn))
 }
 
-func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, dialect, dsID string, conn store.DatasourceConnection, fp string) (*sql.DB, error) {
-	if dialect != "postgresql" && dialect != "mysql" {
-		return nil, berr.New(berr.CodeSQLRejected, fmt.Sprintf("Unsupported dialect %q", dialect))
+func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, driver, dsID string, conn store.DatasourceConnection, fp string) (*sql.DB, error) {
+	switch driver {
+	case "postgresql", "mysql", "starrocks", "clickhouse", "trino", "sqlserver", "oracle":
+	default:
+		return nil, berr.New(berr.CodeSQLRejected, fmt.Sprintf("Unsupported dialect %q", driver))
 	}
-	key := dialect + ":" + dsID
+	key := driver + ":" + dsID
 	r.mu.Lock()
 	if cur, ok := r.sqlDBs[key]; ok && cur.fp == fp {
 		r.mu.Unlock()
@@ -425,7 +550,8 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, dialect, dsID stri
 	r.mu.Unlock()
 
 	var entry *sqlDBEntry
-	if dialect == "postgresql" {
+	switch driver {
+	case "postgresql":
 		connStr, host, err := buildPGConnString(conn)
 		if err != nil {
 			return nil, err
@@ -450,8 +576,12 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, dialect, dsID stri
 			return nil, berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot initialize PostgreSQL pool for %q", dsID), err, map[string]any{"retry": true})
 		}
 		entry = &sqlDBEntry{fp: fp, db: stdlib.OpenDBFromPool(pool), pool: pool}
-	} else {
-		dsn, host, err := buildMySQLDSN(conn, r.ensureMySQLDialer())
+	case "mysql", "starrocks":
+		defaultPort := 0
+		if driver == "starrocks" {
+			defaultPort = 9030
+		}
+		dsn, host, err := buildMySQLDSN(conn, r.ensureMySQLDialer(), defaultPort)
 		if err != nil {
 			return nil, err
 		}
@@ -480,6 +610,87 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, dialect, dsID stri
 		}
 		db.SetMaxOpenConns(10)
 		db.SetConnMaxIdleTime(30 * time.Second)
+		entry = &sqlDBEntry{fp: fp, db: db}
+	case "clickhouse":
+		opts, host, err := buildClickHouseOptions(conn, r.netGuard.DevInsecure)
+		if err != nil {
+			return nil, err
+		}
+		if err := r.ValidateHost(host); err != nil {
+			return nil, err
+		}
+		opts.DialContext = func(ctx context.Context, addr string) (net.Conn, error) {
+			return r.netGuard.DialContext(ctx, "tcp", addr)
+		}
+		opts.DialTimeout = 5 * time.Second
+		opts.ReadTimeout = 30 * time.Second
+		opts.MaxOpenConns = 10
+		entry = &sqlDBEntry{fp: fp, db: chdriver.OpenDB(opts)}
+	case "sqlserver":
+		dsn, host, err := buildSQLServerDSN(conn)
+		if err != nil {
+			return nil, err
+		}
+		if err := r.ValidateHost(host); err != nil {
+			return nil, err
+		}
+		db, err := openSQLServerDB(dsn, r.netGuard)
+		if err != nil {
+			return nil, err
+		}
+		entry = &sqlDBEntry{fp: fp, db: db}
+	case "oracle":
+		dsn, host, err := buildOracleDSN(conn)
+		if err != nil {
+			return nil, err
+		}
+		if err := r.ValidateHost(host); err != nil {
+			return nil, err
+		}
+		db, err := openOracleDB(conn, dsn, host, r.netGuard, r.netGuard.DevInsecure)
+		if err != nil {
+			return nil, err
+		}
+		entry = &sqlDBEntry{fp: fp, db: db}
+	case "trino":
+		dsn, host, tlsCfg, err := buildTrinoDSN(conn, r.netGuard.DevInsecure)
+		if err != nil {
+			return nil, err
+		}
+		if err := r.ValidateHost(host); err != nil {
+			return nil, err
+		}
+		clientKey := "bastion_trino_" + dsID
+		transport := &http.Transport{
+			DialContext:           r.netGuard.DialContext,
+			MaxIdleConnsPerHost:   16,
+			IdleConnTimeout:       60 * time.Second,
+			TLSClientConfig:       tlsCfg,
+			Proxy:                 nil,
+			ForceAttemptHTTP2:     true,
+			ResponseHeaderTimeout: 30 * time.Second,
+		}
+		client := &http.Client{
+			Transport: transport,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return fmt.Errorf("too many redirects")
+				}
+				if !strings.EqualFold(req.URL.Hostname(), host) {
+					return fmt.Errorf("cross-host redirect rejected")
+				}
+				return nil
+			},
+		}
+		if err := trinodriver.RegisterCustomClient(clientKey, client); err != nil {
+			return nil, berr.Internal(berr.CodeDatasourceUnavailable, "Register Trino HTTP client", err)
+		}
+		dsn = withQueryParam(dsn, "custom_client", clientKey)
+		db, err := sql.Open("trino", dsn)
+		if err != nil {
+			return nil, berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot open Trino pool for %q", dsID), err, map[string]any{"retry": true})
+		}
+		db.SetMaxOpenConns(10)
 		entry = &sqlDBEntry{fp: fp, db: db}
 	}
 	r.mu.Lock()
@@ -768,7 +979,11 @@ func buildPGConnString(conn store.DatasourceConnection) (string, string, error) 
 	return u.String(), conn.Host, nil
 }
 
-func buildMySQLDSN(conn store.DatasourceConnection, dialNet string) (string, string, error) {
+func buildMySQLDSN(conn store.DatasourceConnection, dialNet string, defaultPort ...int) (string, string, error) {
+	portDefault := 3306
+	if len(defaultPort) > 0 && defaultPort[0] > 0 {
+		portDefault = defaultPort[0]
+	}
 	var cfg *mysql.Config
 	var host string
 	if raw := strings.TrimSpace(conn.ConnectionString); raw != "" {
@@ -779,7 +994,7 @@ func buildMySQLDSN(conn store.DatasourceConnection, dialNet string) (string, str
 			}
 			port := u.Port()
 			if port == "" {
-				port = "3306"
+				port = strconv.Itoa(portDefault)
 			}
 			cfg, host = mysql.NewConfig(), u.Hostname()
 			if u.User != nil {
@@ -806,7 +1021,7 @@ func buildMySQLDSN(conn store.DatasourceConnection, dialNet string) (string, str
 		}
 		port := conn.Port
 		if port <= 0 {
-			port = 3306
+			port = portDefault
 		}
 		host, cfg = conn.Host, mysql.NewConfig()
 		cfg.User, cfg.Passwd, cfg.Addr, cfg.DBName = conn.User, conn.Password, net.JoinHostPort(host, strconv.Itoa(port)), conn.Database

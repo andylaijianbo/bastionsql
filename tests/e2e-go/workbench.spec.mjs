@@ -38,6 +38,12 @@ async function clickForResponse(buttonName, method, pathname) {
   return response;
 }
 
+async function signOut(target) {
+  // Sign out lives in the account menu in the top bar.
+  await target.locator("header").getByRole("button", { name: /^(Platform Admin|Security Reviewer|API Author|Alice Chen|Bob Miller)$/ }).click();
+  await target.getByRole("menuitem", { name: "Sign out" }).click();
+}
+
 function assertScopedCustomers(result, channel) {
   assert(result?.meta?.environment === "dev" && result.meta.api === "customer-profiles", `${channel} must execute the dev customer release`);
   assert(result.data?.length > 0 && result.data.every((row) =>
@@ -172,7 +178,7 @@ try {
   await page.getByText("Candidate submitted for review.", { exact: true }).waitFor();
 
   // Sign out as author -> sign in as reviewer to approve & activate (SoD enforcement!)
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await signOut(page);
   await page.waitForSelector('input[name="username"]');
 
   await page.fill('input[name="username"]', "reviewer");
@@ -235,9 +241,9 @@ try {
   await assertZeroCJK("after-zh-roundtrip");
 
   // Only dev and prod are seeded. Check the empty environment before using a live dev release.
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await signOut(page);
   const financeCredential = await seedFinanceApps();
-  await page.goto(baseURL + "/#catalog");
+  await page.goto(baseURL + "/catalog");
   await page.fill('input[name="username"]', "bob");
   await page.fill('input[name="password"]', "demo");
   await page.click('button[type="submit"]');
@@ -253,8 +259,8 @@ try {
   await page.getByRole("heading", { name: /Inventory Restock/ }).waitFor();
   await page.getByRole("button", { name: /Inventory Restock.*POST/ }).waitFor();
   await page.getByRole("combobox", { name: "Version", exact: true }).selectOption("1");
-  const inventoryDocs = "#catalog?api=inventory-restock&env=dev&version=1&app=" + financeApp;
-  await page.waitForURL(url => url.hash === inventoryDocs);
+  const inventoryDocs = "/catalog?api=inventory-restock&env=dev&version=1&app=" + financeApp;
+  await page.waitForURL(url => url.pathname + url.search === inventoryDocs);
   const shared = await context.newPage();
   try {
     await shared.setViewportSize({ width: 390, height: 844 });
@@ -271,8 +277,8 @@ try {
     assert(detailHeading && detailHeading.y >= 0 && detailHeading.y < 844, "The linked API must appear in the first viewport");
     assert(await shared.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Catalog must fit a narrow viewport");
 
-    const menu = shared.getByRole("button", { name: "Open navigation" });
-    await menu.press("Enter");
+    const menu = shared.locator('header [data-sidebar="trigger"]');
+    await menu.click();
     const drawer = shared.getByRole("dialog", { name: "Main navigation" });
     await drawer.waitFor();
     await shared.keyboard.press("Tab");
@@ -293,7 +299,7 @@ try {
     assert(await shared.getByRole("combobox", { name: "API", exact: true }).inputValue() === "inventory-restock", "Sandbox must open the selected API");
     await exerciseInventoryWrite(shared, financeCredential);
     await back.press("Enter");
-    await shared.waitForURL(url => url.hash === inventoryDocs);
+    await shared.waitForURL(url => url.pathname + url.search === inventoryDocs);
     await launch.waitFor();
     assert(await mcpTab.getAttribute("aria-selected") === "true", "Returning to a release must restore its documentation tab");
     assert(await launch.evaluate((el, top) => el === document.activeElement && Math.abs(el.getBoundingClientRect().top - top) < 3, originalTop), "Catalog must restore focus and scroll to the launch point");
@@ -304,7 +310,7 @@ try {
     await palette.getByRole("button", {name:/Inventory Restock.*dev/}).waitFor();
     await shared.keyboard.press("ArrowDown");
     await shared.keyboard.press("Enter");
-    await shared.waitForURL(url => url.hash === "#catalog?api=inventory-restock&env=dev&app=" + financeApp);
+    await shared.waitForURL(url => url.pathname + url.search === "/catalog?api=inventory-restock&env=dev&app=" + financeApp);
     await shared.keyboard.press("Control+k");
     await palette.getByRole("textbox").fill("inventory");
     assert(await palette.getByRole("button", {name:/Edit .* in Studio/}).count() === 0, "Viewer search must not offer a draft edit");
@@ -327,7 +333,7 @@ try {
   assert(await page.getByRole("button", { name: "Try in sandbox" }).count() === 0, "A pending application must see its request progress");
   await application.selectOption(financeApp);
   await page.getByRole("button", { name: "Try in sandbox" }).waitFor();
-  await page.goto(baseURL + "/#catalog?api=commerce-orders&env=dev&app=" + financeApp);
+  await page.goto(baseURL + "/catalog?api=commerce-orders&env=dev&app=" + financeApp);
   await page.getByRole("heading", { name: "Fields granted to " + financeApp }).waitFor();
   await page.getByRole("button", { name: "Try in sandbox" }).press("Enter");
   await page.locator("#sandbox-credential").fill(financeCredential);
@@ -341,7 +347,7 @@ try {
   await page.getByText("Trace · " + order.meta.traceId, { exact: true }).waitFor();
 
   // Grant one masked field in dev and exercise the saved scope through both data-plane entry points.
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await signOut(page);
   await page.fill('input[name="username"]', "admin");
   await page.fill('input[name="password"]', "demo");
   await page.click('button[type="submit"]');
@@ -397,7 +403,7 @@ try {
   assert(quota.status() === 429 && (await quota.json()).meta.mock === true && liveCalls === 0, "Contract fixtures must simulate quota without live calls");
   page.off("request", countLiveCall);
 
-  await page.goto(baseURL + "/#consumers?api=regional-orders&env=prod");
+  await page.goto(baseURL + "/consumers?api=regional-orders&env=prod");
   const failure = await clickForResponse("Run over MCP", "POST", "/mcp");
   const failedTool = (await failure.json()).result;
   assert(failure.status() === 200 && failedTool.isError && failedTool.traceId, "MCP tool failure must have a trace and a successful transport");
@@ -408,7 +414,7 @@ try {
   await traceRow.getByText("regional-orders", {exact:true}).waitFor();
   assert((await traceRow.innerText()).includes("BASTION_OBO_REQUIRED"), "Trace lookup must find the actual denied MCP call");
 
-  await page.goto(baseURL + "/#studio?api=customer-profiles&env=dev");
+  await page.goto(baseURL + "/studio?api=customer-profiles&env=dev");
   await page.getByRole("tab", {name:/^Releases/}).click();
   await page.getByRole("button", {name:"Promote to prod"}).click();
   await page.getByLabel("Production datasource").selectOption("demo-commerce");
@@ -422,7 +428,7 @@ try {
   await card.getByRole("button", {name:"Review impact", exact: true}).click();
   await card.getByRole("heading", {name:"Recent consumers (30 days)", exact: true}).waitFor();
 
-  await page.goto(baseURL + "/#my-apps?env=dev&app=demo-ai-assistant");
+  await page.goto(baseURL + "/my-apps?env=dev&app=demo-ai-assistant");
   const appGrant = page.locator("article").filter({hasText:"customer-profiles"});
   await appGrant.getByRole("button", {name:/customer-profiles/}).click();
   await appGrant.getByLabel("Requested expiry").fill(expiresLocal.replace(/^\d{4}/, String(new Date().getUTCFullYear() + 2)));
@@ -445,7 +451,7 @@ try {
   const created = await clickForResponse("Create and open draft", "POST", "/api/v1/apis");
   const generated = created.request().postDataJSON().definition;
   assert(generated.api.dataSource === "demo-commerce-dev" && generated.sql.includes('"order_no"') && generated.sql.includes(':f1_status'), "Generated draft must retain the datasource, columns, and bound filter");
-  await page.waitForURL(/#studio\?api=order-status-query&env=dev$/);
+  await page.waitForURL(/\/studio\?api=order-status-query&env=dev$/);
   await page.getByLabel("Request parameters (JSON object)").fill('{"f1_status":"paid"}');
   await page.getByRole("button", {name:"Debug Run", exact:true}).click();
   await page.getByText("ORD-2026-0101", {exact:true}).waitFor();
@@ -471,10 +477,10 @@ try {
   const reminder = "Confirm the customer email grant with the app owner";
   await page.getByLabel(/Review note/).fill(reminder);
   await clickForResponse("Remind owner", "POST", "/api/v1/grant-reviews");
-  await page.goto(baseURL + "/#my-apps?env=dev&app=demo-ai-assistant");
+  await page.goto(baseURL + "/my-apps?env=dev&app=demo-ai-assistant");
   await page.getByText(reminder, { exact: false }).waitFor();
 
-  await page.goto(baseURL + "/#observability");
+  await page.goto(baseURL + "/observability");
   await page.getByRole("button", { name: "Invocation trends" }).click();
   await environment.selectOption("dev");
   await page.getByLabel("Period").selectOption("30");
@@ -491,7 +497,7 @@ try {
   assert(trends.days?.length === 30 && trends.total?.calls >= 2 && Number.isInteger(trends.total.p95Ms),
     "The trend must include both real sandbox calls and every UTC day in the selected month");
 
-  await page.goto(baseURL + "/#studio?env=dev");
+  await page.goto(baseURL + "/studio?env=dev");
   await page.getByRole("button", { name: "New API", exact: true }).click();
   const workflowID = "orders-e2e-workflow";
   await page.getByLabel("API ID", { exact: true }).fill(workflowID);

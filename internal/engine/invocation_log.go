@@ -207,7 +207,7 @@ func (s *ExecutionService) runInvocationFlusher() {
 	}
 }
 
-func (s *ExecutionService) recordInvocation(consumerID, bindingID, apiID string, releaseNo int, env, channel, outcome, errorCode string, started time.Time, rowCount int, returnedFields []string, paramHash, traceID string) {
+func (s *ExecutionService) recordInvocation(consumerID, bindingID, apiID string, releaseNo int, env, channel, outcome, errorCode string, started time.Time, rowCount int, returnedFields []string, paramHash, traceID, agentSessionID string, responseBytes int64) {
 	if s.store == nil || apiID == "" || s.closed.Load() {
 		return
 	}
@@ -215,7 +215,7 @@ func (s *ExecutionService) recordInvocation(consumerID, bindingID, apiID string,
 	case s.invCh <- store.InvocationRecord{
 		CreatedAt: time.Now().UTC(), ID: ids.New("inv_", 8), ConsumerID: consumerID, BindingID: bindingID,
 		APIID: apiID, ReleaseNo: releaseNo, Environment: env, Channel: channel, Outcome: outcome, ErrorCode: errorCode,
-		DurationMs: int(time.Since(started).Milliseconds()), RowCount: rowCount, ReturnedFields: returnedFields, ParamHash: paramHash, TraceID: traceID,
+		DurationMs: int(time.Since(started).Milliseconds()), RowCount: rowCount, ResponseBytes: responseBytes, AgentSessionID: agentSessionID, ReturnedFields: returnedFields, ParamHash: paramHash, TraceID: traceID,
 	}:
 	default:
 		s.droppedInvs.Add(1)

@@ -22,8 +22,17 @@ const (
 type Config struct {
 	Mode, Role, ListenAddr, StoreDialect, StoreDSN, PGURL, PGSchema string
 	MasterKey, MasterKeyID, PreviousMasterKey, PreviousKeyID        string
+	KeyProvider                                                     string
+	VaultAddr, VaultToken, VaultNamespace, VaultTransitKey          string
+	VaultCiphertext, PreviousVaultCiphertext, VaultCACert           string
+	AWSRegion, AWSKMSKeyID, AWSKMSCiphertext, AWSKMSEndpoint        string
+	PreviousAWSKMSCiphertext                                        string
+	AWSAccessKeyID, AWSSecretAccessKey, AWSSessionToken             string
 	AuditHMACKey, ParamHashKey, ApprovalPolicyFile, AdrDir          string
-	DataPlaneURL, OTLPEndpoint, CORSOrigins                         string
+	DataPlaneURL, ControlPlaneURL, OTLPEndpoint, CORSOrigins        string
+	PublicBaseURL                                                   string
+	SMTPAddr, SMTPUsername, SMTPPassword, SMTPFrom                  string
+	NotifyEmails, NotifyEvents                                      []string
 	TLSCertFile, TLSKeyFile                                         string
 	InvocationRetentionDays                                         int
 	AuditCheckpointFile                                             string
@@ -33,6 +42,9 @@ type Config struct {
 	PythonTransformEnabled                                          bool
 	OIDCJWKSURL, OIDCIssuer, OIDCAudience                           string
 	OIDCDeptClaim, OIDCRegionClaim                                  string
+	OIDCClientID, OIDCClientSecret                                  string
+	OIDCAuthURL, OIDCTokenURL, OIDCRedirectURL, OIDCScopes          string
+	OIDCGroupClaim, OIDCGroupRoleMap                                string
 	AllowedHosts                                                    []string
 	AllowPrivateIP, AllowSelfApproval, TrustProxy                   bool
 	AllowEphemeralKeys                                              bool
@@ -47,9 +59,32 @@ func LoadFromEnv() Config {
 		StoreDSN: firstEnv("BASTION_STORE_DSN", "bastionsql-meta.db"), PGURL: os.Getenv("BASTION_PG_URL"), PGSchema: os.Getenv("BASTION_PG_SCHEMA"),
 		MasterKey: firstEnv("BASTION_MASTER_KEY", os.Getenv("BASTION_SECRET_KEY")), MasterKeyID: firstEnv("BASTION_MASTER_KEY_ID", "k1"),
 		PreviousMasterKey: os.Getenv("BASTION_PREVIOUS_MASTER_KEY"), PreviousKeyID: os.Getenv("BASTION_PREVIOUS_KEY_ID"),
-		AuditHMACKey: firstEnv("BASTION_AUDIT_HMAC_KEY", os.Getenv("BASTION_SECRET_KEY")), ParamHashKey: os.Getenv("BASTION_PARAM_HASH_KEY"),
+		KeyProvider:              strings.ToLower(firstEnv("BASTION_KEY_PROVIDER", "env")),
+		VaultAddr:                os.Getenv("BASTION_VAULT_ADDR"),
+		VaultToken:               os.Getenv("BASTION_VAULT_TOKEN"),
+		VaultNamespace:           os.Getenv("BASTION_VAULT_NAMESPACE"),
+		VaultTransitKey:          os.Getenv("BASTION_VAULT_TRANSIT_KEY"),
+		VaultCiphertext:          os.Getenv("BASTION_VAULT_CIPHERTEXT"),
+		PreviousVaultCiphertext:  os.Getenv("BASTION_VAULT_PREVIOUS_CIPHERTEXT"),
+		VaultCACert:              os.Getenv("BASTION_VAULT_CACERT"),
+		AWSRegion:                os.Getenv("BASTION_AWS_REGION"),
+		AWSKMSEndpoint:           os.Getenv("BASTION_AWS_KMS_ENDPOINT"),
+		AWSKMSKeyID:              os.Getenv("BASTION_AWS_KMS_KEY_ID"),
+		AWSKMSCiphertext:         os.Getenv("BASTION_AWS_KMS_CIPHERTEXT"),
+		PreviousAWSKMSCiphertext: os.Getenv("BASTION_AWS_KMS_PREVIOUS_CIPHERTEXT"),
+		AWSAccessKeyID:           os.Getenv("BASTION_AWS_ACCESS_KEY_ID"),
+		AWSSecretAccessKey:       os.Getenv("BASTION_AWS_SECRET_ACCESS_KEY"),
+		AWSSessionToken:          os.Getenv("BASTION_AWS_SESSION_TOKEN"),
+		AuditHMACKey:             firstEnv("BASTION_AUDIT_HMAC_KEY", os.Getenv("BASTION_SECRET_KEY")), ParamHashKey: os.Getenv("BASTION_PARAM_HASH_KEY"),
 		ApprovalPolicyFile: os.Getenv("BASTION_APPROVAL_POLICY_FILE"), AdrDir: os.Getenv("BASTION_ADR_DIR"),
-		DataPlaneURL: os.Getenv("BASTION_DATA_PLANE_URL"), OTLPEndpoint: os.Getenv("BASTION_OTLP_ENDPOINT"),
+		DataPlaneURL: os.Getenv("BASTION_DATA_PLANE_URL"), ControlPlaneURL: os.Getenv("BASTION_CONTROL_PLANE_URL"), OTLPEndpoint: os.Getenv("BASTION_OTLP_ENDPOINT"),
+		PublicBaseURL:           os.Getenv("BASTION_PUBLIC_BASE_URL"),
+		SMTPAddr:                os.Getenv("BASTION_SMTP_ADDR"),
+		SMTPUsername:            os.Getenv("BASTION_SMTP_USERNAME"),
+		SMTPPassword:            os.Getenv("BASTION_SMTP_PASSWORD"),
+		SMTPFrom:                os.Getenv("BASTION_SMTP_FROM"),
+		NotifyEmails:            text.SplitCSV(os.Getenv("BASTION_NOTIFY_EMAILS")),
+		NotifyEvents:            text.SplitCSV(firstEnv("BASTION_NOTIFY_EVENTS", "candidate.*,access_request.*,grant.expiring,write_ticket.*,rate_limit.*")),
 		CORSOrigins:             os.Getenv("BASTION_CORS_ORIGINS"),
 		TLSCertFile:             os.Getenv("BASTION_TLS_CERT_FILE"),
 		TLSKeyFile:              os.Getenv("BASTION_TLS_KEY_FILE"),
@@ -62,6 +97,10 @@ func LoadFromEnv() Config {
 		PythonTransformEnabled:  envBool("BASTION_PYTHON_TRANSFORM_ENABLED"),
 		OIDCJWKSURL:             os.Getenv("BASTION_OIDC_JWKS_URL"), OIDCIssuer: os.Getenv("BASTION_OIDC_ISSUER"), OIDCAudience: os.Getenv("BASTION_OIDC_AUDIENCE"),
 		OIDCDeptClaim: firstEnv("BASTION_OIDC_DEPT_CLAIM", "department"), OIDCRegionClaim: firstEnv("BASTION_OIDC_REGION_CLAIM", "region"),
+		OIDCClientID: os.Getenv("BASTION_OIDC_CLIENT_ID"), OIDCClientSecret: os.Getenv("BASTION_OIDC_CLIENT_SECRET"),
+		OIDCAuthURL: os.Getenv("BASTION_OIDC_AUTH_URL"), OIDCTokenURL: os.Getenv("BASTION_OIDC_TOKEN_URL"),
+		OIDCRedirectURL: os.Getenv("BASTION_OIDC_REDIRECT_URL"), OIDCScopes: firstEnv("BASTION_OIDC_SCOPES", "openid profile email"),
+		OIDCGroupClaim: firstEnv("BASTION_OIDC_GROUP_CLAIM", "groups"), OIDCGroupRoleMap: os.Getenv("BASTION_OIDC_GROUP_ROLE_MAP"),
 		AllowedHosts:   text.SplitCSV(os.Getenv("BASTION_ALLOWED_HOSTS")),
 		AllowPrivateIP: envBool("BASTION_ALLOW_PRIVATE_IP"), AllowSelfApproval: envBool("BASTION_ALLOW_SELF_APPROVAL"), TrustProxy: envBool("BASTION_TRUST_PROXY"), AllowEphemeralKeys: envBool("BASTION_ALLOW_EPHEMERAL_KEYS"),
 		BootstrapAdminUsername: firstEnv("BASTION_BOOTSTRAP_ADMIN_USERNAME", "admin"),

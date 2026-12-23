@@ -95,8 +95,12 @@ func quoteIdent(dialect, col string) (string, error) {
 	switch sqlast.NormalizeDialect(dialect) {
 	case "mysql":
 		return "`" + col + "`", nil
-	case "postgresql", "postgres", "sqlite":
+	case "postgresql", "sqlite", "clickhouse", "trino":
 		return `"` + col + `"`, nil
+	case "sqlserver":
+		return "[" + col + "]", nil
+	case "oracle":
+		return col, nil
 	default:
 		return "", berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported dialect %q for SQL identifier quoting", dialect))
 	}

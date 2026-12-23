@@ -1,10 +1,10 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import App from "../App";
 import type { SessionPayload } from "../api/client";
 import DeviceAuthCard from "../components/app/DeviceAuthCard";
-import { jsonResponse, renderWithQueryClient, requestMethod, stubFetch } from "./helpers";
+import { jsonResponse, requestMethod, stubFetch } from "./helpers";
+import { renderAppAt } from "./routerHelpers";
 
 const session: SessionPayload = {
   authenticated: true,
@@ -32,7 +32,7 @@ function mockShellApi(): void {
 describe("app shell", () => {
   it("shows short navigation labels and no decorative architecture copy", async () => {
     mockShellApi();
-    renderWithQueryClient(<App />);
+    renderAppAt("/");
 
     const nav = await screen.findByRole("navigation", { name: "Main navigation" }, { timeout: 5000 });
     for (const label of [
@@ -46,10 +46,10 @@ describe("app shell", () => {
       "Users & roles",
       "Activity & audit",
     ]) {
-      expect(within(nav).getByRole("button", { name: label })).toBeInTheDocument();
+      expect(within(nav).getByRole("link", { name: label })).toBeInTheDocument();
     }
     expect(
-      within(nav).queryByRole("button", {
+      within(nav).queryByRole("link", {
         name: /Observability & Audit|Users & RBAC|API Catalog & Docs|Consumers & Sandbox|API Studio|API Components/,
       })
     ).not.toBeInTheDocument();

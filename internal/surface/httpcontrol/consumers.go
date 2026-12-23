@@ -87,13 +87,19 @@ func (h *Handler) issueCredential(r *http.Request, actor *store.AccountRecord, b
 }
 
 func (h *Handler) upsertBinding(r *http.Request, actor *store.AccountRecord, body struct {
-	ID              string     `json:"id"`
-	ConsumerID      string     `json:"consumerId"`
-	APIID           string     `json:"apiId"`
-	Environment     string     `json:"environment"`
-	AllowedFields   []string   `json:"allowedFields"`
-	RateLimitPerMin int        `json:"rateLimitPerMin"`
-	ExpiresAt       *time.Time `json:"expiresAt"`
+	ID                  string     `json:"id"`
+	ConsumerID          string     `json:"consumerId"`
+	APIID               string     `json:"apiId"`
+	Environment         string     `json:"environment"`
+	AllowedFields       []string   `json:"allowedFields"`
+	RateLimitPerMin     int        `json:"rateLimitPerMin"`
+	DailyRequestQuota   int        `json:"dailyRequestQuota"`
+	MonthlyRequestQuota int        `json:"monthlyRequestQuota"`
+	MaxRowsPerRequest   int        `json:"maxRowsPerRequest"`
+	DailyRowBudget      int64      `json:"dailyRowBudget"`
+	MonthlyRowBudget    int64      `json:"monthlyRowBudget"`
+	DailyByteBudget     int64      `json:"dailyByteBudget"`
+	ExpiresAt           *time.Time `json:"expiresAt"`
 }) (any, error) {
 	if body.ConsumerID == "" || body.APIID == "" {
 		return nil, berr.New(berr.CodeValidationFailed, "consumerId and apiId are required")
@@ -102,7 +108,17 @@ func (h *Handler) upsertBinding(r *http.Request, actor *store.AccountRecord, bod
 	if rate <= 0 {
 		rate = store.DefaultBindingRateLimitPerMin
 	}
-	if err := h.store.UpsertBinding(r.Context(), store.AccessBindingRecord{ID: text.FirstNonEmpty(body.ID, ids.New("bind_", 6)), ConsumerID: body.ConsumerID, APIID: body.APIID, Environment: env, AllowedFields: body.AllowedFields, RateLimitPerMin: rate, ApprovedBy: actor.ID, ExpiresAt: body.ExpiresAt}); err != nil {
+	if body.DailyRequestQuota < 0 || body.MonthlyRequestQuota < 0 || body.MaxRowsPerRequest < 0 || body.DailyRowBudget < 0 || body.MonthlyRowBudget < 0 || body.DailyByteBudget < 0 {
+		return nil, berr.New(berr.CodeValidationFailed, "Quota values must be zero (unlimited) or positive")
+	}
+	if err := h.store.UpsertBinding(r.Context(), store.AccessBindingRecord{
+		ID: text.FirstNonEmpty(body.ID, ids.New("bind_", 6)), ConsumerID: body.ConsumerID, APIID: body.APIID, Environment: env,
+		AllowedFields: body.AllowedFields, RateLimitPerMin: rate,
+		DailyRequestQuota: body.DailyRequestQuota, MonthlyRequestQuota: body.MonthlyRequestQuota,
+		MaxRowsPerRequest: body.MaxRowsPerRequest, DailyRowBudget: body.DailyRowBudget,
+		MonthlyRowBudget: body.MonthlyRowBudget, DailyByteBudget: body.DailyByteBudget,
+		ApprovedBy: actor.ID, ExpiresAt: body.ExpiresAt,
+	}); err != nil {
 		return nil, err
 	}
 	if h.execSvc != nil {

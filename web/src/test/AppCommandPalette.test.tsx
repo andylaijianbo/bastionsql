@@ -1,9 +1,9 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import App from "../App";
 import type { SessionPayload } from "../api/client";
-import { jsonResponse, renderWithQueryClient, requestMethod, stubFetch } from "./helpers";
+import { jsonResponse, requestMethod, stubFetch } from "./helpers";
+import { renderAppAt } from "./routerHelpers";
 
 const session: SessionPayload = {
   authenticated: true,
@@ -52,7 +52,7 @@ describe("command palette keyboard behavior", () => {
   it("traps Tab focus in the dialog and closes on Escape with focus restored to the trigger", async () => {
     mockShellApi();
     const user = userEvent.setup();
-    renderWithQueryClient(<App />);
+    renderAppAt("/");
 
     const trigger = await screen.findByRole(
       "button",
@@ -103,10 +103,12 @@ it("cancels pending access queries before signing out", async () => {
     return jsonResponse({ items: [] });
   });
   const user = userEvent.setup();
-  renderWithQueryClient(<App />);
+  renderAppAt("/");
   try {
-    const buttons = await screen.findAllByRole("button", { name: "Sign out" });
-    await user.click(buttons[0]);
+    const triggers = await screen.findAllByRole("button", { name: "Administrator" });
+    await user.click(triggers[0]);
+    const signOut = await screen.findByRole("menuitem", { name: "Sign out" });
+    await user.click(signOut);
     await screen.findByRole("button", { name: "Sign in" });
     expect(cancelledAtLogout).toBe(true);
   } finally {

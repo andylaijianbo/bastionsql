@@ -1,6 +1,7 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Search } from "lucide-react";
+import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import type { APIListItem, PublishedAPIItem, ReleaseEnvironment } from "../../api/client";
 import type { SupportedLocale } from "../../i18n";
 import type { ThemeMode } from "../../theme";
@@ -21,6 +22,7 @@ interface CommandPaletteProps {
   onNavigate: (tab: TabId, apiId?: string, env?: ReleaseEnvironment) => void;
   onToggleTheme: () => void;
   onToggleLanguage: () => void;
+  focusTriggerRef?: RefObject<HTMLButtonElement | null>;
 }
 
 interface Command {
@@ -40,11 +42,12 @@ function parseCommand(input: string) {
 }
 
 export default function CommandPalette({
-  route, navItems, apis, editableApis, loading, queries, theme, locale, onClose, onNavigate, onToggleTheme, onToggleLanguage,
+  route, navItems, apis, editableApis, loading, queries, theme, locale, onClose, onNavigate, onToggleTheme, onToggleLanguage, focusTriggerRef,
 }: CommandPaletteProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const dialog = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const { action, term } = parseCommand(query);
   const env = route.env || "prod";
@@ -112,37 +115,51 @@ export default function CommandPalette({
   const empty = groups.every((group) => !group.commands.length);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-3 pt-[min(10vh,5rem)]" onClick={onClose}>
-      <div ref={dialog} role="dialog" aria-modal="true" aria-label={t("commandPalette.trigger")} onKeyDown={handleKeyDown}
-        className="flex max-h-[82dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl"
-        onClick={(event) => event.stopPropagation()}>
-        <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
-          <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-          <input ref={search} autoFocus value={query} onChange={(event) => setQuery(event.target.value)}
-            aria-label={t("commandPalette.trigger")} aria-describedby="command-usage" placeholder={t("commandPalette.placeholder")}
-            className="min-w-0 flex-1 bg-transparent p-1.5 text-sm text-[var(--text-primary)]" />
-          <button type="button" aria-label={t("common.close")} onClick={onClose}
-            className="rounded border border-[var(--border-subtle)] px-2 py-1 font-mono text-xs text-[var(--text-muted)]">Esc</button>
+    <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent
+        ref={contentRef}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          search.current?.focus();
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          focusTriggerRef?.current?.focus();
+        }}
+        showCloseButton={false}
+        aria-describedby={undefined}
+        className="top-[min(14vh,6rem)] max-w-lg translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-lg"
+      >
+        <DialogTitle className="sr-only">{t("commandPalette.trigger")}</DialogTitle>
+        <div ref={dialog} onKeyDown={handleKeyDown} className="flex max-h-[78dvh] flex-col">
+          <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+            <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <input ref={search} autoFocus value={query} onChange={(event) => setQuery(event.target.value)}
+              aria-label={t("commandPalette.trigger")} aria-describedby="command-usage" placeholder={t("commandPalette.placeholder")}
+              className="min-w-0 flex-1 bg-transparent p-1.5 text-sm text-foreground outline-none" />
+            <button type="button" aria-label={t("common.close")} onClick={onClose}
+              className="rounded border border-border px-2 py-1 font-mono text-xs text-muted-foreground">Esc</button>
+          </div>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2">
+            <QueryError queries={queries} />
+            {groups.filter((group) => group.commands.length).map((group) => (
+              <section key={group.title} aria-label={group.title}>
+                <h3 className="px-2 py-1 text-xs font-semibold text-muted-foreground">{group.title}</h3>
+                {group.commands.map((command) => (
+                  <button key={command.id} data-command type="button" onClick={command.run}
+                    className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-xs text-foreground hover:bg-accent focus-visible:bg-accent">
+                    <span className="flex min-w-0 items-center gap-2">{command.icon}<span className="break-words">{command.label}</span></span>
+                    {command.detail && <span className="max-w-[48%] truncate font-mono text-muted-foreground" title={command.detail}>{command.detail}</span>}
+                  </button>
+                ))}
+              </section>
+            ))}
+            {loading && <p role="status" className="px-2 py-1 text-xs">{t("common.loading")}</p>}
+            {empty && !loading && !queries.some((q) => q.isError) && <p role="status" className="px-2 py-3 text-xs">{t("commandPalette.noMatches")}</p>}
+          </div>
+          <p id="command-usage" className="border-t border-border px-3 py-2 text-xs text-muted-foreground">{t("interaction.commandsHint")}</p>
         </div>
-        <div className="min-h-0 space-y-3 overflow-y-auto p-2">
-          <QueryError queries={queries} />
-          {groups.filter((group) => group.commands.length).map((group) => (
-            <section key={group.title} aria-label={group.title}>
-              <h3 className="px-2 py-1 text-xs font-semibold text-[var(--text-muted)]">{group.title}</h3>
-              {group.commands.map((command) => (
-                <button key={command.id} data-command type="button" onClick={command.run}
-                  className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--accent-soft)]">
-                  <span className="flex min-w-0 items-center gap-2">{command.icon}<span className="break-words">{command.label}</span></span>
-                  {command.detail && <span className="max-w-[48%] truncate font-mono text-[var(--text-secondary)]" title={command.detail}>{command.detail}</span>}
-                </button>
-              ))}
-            </section>
-          ))}
-          {loading && <p role="status" className="px-2 py-1 text-xs">{t("common.loading")}</p>}
-          {empty && !loading && !queries.some((q) => q.isError) && <p role="status" className="px-2 py-3 text-xs">{t("commandPalette.noMatches")}</p>}
-        </div>
-        <p id="command-usage" className="border-t border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--text-secondary)]">{t("interaction.commandsHint")}</p>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

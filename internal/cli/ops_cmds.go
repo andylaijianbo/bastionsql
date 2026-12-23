@@ -30,7 +30,7 @@ func commandStoreConfig(cfg config.Config) config.Config {
 
 func openStoreFromConfig(ctx context.Context, cfg config.Config, assets app.Assets) (store.Store, *crypto.KeyRing, error) {
 	cfg = commandStoreConfig(cfg)
-	if err := cfg.EnsureEphemeralKeys(); err != nil {
+	if err := app.PrepareKeys(ctx, &cfg); err != nil {
 		return nil, nil, err
 	}
 	kr, err := app.MetadataKeyRing(cfg)

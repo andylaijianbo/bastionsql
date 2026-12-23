@@ -27,8 +27,8 @@ func (s *Store) RecordInvocationsBatch(ctx context.Context, batch []store.Invoca
 		return nil
 	}
 	now := s.timeArg(time.Now().UTC())
-	const cols = `INSERT INTO invocations (id, consumer_id, binding_id, api_id, release_no, environment, channel, outcome, error_code, duration_ms, row_count, returned_fields_json, param_hash, trace_id, created_at) VALUES `
-	rowTuple := `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ` + s.jsonCast("?") + `, ?, ?, ?)`
+	const cols = `INSERT INTO invocations (id, consumer_id, binding_id, api_id, release_no, environment, channel, outcome, error_code, duration_ms, row_count, response_bytes, agent_session_id, returned_fields_json, param_hash, trace_id, created_at) VALUES `
+	rowTuple := `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ` + s.jsonCast("?") + `, ?, ?, ?)`
 
 	execChunk := func(dbOrTx interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -36,7 +36,7 @@ func (s *Store) RecordInvocationsBatch(ctx context.Context, batch []store.Invoca
 		var sb strings.Builder
 		sb.Grow(len(cols) + len(chunk)*(len(rowTuple)+2))
 		sb.WriteString(cols)
-		args := make([]any, 0, len(chunk)*15)
+		args := make([]any, 0, len(chunk)*17)
 		for i, inv := range chunk {
 			if i > 0 {
 				sb.WriteByte(',')
@@ -50,7 +50,7 @@ func (s *Store) RecordInvocationsBatch(ctx context.Context, batch []store.Invoca
 			if !inv.CreatedAt.IsZero() {
 				created = s.timeArg(inv.CreatedAt)
 			}
-			args = append(args, inv.ID, nullStr(inv.ConsumerID), nullStr(inv.BindingID), inv.APIID, inv.ReleaseNo, environment.Default(inv.Environment), inv.Channel, inv.Outcome, nullStr(inv.ErrorCode), inv.DurationMs, inv.RowCount, fj, inv.ParamHash, inv.TraceID, created)
+			args = append(args, inv.ID, nullStr(inv.ConsumerID), nullStr(inv.BindingID), inv.APIID, inv.ReleaseNo, environment.Default(inv.Environment), inv.Channel, inv.Outcome, nullStr(inv.ErrorCode), inv.DurationMs, inv.RowCount, inv.ResponseBytes, inv.AgentSessionID, fj, inv.ParamHash, inv.TraceID, created)
 		}
 		_, err := dbOrTx.ExecContext(ctx, s.q(sb.String()+" ON CONFLICT(id) DO NOTHING"), args...)
 		return err
@@ -87,7 +87,7 @@ func (s *Store) ListRecentConsumers(ctx context.Context, apiID, env string, sinc
 }
 
 func (s *Store) ListInvocationsByTrace(ctx context.Context, traceID, apiID string, limit int) ([]store.InvocationRecord, error) {
-	q, args := `SELECT id, consumer_id, binding_id, api_id, release_no, environment, channel, outcome, error_code, duration_ms, row_count, `+s.textCast("returned_fields_json")+`, param_hash, trace_id, created_at FROM invocations`, []any(nil)
+	q, args := `SELECT id, consumer_id, binding_id, api_id, release_no, environment, channel, outcome, error_code, duration_ms, row_count, response_bytes, agent_session_id, `+s.textCast("returned_fields_json")+`, param_hash, trace_id, created_at FROM invocations`, []any(nil)
 	var filters []string
 	if apiID != "" {
 		filters, args = append(filters, "api_id = ?"), append(args, apiID)
@@ -107,7 +107,7 @@ func (s *Store) ListInvocationsByTrace(ctx context.Context, traceID, apiID strin
 		var consID, bindID, errCode sql.NullString
 		var fieldsStr string
 		var cAt flexTime
-		err := r.Scan(&inv.ID, &consID, &bindID, &inv.APIID, &inv.ReleaseNo, &inv.Environment, &inv.Channel, &inv.Outcome, &errCode, &inv.DurationMs, &inv.RowCount, &fieldsStr, &inv.ParamHash, &inv.TraceID, &cAt)
+		err := r.Scan(&inv.ID, &consID, &bindID, &inv.APIID, &inv.ReleaseNo, &inv.Environment, &inv.Channel, &inv.Outcome, &errCode, &inv.DurationMs, &inv.RowCount, &inv.ResponseBytes, &inv.AgentSessionID, &fieldsStr, &inv.ParamHash, &inv.TraceID, &cAt)
 		inv.ConsumerID, inv.BindingID, inv.ErrorCode, inv.CreatedAt = consID.String, bindID.String, errCode.String, cAt.T
 		_ = json.Unmarshal([]byte(fieldsStr), &inv.ReturnedFields)
 		return inv, err

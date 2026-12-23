@@ -1,14 +1,15 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { BookOpen, FileJson2, Shield, Terminal } from "lucide-react";
+import { BookOpen, Download, FileJson2, Shield, Terminal } from "lucide-react";
 import type { APIExecutionMeta, PublishedAPIItem } from "../../api/client";
-import { Badge, CopyButton, Panel, TabButton } from "../ui";
+import { Badge, CopyButton, Panel, TabButton, btnSecondaryCls } from "../ui";
 
 export type DocTab = "http" | "mcp" | "examples" | "openapi";
 
 interface CodeSnippets {
   curl: string;
   ts: string;
+  python: string;
   mcpRpc: string;
 }
 
@@ -22,6 +23,8 @@ interface CatalogDocumentationProps {
   codeSnippets: CodeSnippets;
   openApiData?: Record<string, unknown> | null;
   openApiFailed: boolean;
+  postmanUrl: string;
+  brunoUrl: string;
   onDocTabChange: (tab: DocTab) => void;
 }
 
@@ -35,6 +38,8 @@ export default function CatalogDocumentation({
   codeSnippets,
   openApiData,
   openApiFailed,
+  postmanUrl,
+  brunoUrl,
   onDocTabChange,
 }: CatalogDocumentationProps) {
   const { t } = useTranslation();
@@ -44,7 +49,7 @@ export default function CatalogDocumentation({
       <div
         role="tablist"
         aria-label={t("catalog.docChannelsLabel")}
-        className="flex w-fit max-w-full flex-nowrap gap-1.5 overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
+        className="flex w-fit max-w-full flex-nowrap gap-1 overflow-x-auto rounded-lg border border-border bg-muted/60 p-1"
       >
         {(
           [
@@ -231,6 +236,14 @@ export default function CatalogDocumentation({
               {codeSnippets.ts}
             </pre>
           </Panel>
+          <Panel
+            title="Python"
+            action={<CopyButton value={codeSnippets.python} />}
+          >
+            <pre className="whitespace-pre-wrap break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs leading-relaxed text-[var(--warning-fg)]">
+              {codeSnippets.python}
+            </pre>
+          </Panel>
         </div>
       )}
 
@@ -238,9 +251,19 @@ export default function CatalogDocumentation({
         <Panel
           title={t("catalog.tabOpenApi")}
           action={
-            openApiData && (
-              <CopyButton value={JSON.stringify(openApiData, null, 2)} />
-            )
+            <div className="flex flex-wrap items-center gap-2">
+              <a href={postmanUrl} download className={`${btnSecondaryCls} inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px]`}>
+                <Download className="h-3 w-3" />
+                {t("catalog.exportPostmanBtn")}
+              </a>
+              <a href={brunoUrl} download className={`${btnSecondaryCls} inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px]`}>
+                <Download className="h-3 w-3" />
+                {t("catalog.exportBrunoBtn")}
+              </a>
+              {openApiData && (
+                <CopyButton value={JSON.stringify(openApiData, null, 2)} />
+              )}
+            </div>
           }
         >
           <pre className="max-h-[420px] overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs text-[var(--accent-fg)]">

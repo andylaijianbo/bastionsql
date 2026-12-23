@@ -62,12 +62,12 @@ flowchart LR
   subgraph Data["Data Plane (--role=data | all)"]
     HTTP["HTTP /svc/* + /svc/_openapi"]
     MCPC["Consumer MCP /mcp (Progressive / Direct / Resources)"]
-    AST["SQL AST Firewall (go-pgquery WASM + TiDB Parser)"]
+    AST["SQL AST Firewall (go-pgquery WASM + TiDB + ClickHouse Parser)"]
     GRD["Guardrails (Masking, Keyset HMAC, OBO RowScope, 3-State Write Lease)"]
   end
 
   STORE[("Store: SQLite / PostgreSQL 16\n(AES-256-GCM KeyRing + HMAC Audit Chain)")]
-  DB[("Datasources: PG / MySQL / SQLite / HTTP\n(NetGuard IP Pinning + TLS/mTLS)")]
+  DB[("Datasources: PG / MySQL / StarRocks / Doris / ClickHouse / Trino / SQLite / HTTP\n(NetGuard IP Pinning + TLS/mTLS)")]
 
   UI --> CTRL --> GOV --> STORE
   MCPA --> GOV
@@ -113,13 +113,16 @@ curl -s "http://127.0.0.1:4174/svc/commerce/orders?env=prod&status=paid" \
 
 ## Core Capabilities
 
-- **True Single Binary (`<= 48 MB` target)**: Zero-CGO binary (`~42.6 MB` Linux/Windows) embedding React 19 UI (zero sourcemaps), SQL migrations, `config/approval-policy.yaml`, and ADR-0031 via `//go:embed`.
-- **SQL AST Firewall**: `:param` lexical scanner + bounded `wasilibs/go-pgquery` WASM pool + `tidb/pkg/parser` MySQL parser + 1024-entry LRU cache. Rejects multi-statements, locking clauses (`FOR UPDATE`), `SELECT ... INTO`, data-modifying CTEs, and side-effect functions (`pg_sleep`, `LOAD_FILE`).
+- **True Single Binary (`~65 MB`)**: Zero-CGO binary embedding React 19 UI (zero sourcemaps), SQL migrations, `config/approval-policy.yaml`, and ADR-0031 via `//go:embed`.
+- **SQL AST Firewall**: `:param` lexical scanner + bounded `wasilibs/go-pgquery` WASM pool + `tidb/pkg/parser` MySQL parser + ClickHouse grammar parser + 1024-entry LRU cache. Rejects multi-statements, locking clauses (`FOR UPDATE`), `SELECT ... INTO`, data-modifying CTEs, and side-effect functions (`pg_sleep`, `LOAD_FILE`). ClickHouse consumer SQL also rejects the `system` database, table functions (except bounded `numbers`/`zeros`/`ones`), `SETTINGS`, and `FORMAT`; Trino rejects `system.*` tables. Writes are supported for PostgreSQL, MySQL/MariaDB/TiDB, and SQLite; StarRocks, Doris, ClickHouse, and Trino are read-only.
 - **Dual-Plane Credential Isolation**:
   - Control Plane (`/api/v1/*`, `/mcp-author`) accepts human sessions + CSRF or `bsql_a_*` tokens, strictly rejecting `bsql_c_*`.
   - Data Plane (`/svc/*`, `/mcp`) accepts consumer `bsql_c_*` credentials only, strictly rejecting `bsql_a_*`.
 - **AI Authoring Without Self-Approval (`/mcp-author`)**: Exposes strictly 6 authoring tools (`list_datasources`, `introspect_schema`, `save_draft`, `debug_run`, `propose_candidate`, `run_acceptance`) and rejects `approve`/`activate`/`rollback` with `BASTION_FORBIDDEN`.
 - **Enterprise Guardrails**: Field masking (`Allowed`/`Masked`/`Denied` -> `BASTION_FIELD_DENIED`), OBO Row-Level Isolation (`X-Delegated-User-Token`), HMAC-signed Keyset pagination cursors, 3-state distributed write idempotency (`IN_FLIGHT`/`COMPLETED`/`UNCERTAIN`), NetGuard DNS-pinning SSRF protection, configurable CORS (`--cors-origins`), security headers (`nosniff`, `X-Frame-Options: DENY`), standard `X-RateLimit-*` + `X-Bastion-Trace-Id` headers, and TLS 1.2+/mTLS.
+- **Enterprise Access & Integrations**: OIDC authorization-code + PKCE browser login with IdP group→role mapping, MCP OAuth 2.1 (RFC 9728 protected-resource metadata, AS metadata, dynamic client registration, authorization code + PKCE, `client_credentials`) with binding-derived scopes, and declarative per-contract query filter/sort whitelists (`eq/ne/gt/gte/lt/lte/in/between/like/isnull/notnull`, `?amount_gte=100&sort=-created`).
+- **Governance Operations**: multi-window request quotas plus per-request row caps and daily/monthly row/byte budgets, per-consumer usage accounting (7/30-day error rate, P95, rows, bytes, denial reasons) with CSV export and anomaly alerts, Feishu/Slack/Teams/WeCom webhook cards and SMTP email fallback, 30/7/1-day expiry reminders, and Vault Transit / AWS KMS envelope key providers.
+- **Client SDKs & Exports**: zero-dependency TypeScript and Python SDKs (auth, `BASTION_*` errors, retry/`Retry-After`, keyset pagination), runnable cURL/TypeScript/Python/MCP catalog snippets, and one-click Postman v2.1 / Bruno collection exports with preconfigured bearer auth.
 - **Native GitOps & Developer CLI**: Local `~/.bastionsql/config.json` auth (`login` Device Flow / `--token`, `whoami`), offline `bastionsql api lint` & `api diff --exit-code` drift checks, `bastionsql init` scaffolding, reusable `component` profiles, RBAC `role`/`user`/`consumer` management, and shell `completion`.
 - **Tamper-Evident Operations**: Microsecond-canonical HMAC-SHA256 audit hash chain, AES-256-GCM KeyRing envelope rotation (`bastionsql key rotate`), lossless portable snapshots (`sync export/import` including components and custom roles), Prometheus `/metrics` with request latency histograms and plane breakdown, and W3C `traceparent` + async OTLP tracing.
 
@@ -132,7 +135,7 @@ curl -s "http://127.0.0.1:4174/svc/commerce/orders?env=prod&status=paid" \
 | **SQL-to-API + MCP Dual Plane** | Single `CapabilityIR` compiles HTTP + OpenAPI 3.1 + MCP | HTTP proxying only | GraphQL / REST only | Raw SQL execution |
 | **SQL AST Firewall (Zero CGO)** | Built-in PG WASM + MySQL parser (`~235 ns` cached) | N/A | Schema introspection only | Often unguarded LLM SQL |
 | **SoD & Human Approval Policy** | Native ADR-0031 risk engine + edit locks + access queue | External CI/CD plugins | None / external | None |
-| **Footprint** | Single static binary (`<= 48 MB`), embedded SQLite | LuaJIT/Nginx + etcd/PG + plugins | Haskell/Rust + PG required | Node/Python runtime |
+| **Footprint** | Single static binary (`~65 MB`), embedded SQLite | LuaJIT/Nginx + etcd/PG + plugins | Haskell/Rust + PG required | Node/Python runtime |
 
 **Deliberate Trade-Offs (What BastionSQL Excludes on Purpose):**
 - **No arbitrary L4/L7 proxy routing or WAF plugin runtime**: BastionSQL focuses strictly on governed database capabilities, parameterized HTTP upstreams, and AI agent MCP tools; put Envoy/Nginx in front for edge WAF/SSL termination if desired.
@@ -214,6 +217,8 @@ Observed on Windows/amd64 (`Intel Core i5-6300HQ`, 4 cores, `CGO_ENABLED=0 go te
 - **Docker Compose**: [deploy/docker-compose.demo.yml](./deploy/docker-compose.demo.yml), [deploy/docker-compose.yml](./deploy/docker-compose.yml), [deploy/docker-compose.split.yml](./deploy/docker-compose.split.yml)
 - **Helm Chart**: [deploy/helm/bastionsql/](./deploy/helm/bastionsql/Chart.yaml)
 - **MCP & OBO Guide**: [docs/guides/mcp-and-obo-integration.md](./docs/guides/mcp-and-obo-integration.md)
+- **Enterprise Integration Guide**: [docs/guides/enterprise-integration.md](./docs/guides/enterprise-integration.md) (OIDC, MCP OAuth 2.1, query filters, notifications, Vault/KMS, quotas, usage, SDKs)
+- **Consumer SDKs**: [sdk/README.md](./sdk/README.md)
 
 ---
 

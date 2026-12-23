@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Data sources add SQL Server (`go-mssqldb`) and Oracle (`go-ora`) as read-only
+  connectors; Hive is documented as reached through Trino. The dialect layer
+  now distinguishes SQL Server/Oracle quoting and placeholder styles.
+- Browser SSO: OIDC authorization code + PKCE login with discovery, nonce/state,
+  deterministic accounts and IdP group-to-role mapping (`BASTION_OIDC_*`).
+- MCP OAuth 2.1: protected-resource and authorization-server metadata, dynamic
+  client registration, authorization code + PKCE and `client_credentials`,
+  stateless HMAC-signed `bsql_o_*` tokens, binding-derived scopes enforced on
+  HTTP and MCP, and `WWW-Authenticate` challenges. Data-plane-only nodes serve
+  the discovery documents using `BASTION_CONTROL_PLANE_URL`.
+- Declarative query whitelists: contracts can declare filterable columns,
+  operators and sort keys (`api.query`); values are bound as parameters and
+  masked/denied columns are rejected. Studio Settings edits the whitelist and
+  OpenAPI/MCP schemas expose it.
+- Notifications: Feishu/Slack/Teams/WeCom webhook payloads are rendered from
+  curated event metadata; SMTP email fallback; expiry reminders at 30/7/1 days
+  are idempotent; usage anomaly rules publish `usage.anomaly` events.
+- External key providers: Vault Transit and AWS KMS (SigV4, explicit
+  credentials or EC2 instance role) resolve the data key at startup, fail
+  closed when unavailable, support previous-key rotation and audit the loaded
+  key version.
+- Quotas and usage: bindings accept daily/monthly request quotas, a per-request
+  row cap and daily/monthly row and byte budgets with `Retry-After` and quota
+  window headers; invocations record response bytes and agent session IDs;
+  `GET /api/v1/usage/consumers` returns per-consumer 7/30-day usage and CSV;
+  the Workbench Activity page adds a usage-by-consumer panel.
+- Client SDKs: zero-dependency TypeScript and Python clients with auth, typed
+  `BASTION_*` errors, retry/`Retry-After`, keyset pagination and rate-limit
+  metadata. Catalog snippets add Python and error handling; OpenAPI tab exports
+  Postman v2.1 collections and Bruno collection zips with bearer auth preset.
+
+- Datasource connectors add StarRocks, Doris, ClickHouse and Trino. The first
+  two use the MySQL wire protocol and default to port 9030; ClickHouse uses its
+  own grammar parser and Trino uses the PostgreSQL-compatible analyzer with
+  `?` placeholders. All four are read-only for now. ClickHouse consumer SQL
+  rejects the `system` database, table functions, `SETTINGS` and `FORMAT`;
+  Trino rejects `system.*` tables.
 - Full audit checks update the Workbench verification status independently of missing evidence. The control API documents both results.
 - Candidate impact reports flag incomplete invocation history. The overview translates denied calls consistently with the activity view.
 - Invocation refreshes honor cancellation and a two-second deadline. Webhook queue overflows increment a Prometheus counter and emit rate-limited warnings.

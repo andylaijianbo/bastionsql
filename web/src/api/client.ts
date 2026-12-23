@@ -209,6 +209,10 @@ export interface APIDefinitionPayload {
     dataSource?: string;
     limits?: { timeoutMs?: number; maxRows?: number; batchThreshold?: number };
     pagination?: { mode: string; defaultPageSize?: number; maxPageSize?: number; orderBy?: { column: string; direction: string }[] };
+    query?: {
+      filters?: { name: string; column: string; type?: string; operators?: string[]; enum?: string[]; maxValues?: number }[];
+      sort?: { param?: string; columns: Record<string, string>; default?: string; maxKeys?: number };
+    };
     cache?: { enabled: boolean; ttlSeconds?: number; maxEntries?: number };
     deprecated?: boolean;
     sunsetAt?: string;
@@ -463,6 +467,12 @@ export interface AccessBindingItem {
   environment: string;
   allowedFields: string[];
   rateLimitPerMin: number;
+  dailyRequestQuota?: number;
+  monthlyRequestQuota?: number;
+  maxRowsPerRequest?: number;
+  dailyRowBudget?: number;
+  monthlyRowBudget?: number;
+  dailyByteBudget?: number;
   approvedBy: string;
   revokedAt?: string;
   expiresAt?: string;
@@ -693,7 +703,12 @@ export const api = {
     ),
 
   listBindings: () => apiFetch<{ items: AccessBindingItem[] }>("/api/v1/bindings"),
-  upsertBinding: (payload: { consumerId: string; apiId: string; environment: string; allowedFields?: string[]; rateLimitPerMin?: number; expiresAt?: string }) =>
+  upsertBinding: (payload: {
+    consumerId: string; apiId: string; environment: string; allowedFields?: string[];
+    rateLimitPerMin?: number; dailyRequestQuota?: number; monthlyRequestQuota?: number;
+    maxRowsPerRequest?: number; dailyRowBudget?: number; monthlyRowBudget?: number; dailyByteBudget?: number;
+    expiresAt?: string;
+  }) =>
     apiFetch<AccessBindingItem>("/api/v1/bindings", { method: "POST", body: JSON.stringify(payload) }),
 
   listMyApps: (env: ReleaseEnvironment) =>

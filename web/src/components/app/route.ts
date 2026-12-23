@@ -1,6 +1,6 @@
 import { isReleaseEnvironment, type ReleaseEnvironment } from "../../api/client";
 
-const tabs = ["overview", "catalog", "studio", "components", "governance", "datasources", "consumers", "my-apps", "iam", "observability"] as const;
+export const tabs = ["overview", "catalog", "studio", "components", "governance", "datasources", "consumers", "my-apps", "iam", "observability"] as const;
 export type TabId = typeof tabs[number];
 
 export interface WorkbenchRoute {
@@ -13,18 +13,46 @@ export interface WorkbenchRoute {
   task?: "sandbox" | "manage";
 }
 
-export function readRoute(hash: string): WorkbenchRoute {
-  const [name, query] = hash.replace(/^#\/?/, "").split("?", 2);
-  const tab = tabs.find((item) => item === name) ?? "overview";
-  const params = new URLSearchParams(query);
-  const rawEnv = params.get("env");
-  const env = isReleaseEnvironment(rawEnv) ? rawEnv : undefined;
-  const task = params.get("task");
-  return { tab, env, task: tab === "consumers" && (task === "sandbox" || task === "manage") ? task : undefined, apiId: params.get("api") || undefined, version: params.get("version") || undefined,
-    trace: params.get("trace") || undefined, app: params.get("app") || undefined };
+/** Route search parameters as they appear in the URL and in TanStack Router's `validateSearch`. */
+export interface WorkbenchSearch {
+  env?: ReleaseEnvironment;
+  api?: string;
+  version?: string;
+  trace?: string;
+  app?: string;
+  task?: "sandbox" | "manage";
 }
 
-export function routeHash(route: WorkbenchRoute) {
+export function parseRouteSearch(raw: Record<string, unknown> | WorkbenchSearch, tab?: TabId): WorkbenchSearch {
+  // TanStack Router's JSON query parser keeps numeric-looking values as
+  // numbers when it validates, but stringifies them on the next read; drop
+  // the originals and always return plain strings.
+  return buildRouteSearch(raw, tab);
+}
+
+function buildRouteSearch(raw: Record<string, unknown> | WorkbenchSearch, tab?: TabId): WorkbenchSearch {
+  const source = raw as Record<string, unknown>;
+  // TanStack Router parses numeric query values as numbers (`version=1`), so
+  // accept both strings and numbers and normalize them back to strings.
+  const str = (key: string) => {
+    const value = source[key];
+    if (typeof value === "string") return value === "" ? undefined : value;
+    if (typeof value === "number") return String(value);
+    return undefined;
+  };
+  const env = typeof source.env === "string" && isReleaseEnvironment(source.env) ? source.env : undefined;
+  const task = source.task === "sandbox" || source.task === "manage" ? source.task : undefined;
+  return {
+    env,
+    api: str("api"),
+    version: str("version"),
+    trace: str("trace"),
+    app: str("app"),
+    task: tab === "consumers" || tab === undefined ? task : undefined,
+  };
+}
+
+export function searchFromRoute(route: WorkbenchRoute): WorkbenchSearch {
   const query = new URLSearchParams();
   if (route.apiId) query.set("api", route.apiId);
   if (route.env) query.set("env", route.env);
@@ -32,5 +60,53 @@ export function routeHash(route: WorkbenchRoute) {
   if (route.trace) query.set("trace", route.trace);
   if (route.app) query.set("app", route.app);
   if (route.task) query.set("task", route.task);
-  return `#${route.tab}${query.size ? "?" + query : ""}`;
+  return buildRouteSearch(Object.fromEntries(query), route.tab);
+}
+
+export function routeFromLocation(pathname: string, search: WorkbenchSearch): WorkbenchRoute {
+  const name = pathname.replace(/^\/+|\/+$/g, "").split("/")[0] || "overview";
+  const tab = tabs.find((item) => item === name) ?? "overview";
+  const parsed = parseRouteSearch(search, tab);
+  return {
+    tab,
+    env: parsed.env,
+    apiId: parsed.api,
+    version: parsed.version,
+    trace: parsed.trace,
+    app: parsed.app,
+    task: parsed.task,
+  };
+}
+
+/** Path plus query string for a workbench route, e.g. `/catalog?api=orders&env=prod`. */
+export function routePath(route: WorkbenchRoute): string {
+  const query = new URLSearchParams();
+  if (route.apiId) query.set("api", route.apiId);
+  if (route.env) query.set("env", route.env);
+  if (route.version) query.set("version", route.version);
+  if (route.trace) query.set("trace", route.trace);
+  if (route.app) query.set("app", route.app);
+  if (route.task) query.set("task", route.task);
+  return `/${route.tab}${query.size ? "?" + query : ""}`;
+}
+
+/** Link target for a workbench route. */
+export function routeHref(route: WorkbenchRoute): string {
+  return routePath(route);
+}
+
+export function tabPath(tab: TabId) {
+  return `/${tab}` as const;
+}
+
+/**
+ * Legacy bookmarks used hash routes (`#catalog?api=orders`). The app shell
+ * rewrites them to the matching path on first load.
+ */
+export function legacyHashPath(hash: string): string | null {
+  const raw = hash.replace(/^#\/?/, "");
+  if (!raw) return null;
+  const [name, query] = raw.split("?", 2);
+  if (!tabs.includes(name as TabId)) return null;
+  return `/${name}${query ? "?" + query : ""}`;
 }

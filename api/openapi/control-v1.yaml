@@ -790,6 +790,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SessionResponse'
+  /auth/oidc/config:
+    get:
+      tags: [Auth]
+      security: []
+      summary: Report whether browser OIDC login is configured
+      responses:
+        '200':
+          description: OIDC login availability
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, loginUrl]
+                properties:
+                  enabled: { type: boolean }
+                  loginUrl: { type: string }
+  /auth/oidc/start:
+    get:
+      tags: [Auth]
+      security: []
+      summary: Start OIDC authorization-code login with PKCE
+      responses:
+        '302':
+          description: Redirect to the identity provider
+        '404':
+          description: OIDC login is not configured
+  /auth/oidc/callback:
+    get:
+      tags: [Auth]
+      security: []
+      summary: Complete OIDC authorization-code login and create a session
+      parameters:
+        - { name: code, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string } }
+      responses:
+        '302':
+          description: Redirect to the workbench or login page with an error
   /auth/device/start:
     post:
       tags: [Auth]
@@ -1163,6 +1201,56 @@ paths:
                   days: { type: array, items: { $ref: '#/components/schemas/TrendPoint' } }
                   total: { $ref: '#/components/schemas/TrendPoint' }
                   denials: { type: object, additionalProperties: { type: integer } }
+  /api/v1/usage/consumers:
+    get:
+      tags: [Observability]
+      summary: Aggregate per-consumer requests, error rate, P95, rows and bytes for a 7- or 30-day window
+      description: Requires api:approve, iam:manage or api:edit. Set format=csv to download the same report as CSV. Authoring and smoke calls are excluded. Anomalies compare the window with the preceding equal-length window.
+      parameters:
+        - { name: env, in: query, schema: { type: string, enum: [dev, test, prod], default: prod } }
+        - { name: days, in: query, schema: { type: integer, enum: [7, 30], default: 7 } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
+      responses:
+        '200':
+          description: Consumer usage rows (JSON) or the CSV export.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, days, items]
+                properties:
+                  environment: { type: string }
+                  days: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        consumerId: { type: string }
+                        consumerName: { type: string }
+                        team: { type: string }
+                        requests: { type: integer }
+                        allowed: { type: integer }
+                        denied: { type: integer }
+                        errors: { type: integer }
+                        errorRate: { type: number }
+                        p95Ms: { type: integer }
+                        rows: { type: integer }
+                        bytes: { type: integer }
+                        agentCalls: { type: integer }
+                        denials: { type: object, additionalProperties: { type: integer } }
+                        channels: { type: object, additionalProperties: { type: integer } }
+                  anomalies:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        consumerId: { type: string }
+                        rule: { type: string }
+                        severity: { type: string }
+                        message: { type: string }
+            text/csv:
+              schema: { type: string }
   /api/v1/apis/{id}/promotions:
     post:
       tags: [Candidates]
@@ -2122,6 +2210,32 @@ paths:
       responses:
         '200':
           description: OpenAPI 3.1 JSON document
+  /api/v1/catalog/export:
+    get:
+      tags: [APIs]
+      summary: Export the catalog as a Postman v2.1 collection or a Bruno collection zip
+      description: Requires api:read. The exported collection carries collection-level bearer auth and baseUrl/token variables, so no manual authentication setup is needed after import.
+      parameters:
+        - name: format
+          in: query
+          schema: { type: string, enum: [postman, bruno], default: postman }
+        - name: apiId
+          in: query
+          schema: { type: string }
+        - name: env
+          in: query
+          schema: { type: string }
+        - name: version
+          in: query
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Postman collection JSON or Bruno collection zip archive
+          content:
+            application/json:
+              schema: { type: object }
+            application/zip:
+              schema: { type: string, format: binary }
   /api/v1/access-requests:
     get:
       tags: [Consumers]

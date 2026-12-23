@@ -404,3 +404,73 @@ func (h *Handler) handleCatalogOpenAPI(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(raw)
 }
+
+func (h *Handler) handleCatalogExport(w http.ResponseWriter, r *http.Request) {
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "" {
+		format = "postman"
+	}
+	if err := contract.ValidateExportFormat(format); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	var releases []store.ReleaseRecord
+	var err error
+	if r.URL.Query().Has("version") {
+		rel, vErr := h.catalogVersion(r)
+		if vErr != nil {
+			httpx.WriteError(w, r, vErr)
+			return
+		}
+		releases = []store.ReleaseRecord{*rel}
+	} else {
+		releases, err = h.store.ListActiveReleases(r.Context())
+	}
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	qAPI, qEnv := strings.TrimSpace(r.URL.Query().Get("apiId")), strings.TrimSpace(r.URL.Query().Get("env"))
+	contracts := make([]contract.EffectiveContract, 0, len(releases))
+	for _, rel := range releases {
+		if (qAPI != "" && rel.APIID != qAPI) || (qEnv != "" && rel.Environment != qEnv) {
+			continue
+		}
+		_, ir, cErr := contract.CompileStored(rel.APIID, rel.DefinitionJSON)
+		if cErr != nil {
+			continue
+		}
+		contracts = append(contracts, contract.ProjectEffectiveFields(ir, rel.Environment, nil, store.DefaultBindingRateLimitPerMin))
+	}
+	baseURL := ""
+	if h.sysInfo != nil {
+		baseURL = strings.TrimRight(strings.TrimSpace(h.sysInfo.DataPlaneURL()), "/")
+	}
+	if baseURL == "" {
+		scheme := "http"
+		if r.TLS != nil || (h.trustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
+			scheme = "https"
+		}
+		baseURL = scheme + "://" + r.Host
+	}
+	var raw []byte
+	ext, contentType := "json", "application/json; charset=utf-8"
+	if format == "bruno" {
+		raw, err = contract.BuildBrunoCollection(baseURL, contracts)
+		ext, contentType = "zip", "application/zip"
+	} else {
+		raw, err = contract.BuildPostmanCollection(baseURL, contracts)
+	}
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	name := qEnv
+	if name == "" {
+		name = "all"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"bastionsql-%s-%s.%s\"", format, name, ext))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
+}

@@ -36,7 +36,7 @@ export function invokeSchema(apiId: string, release: PublishedAPIItem | undefine
 
 /** curl, fetch and MCP examples that call the released API with sample parameters. */
 export function invokeSnippets(apiId: string, release: PublishedAPIItem | undefined, base: string, params: Record<string, unknown>) {
-  if (!release) return { curl: "", ts: "", mcpRpc: "" };
+  if (!release) return { curl: "", ts: "", python: "", mcpRpc: "" };
   const meta = release.contract.api;
   const request = releaseRequest(release, params);
   const method = request.method;
@@ -50,8 +50,18 @@ export function invokeSnippets(apiId: string, release: PublishedAPIItem | undefi
     meta.agentic?.oboEnabled ? `\n    "X-Delegated-User-Token": process.env.BASTION_USER_OBO_TOKEN ?? "",` : ""
   }${meta.kind === "sql-write" ? `\n    "Idempotency-Key": crypto.randomUUID(),` : ""}${
     request.body ? `\n    "Content-Type": "application/json",` : ""
-  }\n  },${request.body ? `\n  body: ${JSON.stringify(request.body)},` : ""}\n});\nconst payload = await res.json();`;
+  }\n  },${request.body ? `\n  body: ${JSON.stringify(request.body)},` : ""}\n});\nif (!res.ok) {\n  const { error } = await res.json().catch(() => ({ error: {} }));\n  console.error(res.status, error.code, error.message, error.details, res.headers.get("Retry-After"));\n  process.exit(1);\n}\nconst payload = await res.json();\nconsole.log(payload.data, payload.meta);`;
+
+  const pyHeaders = [
+    `"Accept": "application/json"`,
+    `"Authorization": \`Bearer \${os.environ["BASTION_CONSUMER_TOKEN"]}\``,
+    ...(meta.agentic?.oboEnabled ? [`"X-Delegated-User-Token": os.environ.get("BASTION_USER_OBO_TOKEN", "")`] : []),
+    ...(meta.kind === "sql-write" ? [`"Idempotency-Key": str(uuid.uuid4())`] : []),
+    ...(request.body ? [`"Content-Type": "application/json"`] : []),
+  ].join(",\n    ");
+  const pyBody = request.body ? `,\n    data=json.dumps(${request.body}).encode("utf-8")` : "";
+  const python = `import json, os, sys, urllib.error, urllib.request${meta.kind === "sql-write" ? ", uuid" : ""}\n\nreq = urllib.request.Request(\n    ${JSON.stringify(sampleUrl)},\n    method="${method}",\n    headers={\n    ${pyHeaders},\n    }${pyBody},\n)\ntry:\n    with urllib.request.urlopen(req) as res:\n        payload = json.loads(res.read())\n        print(payload["data"], payload["meta"])\nexcept urllib.error.HTTPError as err:\n    body = json.loads(err.read() or b"{}")\n    error = body.get("error", {})\n    print(err.code, error.get("code"), error.get("message"), error.get("details"), err.headers.get("Retry-After"), file=sys.stderr)\n    sys.exit(1)`;
 
   const mcpRpc = JSON.stringify(mcpInvokeCall({ apiId, params }), null, 2);
-  return { curl, ts, mcpRpc };
+  return { curl, ts, python, mcpRpc };
 }

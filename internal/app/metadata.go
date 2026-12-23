@@ -3,12 +3,15 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"strings"
 
 	"github.com/bastionsql/bastionsql/internal/config"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/crypto"
+	"github.com/bastionsql/bastionsql/internal/store/crypto/kms"
 	"github.com/bastionsql/bastionsql/internal/store/postgres"
 	"github.com/bastionsql/bastionsql/internal/store/sqlite"
 )
@@ -18,6 +21,35 @@ type MetadataStore interface {
 	store.Store
 	DB() *sql.DB
 	MigrationStatus() store.MigrationStatus
+}
+
+// PrepareKeys resolves the configured key provider, installs the resulting
+// data key in cfg, and derives the audit and parameter-hash subkeys. External
+// providers are contacted here, so an unavailable Vault or KMS fails startup
+// before the store is opened.
+func PrepareKeys(ctx context.Context, cfg *config.Config) error {
+	provider := strings.ToLower(strings.TrimSpace(cfg.KeyProvider))
+	if provider != "" && provider != "env" && provider != "environment" {
+		mat, err := kms.Resolve(ctx, kms.Options{
+			Provider: provider, KeyID: cfg.MasterKeyID, PreviousKeyID: cfg.PreviousKeyID,
+			VaultAddr: cfg.VaultAddr, VaultToken: cfg.VaultToken, VaultNamespace: cfg.VaultNamespace,
+			VaultTransitKey: cfg.VaultTransitKey, VaultCiphertext: cfg.VaultCiphertext,
+			PreviousVaultCipher: cfg.PreviousVaultCiphertext, VaultCACert: cfg.VaultCACert,
+			AWSRegion: cfg.AWSRegion, AWSEndpoint: cfg.AWSKMSEndpoint,
+			AWSKeyID: cfg.AWSKMSKeyID, AWSCiphertext: cfg.AWSKMSCiphertext,
+			PreviousAWSCiphertext: cfg.PreviousAWSKMSCiphertext,
+			AWSAccessKeyID:        cfg.AWSAccessKeyID, AWSSecretAccessKey: cfg.AWSSecretAccessKey, AWSSessionToken: cfg.AWSSessionToken,
+		})
+		if err != nil {
+			return fmt.Errorf("resolve %s key: %w", provider, err)
+		}
+		cfg.MasterKey, cfg.MasterKeyID = hex.EncodeToString(mat.Active), mat.ActiveID
+		cfg.PreviousMasterKey, cfg.PreviousKeyID = "", ""
+		if len(mat.Previous) > 0 {
+			cfg.PreviousMasterKey, cfg.PreviousKeyID = hex.EncodeToString(mat.Previous), mat.PreviousID
+		}
+	}
+	return cfg.EnsureEphemeralKeys()
 }
 
 // MetadataKeyRing loads the active and optional previous keys after key derivation.

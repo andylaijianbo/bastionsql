@@ -6,7 +6,7 @@ import { mcpInvokeCall, releaseRef, releaseRequest, sampleParameters } from "../
 import { ActionButton, Badge, CopyButton, Panel, btnSecondaryCls, inputCls, selectCls } from "../ui";
 
 import { traceIdFromResponse } from "../../api/trace";
-import { routeHash } from "../app/route";
+import { routeHref } from "../app/route";
 import { observabilityReadPermissions, usePermissions } from "../permissions";
 import SandboxCaseForm, { type RunExample } from "./SandboxCaseForm";
 import SandboxMock from "./SandboxMock";
@@ -204,7 +204,7 @@ function InvocationForm({ release, dataPlaneBase, token, obo, application }: {
           <span className="tabular-nums text-[var(--text-secondary)]">{status.code !== undefined && `HTTP ${status.code} · `}{status.ms} ms</span>
           {status.trace && <code className="font-mono text-[var(--text-muted)]">{t("common.trace", { id: status.trace })}</code>}
           {status.trace && canAny(...observabilityReadPermissions) &&
-            <a className={btnSecondaryCls} href={routeHash({tab:"observability",trace:status.trace})}>{t("sandbox.viewTrace")}</a>}
+            <a className={btnSecondaryCls} href={routeHref({tab:"observability",trace:status.trace})}>{t("sandbox.viewTrace")}</a>}
           {output && <CopyButton value={output} />}
         </div>
       )}

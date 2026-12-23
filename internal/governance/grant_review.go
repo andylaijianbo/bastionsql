@@ -3,6 +3,7 @@ package governance
 import (
 	"context"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -170,13 +171,23 @@ func (s *Service) NotifyExpiringGrants(ctx context.Context, now time.Time) error
 		return err
 	}
 	for _, b := range grants {
-		if !b.ActiveAt(now) || !grantExpiring(b, now) {
+		if !b.ActiveAt(now) || b.ExpiresAt == nil || !b.ExpiresAt.After(now) {
+			continue
+		}
+		windowDays := expiryReminderWindow(b, now)
+		if windowDays == 0 {
 			continue
 		}
 		expiry := b.ExpiresAt.UTC().Format(time.RFC3339Nano)
-		id := "expiry_" + hash.SHA256Hex([]byte(b.ID+"|"+expiry))
-		if _, err := s.store.CreateGrantNotice(ctx, store.GrantNotice{ID: id, BindingID: b.ID, ConsumerID: b.ConsumerID, APIID: b.APIID, Environment: b.Environment, Message: expiry, Actor: "system"}); err != nil {
+		id := "expiry_" + hash.SHA256Hex([]byte(b.ID+"|"+expiry+"|"+strconv.Itoa(windowDays)))
+		created, err := s.store.CreateGrantNotice(ctx, store.GrantNotice{ID: id, BindingID: b.ID, ConsumerID: b.ConsumerID, APIID: b.APIID, Environment: b.Environment, Message: expiry, Actor: "system"})
+		if err != nil {
 			return err
+		}
+		if created {
+			s.publish(ctx, "grant.expiring", b.APIID, b.Environment, map[string]any{
+				"bindingId": b.ID, "consumerId": b.ConsumerID, "expiresAt": expiry, "windowDays": windowDays,
+			})
 		}
 	}
 	return nil
@@ -185,4 +196,19 @@ func (s *Service) NotifyExpiringGrants(ctx context.Context, now time.Time) error
 // grantExpiring reports whether the grant expires within the notice window.
 func grantExpiring(b store.AccessBindingRecord, now time.Time) bool {
 	return b.ExpiresAt != nil && !b.ExpiresAt.After(now.AddDate(0, 0, GrantExpiryNoticeDays))
+}
+
+// expiryReminderWindow returns the tightest reminder window (30, 7 or 1 day)
+// the grant has entered, or 0 when no reminder is due. One notice is created
+// per window, so a daily run delivers each reminder exactly once.
+func expiryReminderWindow(b store.AccessBindingRecord, now time.Time) int {
+	if b.ExpiresAt == nil || !b.ExpiresAt.After(now) {
+		return 0
+	}
+	for _, days := range []int{1, 7, 30} {
+		if !b.ExpiresAt.After(now.AddDate(0, 0, days)) {
+			return days
+		}
+	}
+	return 0
 }

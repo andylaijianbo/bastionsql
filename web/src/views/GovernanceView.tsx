@@ -55,7 +55,13 @@ export default function GovernanceView() {
   const { canAny } = usePermissions();
   const canReviewBatches = canAny("api:propose", "api:approve", "api:activate");
   const canReviewGrants = canAny("api:approve", "consumer:manage");
-  const [tab, setTab] = useState<GovernanceTab>("candidates");
+  const [tab, setTab] = useState<GovernanceTab>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get("tab") as GovernanceTab | null;
+    const valid: GovernanceTab[] = ["candidates", "requests", "batches", "reviews"];
+    if (requested && valid.includes(requested)) return requested;
+    return params.get("request") ? "requests" : "candidates";
+  });
 
   const candsQ = useQuery(queries.candidates());
   const reqsQ = useQuery(queries.accessRequests());
@@ -63,7 +69,10 @@ export default function GovernanceView() {
   const releases = useReviewQueue(setNotice);
   const requests = useReviewQueue(setNotice);
   const [stateFilter, setStateFilter] = useState<FilterState>("ALL");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("candidate") || params.get("request") || "";
+  });
 
   const candidates = candsQ.data?.items || [];
   const accessRequests = reqsQ.data?.items || [];
@@ -75,6 +84,7 @@ export default function GovernanceView() {
     if (!q) return accessRequests;
     return accessRequests.filter(
       (r) =>
+        r.id.toLowerCase().includes(q) ||
         r.consumerId.toLowerCase().includes(q) ||
         r.apiId.toLowerCase().includes(q) ||
         r.requestedBy.toLowerCase().includes(q)
@@ -110,20 +120,24 @@ export default function GovernanceView() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t("governance.title")} />
+      <PageHeader
+        title={t("governance.title")}
+        actions={
+          <GovernanceTabs
+            tab={tab}
+            candidateCount={candidates.length}
+            pendingAccessCount={pendingAccessCount}
+            canReviewBatches={canReviewBatches}
+            canReviewGrants={canReviewGrants}
+            onTabChange={setTab}
+          />
+        }
+      />
 
       <QueryError queries={[candsQ, reqsQ]} />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <GovernanceTabs
-          tab={tab}
-          candidateCount={candidates.length}
-          pendingAccessCount={pendingAccessCount}
-          canReviewBatches={canReviewBatches}
-          canReviewGrants={canReviewGrants}
-          onTabChange={setTab}
-        />
-        {(tab === "candidates" || tab === "requests") && (
+      {(tab === "candidates" || tab === "requests") && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <GovernanceFilterBar
             queueTab={tab}
             stateFilter={stateFilter}
@@ -132,8 +146,8 @@ export default function GovernanceView() {
             onStateFilterChange={setStateFilter}
             onSearchChange={setSearch}
           />
-        )}
-      </div>
+        </div>
+      )}
 
       {notice && <NoticeBanner kind={notice.kind} text={notice.text} />}
 

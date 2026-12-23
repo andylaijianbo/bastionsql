@@ -82,6 +82,24 @@ type InvocationTrends struct {
 	Total      TrendPoint       `json:"total"`
 	Denials    map[string]int64 `json:"denials"`
 }
+
+// ConsumerUsageRow is one consumer's aggregated traffic and cost within a
+// reporting window. Rows are returned busiest first.
+type ConsumerUsageRow struct {
+	ConsumerID string           `json:"consumerId"`
+	Requests   int64            `json:"requests"`
+	Allowed    int64            `json:"allowed"`
+	Denied     int64            `json:"denied"`
+	Errors     int64            `json:"errors"`
+	ErrorRate  float64          `json:"errorRate"`
+	P95Ms      *int             `json:"p95Ms,omitempty"`
+	Rows       int64            `json:"rows"`
+	Bytes      int64            `json:"bytes"`
+	AgentCalls int64            `json:"agentCalls"`
+	Denials    map[string]int64 `json:"denials,omitempty"`
+	Channels   map[string]int64 `json:"channels,omitempty"`
+	LastSeen   *time.Time       `json:"lastSeen,omitempty"`
+}
 type acceptanceReleaseKey struct{ apiID, env string }
 
 func WithAcceptanceRelease(ctx context.Context, r *ReleaseRecord) context.Context {
@@ -118,6 +136,7 @@ type WorkbenchStore interface {
 	ActivateCandidates(context.Context, []CandidateRecord, string, string) error
 	CommitRollback(context.Context, ReleaseRecord, int) error
 	InvocationTrends(context.Context, time.Time, time.Time, string, string, string) (*InvocationTrends, error)
+	ConsumerUsage(context.Context, time.Time, time.Time, string) ([]ConsumerUsageRow, error)
 	LastBindingActivity(context.Context, string) (map[string]time.Time, error)
 	LatestGrantReviews(context.Context, string) (map[string]GrantReview, error)
 	SaveGrantReviews(context.Context, []GrantReview, []GrantNotice) error

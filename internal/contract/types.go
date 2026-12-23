@@ -55,6 +55,7 @@ type APIMeta struct {
 	DataSource     string                 `json:"dataSource,omitempty"`
 	Pagination     *PaginationConfig      `json:"pagination,omitempty"`
 	Agentic        *AgenticConfig         `json:"agentic,omitempty"`
+	Query          *QueryConfig           `json:"query,omitempty"`
 	Limits         LimitsConfig           `json:"limits"`
 	Upstream       *UpstreamConfig        `json:"upstream,omitempty"`
 	Python         *PythonTransformConfig `json:"python,omitempty"`
@@ -103,6 +104,30 @@ type AgenticConfig struct {
 	RowScope    *RowScopeSpec `json:"rowScope,omitempty"`
 }
 
+// QueryConfig declares a whitelist of filters and sort keys consumers may pass
+// at request time. Values are always bound as parameters; request values can
+// only choose a declared column and operator, never inject SQL.
+type QueryConfig struct {
+	Filters []FilterField `json:"filters,omitempty"`
+	Sort    *SortConfig   `json:"sort,omitempty"`
+}
+
+type FilterField struct {
+	Name      string   `json:"name"`
+	Column    string   `json:"column"`
+	Type      string   `json:"type,omitempty"`
+	Operators []string `json:"operators,omitempty"`
+	Enum      []string `json:"enum,omitempty"`
+	MaxValues int      `json:"maxValues,omitempty"`
+}
+
+type SortConfig struct {
+	Param   string            `json:"param,omitempty"`
+	Columns map[string]string `json:"columns"`
+	Default string            `json:"default,omitempty"`
+	MaxKeys int               `json:"maxKeys,omitempty"`
+}
+
 type RowScopeSpec struct {
 	DepartmentColumn string `json:"departmentColumn,omitempty"`
 	RegionColumn     string `json:"regionColumn,omitempty"`
@@ -142,6 +167,7 @@ type CapabilityIR struct {
 	Limits         LimitsConfig           `json:"limits"`
 	Pagination     *PaginationConfig      `json:"pagination,omitempty"`
 	Agentic        *AgenticConfig         `json:"agentic,omitempty"`
+	Query          *QueryConfig           `json:"query,omitempty"`
 	Upstream       *UpstreamConfig        `json:"upstream,omitempty"`
 	Python         *PythonTransformConfig `json:"python,omitempty"`
 	Cache          *CacheConfig           `json:"cache,omitempty"`

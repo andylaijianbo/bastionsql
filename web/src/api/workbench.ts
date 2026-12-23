@@ -45,6 +45,46 @@ export interface TrendPoint {
   p95Ms?: number | null;
 }
 
+export interface ConsumerUsageItem {
+  consumerId: string;
+  consumerName?: string;
+  team?: string;
+  requests: number;
+  allowed: number;
+  denied: number;
+  errors: number;
+  errorRate: number;
+  p95Ms?: number | null;
+  rows: number;
+  bytes: number;
+  agentCalls: number;
+  denials?: Record<string, number>;
+  channels?: Record<string, number>;
+  lastSeen?: string;
+}
+
+export interface UsageAnomaly {
+  consumerId: string;
+  rule: string;
+  severity: string;
+  requests: number;
+  previousRequests: number;
+  errorRate: number;
+  previousErrorRate: number;
+  p95Ms?: number | null;
+  previousP95Ms?: number | null;
+  message: string;
+}
+
+export interface ConsumerUsageReport {
+  environment: ReleaseEnvironment;
+  days: number;
+  from: string;
+  to: string;
+  items: ConsumerUsageItem[];
+  anomalies: UsageAnomaly[];
+}
+
 interface DownstreamAPI {
   apiId: string;
   releaseNo: number;
@@ -65,6 +105,10 @@ export const workbench = {
   grants: (env: ReleaseEnvironment) => apiFetch<{items: GrantAssessment[]}>(`/api/v1/grant-reviews?env=${env}`),
   review: (body: { environment: ReleaseEnvironment; decision: string; note: string; grants: Array<{id: string; fingerprint: string}> }) =>
     apiFetch<{reviewed: number}>("/api/v1/grant-reviews", post(body)),
+  usageConsumers: (env: ReleaseEnvironment, days: number) =>
+    apiFetch<ConsumerUsageReport>(`/api/v1/usage/consumers?${new URLSearchParams({ env, days: String(days) })}`),
+  usageConsumersCsvUrl: (env: ReleaseEnvironment, days: number) =>
+    `/api/v1/usage/consumers?${new URLSearchParams({ env, days: String(days), format: "csv" })}`,
   trends: (env: ReleaseEnvironment, days: number, apiId: string, consumerId: string) =>
     apiFetch<{incomplete?: boolean; days: TrendPoint[]; total: TrendPoint; denials: Record<string, number>}>(`/api/v1/invocations/trends?${new URLSearchParams({ env, days: String(days), apiId, consumerId })}`),
 };

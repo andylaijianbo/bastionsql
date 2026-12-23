@@ -15,15 +15,25 @@ type ParamBinding struct {
 	Index int    `json:"index"`
 }
 
-// NormalizeDialect canonicalizes SQL dialect names.
+// NormalizeDialect canonicalizes SQL dialect names to the parser family used
+// for validation. MySQL-wire warehouses (StarRocks, Doris, TiDB, MariaDB) share
+// the MySQL parser; ClickHouse and Trino keep their own grammar families.
 func NormalizeDialect(dialect string) string {
 	switch strings.ToLower(strings.TrimSpace(dialect)) {
 	case "", "postgresql", "postgres", "pg":
 		return "postgresql"
-	case "mysql":
+	case "mysql", "mariadb", "starrocks", "doris", "tidb":
 		return "mysql"
 	case "sqlite", "sqlite3":
 		return "sqlite"
+	case "clickhouse", "ch":
+		return "clickhouse"
+	case "trino", "presto":
+		return "trino"
+	case "sqlserver", "mssql":
+		return "sqlserver"
+	case "oracle", "ora":
+		return "oracle"
 	default:
 		return strings.ToLower(strings.TrimSpace(dialect))
 	}
@@ -127,6 +137,7 @@ func scanAndRewrite(sql, dialect string, alsoPG bool) (driverSQL, pgSQL string, 
 	}
 	norm := NormalizeDialect(dialect)
 	isPG, isMySQL, isSQLite := norm == "postgresql", norm == "mysql", norm == "sqlite"
+	isOracle := norm == "oracle"
 	var out, pgOut strings.Builder
 	chunkStart, pgChunkStart := 0, 0
 	var inlineNames [8]string
@@ -217,11 +228,21 @@ func scanAndRewrite(sql, dialect string, alsoPG bool) (driverSQL, pgSQL string, 
 				pgOut.WriteByte('$')
 				pgOut.Write(strconv.AppendInt(numBuf[:0], int64(idx), 10))
 				bindings = append(bindings, ParamBinding{Name: paramName, Index: len(bindings) + 1})
-				out.WriteByte('?')
+				if isOracle {
+					out.WriteByte(':')
+					out.Write(strconv.AppendInt(numBuf[:0], int64(len(bindings)), 10))
+				} else {
+					out.WriteByte('?')
+				}
 			}
 		} else {
 			bindings = append(bindings, ParamBinding{Name: paramName, Index: len(bindings) + 1})
-			out.WriteByte('?')
+			if isOracle {
+				out.WriteByte(':')
+				out.Write(strconv.AppendInt(numBuf[:0], int64(len(bindings)), 10))
+			} else {
+				out.WriteByte('?')
+			}
 		}
 		chunkStart, pgChunkStart = j, j
 		i = j

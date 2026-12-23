@@ -9,7 +9,8 @@ import IAMPolicyPanel from "../components/iam/IAMPolicyPanel";
 import IAMUsersPanel from "./iam/IAMUsersPanel";
 import IAMWebhooksPanel from "../components/iam/IAMWebhooksPanel";
 import { useCan } from "../components/permissions";
-import { NoticeBanner, PageHeader, TabButton } from "../components/ui";
+import { NoticeBanner, PageHeader } from "../components/ui";
+import { cn } from "../lib/utils";
 import QueryError from "../components/QueryError";
 
 export default function IAMView({ currentAccountId }: { currentAccountId: string }) {
@@ -110,7 +111,7 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
       <PageHeader
         title={t("iam.title")}
         actions={
-          <div role="tablist" aria-label={t("iam.title")} className="inline-flex flex-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-1">
+          <div role="tablist" aria-label={t("iam.title")} className="inline-flex flex-wrap items-center rounded-lg border border-border bg-muted/60 p-1">
             {(
               [
                 { id: "users", label: t("iam.tabUsers") },
@@ -118,17 +119,27 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
                 { id: "webhooks", label: t("iam.tabWebhooks") },
                 { id: "policy", label: t("iam.tabPolicy") },
               ] as const
-            ).map((item) => (
-              <TabButton
-                key={item.id}
-                selected={tab === item.id}
-                onClick={() => setTab(item.id)}
-                variant="segmented"
-                size="smWide"
-              >
-                {item.label}
-              </TabButton>
-            ))}
+            ).map((item) => {
+              const selected = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => setTab(item.id)}
+                  className={cn(
+                    "inline-flex h-7 items-center justify-center rounded-md px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                    selected
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
           </div>
         }
       />

@@ -35,6 +35,7 @@ Required in every mode unless local development explicitly sets `BASTION_ALLOW_E
 | `BASTION_PG_SCHEMA` | PostgreSQL schema for metadata tables (default `public`) |
 | `BASTION_ROLE` | `all`, `control`, or `data` |
 | `BASTION_DATA_PLANE_URL` | External Data Plane base URL advertised in OpenAPI specs on Control Plane nodes |
+| `BASTION_CONTROL_PLANE_URL` | Public Control Plane base URL advertised by the Data Plane OAuth protected-resource metadata in split deployments |
 | `BASTION_TRUST_PROXY` | `true` to extract client IPs right-to-left from `X-Forwarded-For` (skipping proxy hop) |
 | `BASTION_ALLOWED_HOSTS` | Comma-separated allowlist of permitted upstream/datasource hostnames (supports `*.domain`) |
 | `BASTION_ALLOW_PRIVATE_IP` | `true` permits private/loopback upstream addresses (development only); does **not** affect the master-key requirement |
@@ -57,6 +58,26 @@ Required in every mode unless local development explicitly sets `BASTION_ALLOW_E
 | `BASTION_OIDC_AUDIENCE` | Expected OIDC audience |
 | `BASTION_OIDC_DEPT_CLAIM` | Claim mapped to the account department (default `department`) |
 | `BASTION_OIDC_REGION_CLAIM` | Claim mapped to the account region (default `region`) |
+| `BASTION_OIDC_CLIENT_ID` / `BASTION_OIDC_CLIENT_SECRET` | OIDC browser login client credentials; setting the client ID enables the SSO button and `/auth/oidc/*` endpoints |
+| `BASTION_OIDC_AUTH_URL` / `BASTION_OIDC_TOKEN_URL` | Optional explicit authorization and token endpoints (discovered from `BASTION_OIDC_ISSUER` when omitted) |
+| `BASTION_OIDC_REDIRECT_URL` | Public callback URL registered with the IdP (defaults to `<public origin>/auth/oidc/callback`) |
+| `BASTION_OIDC_SCOPES` | Space-separated scopes requested at login (default `openid profile email`) |
+| `BASTION_OIDC_GROUP_CLAIM` | ID-token claim holding group names (default `groups`) |
+| `BASTION_OIDC_GROUP_ROLE_MAP` | JSON object mapping IdP group names to platform roles, e.g. `{"data-platform":"author","ops":"admin"}` |
+| `BASTION_KEY_PROVIDER` | Data-key provider: `env` (default, uses `BASTION_MASTER_KEY`), `vault` (Transit) or `aws-kms` |
+| `BASTION_VAULT_ADDR` / `BASTION_VAULT_TOKEN` | Vault address and token used to decrypt the data key at startup |
+| `BASTION_VAULT_TRANSIT_KEY` / `BASTION_VAULT_CIPHERTEXT` | Transit key name and wrapped active data key (`vault:vN:...`) |
+| `BASTION_VAULT_PREVIOUS_CIPHERTEXT` | Optional previous wrapped data key kept readable during rotation |
+| `BASTION_VAULT_NAMESPACE` / `BASTION_VAULT_CACERT` | Optional Vault Enterprise namespace and custom CA bundle |
+| `BASTION_AWS_REGION` / `BASTION_AWS_KMS_CIPHERTEXT` | AWS region and base64 KMS ciphertext for the active data key |
+| `BASTION_AWS_KMS_KEY_ID` / `BASTION_AWS_KMS_ENDPOINT` | AWS KMS key identifier metadata and optional endpoint override (LocalStack/tests) |
+| `BASTION_AWS_KMS_PREVIOUS_CIPHERTEXT` | Optional previous KMS ciphertext; pair with `BASTION_PREVIOUS_KEY_ID` during rotation |
+| `BASTION_AWS_ACCESS_KEY_ID` / `BASTION_AWS_SECRET_ACCESS_KEY` / `BASTION_AWS_SESSION_TOKEN` | Explicit AWS credentials; when omitted the EC2 instance role is used (`AWS_EC2_METADATA_DISABLED=true` fails closed) |
+| `BASTION_PUBLIC_BASE_URL` | Public Workbench origin used in notification links |
+| `BASTION_SMTP_ADDR` / `BASTION_SMTP_FROM` | SMTP server (`host:port`) and sender address; enables email notifications when both are set |
+| `BASTION_SMTP_USERNAME` / `BASTION_SMTP_PASSWORD` | Optional SMTP AUTH credentials (STARTTLS is used when advertised) |
+| `BASTION_NOTIFY_EMAILS` | Comma-separated email recipients for event notifications |
+| `BASTION_NOTIFY_EVENTS` | Comma-separated event patterns for email notifications (default `candidate.*,access_request.*,grant.expiring,write_ticket.*,rate_limit.*`) |
 | `BASTION_OTLP_ENDPOINT` | OTLP/HTTP endpoint for trace spans |
 | `BASTION_CORS_ORIGINS` | Comma-separated allowed CORS origins for the Control Plane |
 | `BASTION_TLS_CERT_FILE` / `BASTION_TLS_KEY_FILE` | Serve HTTPS directly with a TLS 1.2 minimum |

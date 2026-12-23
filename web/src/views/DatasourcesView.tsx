@@ -20,11 +20,36 @@ import {
   inputCls,
   selectCls,
 } from "../components/ui";
+import { Card, CardContent } from "../components/ui/card";
 import QueryError from "../components/QueryError";
 
 import { useCan } from "../components/permissions";
 import ColumnImpact from "../components/ColumnImpact";
 import SchemaQueryDraft from "./studio/SchemaQueryDraft";
+
+function dsnPlaceholder(dialect: string) {
+  switch (dialect.toLowerCase()) {
+    case "mysql":
+      return "mysql://user:pass@host:3306/db";
+    case "starrocks":
+    case "doris":
+      return "mysql://user:pass@host:9030/db";
+    case "sqlite":
+      return "/path/to/business.db";
+    case "clickhouse":
+      return "clickhouse://user:pass@host:9000/db";
+    case "trino":
+      return "https://user@host:8443?catalog=hive&schema=default";
+    case "sqlserver":
+      return "sqlserver://user:pass@host:1433?database=orders";
+    case "oracle":
+      return "oracle://user:pass@host:1521/ORCL";
+    case "http_upstream":
+      return "https://upstream.example.com";
+    default:
+      return "postgres://user:pass@host:5432/db";
+  }
+}
 
 export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: string, env: ReleaseEnvironment) => void }) {
   const canEdit = useCan("api:edit");
@@ -130,13 +155,11 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
           {datasources.map((ds) => {
             const tr = testResults[ds.id];
             return (
-              <div
-                key={ds.id}
-                className="shadow-[var(--shadow-card)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
-              >
+              <Card key={ds.id} className="gap-0 py-0 shadow-[var(--shadow-card)]">
+                <CardContent className="p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-fg)]">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                       <Database className="h-4 w-4" />
                     </div>
                     <div className="min-w-0">
@@ -176,7 +199,8 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
                     </ActionButton>
                   </div>
                 </div>
-              </div>
+                </CardContent>
+              </Card>
             );
           })}
 
@@ -279,6 +303,12 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
                 <option value="postgres">postgres</option>
                 <option value="mysql">mysql</option>
                 <option value="sqlite">sqlite</option>
+                <option value="starrocks">starrocks</option>
+                <option value="doris">doris</option>
+                <option value="clickhouse">clickhouse</option>
+                <option value="trino">trino</option>
+                <option value="sqlserver">sqlserver</option>
+                <option value="oracle">oracle</option>
                 <option value="http_upstream">http_upstream</option>
               </select>
             </div>
@@ -295,7 +325,7 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
               id="ds-dsn"
               value={dsn}
               onChange={(e) => setDsn(e.target.value)}
-              placeholder="postgres://user:pass@host:5432/db"
+              placeholder={dsnPlaceholder(dialect)}
               required
               className={`${inputCls} font-mono`}
             />

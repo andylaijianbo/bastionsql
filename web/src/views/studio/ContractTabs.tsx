@@ -24,7 +24,7 @@ export function ContractTabs({ active, fieldCount, paramCount, releaseCount, onC
     <div
       role="tablist"
       aria-label={t("studio.contractSectionsLabel")}
-      className="flex w-fit flex-wrap gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1"
+      className="flex w-fit flex-wrap gap-1 rounded-lg border border-border bg-muted/60 p-1"
     >
       {tabs.map((item) => (
         <TabButton

@@ -205,16 +205,22 @@ type AuthorTokenRecord struct {
 }
 
 type AccessBindingRecord struct {
-	ID              string     `json:"id"`
-	ConsumerID      string     `json:"consumerId"`
-	APIID           string     `json:"apiId"`
-	Environment     string     `json:"environment"`
-	AllowedFields   []string   `json:"allowedFields"`
-	RateLimitPerMin int        `json:"rateLimitPerMin"`
-	ApprovedBy      string     `json:"approvedBy"`
-	RevokedAt       *time.Time `json:"revokedAt,omitempty"`
-	ExpiresAt       *time.Time `json:"expiresAt,omitempty"`
-	CreatedAt       time.Time  `json:"createdAt"`
+	ID                  string     `json:"id"`
+	ConsumerID          string     `json:"consumerId"`
+	APIID               string     `json:"apiId"`
+	Environment         string     `json:"environment"`
+	AllowedFields       []string   `json:"allowedFields"`
+	RateLimitPerMin     int        `json:"rateLimitPerMin"`
+	DailyRequestQuota   int        `json:"dailyRequestQuota,omitempty"`
+	MonthlyRequestQuota int        `json:"monthlyRequestQuota,omitempty"`
+	MaxRowsPerRequest   int        `json:"maxRowsPerRequest,omitempty"`
+	DailyRowBudget      int64      `json:"dailyRowBudget,omitempty"`
+	MonthlyRowBudget    int64      `json:"monthlyRowBudget,omitempty"`
+	DailyByteBudget     int64      `json:"dailyByteBudget,omitempty"`
+	ApprovedBy          string     `json:"approvedBy"`
+	RevokedAt           *time.Time `json:"revokedAt,omitempty"`
+	ExpiresAt           *time.Time `json:"expiresAt,omitempty"`
+	CreatedAt           time.Time  `json:"createdAt"`
 }
 
 func (b *AccessBindingRecord) ActiveAt(now time.Time) bool {
@@ -285,6 +291,8 @@ type InvocationRecord struct {
 	ErrorCode      string    `json:"errorCode,omitempty"`
 	DurationMs     int       `json:"durationMs"`
 	RowCount       int       `json:"rowCount"`
+	ResponseBytes  int64     `json:"responseBytes"`
+	AgentSessionID string    `json:"agentSessionId,omitempty"`
 	ReturnedFields []string  `json:"returnedFields"`
 	ParamHash      string    `json:"paramHash"`
 	TraceID        string    `json:"traceId"`

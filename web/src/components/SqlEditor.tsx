@@ -17,7 +17,8 @@ interface SqlEditorProps {
 
 function buildSqlExtension(dialect: string) {
   const lower = dialect.toLowerCase();
-  const sqlDialect = lower.includes("mysql") ? MySQL : lower.includes("sqlite") ? SQLite : PostgreSQL;
+  const mysqlFamily = lower.includes("mysql") || lower.includes("starrocks") || lower.includes("doris") || lower.includes("clickhouse");
+  const sqlDialect = mysqlFamily ? MySQL : lower.includes("sqlite") ? SQLite : PostgreSQL;
   return sql({ dialect: sqlDialect });
 }
 

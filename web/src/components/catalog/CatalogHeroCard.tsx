@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Download, KeyRound, Play } from "lucide-react";
 import type { APIExecutionMeta, PublishedAPIItem, ReleaseEnvironment } from "../../api/client";
+import { Card, CardContent } from "../ui/card";
 import { Badge, CopyButton, MethodBadge, btnPrimaryCls, btnSecondaryCls } from "../ui";
 
 interface CatalogHeroCardProps {
@@ -40,9 +41,8 @@ export default function CatalogHeroCard({
   const { t } = useTranslation();
 
   return (
-    <div
-      className="shadow-[var(--shadow-card)] space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
-    >
+    <Card className="gap-0 py-0 shadow-[var(--shadow-card)]">
+      <CardContent className="space-y-4 p-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -102,6 +102,7 @@ export default function CatalogHeroCard({
         </div>
         <CopyButton value={fullSvcUrl} />
       </div>
-    </div>
+      </CardContent>
+    </Card>
   );
 }

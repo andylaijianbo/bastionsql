@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
@@ -35,8 +36,9 @@ func (h *Handler) SetVersion(v string) { h.version = v }
 func (h *Handler) Mount(r chi.Router)  { r.Post("/mcp", h.handlePost); r.Get("/mcp", h.handleGet) }
 
 func (h *Handler) handleGet(w http.ResponseWriter, r *http.Request) {
-	_, err := h.execSvc.AuthorizeConsumer(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy))
+	_, _, err := h.execSvc.AuthorizeConsumerWithScopes(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy))
 	if err != nil {
+		setMCPAuthChallenge(w, r, err)
 		mcptransport.WriteFailure(w, r, err)
 		return
 	}
@@ -44,6 +46,16 @@ func (h *Handler) handleGet(w http.ResponseWriter, r *http.Request) {
 }
 
 type clientIPCtxKey struct{}
+type consumerScopesCtxKey struct{}
+
+func contextWithConsumerScopes(ctx context.Context, scopes []string) context.Context {
+	return context.WithValue(ctx, consumerScopesCtxKey{}, scopes)
+}
+
+func consumerScopesFromContext(ctx context.Context) []string {
+	v, _ := ctx.Value(consumerScopesCtxKey{}).([]string)
+	return v
+}
 
 func contextWithClientIP(ctx context.Context, ip string) context.Context {
 	return context.WithValue(ctx, clientIPCtxKey{}, ip)
@@ -75,6 +87,7 @@ type consumerContractDTO struct {
 	EffectiveFields []contract.FieldDef     `json:"effectiveFields"`
 	Limits          contract.LimitsConfig   `json:"limits"`
 	Agentic         *consumerAgenticDTO     `json:"agentic,omitempty"`
+	Query           *contract.QueryConfig   `json:"query,omitempty"`
 	RateLimitPerMin int                     `json:"rateLimitPerMin"`
 }
 
@@ -99,14 +112,16 @@ func toConsumerContractDTO(c contract.EffectiveContract) consumerContractDTO {
 		EffectiveFields: c.EffectiveFields,
 		Limits:          c.IR.Limits,
 		Agentic:         ag,
+		Query:           c.IR.Query,
 		RateLimitPerMin: c.RateLimitPerMin,
 	}
 }
 
 func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request) {
 	clientIP := httpx.ExtractClientIP(r, h.trustProxy)
-	cons, err := h.execSvc.AuthorizeConsumer(r.Context(), httpx.ExtractBearerToken(r), clientIP)
+	cons, scopes, err := h.execSvc.AuthorizeConsumerWithScopes(r.Context(), httpx.ExtractBearerToken(r), clientIP)
 	if err != nil {
+		setMCPAuthChallenge(w, r, err)
 		mcptransport.WriteFailure(w, r, err)
 		return
 	}
@@ -115,7 +130,7 @@ func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	ctx := contextWithClientIP(r.Context(), clientIP)
+	ctx := contextWithConsumerScopes(contextWithClientIP(r.Context(), clientIP), scopes)
 	resp := h.HandleRPC(ctx, cons, q.Get("env"), text.FirstNonEmpty(q.Get("mode"), "progressive"),
 		r.Header.Get("X-Delegated-User-Token"), text.FirstNonEmpty(r.Header.Get("Mcp-Session-Id"), r.Header.Get("X-Agent-Session-Id")), req)
 	mcptransport.WriteResponse(w, r, resp)
@@ -175,6 +190,7 @@ func (h *Handler) listTools(ctx context.Context, consumerID, env, mode string) (
 		if err != nil {
 			return nil, err
 		}
+		contracts = filterContractsByScopes(contracts, consumerScopesFromContext(ctx))
 		out := make([]map[string]any, len(contracts))
 		for i, c := range contracts {
 			out[i] = projectDirectTool(c)
@@ -204,6 +220,7 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 		if err != nil {
 			return mcptransport.ToolError(ctx, err, true)
 		}
+		contracts = filterContractsByScopes(contracts, consumerScopesFromContext(ctx))
 		var apis []map[string]any
 		for _, c := range contracts {
 			if toolset == "" || c.IR.Toolset == toolset {
@@ -258,7 +275,8 @@ func (h *Handler) invokeBoundAPI(ctx context.Context, consumer *store.ConsumerRe
 	str := func(k string) string { s, _ := metaArgs[k].(string); return s }
 	resp, err := h.execSvc.ExecuteConsume(ctx, engine.ConsumeRequest{
 		ConsumerOverride: consumer, ClientIP: clientIPFromContext(ctx), APIID: apiID, Environment: env, Channel: store.ChannelMCP,
-		CompiledRouteOverride: rt, Params: paramsMap, RequestedFields: mcptransport.StringSliceArg(metaArgs, "fields"), DelegatedUserToken: delegatedToken,
+		CompiledRouteOverride: rt, Params: paramsMap, Scopes: consumerScopesFromContext(ctx),
+		RequestedFields: mcptransport.StringSliceArg(metaArgs, "fields"), DelegatedUserToken: delegatedToken,
 		ExpectedRelease: str("expectedRelease"), ExpectedConsumer: str("expectedConsumer"),
 		IdempotencyKey: str("idempotencyKey"), ApprovalTicketID: str("approvalTicketId"), AgentSessionID: sessionID, Cursor: str("cursor"), Mode: str("mode"),
 	})
@@ -275,6 +293,7 @@ func (h *Handler) listResources(ctx context.Context, consumerID, env string) ([]
 	if err != nil {
 		return nil, err
 	}
+	contracts = filterContractsByScopes(contracts, consumerScopesFromContext(ctx))
 	out := []map[string]any{{"uri": "bastion://catalog/summary", "name": "Consumer API Catalog Summary", "description": "Authorized APIs, parameters, and effective fields for this consumer.", "mimeType": "application/json"}}
 	for _, c := range contracts {
 		out = append(out, map[string]any{"uri": fmt.Sprintf("bastionsql://contracts/%s/%s", c.Environment, c.IR.APIID), "name": c.IR.Name, "description": c.IR.Desc, "mimeType": "application/json"})
@@ -287,6 +306,7 @@ func (h *Handler) readResource(ctx context.Context, consumerID, env, uri string)
 	if err != nil {
 		return "", err
 	}
+	contracts = filterContractsByScopes(contracts, consumerScopesFromContext(ctx))
 	if uri == "bastion://catalog/summary" {
 		dtos := make([]consumerContractDTO, len(contracts))
 		for i, c := range contracts {
@@ -316,6 +336,35 @@ func (h *Handler) InvokeToolForAcceptance(ctx context.Context, req engine.Consum
 	return false, structured, nil
 }
 
+func filterContractsByScopes(contracts []contract.EffectiveContract, scopes []string) []contract.EffectiveContract {
+	if len(scopes) == 0 {
+		return contracts
+	}
+	out := contracts[:0]
+	for _, c := range contracts {
+		if engine.ScopeAllows(scopes, c.IR.APIID, c.Environment, c.IR.SideEffect) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func setMCPAuthChallenge(w http.ResponseWriter, r *http.Request, err error) {
+	be, ok := berr.AsBastionError(err)
+	if !ok || be.Code != berr.CodeUnauthenticated {
+		return
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if protos := text.SplitCSV(r.Header.Get("X-Forwarded-Proto")); len(protos) > 0 {
+		scheme = protos[0]
+	}
+	resource := scheme + "://" + r.Host + "/.well-known/oauth-protected-resource/mcp"
+	w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s"`, resource))
+}
+
 func projectDirectTool(c contract.EffectiveContract) map[string]any {
 	props := make(map[string]any, len(c.IR.Params))
 	var req []string
@@ -336,6 +385,39 @@ func projectDirectTool(c contract.EffectiveContract) map[string]any {
 		props[p.Name] = prop
 		if p.Required {
 			req = append(req, p.Name)
+		}
+	}
+	if c.IR.Query != nil {
+		for _, f := range c.IR.Query.Filters {
+			typ := "string"
+			switch strings.ToUpper(f.Type) {
+			case "INTEGER":
+				typ = "integer"
+			case "NUMBER", "NUMERIC":
+				typ = "number"
+			case "BOOLEAN":
+				typ = "boolean"
+			}
+			prop := map[string]any{
+				"type":        typ,
+				"description": "Filter operators: " + strings.Join(f.Operators, ", ") + ". Pass field_op=value (e.g. " + f.Name + "_gte=100) or op:value; in:a,b for lists, between:a,b for ranges.",
+			}
+			if len(f.Enum) > 0 {
+				prop["enum"] = f.Enum
+			}
+			props[f.Name] = prop
+		}
+		if c.IR.Query.Sort != nil {
+			keys := make([]string, 0, len(c.IR.Query.Sort.Columns))
+			for k := range c.IR.Query.Sort.Columns {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			desc := "Comma-separated sort keys, prefix - for descending (allowed: " + strings.Join(keys, ", ") + ")"
+			if c.IR.Query.Sort.Default != "" {
+				desc += "; default: " + c.IR.Query.Sort.Default
+			}
+			props[c.IR.Query.Sort.Param] = map[string]any{"type": "string", "description": desc}
 		}
 	}
 	schema := map[string]any{"type": "object", "properties": props}

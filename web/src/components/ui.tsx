@@ -1,6 +1,4 @@
 import {
-  useEffect,
-  useRef,
   useState,
   type ButtonHTMLAttributes,
   type KeyboardEvent,
@@ -8,6 +6,12 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, CheckCircle2, Copy, Loader2, X, XCircle } from "lucide-react";
+import { Button } from "./ui/button";
+import { Badge as ShadcnBadge } from "./ui/badge";
+import { Card } from "./ui/card";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
+import { Sheet as ShadcnSheet, SheetContent, SheetHeader, SheetTitle } from "./ui/sheet";
+import { cn } from "../lib/utils";
 
 export type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger" | "violet";
 
@@ -86,18 +90,12 @@ export function TabButton({
 }
 
 const badgeToneStyle: Record<BadgeTone, string> = {
-  neutral:
-    "bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]",
-  accent:
-    "bg-[var(--accent-soft)] text-[var(--accent-fg)] border-[var(--accent-border)]",
-  success:
-    "bg-[var(--success-soft)] text-[var(--success-fg)] border-[var(--success-border)]",
-  warning:
-    "bg-[var(--warning-soft)] text-[var(--warning-fg)] border-[var(--warning-border)]",
-  danger:
-    "bg-[var(--danger-soft)] text-[var(--danger-fg)] border-[var(--danger-border)]",
-  violet:
-    "bg-[var(--violet-soft)] text-[var(--violet-fg)] border-[var(--violet-border)]",
+  neutral: "bg-secondary text-secondary-foreground border-border",
+  accent: "bg-[var(--accent-soft)] text-[var(--accent-fg)] border-[var(--accent-border)]",
+  success: "bg-[var(--success-soft)] text-[var(--success-fg)] border-[var(--success-border)]",
+  warning: "bg-[var(--warning-soft)] text-[var(--warning-fg)] border-[var(--warning-border)]",
+  danger: "bg-[var(--danger-soft)] text-[var(--danger-fg)] border-[var(--danger-border)]",
+  violet: "bg-[var(--violet-soft)] text-[var(--violet-fg)] border-[var(--violet-border)]",
 };
 
 export function Badge({
@@ -110,11 +108,12 @@ export function Badge({
   className?: string;
 }) {
   return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs font-medium leading-tight ${badgeToneStyle[tone]} ${className}`}
+    <ShadcnBadge
+      variant="outline"
+      className={cn("font-mono text-xs font-medium leading-tight", badgeToneStyle[tone], className)}
     >
       {children}
-    </span>
+    </ShadcnBadge>
   );
 }
 
@@ -143,12 +142,12 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
+    <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
       <div className="min-w-0">
-        <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-[var(--text-secondary)]">{subtitle}</p>}
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">{title}</h1>
+        {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }
@@ -169,20 +168,18 @@ export function Panel({
   noPad?: boolean;
 }) {
   return (
-    <section
-      className={`shadow-[var(--shadow-card)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] ${className}`}
-    >
+    <Card as="section" className={cn("gap-0 py-0 shadow-[var(--shadow-card)]", className)}>
       {(title || action) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
           <div className="min-w-0">
-            {title && <h2 className="text-sm font-semibold text-[var(--text-primary)]">{title}</h2>}
-            {subtitle && <div className="mt-0.5 text-xs text-[var(--text-muted)]">{subtitle}</div>}
+            {title && <h2 className="text-sm font-semibold text-foreground">{title}</h2>}
+            {subtitle && <div className="mt-0.5 text-xs text-muted-foreground">{subtitle}</div>}
           </div>
           {action && <div className="flex items-center gap-2">{action}</div>}
         </div>
       )}
       <div className={noPad ? "" : "p-4"}>{children}</div>
-    </section>
+    </Card>
   );
 }
 
@@ -213,14 +210,16 @@ export function CopyButton({
   const shown = copied ? copiedLabel ?? t("common.copied") : label ?? t("common.copy");
 
   return (
-    <button
+    <Button
       type="button"
+      variant="outline"
+      size="sm"
       onClick={() => void onCopy()}
-      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+      className="h-7 gap-1 whitespace-nowrap px-2.5 text-xs font-medium"
     >
       {copied ? <Check className="h-3 w-3 text-[var(--success-fg)]" /> : <Copy className="h-3 w-3" />}
       <span aria-live="polite">{shown}</span>
-    </button>
+    </Button>
   );
 }
 
@@ -262,42 +261,42 @@ export function EmptyState({
   description?: string;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-inset)] px-6 py-10 text-center">
+    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-muted/30 px-6 py-10 text-center">
       <div
         aria-hidden="true"
-        className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]"
+        className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground"
       >
         {icon}
       </div>
-      <div className="text-sm font-medium text-[var(--text-primary)]">{title}</div>
-      {description && <p className="mt-1 max-w-sm text-xs text-[var(--text-muted)]">{description}</p>}
+      <div className="text-sm font-medium text-foreground">{title}</div>
+      {description && <p className="mt-1 max-w-sm text-xs text-muted-foreground">{description}</p>}
     </div>
   );
 }
 
 export const fieldLabelCls =
-  "mb-1 block text-xs font-medium text-[var(--text-secondary)]";
+  "mb-1 block text-xs font-medium text-muted-foreground";
 
 export const inputCls =
-  "w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition focus:border-[var(--accent)] focus:outline-none";
+  "w-full min-w-0 rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50";
 
 export const selectCls =
-  "rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] transition focus:border-[var(--accent)] focus:outline-none";
+  "rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50";
 
 export const btnSecondaryCls =
-  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50";
+  "inline-flex items-center justify-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50";
 
 export const btnPrimaryCls =
-  "inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[var(--accent-hover)] disabled:opacity-50";
+  "inline-flex items-center justify-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-[var(--accent-hover)] disabled:pointer-events-none disabled:opacity-50";
 
 export const btnDangerCls =
-  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-1.5 text-xs font-medium text-[var(--danger-fg)] transition hover:opacity-90 disabled:opacity-50";
+  "inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-1.5 text-xs font-medium text-[var(--danger-fg)] transition-colors hover:opacity-90 disabled:pointer-events-none disabled:opacity-50";
 
 export const btnSuccessCls =
-  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-3 py-1.5 text-xs font-medium text-[var(--success-fg)] transition hover:opacity-90 disabled:opacity-50";
+  "inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--success-border)] bg-[var(--success-soft)] px-3 py-1.5 text-xs font-medium text-[var(--success-fg)] transition-colors hover:opacity-90 disabled:pointer-events-none disabled:opacity-50";
 
 export const btnDangerSmCls =
-  "inline-flex items-center justify-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2 py-0.5 text-xs font-medium text-[var(--danger-fg)] transition hover:opacity-90 disabled:opacity-50";
+  "inline-flex items-center justify-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2 py-0.5 text-xs font-medium text-[var(--danger-fg)] transition-colors hover:opacity-90 disabled:pointer-events-none disabled:opacity-50";
 
 const buttonVariantCls = {
   primary: btnPrimaryCls,
@@ -349,30 +348,6 @@ export function ActionButton({
   );
 }
 
-/** Matches the .bsql-sheet transition in index.css. */
-const SHEET_EXIT_MS = 220;
-
-function useDialog(open: boolean, onClose: () => void) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (open && !el.open) el.showModal();
-    if (!open && el.open) el.close();
-  }, [open]);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const cancel = (e: Event) => {
-      e.preventDefault();
-      onClose();
-    };
-    el.addEventListener("cancel", cancel);
-    return () => el.removeEventListener("cancel", cancel);
-  }, [onClose]);
-  return ref;
-}
-
 /**
  * Side sheet for secondary work such as create and edit forms. It slides in
  * from the right edge and leaves the same way; Esc or the backdrop closes it.
@@ -391,44 +366,31 @@ export function Sheet({
   footer?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const ref = useDialog(open, onClose);
-  // Keep the content mounted until the slide-out finishes, so the sheet
-  // leaves with what it showed instead of as an empty panel; fresh form
-  // state still starts on every open.
-  const [mounted, setMounted] = useState(open);
-  useEffect(() => {
-    if (open) {
-      setMounted(true);
-      return;
-    }
-    const id = window.setTimeout(() => setMounted(false), SHEET_EXIT_MS);
-    return () => window.clearTimeout(id);
-  }, [open]);
   return (
-    <dialog
-      ref={ref}
-      className="bsql-sheet"
-      aria-label={title}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
-    >
-      <div className="flex h-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl">
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">{title}</h2>
+    <ShadcnSheet open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <SheetContent
+        side="right"
+        showCloseButton={false}
+        aria-describedby={undefined}
+        className="w-full gap-0 p-0 sm:max-w-lg"
+      >
+        <SheetHeader className="flex-row items-center justify-between gap-3 border-b border-border px-5 py-4">
+          <SheetTitle className="text-sm font-semibold text-foreground">{title}</SheetTitle>
           <button
             type="button"
             onClick={onClose}
             aria-label={t("common.close")}
-            className="rounded-md p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
           >
             <X className="h-4 w-4" />
           </button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{mounted && children}</div>
+        </SheetHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
         {footer && (
-          <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-3">{footer}</div>
+          <div className="flex justify-end gap-2 border-t border-border px-5 py-3">{footer}</div>
         )}
-      </div>
-    </dialog>
+      </SheetContent>
+    </ShadcnSheet>
   );
 }
 
@@ -454,13 +416,14 @@ export function ConfirmDialog({
   onConfirm: () => unknown;
 }) {
   const { t } = useTranslation();
-  const ref = useDialog(open, onClose);
   return (
-    <dialog ref={ref} className="bsql-dialog" aria-label={title}>
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xl">
-        <h2 className="text-sm font-semibold text-[var(--text-primary)]">{title}</h2>
-        {body && <div className="mt-2 text-sm text-[var(--text-secondary)]">{body}</div>}
-        <div className="mt-5 flex justify-end gap-2">
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent showCloseButton={false} aria-describedby={undefined} className="gap-4 sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="text-sm font-semibold text-foreground">{title}</DialogTitle>
+        </DialogHeader>
+        {body && <div className="text-sm text-muted-foreground">{body}</div>}
+        <DialogFooter className="gap-2">
           <button type="button" onClick={onClose} className={btnSecondaryCls}>
             {t("common.cancel")}
           </button>
@@ -473,8 +436,8 @@ export function ConfirmDialog({
           >
             {confirmLabel}
           </ActionButton>
-        </div>
-      </div>
-    </dialog>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

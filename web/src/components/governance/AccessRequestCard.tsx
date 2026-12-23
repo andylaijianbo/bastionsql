@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowRight } from "lucide-react";
 import type { AccessRequestItem } from "../../api/client";
 import { useFormatDate } from "../../i18n/format";
+import { Card } from "../ui/card";
 import { ActionButton, inputCls } from "../ui";
 import StateBadge from "./StateBadge";
 
@@ -37,7 +38,7 @@ export default function AccessRequestCard({
     .join(" · ");
 
   return (
-    <article className="shadow-[var(--shadow-card)] space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 text-xs">
+    <Card as="article" className="gap-4 p-5 text-xs shadow-[var(--shadow-card)]">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -82,6 +83,6 @@ export default function AccessRequestCard({
           <p className="break-words text-[var(--text-primary)]">{request.reason || "—"}</p>
         </div>
       </div>
-    </article>
+    </Card>
   );
 }

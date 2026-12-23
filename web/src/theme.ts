@@ -16,7 +16,11 @@ export function detectInitialTheme(): ThemeMode {
 
 export function applyTheme(mode: ThemeMode): void {
   if (typeof document !== "undefined") {
-    document.documentElement.setAttribute("data-theme", mode);
+    const root = document.documentElement;
+    root.setAttribute("data-theme", mode);
+    root.classList.remove("light", "dark");
+    root.classList.add(mode);
+    root.style.colorScheme = mode;
   }
   try {
     window.localStorage.setItem(THEME_KEY, mode);

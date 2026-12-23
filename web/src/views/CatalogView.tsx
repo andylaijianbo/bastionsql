@@ -19,14 +19,9 @@ import CatalogDocumentation, { type DocTab } from "../components/catalog/Catalog
 import CatalogHeroCard from "../components/catalog/CatalogHeroCard";
 import CatalogRequestForm from "../components/catalog/CatalogRequestForm";
 import { EmptyState, NoticeBanner, PageHeader, Sheet, selectCls, btnSecondaryCls } from "../components/ui";
+import type { CatalogPreferences } from "../components/catalog/types";
 import QueryError from "../components/QueryError";
 
-export interface CatalogPreferences {
-  filters: CatalogFilters;
-  advanced: boolean;
-  docTab: DocTab;
-  sandboxOrigin?: { apiId: string; version: string; buttonTop: number; listScroll: number; listOpen: boolean };
-}
 
 interface CatalogViewProps {
   preferences?: Map<ReleaseEnvironment, CatalogPreferences>;
@@ -195,6 +190,13 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
   const mcpSchema = useMemo(() => invokeSchema(activeId, selectedApi), [activeId, selectedApi]);
   const codeSnippets = useMemo(() => invokeSnippets(activeId, selectedApi, base, sampleParamsObj), [activeId, selectedApi, base, sampleParamsObj]);
 
+  const exportUrl = (format: "postman" | "bruno") => {
+    const q = new URLSearchParams({ format, env });
+    if (activeId) q.set("apiId", activeId);
+    if (version) q.set("version", version);
+    return `/api/v1/catalog/export?${q.toString()}`;
+  };
+
   const handleDownloadOpenAPI = () => {
     if (!openApiQ.data) return;
     const blob = new Blob([JSON.stringify(openApiQ.data, null, 2)], { type: "application/json" });
@@ -239,7 +241,7 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
           title={t("catalog.title")}
           actions={
             <>
-              {canReadAccess && <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">{t("apps.application")}
+              {canReadAccess && <label className="inline-flex min-w-0 max-w-full items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">{t("apps.application")}
                 <select className={selectCls} value={reqConsumer} onChange={(e) => onAppChange(e.target.value)} disabled={!applications.length}>
                   {!application && <option value="">{t(appsQ.isLoading ? "common.loading" : applications.length ? "apps.application" : "apps.empty")}</option>}
                   {applications.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.id})</option>)}
@@ -334,6 +336,8 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
                   codeSnippets={codeSnippets}
                   openApiData={openApiQ.data}
                   openApiFailed={openApiQ.isError}
+                  postmanUrl={exportUrl("postman")}
+                  brunoUrl={exportUrl("bruno")}
                   onDocTabChange={setDocTab}
                 />
   

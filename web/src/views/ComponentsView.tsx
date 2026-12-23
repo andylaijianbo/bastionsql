@@ -23,6 +23,7 @@ import {
   inputCls,
   selectCls,
 } from "../components/ui";
+import { Card, CardContent } from "../components/ui/card";
 import QueryError from "../components/QueryError";
 
 const STARTER_SPECS: Record<ComponentKind, Record<string, unknown>> = {
@@ -187,7 +188,7 @@ export default function ComponentsView() {
         title={t("components.title")}
         actions={
           <>
-            <div role="tablist" aria-label={t("components.title")} className="inline-flex flex-wrap gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-1">
+            <div role="tablist" aria-label={t("components.title")} className="inline-flex flex-wrap gap-1 rounded-lg border border-border bg-muted/60 p-1">
               {tabs.map((tab) => (
                 <TabButton
                   key={tab.id}
@@ -219,15 +220,16 @@ export default function ComponentsView() {
               {filtered.map((comp) => {
                 const isSel = active?.id === comp.id;
                 return (
-                  <div
+                  <Card
                     key={comp.id}
                     title={comp.id}
-                    className={`rounded-xl border px-4 py-3 transition ${
+                    className={`gap-0 py-0 shadow-none transition-colors ${
                       isSel
-                        ? "border-[var(--accent-border)] bg-[var(--accent-soft)]/50"
-                        : "border-[var(--border-subtle)] bg-[var(--bg-inset)] hover:border-[var(--border-strong)]"
+                        ? "border-primary/40 bg-primary/10"
+                        : "bg-muted/30 hover:border-ring/60"
                     }`}
                   >
+                    <CardContent className="px-4 py-3">
                     <div className="flex items-start justify-between gap-3">
                       <button
                         type="button"
@@ -254,7 +256,8 @@ export default function ComponentsView() {
                         </button>
                       </div>
                     </div>
-                  </div>
+                    </CardContent>
+                  </Card>
                 );
               })}
             </div>

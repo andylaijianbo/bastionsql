@@ -1,82 +1,32 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "./styles/theme.css";
 
-:root,
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg-canvas: #09090b;
-  --bg-rail: #0c0d11;
-  --bg-surface: #111318;
-  --bg-elevated: #171a21;
-  --bg-inset: #0a0b0f;
-  --bg-hover: rgba(255, 255, 255, 0.04);
-  --border-subtle: #1f222b;
-  --border-strong: #2e3240;
-  --text-primary: #f4f4f5;
-  --text-secondary: #a1a1aa;
-  --text-muted: #8b8b93;
-  --accent: #3b82f6;
-  --accent-hover: #2563eb;
-  --accent-fg: #60a5fa;
-  --accent-soft: rgba(59, 130, 246, 0.12);
-  --accent-border: rgba(59, 130, 246, 0.34);
-  --success-fg: #34d399;
-  --success-soft: rgba(16, 185, 129, 0.12);
-  --success-border: rgba(16, 185, 129, 0.32);
-  --warning-fg: #fbbf24;
-  --warning-soft: rgba(245, 158, 11, 0.12);
-  --warning-border: rgba(245, 158, 11, 0.32);
-  --danger-fg: #fb7185;
-  --danger-soft: rgba(244, 63, 94, 0.12);
-  --danger-border: rgba(244, 63, 94, 0.32);
-  --violet-fg: #a78bfa;
-  --violet-soft: rgba(139, 92, 246, 0.14);
-  --violet-border: rgba(139, 92, 246, 0.32);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.025);
-  --grid-line: rgba(255, 255, 255, 0.025);
-}
+@custom-variant dark (&:is(.dark *));
 
-:root[data-theme="light"] {
-  color-scheme: light;
-  --bg-canvas: #f8fafc;
-  --bg-rail: #f1f5f9;
-  --bg-surface: #ffffff;
-  --bg-elevated: #f1f5f9;
-  --bg-inset: #f8fafc;
-  --bg-hover: rgba(15, 23, 42, 0.04);
-  --border-subtle: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #5b6b7d;
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-fg: #1d4ed8;
-  --accent-soft: rgba(37, 99, 235, 0.09);
-  --accent-border: rgba(37, 99, 235, 0.28);
-  --success-fg: #047857;
-  --success-soft: rgba(16, 185, 129, 0.12);
-  --success-border: rgba(16, 185, 129, 0.3);
-  --warning-fg: #b45309;
-  --warning-soft: rgba(245, 158, 11, 0.12);
-  --warning-border: rgba(245, 158, 11, 0.3);
-  --danger-fg: #be123c;
-  --danger-soft: rgba(244, 63, 94, 0.1);
-  --danger-border: rgba(244, 63, 94, 0.28);
-  --violet-fg: #6d28d9;
-  --violet-soft: rgba(124, 58, 237, 0.1);
-  --violet-border: rgba(124, 58, 237, 0.26);
-  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
-  --grid-line: rgba(15, 23, 42, 0.035);
-}
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  html {
+    @apply overflow-x-hidden;
+  }
+  body {
+    @apply min-h-svh w-full bg-background text-foreground has-[div[data-variant='inset']]:bg-sidebar;
+    font-family: var(--font-sans);
+  }
 
-html,
-body {
-  margin: 0;
-  min-height: 100vh;
-  background-color: var(--bg-canvas);
-  color: var(--text-primary);
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
-  transition: background-color 150ms ease, color 150ms ease;
+  /* Override Radix scroll locking for sticky headers */
+  body[data-scroll-locked] {
+    overflow: unset !important;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
 }
 
 .tabular-nums {
@@ -88,12 +38,6 @@ body {
     linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
     linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
   background-size: 28px 28px;
-}
-
-/* Crisp custom scrollbars */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -117,79 +61,9 @@ textarea {
   font-family: inherit;
 }
 
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 /* Motion. Things enter from where they live and leave the same way:
    sheets slide from the right edge, dialogs grow from the centre, notices
    drop in from above. Durations stay short; reduced motion turns them off. */
-.bsql-sheet,
-.bsql-dialog {
-  border: 0;
-  padding: 0;
-  max-height: none;
-  background: transparent;
-  color: inherit;
-  transition:
-    translate 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    scale 160ms ease-out,
-    opacity 160ms ease-out,
-    overlay 220ms allow-discrete,
-    display 220ms allow-discrete;
-}
-.bsql-sheet {
-  margin: 0 0 0 auto;
-  height: 100dvh;
-  width: min(32rem, 100vw);
-  translate: 100% 0;
-}
-.bsql-sheet[open] {
-  translate: 0 0;
-}
-@starting-style {
-  .bsql-sheet[open] {
-    translate: 100% 0;
-  }
-}
-.bsql-dialog {
-  margin: auto;
-  width: min(26rem, calc(100vw - 2rem));
-  opacity: 0;
-  scale: 0.96;
-}
-.bsql-dialog[open] {
-  opacity: 1;
-  scale: 1;
-}
-@starting-style {
-  .bsql-dialog[open] {
-    opacity: 0;
-    scale: 0.96;
-  }
-}
-.bsql-sheet::backdrop,
-.bsql-dialog::backdrop {
-  background: rgb(0 0 0 / 0);
-  transition:
-    background-color 220ms ease-out,
-    overlay 220ms allow-discrete,
-    display 220ms allow-discrete;
-}
-.bsql-sheet[open]::backdrop,
-.bsql-dialog[open]::backdrop {
-  background: rgb(0 0 0 / 0.45);
-}
-@starting-style {
-  .bsql-sheet[open]::backdrop,
-  .bsql-dialog[open]::backdrop {
-    background: rgb(0 0 0 / 0);
-  }
-}
 @keyframes bsql-drop-in {
   from {
     opacity: 0;
@@ -200,13 +74,48 @@ textarea:focus-visible {
   animation: bsql-drop-in 180ms ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
-  .bsql-sheet,
-  .bsql-dialog,
-  .bsql-sheet::backdrop,
-  .bsql-dialog::backdrop {
-    transition: none;
-  }
   .bsql-drop-in {
     animation: none;
+  }
+}
+
+@utility container {
+  margin-inline: auto;
+  padding-inline: 2rem;
+}
+
+@utility no-scrollbar {
+  &::-webkit-scrollbar {
+    display: none;
+  }
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.CollapsibleContent {
+  overflow: hidden;
+}
+.CollapsibleContent[data-state="open"] {
+  animation: slideDown 300ms ease-out;
+}
+.CollapsibleContent[data-state="closed"] {
+  animation: slideUp 300ms ease-out;
+}
+
+@keyframes slideDown {
+  from {
+    height: 0;
+  }
+  to {
+    height: var(--radix-collapsible-content-height);
+  }
+}
+
+@keyframes slideUp {
+  from {
+    height: var(--radix-collapsible-content-height);
+  }
+  to {
+    height: 0;
   }
 }

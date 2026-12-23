@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"strings"
 
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/params"
+	"github.com/bastionsql/bastionsql/internal/kernel/text"
 )
 
 // Execution limits. A contract without its own limit gets the default; the
@@ -155,6 +157,10 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 	if agCopy != nil {
 		agCopy.RowScope = clonePtr(def.API.Agentic.RowScope)
 	}
+	queryCopy, err := normalizeQueryConfig(kind, def, fields)
+	if err != nil {
+		return nil, err
+	}
 	pyCopy := clonePtr(def.API.Python)
 	if pyCopy != nil {
 		if pyCopy.Script == "" || len(pyCopy.Script) > 64*1024 {
@@ -194,9 +200,154 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 		Method: method, Path: path, Toolset: def.API.Toolset, DataSource: def.API.DataSource,
 		BusinessDomain: strings.TrimSpace(def.API.BusinessDomain),
 		SQL:            def.SQL, Params: paramsCopy, Fields: fields, Limits: limits,
-		Pagination: pagCopy, Agentic: agCopy, Upstream: upCopy, Python: pyCopy,
+		Pagination: pagCopy, Agentic: agCopy, Query: queryCopy, Upstream: upCopy, Python: pyCopy,
 		Workflow: cloneWorkflow(def.API.Workflow), Cache: cacheCopy, Deprecated: def.API.Deprecated, SunsetAt: strings.TrimSpace(def.API.SunsetAt),
 	}, nil
+}
+
+var (
+	queryIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	queryOpSet   = map[string]bool{
+		"eq": true, "ne": true, "gt": true, "gte": true, "lt": true, "lte": true,
+		"in": true, "like": true, "between": true, "isnull": true, "notnull": true,
+	}
+)
+
+func normalizeQueryConfig(kind CapabilityKind, def APIDefinition, fields []FieldDef) (*QueryConfig, error) {
+	cfg := def.API.Query
+	if cfg == nil {
+		return nil, nil
+	}
+	if kind != KindSQLRead && kind != KindPythonTransform {
+		return nil, berr.New(berr.CodeValidationFailed, "query filters and sort are only supported for SQL-backed read APIs")
+	}
+	restricted := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		if f.Permission == FieldDenied || f.Permission == FieldMasked || f.Mask != "" {
+			restricted[strings.ToLower(strings.TrimSpace(f.Name))] = true
+		}
+	}
+	checkColumn := func(label, col string) error {
+		if restricted[strings.ToLower(col)] {
+			return berr.New(berr.CodeValidationFailed, fmt.Sprintf("%s column %q is masked or denied and cannot be exposed through query filters or sorting", label, col))
+		}
+		return nil
+	}
+	if cfg.Sort != nil && def.API.Pagination != nil && strings.EqualFold(strings.TrimSpace(def.API.Pagination.Mode), "keyset") {
+		return nil, berr.New(berr.CodeValidationFailed, "query.sort cannot be combined with keyset pagination; keyset orderBy defines result order")
+	}
+	reserved := map[string]bool{"cursor": true, "pagesize": true, "fields": true}
+	for _, p := range def.Params {
+		reserved[strings.ToLower(p.Name)] = true
+	}
+	out := &QueryConfig{}
+	seen := make(map[string]bool, len(cfg.Filters))
+	for i, f := range cfg.Filters {
+		name := strings.TrimSpace(f.Name)
+		if !queryIdentRe.MatchString(name) {
+			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("query.filters[%d].name %q must match ^[A-Za-z_][A-Za-z0-9_]{0,63}$", i, f.Name))
+		}
+		if reserved[strings.ToLower(name)] {
+			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("query filter %q conflicts with a declared parameter or reserved query key", name))
+		}
+		if seen[strings.ToLower(name)] {
+			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("duplicate query filter %q", name))
+		}
+		seen[strings.ToLower(name)] = true
+		col := strings.TrimSpace(f.Column)
+		if !queryIdentRe.MatchString(col) {
+			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("query filter %q has invalid column %q", name, f.Column))
+		}
+		if err := checkColumn("query filter "+name, col); err != nil {
+			return nil, err
+		}
+		typ := strings.ToUpper(strings.TrimSpace(f.Type))
+		if typ == "" {
+			typ = "STRING"
+		}
+		if !params.ValidTypes[typ] {
+			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("query filter %q has unsupported type %q", name, f.Type))
+		}
+		ops := f.Operators
+		if len(ops) == 0 {
+			ops = []string{"eq"}
+		}
+		normalized := make([]string, 0, len(ops))
+		seenOps := make(map[string]bool, len(ops))
+		for _, op := range ops {
+			low := strings.ToLower(strings.TrimSpace(op))
+			if !queryOpSet[low] {
+				return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("query filter %q has unsupported operator %q", name, op))
+			}
+			if seenOps[low] {
+				continue
+			}
+			seenOps[low] = true
+			normalized = append(normalized, low)
+		}
+		if seenOps["like"] && (typ == "INTEGER" || typ == "NUMBER" || typ == "NUMERIC" || typ == "BOOLEAN" || typ == "JSON") {
+			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("query filter %q cannot use the like operator with type %s", name, typ))
+		}
+		maxValues := f.MaxValues
+		if maxValues <= 0 {
+			maxValues = 50
+		} else if maxValues > 100 {
+			maxValues = 100
+		}
+		enum := append([]string(nil), f.Enum...)
+		out.Filters = append(out.Filters, FilterField{Name: name, Column: col, Type: typ, Operators: normalized, Enum: enum, MaxValues: maxValues})
+	}
+	if cfg.Sort != nil {
+		sortCfg := *cfg.Sort
+		sortCfg.Param = strings.TrimSpace(sortCfg.Param)
+		if sortCfg.Param == "" {
+			sortCfg.Param = "sort"
+		}
+		if !queryIdentRe.MatchString(sortCfg.Param) {
+			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("query.sort.param %q is not a valid parameter name", cfg.Sort.Param))
+		}
+		if reserved[strings.ToLower(sortCfg.Param)] {
+			return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("query.sort.param %q conflicts with a declared parameter or reserved query key", sortCfg.Param))
+		}
+		if len(sortCfg.Columns) == 0 {
+			return nil, berr.New(berr.CodeValidationFailed, "query.sort.columns must declare at least one sortable key")
+		}
+		cols := make(map[string]string, len(sortCfg.Columns))
+		for key, col := range sortCfg.Columns {
+			k, c := strings.TrimSpace(key), strings.TrimSpace(col)
+			if !queryIdentRe.MatchString(k) || !queryIdentRe.MatchString(c) {
+				return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("query.sort key %q or column %q is not a valid identifier", key, col))
+			}
+			if err := checkColumn("query.sort "+k, c); err != nil {
+				return nil, err
+			}
+			cols[k] = c
+		}
+		sortCfg.Columns = cols
+		if sortCfg.MaxKeys <= 0 {
+			sortCfg.MaxKeys = 3
+		} else if sortCfg.MaxKeys > 10 {
+			sortCfg.MaxKeys = 10
+		}
+		sortCfg.Default = strings.TrimSpace(sortCfg.Default)
+		if sortCfg.Default != "" {
+			keys := text.SplitCSV(sortCfg.Default)
+			if len(keys) > sortCfg.MaxKeys {
+				return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("query.sort.default lists %d keys, maxKeys is %d", len(keys), sortCfg.MaxKeys))
+			}
+			for _, k := range keys {
+				name := strings.TrimLeft(strings.TrimSpace(k), "+-")
+				if cols[name] == "" {
+					return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("query.sort.default references undeclared sort key %q", name))
+				}
+			}
+		}
+		out.Sort = &sortCfg
+	}
+	if len(out.Filters) == 0 && out.Sort == nil {
+		return nil, nil
+	}
+	return out, nil
 }
 
 func normalizeFieldPermission(f FieldDef) (FieldPermission, error) {

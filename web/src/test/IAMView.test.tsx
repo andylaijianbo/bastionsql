@@ -155,13 +155,10 @@ describe("IAMView", () => {
     await screen.findByRole("heading", { name: "Users & roles" });
     const rolesTab = await screen.findByRole("tab", { name: "Roles" });
     const usersTab = screen.getByRole("tab", { name: "Users" });
-    // The IAM tab bar keeps its pre-TabButton padding (px-3 py-1) and its uncounted label.
-    expect(usersTab.className).toBe(
-      "rounded-md px-3 py-1 text-xs font-medium transition bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs",
-    );
-    expect(rolesTab.className).toBe(
-      "rounded-md px-3 py-1 text-xs font-medium transition text-[var(--text-muted)] hover:text-[var(--text-primary)]",
-    );
+    // The selected tab is raised on the muted track; idle tabs stay muted.
+    expect(usersTab.className).toContain("bg-background text-foreground shadow-sm");
+    expect(rolesTab.className).toContain("text-muted-foreground hover:text-foreground");
+    expect(rolesTab.className).not.toContain("bg-background");
     expect(screen.queryByText("Platform Admin")).not.toBeInTheDocument();
   });
 

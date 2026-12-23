@@ -51,6 +51,12 @@ function BindingEditor({ consumerId, release, binding, onSave, onClose }: {
   const { t } = useTranslation();
   const [fields, setFields] = useState<string[]>(binding?.allowedFields || []);
   const [rate, setRate] = useState(String(binding?.rateLimitPerMin ?? 120));
+  const [dailyRequests, setDailyRequests] = useState(String(binding?.dailyRequestQuota || ""));
+  const [monthlyRequests, setMonthlyRequests] = useState(String(binding?.monthlyRequestQuota || ""));
+  const [maxRows, setMaxRows] = useState(String(binding?.maxRowsPerRequest || ""));
+  const [dailyRows, setDailyRows] = useState(String(binding?.dailyRowBudget || ""));
+  const [monthlyRows, setMonthlyRows] = useState(String(binding?.monthlyRowBudget || ""));
+  const [dailyBytes, setDailyBytes] = useState(String(binding?.dailyByteBudget || ""));
   const [expiry, setExpiry] = useState(localDateTime(binding?.expiresAt));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +70,20 @@ function BindingEditor({ consumerId, release, binding, onSave, onClose }: {
     try {
       // Preserve sub-minute precision when only the field scope or rate changed.
       const expiresAt = expiry === localDateTime(binding?.expiresAt) ? binding?.expiresAt : expiry ? new Date(expiry).toISOString() : undefined;
-      const failure = await onSave({ consumerId, apiId: release.id, environment: release.environment, allowedFields: fields.map((f) => f.trim()).filter(Boolean), rateLimitPerMin: Number(rate), expiresAt });
+      const quotas = {
+        dailyRequestQuota: Number(dailyRequests) || 0,
+        monthlyRequestQuota: Number(monthlyRequests) || 0,
+        maxRowsPerRequest: Number(maxRows) || 0,
+        dailyRowBudget: Number(dailyRows) || 0,
+        monthlyRowBudget: Number(monthlyRows) || 0,
+        dailyByteBudget: Number(dailyBytes) || 0,
+      };
+      const failure = await onSave({
+        consumerId, apiId: release.id, environment: release.environment,
+        allowedFields: fields.map((f) => f.trim()).filter(Boolean), rateLimitPerMin: Number(rate),
+        ...(Object.values(quotas).some((value) => value > 0) ? quotas : {}),
+        expiresAt,
+      });
       if (failure) setError(failure);
       else onClose();
     } finally {
@@ -87,6 +106,33 @@ function BindingEditor({ consumerId, release, binding, onSave, onClose }: {
           <input type="datetime-local" value={expiry} onChange={(e) => setExpiry(e.target.value)} className={`${inputCls} mt-1`} />
         </label>
       </div>
+      <fieldset className="rounded-lg border border-[var(--border-subtle)] p-3">
+        <legend className="px-1 text-xs font-semibold text-[var(--text-secondary)]">{t("consumers.quotaTitle")}</legend>
+        <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">{t("consumers.quotaHint")}</p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          {[
+            { label: t("consumers.dailyRequests"), value: dailyRequests, set: setDailyRequests },
+            { label: t("consumers.monthlyRequests"), value: monthlyRequests, set: setMonthlyRequests },
+            { label: t("consumers.maxRowsPerRequest"), value: maxRows, set: setMaxRows },
+            { label: t("consumers.dailyRows"), value: dailyRows, set: setDailyRows },
+            { label: t("consumers.monthlyRows"), value: monthlyRows, set: setMonthlyRows },
+            { label: t("consumers.dailyBytes"), value: dailyBytes, set: setDailyBytes },
+          ].map(({ label, value, set }) => (
+            <label key={label} className={`${fieldLabelCls} block`}>
+              {label}
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={value}
+                onChange={(e) => set(e.target.value)}
+                placeholder={t("consumers.quotaUnlimited")}
+                className={`${inputCls} mt-1 tabular-nums font-mono`}
+              />
+            </label>
+          ))}
+        </div>
+      </fieldset>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-[var(--text-secondary)]">{release.environment} · v{release.activeReleaseNo} · {rate}/min</span>
         <div className="flex items-center gap-2">

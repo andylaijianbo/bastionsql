@@ -1,6 +1,7 @@
 import { Plus, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { APIListItem } from "../../api/client";
+import { Card } from "../../components/ui/card";
 import { MethodBadge, inputCls } from "../../components/ui";
 
 export interface ApiCatalogRailProps {
@@ -17,24 +18,22 @@ export function ApiCatalogRail({ apis, activeId, filter, emptyMessage, onFilterC
   const { t } = useTranslation();
 
   return (
-    <aside
-      className="shadow-[var(--shadow-card)] flex h-fit flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-    >
-      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3.5 py-3">
-        <span className="text-sm font-semibold text-[var(--text-primary)]">
+    <Card as="section" className="flex h-fit flex-col gap-0 overflow-hidden py-0 shadow-[var(--shadow-card)]">
+      <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-3">
+        <span className="text-sm font-semibold text-foreground">
           {t("studio.catalogTitle")}
         </span>
         <button
           type="button"
           onClick={onNewDraft}
-          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-border)]"
+          className="inline-flex h-7 items-center gap-1 rounded-md border border-input bg-background px-2 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent"
         >
           <Plus className="h-3 w-3" />
           {t("studio.newApiBtn")}
         </button>
       </div>
 
-      <div className="border-b border-[var(--border-subtle)] p-2.5">
+      <div className="border-b border-border bg-muted/30 p-2.5">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
@@ -56,16 +55,16 @@ export function ApiCatalogRail({ apis, activeId, filter, emptyMessage, onFilterC
               aria-pressed={active}
               type="button"
               onClick={() => onSelect(item.id)}
-              className={`flex w-full flex-col rounded-lg px-3 py-2.5 text-left transition ${
+              className={`flex w-full flex-col rounded-md px-3 py-2.5 text-left transition-colors ${
                 active
-                  ? "bg-[var(--accent-soft)] ring-1 ring-inset ring-[var(--accent-border)]"
-                  : "hover:bg-[var(--bg-hover)]"
+                  ? "bg-primary/10 ring-1 ring-inset ring-primary/40"
+                  : "hover:bg-accent"
               }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <span
                   className={`truncate text-xs font-semibold ${
-                    active ? "text-[var(--accent-fg)]" : "text-[var(--text-primary)]"
+                    active ? "text-primary" : "text-foreground"
                   }`}
                 >
                   {item.name || item.id}
@@ -87,6 +86,6 @@ export function ApiCatalogRail({ apis, activeId, filter, emptyMessage, onFilterC
           <p role="status" className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">{emptyMessage}</p>
         )}
       </div>
-    </aside>
+    </Card>
   );
 }

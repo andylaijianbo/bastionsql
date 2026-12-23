@@ -24,7 +24,7 @@ func (s *Store) UpsertBinding(ctx context.Context, b store.AccessBindingRecord) 
 	if err != nil {
 		return err
 	}
-	if err = s.auditChange(ctx, tx, b.ApprovedBy, "binding.upserted", "binding", id, "Access binding saved", map[string]any{"consumerId": b.ConsumerID, "apiId": b.APIID, "environment": environment.Default(b.Environment), "allowedFields": b.AllowedFields, "rateLimitPerMin": b.RateLimitPerMin}); err != nil {
+	if err = s.auditChange(ctx, tx, b.ApprovedBy, "binding.upserted", "binding", id, "Access binding saved", map[string]any{"consumerId": b.ConsumerID, "apiId": b.APIID, "environment": environment.Default(b.Environment), "allowedFields": b.AllowedFields, "rateLimitPerMin": b.RateLimitPerMin, "dailyRequestQuota": b.DailyRequestQuota, "monthlyRequestQuota": b.MonthlyRequestQuota, "maxRowsPerRequest": b.MaxRowsPerRequest, "dailyRowBudget": b.DailyRowBudget, "monthlyRowBudget": b.MonthlyRowBudget, "dailyByteBudget": b.DailyByteBudget}); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -45,21 +45,30 @@ func (s *Store) writeBinding(ctx context.Context, tx *sql.Tx, b store.AccessBind
 	}
 	var id string
 	err = tx.QueryRowContext(ctx, s.q(`
-		INSERT INTO access_bindings (id, consumer_id, api_id, environment, allowed_fields_json, rate_limit_per_min, approved_by, revoked_at, expires_at, created_at)
-		VALUES (?, ?, ?, ?, `+s.jsonCast("?")+`, ?, ?, ?, ?, ?)
+		INSERT INTO access_bindings (id, consumer_id, api_id, environment, allowed_fields_json, rate_limit_per_min,
+			daily_request_quota, monthly_request_quota, max_rows_per_request, daily_row_budget, monthly_row_budget, daily_byte_budget,
+			approved_by, revoked_at, expires_at, created_at)
+		VALUES (?, ?, ?, ?, `+s.jsonCast("?")+`, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(consumer_id, api_id, environment) DO UPDATE SET allowed_fields_json=excluded.allowed_fields_json,
-			rate_limit_per_min=excluded.rate_limit_per_min, approved_by=excluded.approved_by, revoked_at=excluded.revoked_at, expires_at=excluded.expires_at RETURNING id
-	`), b.ID, b.ConsumerID, b.APIID, env, fieldsJSON, rate, b.ApprovedBy, s.nullTimeArg(b.RevokedAt), s.nullTimeArg(b.ExpiresAt), s.timeArg(time.Now().UTC())).Scan(&id)
+			rate_limit_per_min=excluded.rate_limit_per_min, daily_request_quota=excluded.daily_request_quota,
+			monthly_request_quota=excluded.monthly_request_quota, max_rows_per_request=excluded.max_rows_per_request,
+			daily_row_budget=excluded.daily_row_budget, monthly_row_budget=excluded.monthly_row_budget,
+			daily_byte_budget=excluded.daily_byte_budget, approved_by=excluded.approved_by,
+			revoked_at=excluded.revoked_at, expires_at=excluded.expires_at RETURNING id
+	`), b.ID, b.ConsumerID, b.APIID, env, fieldsJSON, rate, b.DailyRequestQuota, b.MonthlyRequestQuota, b.MaxRowsPerRequest,
+		b.DailyRowBudget, b.MonthlyRowBudget, b.DailyByteBudget, b.ApprovedBy, s.nullTimeArg(b.RevokedAt), s.nullTimeArg(b.ExpiresAt), s.timeArg(time.Now().UTC())).Scan(&id)
 	return id, err
 }
 func (s *Store) bindCols() string {
-	return `id, consumer_id, api_id, environment, ` + s.textCast("allowed_fields_json") + `, rate_limit_per_min, approved_by, revoked_at, expires_at, created_at`
+	return `id, consumer_id, api_id, environment, ` + s.textCast("allowed_fields_json") + `, rate_limit_per_min, daily_request_quota, monthly_request_quota, max_rows_per_request, daily_row_budget, monthly_row_budget, daily_byte_budget, approved_by, revoked_at, expires_at, created_at`
 }
 func scanBinding(r rowScanner) (store.AccessBindingRecord, error) {
 	var b store.AccessBindingRecord
 	var fieldsStr string
 	var rev, exp, cAt flexTime
-	err := r.Scan(&b.ID, &b.ConsumerID, &b.APIID, &b.Environment, &fieldsStr, &b.RateLimitPerMin, &b.ApprovedBy, &rev, &exp, &cAt)
+	err := r.Scan(&b.ID, &b.ConsumerID, &b.APIID, &b.Environment, &fieldsStr, &b.RateLimitPerMin,
+		&b.DailyRequestQuota, &b.MonthlyRequestQuota, &b.MaxRowsPerRequest, &b.DailyRowBudget, &b.MonthlyRowBudget, &b.DailyByteBudget,
+		&b.ApprovedBy, &rev, &exp, &cAt)
 	_ = json.Unmarshal([]byte(fieldsStr), &b.AllowedFields)
 	b.RevokedAt, b.ExpiresAt, b.CreatedAt = rev.Ptr(), exp.Ptr(), cAt.T
 	return b, err

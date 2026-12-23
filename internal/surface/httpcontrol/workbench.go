@@ -1,15 +1,20 @@
 package httpcontrol
 
 import (
+	"encoding/csv"
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
 	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/go-chi/chi/v5"
-	"net/http"
-	"strconv"
-	"time"
 )
 
 func (h *Handler) mountWorkbench(api chi.Router) {
@@ -56,4 +61,92 @@ func (h *Handler) mountWorkbench(api chi.Router) {
 		out, err := h.store.InvocationTrends(r.Context(), start, now, env, q.Get("apiId"), q.Get("consumerId"))
 		writeRes(w, r, out, err)
 	}, rbac.PermAPIApprove, rbac.PermIAMManage, rbac.PermAPIEdit))
+	api.Get("/usage/consumers", h.requireAnyPerm("Usage read permission required", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		env := environment.Default(q.Get("env"))
+		days := 7
+		if q.Has("days") {
+			days, _ = strconv.Atoi(q.Get("days"))
+		}
+		if !environment.Valid(env) || (days != 7 && days != 30) {
+			writeRes(w, r, nil, berr.New(berr.CodeValidationFailed, "Select a valid environment and a 7- or 30-day window"))
+			return
+		}
+		if err := h.flushInvocations(r); err != nil {
+			writeRes(w, r, nil, err)
+			return
+		}
+		now := time.Now().UTC()
+		start := now.Truncate(24*time.Hour).AddDate(0, 0, 1-days)
+		prevStart := start.Add(-now.Sub(start))
+		items, err := h.store.ConsumerUsage(r.Context(), start, now, env)
+		if err != nil {
+			writeRes(w, r, nil, err)
+			return
+		}
+		previous, err := h.store.ConsumerUsage(r.Context(), prevStart, start, env)
+		if err != nil {
+			writeRes(w, r, nil, err)
+			return
+		}
+		apps, err := h.store.ListConsumers(r.Context())
+		if err != nil {
+			writeRes(w, r, nil, err)
+			return
+		}
+		names := make(map[string][2]string, len(apps))
+		for _, a := range apps {
+			names[a.ID] = [2]string{a.Name, a.Team}
+		}
+		out := make([]usageItem, 0, len(items))
+		for _, it := range items {
+			meta := names[it.ConsumerID]
+			out = append(out, usageItem{ConsumerUsageRow: it, ConsumerName: meta[0], Team: meta[1]})
+		}
+		if q.Get("format") == "csv" {
+			writeUsageCSV(w, env, days, out)
+			return
+		}
+		writeRes(w, r, map[string]any{
+			"environment": env, "days": days, "from": start, "to": now,
+			"items": out, "anomalies": governance.DetectUsageAnomalies(items, previous),
+		}, nil)
+	}, rbac.PermAPIApprove, rbac.PermIAMManage, rbac.PermAPIEdit))
+}
+
+type usageItem struct {
+	store.ConsumerUsageRow
+	ConsumerName string `json:"consumerName,omitempty"`
+	Team         string `json:"team,omitempty"`
+}
+
+func writeUsageCSV(w http.ResponseWriter, env string, days int, items []usageItem) {
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=bastionsql-usage-%s-%dd.csv", env, days))
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{"consumerId", "consumerName", "team", "requests", "allowed", "denied", "errors", "errorRate", "p95Ms", "rows", "bytes", "agentCalls", "httpCalls", "mcpCalls", "denialReasons", "lastSeen"})
+	for _, it := range items {
+		p95 := ""
+		if it.P95Ms != nil {
+			p95 = strconv.Itoa(*it.P95Ms)
+		}
+		lastSeen := ""
+		if it.LastSeen != nil {
+			lastSeen = it.LastSeen.UTC().Format(time.RFC3339)
+		}
+		reasons := make([]string, 0, len(it.Denials))
+		for reason, count := range it.Denials {
+			reasons = append(reasons, fmt.Sprintf("%s:%d", reason, count))
+		}
+		sort.Strings(reasons)
+		_ = cw.Write([]string{
+			it.ConsumerID, it.ConsumerName, it.Team, strconv.FormatInt(it.Requests, 10),
+			strconv.FormatInt(it.Allowed, 10), strconv.FormatInt(it.Denied, 10), strconv.FormatInt(it.Errors, 10),
+			strconv.FormatFloat(it.ErrorRate, 'f', 4, 64), p95, strconv.FormatInt(it.Rows, 10),
+			strconv.FormatInt(it.Bytes, 10), strconv.FormatInt(it.AgentCalls, 10),
+			strconv.FormatInt(it.Channels["http"], 10), strconv.FormatInt(it.Channels["mcp"], 10),
+			strings.Join(reasons, ";"), lastSeen,
+		})
+	}
+	cw.Flush()
 }

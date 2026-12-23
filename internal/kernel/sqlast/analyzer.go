@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	chparser "github.com/AfterShip/clickhouse-sql-parser/parser"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	pg_query_go "github.com/pganalyze/pg_query_go/v6"
 	"github.com/pingcap/tidb/pkg/parser"
@@ -51,12 +52,22 @@ var (
 		"sleep": true, "benchmark": true, "load_file": true, "get_lock": true, "release_lock": true,
 		"release_all_locks": true, "is_free_lock": true, "is_used_lock": true, "load_extension": true,
 		"fts3_tokenizer": true, "readfile": true, "writefile": true, "edit": true,
+		"openrowset": true, "openquery": true, "opendatasource": true, "xp_cmdshell": true,
+		"sp_executesql": true, "sp_oacreate": true, "sp_oamethod": true,
+		"utl_http": true, "utl_file": true, "utl_smtp": true, "utl_tcp": true,
+		"dbms_lock": true, "dbms_pipe": true, "dbms_scheduler": true, "dbms_xmlgen": true, "dbms_cloud": true,
 	}
-	blockedFuncPrefixes = []string{"lo_", "dblink_", "pg_advisory_", "pg_try_advisory_", "pg_stat_reset", "pg_create_", "pg_drop_"}
+	blockedFuncPrefixes = []string{"lo_", "dblink_", "pg_advisory_", "pg_try_advisory_", "pg_stat_reset", "pg_create_", "pg_drop_",
+		"utl_http.", "utl_file.", "utl_smtp.", "utl_tcp.", "dbms_lock.", "dbms_pipe.", "dbms_scheduler.", "dbms_xmlgen.", "dbms_cloud."}
 )
 
 func isSideEffectFuncName(name string) bool {
 	fn := strings.ToLower(strings.TrimSpace(name))
+	for _, p := range blockedFuncPrefixes {
+		if strings.HasPrefix(fn, p) {
+			return true
+		}
+	}
 	if idx := strings.LastIndexByte(fn, '.'); idx >= 0 {
 		fn = fn[idx+1:]
 	}
@@ -132,6 +143,14 @@ func dialectID(norm string) uint8 {
 		return 2
 	case "sqlite":
 		return 3
+	case "clickhouse":
+		return 4
+	case "trino":
+		return 5
+	case "sqlserver":
+		return 6
+	case "oracle":
+		return 7
 	}
 	return 0
 }
@@ -243,6 +262,14 @@ func (a *Analyzer) Analyze(rawSQL, dialect string) Analysis {
 		}
 	case "mysql":
 		res = a.analyzeMySQL(rawSQL)
+	case "clickhouse":
+		res = a.analyzeClickHouse(rawSQL)
+	case "trino":
+		res = a.analyzeTrino(rawSQL)
+	case "sqlserver":
+		res = a.analyzeSQLServer(rawSQL)
+	case "oracle":
+		res = a.analyzeOracle(rawSQL)
 	}
 	a.cachePut(key, res)
 	return res
@@ -294,7 +321,8 @@ func (a *Analyzer) ValidateSingleWrite(rawSQL, dialect string) (Analysis, error)
 	}
 }
 
-func (a *Analyzer) analyzeWithPgQuery(pgSyntaxSQL, driverSQL string, bindings []ParamBinding) Analysis {
+func (a *Analyzer) analyzeWithPgQuery(pgSyntaxSQL, driverSQL string, bindings []ParamBinding, includeCatalog ...bool) Analysis {
+	withCatalog := len(includeCatalog) > 0 && includeCatalog[0]
 	a.wasmSem <- struct{}{}
 	tree, err := func() (*pg_query_go.ParseResult, error) {
 		defer func() { <-a.wasmSem }()
@@ -323,6 +351,9 @@ func (a *Analyzer) analyzeWithPgQuery(pgSyntaxSQL, driverSQL string, bindings []
 				name := node.Relname
 				if node.Schemaname != "" {
 					name = node.Schemaname + "." + node.Relname
+				}
+				if withCatalog && node.Catalogname != "" {
+					name = node.Catalogname + "." + name
 				}
 				tableSet[name] = true
 			}
@@ -446,6 +477,191 @@ func (a *Analyzer) analyzeMySQL(rawSQL string) Analysis {
 		Tables: sortedKeys(v.tables), sources: v.sources, SideEffectFunctions: sideEffects,
 		IsReadOnly: stmtType == "SELECT" && !v.hasLocking && !v.hasSelectInto && !v.hasModifyingCTE && !v.hasSessionMut && len(sideEffects) == 0,
 	}
+}
+
+// analyzeClickHouse validates ClickHouse SQL with the ClickHouse grammar.
+// Only SELECT is accepted. Table functions are rejected unless they are the
+// bounded generators below, the system database is off limits to consumers,
+// and FORMAT/SETTINGS clauses are rejected because the read executor wraps the
+// statement in a subquery.
+func (a *Analyzer) analyzeClickHouse(rawSQL string) Analysis {
+	driverSQL, _, bindings, err := scanAndRewrite(rawSQL, "clickhouse", false)
+	if err != nil {
+		return Analysis{Error: err.Error()}
+	}
+	stmts, parseErr := chparser.NewParser(driverSQL).ParseStmts()
+	if parseErr != nil {
+		return Analysis{Error: fmt.Sprintf("ClickHouse AST parse error: %v", parseErr)}
+	}
+	if len(stmts) == 0 {
+		return Analysis{Error: "SQL statement is empty"}
+	}
+	if len(stmts) > 1 {
+		return Analysis{IsMultiple: true, Error: "Multiple statements are not permitted"}
+	}
+	if _, ok := stmts[0].(*chparser.SelectQuery); !ok {
+		return Analysis{StatementType: "OTHER", DriverSQL: driverSQL, Bindings: bindings, Error: "Only SELECT statements are permitted for ClickHouse read execution"}
+	}
+	tables, ctes, sideEffects := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	hasWhere, unsafe := false, ""
+	chparser.Walk(stmts[0], func(node chparser.Expr) bool {
+		switch n := node.(type) {
+		case *chparser.TableIdentifier:
+			if n.Table == nil || n.Table.Name == "" {
+				return true
+			}
+			if n.Database != nil && strings.EqualFold(n.Database.Name, "system") {
+				unsafe = fmt.Sprintf("ClickHouse system database is not permitted: %s.%s", n.Database.Name, n.Table.Name)
+				return false
+			}
+			name := n.Table.Name
+			if n.Database != nil && n.Database.Name != "" {
+				name = n.Database.Name + "." + name
+			}
+			tables[name] = true
+		case *chparser.TableFunctionExpr:
+			name := chIdentName(n.Name)
+			if !isAllowedClickHouseTableFunction(name) {
+				if name == "" {
+					name = "table_function"
+				}
+				sideEffects[name] = true
+			}
+		case *chparser.FunctionExpr:
+			if n.Name != nil && isClickHouseSideEffectFunction(n.Name.Name) {
+				sideEffects[n.Name.Name] = true
+			}
+		case *chparser.CTEStmt:
+			if name := chIdentName(n.Expr); name != "" {
+				ctes[strings.ToLower(name)] = true
+			}
+		case *chparser.WhereClause:
+			hasWhere = true
+		case *chparser.SelectQuery:
+			if unsafe == "" && n.Settings != nil {
+				unsafe = "ClickHouse SETTINGS clauses are not permitted in consumer SQL"
+			}
+			if unsafe == "" && n.Format != nil {
+				unsafe = "ClickHouse FORMAT clauses are not permitted in consumer SQL"
+			}
+		}
+		return true
+	})
+	if unsafe != "" {
+		return Analysis{Error: unsafe}
+	}
+	stripCTEs(tables, ctes)
+	res := Analysis{
+		IsValid: true, StatementType: "SELECT", DriverSQL: driverSQL, Bindings: bindings,
+		HasWhere: hasWhere, Tables: sortedKeys(tables), SideEffectFunctions: sortedKeys(sideEffects),
+		IsReadOnly: len(sideEffects) == 0,
+	}
+	res.sources.complex = true
+	for _, name := range res.Tables {
+		schema, table := splitTableName(name)
+		res.sources.relations = append(res.sources.relations, relationName{schema: schema, table: table})
+	}
+	return res
+}
+
+func chIdentName(e chparser.Expr) string {
+	switch n := e.(type) {
+	case *chparser.Ident:
+		return n.Name
+	case *chparser.NestedIdentifier:
+		if n.Ident != nil {
+			if n.DotIdent != nil {
+				return n.Ident.Name + "." + n.DotIdent.Name
+			}
+			return n.Ident.Name
+		}
+	}
+	return ""
+}
+
+func splitTableName(name string) (string, string) {
+	if i := strings.IndexByte(name, '.'); i >= 0 {
+		return name[:i], name[i+1:]
+	}
+	return "", name
+}
+
+func isAllowedClickHouseTableFunction(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "numbers", "numbers_mt", "zeros", "ones":
+		return true
+	}
+	return false
+}
+
+func isClickHouseSideEffectFunction(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "sleep", "sleepeachrow", "file", "url", "urlcluster", "remote", "remotesecure",
+		"cluster", "clusterallreplicas", "s3", "s3cluster", "hdfs", "hdfscluster",
+		"jdbc", "mysql", "postgresql", "sqlite", "odbc", "mongodb", "redis",
+		"executable", "input", "azureblobstorage", "cos", "oss", "gcs",
+		"iceberg", "deltalake", "hudi", "merge", "dictionary",
+		"dictget", "dictgetordefault", "dictgethierarchy", "dictisin", "dicthas",
+		"dictgetchildren", "dictgetdescendants":
+		return true
+	}
+	return false
+}
+
+func (a *Analyzer) analyzeSQLServer(rawSQL string) Analysis {
+	driverSQL, pgSQL, bindings, err := scanAndRewrite(rawSQL, "sqlserver", true)
+	if err != nil {
+		return Analysis{Error: err.Error()}
+	}
+	res := a.analyzeWithPgQuery(pgSQL, driverSQL, bindings, true)
+	if !res.IsValid {
+		return res
+	}
+	for _, table := range res.Tables {
+		first := strings.ToLower(strings.SplitN(table, ".", 2)[0])
+		switch first {
+		case "sys", "master", "msdb", "tempdb":
+			return Analysis{Error: fmt.Sprintf("SQL Server system tables are not permitted in consumer SQL: %s", table)}
+		}
+	}
+	return res
+}
+
+func (a *Analyzer) analyzeOracle(rawSQL string) Analysis {
+	driverSQL, pgSQL, bindings, err := scanAndRewrite(rawSQL, "oracle", true)
+	if err != nil {
+		return Analysis{Error: err.Error()}
+	}
+	res := a.analyzeWithPgQuery(pgSQL, driverSQL, bindings, true)
+	if !res.IsValid {
+		return res
+	}
+	for _, table := range res.Tables {
+		first := strings.ToLower(strings.SplitN(table, ".", 2)[0])
+		switch first {
+		case "sys", "system":
+			return Analysis{Error: fmt.Sprintf("Oracle system schemas are not permitted in consumer SQL: %s", table)}
+		}
+	}
+	return res
+}
+
+func (a *Analyzer) analyzeTrino(rawSQL string) Analysis {
+	driverSQL, pgSQL, bindings, err := scanAndRewrite(rawSQL, "trino", true)
+	if err != nil {
+		return Analysis{Error: err.Error()}
+	}
+	res := a.analyzeWithPgQuery(pgSQL, driverSQL, bindings, true)
+	if !res.IsValid {
+		return res
+	}
+	for _, table := range res.Tables {
+		lower := strings.ToLower(table)
+		if lower == "system" || strings.HasPrefix(lower, "system.") {
+			return Analysis{Error: fmt.Sprintf("Trino system tables are not permitted in consumer SQL: %s", table)}
+		}
+	}
+	return res
 }
 
 func classifyMySQLStmt(stmt ast.StmtNode) (string, bool) {

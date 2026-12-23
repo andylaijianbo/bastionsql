@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { ReleaseEnvironment } from "../api/client";
 import { workbench } from "../api/workbench";
 import { queryKeys } from "../api/queryKeys";
-import { routeHash } from "./app/route";
+import { routeHref } from "./app/route";
 import QueryError from "./QueryError";
 import { btnSecondaryCls, selectCls } from "./ui";
 
@@ -24,7 +24,7 @@ export default function ColumnImpact({ dsId, env, schema, table, columns }: {
       <QueryError queries={[q]} />{q.isLoading && t("common.loading")}
       {q.data && (!q.data.items?.length ? <p>{t("ops.noDownstream")}</p> : <ul className="space-y-2">
         {q.data.items.map(a => <li className="rounded-md bg-[var(--bg-surface)] p-2" key={a.apiId}>
-          <a className="font-semibold text-[var(--accent-fg)] underline" href={routeHash({tab:"catalog", env, apiId:a.apiId, version:String(a.releaseNo)})}>{a.apiId} · {env} v{a.releaseNo}</a>
+          <a className="font-semibold text-[var(--accent-fg)] underline" href={routeHref({tab:"catalog", env, apiId:a.apiId, version:String(a.releaseNo)})}>{a.apiId} · {env} v{a.releaseNo}</a>
           <p>{t("ops.match." + a.match)} {a.via} · {t("workbench.owner")} {a.team || "—"} / {a.owner || "—"}</p>
           <p>{t("ops.applications")} · {a.applications?.map(app => [app.id,app.team].filter(Boolean).join(" / ")).join(", ") || "—"}</p>
         </li>)}</ul>)}

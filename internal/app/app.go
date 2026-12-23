@@ -64,6 +64,7 @@ type App struct {
 	schemaVersion string
 	otlp          *observability.Exporter
 	webhooks      *governance.WebhookDispatcher
+	emailNotify   *governance.EmailNotifier
 	limiter       *ratelimit.Limiter
 	netGuard      *datasource.NetGuard
 
@@ -74,7 +75,7 @@ type App struct {
 }
 
 func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) {
-	if err := cfg.EnsureEphemeralKeys(); err != nil {
+	if err := PrepareKeys(ctx, &cfg); err != nil {
 		return nil, err
 	}
 	cfg.Role = config.NormalizeRole(cfg.Role)
@@ -87,6 +88,13 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		return nil, err
 	}
 	migStatus := st.MigrationStatus()
+	if provider := strings.ToLower(strings.TrimSpace(cfg.KeyProvider)); provider != "" && provider != "env" && provider != "environment" {
+		meta, _ := json.Marshal(map[string]any{"provider": provider, "activeKeyId": cfg.MasterKeyID, "previousKeyId": cfg.PreviousKeyID})
+		audit.Record(ctx, st, audit.Event{
+			EventID: ids.New("evt_", 16), ActorID: "system", Action: "keyring.loaded",
+			ResourceType: "keyring", ResourceID: cfg.MasterKeyID, Summary: "External key provider loaded", MetadataJSON: string(meta),
+		})
+	}
 	var ledger *idempotency.Ledger
 	var pgPool *pgxpool.Pool
 	if pg, ok := st.(*postgres.Store); ok {
@@ -189,11 +197,22 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		}
 		return netGuard.ValidateHost(host)
 	})
+	whDisp.SetBaseURL(cfg.PublicBaseURL)
+	emailCfg := governance.EmailConfig{
+		Addr: cfg.SMTPAddr, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.SMTPFrom,
+		To: cfg.NotifyEmails, Events: cfg.NotifyEvents, BaseURL: cfg.PublicBaseURL,
+	}
+	if emailCfg.Addr != "" || emailCfg.From != "" || len(emailCfg.To) > 0 {
+		if err := governance.ValidateEmailConfig(emailCfg); err != nil {
+			return nil, fmt.Errorf("email notifications: %w", err)
+		}
+	}
 	a := &App{
 		Config: cfg, Store: st, KeyRing: kr, Policy: pol, Analyzer: analyzer, Datasources: dsReg,
 		ExecService: execSvc, Governance: govSvc, Metrics: &ops.Metrics{}, wasmWarmupMs: warmupDur.Milliseconds(), schemaVersion: migStatus.LatestVersion,
 		webhooks: whDisp, limiter: limiter, netGuard: netGuard,
 	}
+	a.emailNotify = governance.NewEmailNotifier(st, emailCfg)
 	if cfg.OTLPEndpoint != "" {
 		a.otlp = observability.NewExporter(cfg.OTLPEndpoint)
 	}
@@ -229,6 +248,19 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		a.control = httpcontrol.NewHandler(st, govSvc, execSvc, dsReg, a, limiter)
 		a.control.SetWebhookDispatcher(whDisp)
 		a.control.SetTrustProxy(cfg.TrustProxy)
+		if strings.TrimSpace(cfg.OIDCClientID) != "" {
+			groupRoles := map[string]string{}
+			if raw := strings.TrimSpace(cfg.OIDCGroupRoleMap); raw != "" {
+				_ = json.Unmarshal([]byte(raw), &groupRoles)
+			}
+			a.control.SetOIDCLogin(httpcontrol.OIDCLoginConfig{
+				ClientID: cfg.OIDCClientID, ClientSecret: cfg.OIDCClientSecret,
+				AuthURL: cfg.OIDCAuthURL, TokenURL: cfg.OIDCTokenURL, RedirectURL: cfg.OIDCRedirectURL,
+				Scopes: cfg.OIDCScopes, Issuer: cfg.OIDCIssuer, JWKSURL: cfg.OIDCJWKSURL,
+				DeptClaim: cfg.OIDCDeptClaim, RegionClaim: cfg.OIDCRegionClaim,
+				GroupClaim: cfg.OIDCGroupClaim, GroupRoles: groupRoles,
+			})
+		}
 		authorHandler := mcpauthor.NewHandler(st, govSvc, execSvc, dsReg)
 		authorHandler.SetVersion(assets.Version)
 		a.control.Mount(r)
@@ -250,6 +282,9 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	if cfg.Role == config.RoleAll || cfg.Role == config.RoleData {
 		httpHandler.Mount(r)
 		mcpHandler.Mount(r)
+		if cfg.Role == config.RoleData {
+			mountDataPlaneOAuthMetadata(r, cfg.TrustProxy, cfg.ControlPlaneURL)
+		}
 		if cfg.Role == config.RoleData {
 			for _, p := range []string{"/auth/*", "/api/*", "/mcp-author"} {
 				r.HandleFunc(p, roleDisabled404("Control plane disabled on --role=data"))
@@ -282,6 +317,9 @@ func (a *App) startInvocationRetention(parent context.Context, days int) {
 		for {
 			if err := a.Governance.NotifyExpiringGrants(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
 				slog.Warn("Grant expiry reminders", "error", err)
+			}
+			if err := a.Governance.NotifyUsageAnomalies(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
+				slog.Warn("Usage anomaly evaluation", "error", err)
 			}
 			if days > 0 {
 				purgeInvocations(ctx, a.Store, days)
@@ -414,6 +452,9 @@ func (a *App) Close() error {
 	}
 	if a.webhooks != nil {
 		errs = append(errs, a.webhooks.Close())
+	}
+	if a.emailNotify != nil {
+		a.emailNotify.Close()
 	}
 	if a.ExecService != nil {
 		errs = append(errs, a.ExecService.Close())

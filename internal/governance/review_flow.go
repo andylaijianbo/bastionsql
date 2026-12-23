@@ -51,6 +51,12 @@ func (s *Service) ApproveCandidate(ctx context.Context, actor *store.AccountReco
 		return nil, err
 	}
 	cand.State = nextState
+	switch nextState {
+	case store.CandidateApproved:
+		s.publish(ctx, "candidate.approved", cand.APIID, cand.Environment, map[string]any{"candidateId": cand.ID, "decision": normDecision, "comment": comment})
+	case store.CandidateRejected:
+		s.publish(ctx, "candidate.rejected", cand.APIID, cand.Environment, map[string]any{"candidateId": cand.ID, "decision": normDecision, "comment": comment})
+	}
 	return cand, nil
 }
 
@@ -127,6 +133,7 @@ func (s *Service) ActivateCandidate(ctx context.Context, actor *store.AccountRec
 	if err := s.store.ActivateCandidates(ctx, []store.CandidateRecord{*cand}, actor.ID, ""); err != nil {
 		return nil, err
 	}
+	s.publish(ctx, "candidate.activated", cand.APIID, cand.Environment, map[string]any{"candidateId": cand.ID, "releaseNo": cand.BaseReleaseNo + 1})
 	return s.store.GetReleaseVersion(ctx, cand.APIID, cand.Environment, cand.BaseReleaseNo+1)
 }
 

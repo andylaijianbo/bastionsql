@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
@@ -98,6 +99,26 @@ func buildOperationSpec(c EffectiveContract) map[string]any {
 	}
 	if ir.Pagination != nil && strings.EqualFold(ir.Pagination.Mode, "keyset") {
 		oapiParams = append(oapiParams, oapiParam("cursor", "query", false, strSchema), oapiParam("pageSize", "query", false, map[string]any{"type": "integer"}))
+	}
+	if ir.Query != nil {
+		for _, f := range ir.Query.Filters {
+			schema := paramJSONSchema(params.ParamDef{Name: f.Name, Type: f.Type, Enum: f.Enum})
+			schema["description"] = "Filter operators: " + strings.Join(f.Operators, ", ") + ". Pass field_op=value (for example " + f.Name + "_gte=100) or prefix the value as op:value; a bare value defaults to eq. Use in:a,b for a list and between:a,b for a range."
+			oapiParams = append(oapiParams, oapiParam(f.Name, "query", false, schema))
+		}
+		if ir.Query.Sort != nil {
+			keys := make([]string, 0, len(ir.Query.Sort.Columns))
+			for k := range ir.Query.Sort.Columns {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			desc := "Comma-separated sort keys, prefix - for descending (allowed: " + strings.Join(keys, ", ") + ")"
+			if ir.Query.Sort.Default != "" {
+				desc += "; default: " + ir.Query.Sort.Default
+			}
+			schema := map[string]any{"type": "string", "description": desc}
+			oapiParams = append(oapiParams, oapiParam(ir.Query.Sort.Param, "query", false, schema))
+		}
 	}
 	if len(c.EffectiveFields) > 0 {
 		oapiParams = append(oapiParams, oapiParam("fields", "query", false, strSchema))

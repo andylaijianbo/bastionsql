@@ -1,5 +1,6 @@
 import { splitCSV } from "../../text";
 import type { Notice } from "../../components/ui";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -185,75 +186,80 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
         }
         noPad
       >
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-xs">
-            <thead>
-              <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-muted)]">
-                <th className="px-4 py-2.5 font-medium">{t("iam.userId")}</th>
-                <th className="px-4 py-2.5 font-medium">{t("iam.userRoles")}</th>
-                <th className="px-4 py-2.5 font-medium">{t("iam.department")} / {t("iam.region")}</th>
-                <th className="px-4 py-2.5 font-medium">{t("common.status")}</th>
-                <th className="px-4 py-2.5 text-right font-medium">{t("common.actions")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {accounts.map((acc) => {
-                const isSelf = acc.id === currentAccountId;
-                const active = acc.status === "active";
-                return (
-                  <tr key={acc.id} className="border-b border-[var(--border-subtle)]/70 last:border-b-0 hover:bg-[var(--bg-hover)]">
-                    <td className="px-4 py-2.5">
-                      <div className="font-mono font-semibold text-[var(--text-primary)]">{acc.id}</div>
-                      <div className="text-xs text-[var(--text-muted)]">{acc.name}</div>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <div className="flex flex-wrap gap-1">
-                        {(acc.roles || []).map((rl) => (
-                          <Badge key={rl} tone="accent">{rl}</Badge>
-                        ))}
+        <Table className="text-xs">
+          <TableHeader>
+            <TableRow className="border-border bg-muted/40 hover:bg-muted/40">
+              <TableHead className="h-9 px-4 text-xs font-medium text-muted-foreground">{t("iam.userId")}</TableHead>
+              <TableHead className="h-9 px-4 text-xs font-medium text-muted-foreground">{t("iam.userRoles")}</TableHead>
+              <TableHead className="h-9 px-4 text-xs font-medium text-muted-foreground">{t("iam.department")} / {t("iam.region")}</TableHead>
+              <TableHead className="h-9 px-4 text-xs font-medium text-muted-foreground">{t("common.status")}</TableHead>
+              <TableHead className="h-9 px-4 text-right text-xs font-medium text-muted-foreground">{t("common.actions")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {accounts.map((acc) => {
+              const isSelf = acc.id === currentAccountId;
+              const active = acc.status === "active";
+              return (
+                <TableRow key={acc.id} className="border-border/70 hover:bg-muted/40">
+                  <TableCell className="px-4 py-2.5">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 font-mono text-xs font-semibold text-primary">
+                        {acc.id.slice(0, 2).toUpperCase()}
                       </div>
-                    </td>
-                    <td className="px-4 py-2.5 font-mono text-xs text-[var(--text-secondary)]">
-                      {[acc.department || "—", acc.region || "—"].join(" / ")}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <Badge tone={active ? "success" : "danger"} className="whitespace-nowrap">
-                        {active ? t("iam.activeBadge") : t("iam.disabledBadge")}
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
-                        <ActionButton variant="secondary" onClick={() => openTokens(acc)}>
-                          <KeyRound className="h-3 w-3" />
-                          {t("iam.tokensBtn")}
-                        </ActionButton>
-                        <ActionButton variant="secondary" onClick={() => openEdit(acc)}>
-                          {t("iam.editBtn")}
-                        </ActionButton>
-                        {active ? (
-                          <ActionButton
-                            variant="secondary"
-                            disabled={isSelf}
-                            title={isSelf ? t("iam.selfDisableGuard") : undefined}
-                            onClick={() => openDisable(acc)}
-                          >
-                            <UserX className="h-3 w-3" />
-                            {t("iam.disableBtn")}
-                          </ActionButton>
-                        ) : (
-                          <ActionButton variant="secondary" onClick={() => handleToggleStatus(acc)}>
-                            <UserCheck className="h-3 w-3" />
-                            {t("iam.enableBtn")}
-                          </ActionButton>
-                        )}
+                      <div className="min-w-0">
+                        <div className="font-mono font-semibold text-foreground">{acc.id}</div>
+                        <div className="text-xs text-muted-foreground">{acc.name}</div>
                       </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    </div>
+                  </TableCell>
+                  <TableCell className="px-4 py-2.5">
+                    <div className="flex flex-wrap gap-1">
+                      {(acc.roles || []).map((rl) => (
+                        <Badge key={rl} tone="accent">{rl}</Badge>
+                      ))}
+                    </div>
+                  </TableCell>
+                  <TableCell className="px-4 py-2.5 font-mono text-xs text-muted-foreground">
+                    {[acc.department || "—", acc.region || "—"].join(" / ")}
+                  </TableCell>
+                  <TableCell className="px-4 py-2.5">
+                    <Badge tone={active ? "success" : "danger"} className="whitespace-nowrap">
+                      {active ? t("iam.activeBadge") : t("iam.disabledBadge")}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="px-4 py-2.5">
+                    <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                      <ActionButton variant="secondary" onClick={() => openTokens(acc)}>
+                        <KeyRound className="h-3 w-3" />
+                        {t("iam.tokensBtn")}
+                      </ActionButton>
+                      <ActionButton variant="secondary" onClick={() => openEdit(acc)}>
+                        {t("iam.editBtn")}
+                      </ActionButton>
+                      {active ? (
+                        <ActionButton
+                          variant="secondary"
+                          disabled={isSelf}
+                          title={isSelf ? t("iam.selfDisableGuard") : undefined}
+                          onClick={() => openDisable(acc)}
+                        >
+                          <UserX className="h-3 w-3" />
+                          {t("iam.disableBtn")}
+                        </ActionButton>
+                      ) : (
+                        <ActionButton variant="secondary" onClick={() => handleToggleStatus(acc)}>
+                          <UserCheck className="h-3 w-3" />
+                          {t("iam.enableBtn")}
+                        </ActionButton>
+                      )}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
       </Panel>
 
       <Sheet

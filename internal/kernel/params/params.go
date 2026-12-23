@@ -131,6 +131,11 @@ func CoerceAndValidate(defs []ParamDef, raw map[string]any) (map[string]any, err
 func valErr(field, msg string) *berr.BastionError {
 	return berr.New(berr.CodeValidationFailed, msg, map[string]any{"field": field})
 }
+
+// CoerceValue validates and coerces one caller-supplied value using the same
+// rules as CoerceAndValidate, for features that bind values outside the
+// declared parameter list (such as whitelisted query filters).
+func CoerceValue(def ParamDef, val any) (any, error) { return coerceValue(def, val) }
 func isFinite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 func checkRange(d ParamDef, v float64) error {
 	if d.Min != nil && isFinite(*d.Min) && v < *d.Min {

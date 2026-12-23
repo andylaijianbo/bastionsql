@@ -56,6 +56,8 @@ type Handler struct {
 	webhookDisp  *governance.WebhookDispatcher
 	loginLimiter *ratelimit.Limiter
 	trustProxy   bool
+	oidc         *oidcLoginState
+	oauth        *oauthState
 	closeOnce    sync.Once
 	closeCh      chan struct{}
 }
@@ -83,7 +85,7 @@ func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.Executi
 	if len(optLimiter) > 0 && optLimiter[0] != nil {
 		lim = optLimiter[0]
 	}
-	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry, sysInfo: sysInfo, loginLimiter: lim, closeCh: make(chan struct{})}
+	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry, sysInfo: sysInfo, loginLimiter: lim, oidc: newOIDCLoginState(), oauth: newOAuthState(), closeCh: make(chan struct{})}
 }
 
 type actorCtxKey struct{}
@@ -192,6 +194,15 @@ func (h *Handler) Mount(r chi.Router) {
 	r.Post("/auth/login", h.handleLogin)
 	r.Post("/auth/logout", h.handleLogout)
 	r.Get("/auth/session", h.handleSession)
+	r.Get("/.well-known/oauth-protected-resource", h.handleProtectedResourceMetadata)
+	r.Get("/.well-known/oauth-protected-resource/mcp", h.handleProtectedResourceMetadata)
+	r.Get("/.well-known/oauth-authorization-server", h.handleAuthorizationServerMetadata)
+	r.Post("/oauth/register", h.handleOAuthRegister)
+	r.Get("/oauth/authorize", h.handleOAuthAuthorize)
+	r.Post("/oauth/token", h.handleOAuthToken)
+	r.Get("/auth/oidc/config", h.handleOIDCConfig)
+	r.Get("/auth/oidc/start", h.handleOIDCStart)
+	r.Get("/auth/oidc/callback", h.handleOIDCCallback)
 	r.Post("/auth/device/start", h.handleDeviceStart)
 	r.Post("/auth/device/token", h.handleDeviceToken)
 	r.Post("/auth/device/approve", jsonEP(h, nil, "", 0, func(r *http.Request, acc *store.AccountRecord, body struct {
@@ -367,6 +378,7 @@ func (h *Handler) Mount(r chi.Router) {
 		api.Get("/catalog/mock", h.requireAnyPerm("api:read permission required", h.handleCatalogMock, rbac.PermAPIRead))
 		api.Get("/catalog/releases", h.requireAnyPerm("api:read permission required", h.handleCatalogReleases, rbac.PermAPIRead))
 		api.Get("/catalog/openapi", h.requireAnyPerm("api:read permission required", h.handleCatalogOpenAPI, rbac.PermAPIRead))
+		api.Get("/catalog/export", h.requireAnyPerm("api:read permission required", h.handleCatalogExport, rbac.PermAPIRead))
 		api.Get("/catalog/field-scope", h.requireAnyPerm("api:read permission required", h.handleCatalogFieldScope, rbac.PermAPIRead))
 		api.Get("/access-requests", h.requireAnyPerm("Insufficient permissions to view access requests", func(w http.ResponseWriter, r *http.Request) {
 			items, err := h.store.ListAccessRequests(r.Context(), r.URL.Query().Get("state"))

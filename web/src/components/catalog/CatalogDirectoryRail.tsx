@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Search } from "lucide-react";
 import { apiKinds, type AccessBindingItem, type PublishedAPIItem } from "../../api/client";
+import { Card } from "../ui/card";
 import { Badge, MethodBadge, inputCls, selectCls } from "../ui";
 
 export interface CatalogFilters {
@@ -66,10 +67,8 @@ export default function CatalogDirectoryRail({
   const filtered = Boolean(filters.search || activeFilters);
 
   return (
-    <aside
-      className="shadow-[var(--shadow-card)] flex h-fit flex-col rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-    >
-      <div className="space-y-2.5 border-b border-[var(--border-subtle)] p-3">
+    <Card as="section" className="flex h-fit flex-col gap-0 overflow-hidden py-0 shadow-[var(--shadow-card)]">
+      <div className="space-y-2.5 border-b border-border bg-muted/30 p-3">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
@@ -124,16 +123,16 @@ export default function CatalogDirectoryRail({
               aria-pressed={active}
               type="button"
               onClick={() => onSelect(item.id)}
-              className={`flex w-full flex-col rounded-lg border px-3 py-2.5 text-left transition ${
+              className={`flex w-full flex-col rounded-md border px-3 py-2.5 text-left transition-colors ${
                 active
-                  ? "border-[var(--accent-border)] bg-[var(--accent-soft)]"
-                  : "border-transparent hover:bg-[var(--bg-hover)]"
+                  ? "border-primary/40 bg-primary/10"
+                  : "border-transparent hover:bg-accent"
               }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <span
                   className={`truncate text-xs font-semibold ${
-                    active ? "text-[var(--accent-fg)]" : "text-[var(--text-primary)]"
+                    active ? "text-primary" : "text-foreground"
                   }`}
                 >
                   {item.name || item.id}
@@ -160,6 +159,6 @@ export default function CatalogDirectoryRail({
           </p>
         )}
       </div>
-    </aside>
+    </Card>
   );
 }

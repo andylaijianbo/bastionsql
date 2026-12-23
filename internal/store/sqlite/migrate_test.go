@@ -23,8 +23,8 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	if st1.MigrationsApplied < 14 {
 		t.Fatalf("expected >= 14 applied migrations, got %d", st1.MigrationsApplied)
 	}
-	if st1.LatestVersion != "0014_observation_windows" {
-		t.Fatalf("expected latest version 0014_observation_windows, got %q", st1.LatestVersion)
+	if st1.LatestVersion != "0016_usage_accounting" {
+		t.Fatalf("expected latest version 0016_usage_accounting, got %q", st1.LatestVersion)
 	}
 
 	st2, err := sqlite.Migrate(ctx, db, migrations.FS)

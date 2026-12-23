@@ -39,6 +39,7 @@ type ConsumeRequest struct {
 	CompiledRouteOverride                              *CompiledRoute
 	OBOAccountOverride                                 *store.AccountRecord
 	Params                                             map[string]any
+	Scopes                                             []string
 	RequestedFields                                    []string
 	DelegatedUserToken, IdempotencyKey                 string
 	ApprovalTicketID, AgentSessionID, Cursor           string
@@ -125,6 +126,8 @@ type ExecutionService struct {
 	gapMu         sync.Mutex
 	pendingGaps   map[string]invocationGap
 	gapErr        error
+	alertMu       sync.Mutex
+	rateAlerts    map[string]int64
 }
 
 func NewExecutionService(st store.Store, executors *executor.Registry, limiter *ratelimit.Limiter, loopBreaker *guardrails.LoopBreaker, paramHashKey []byte) *ExecutionService {
@@ -157,6 +160,10 @@ func (s *ExecutionService) AuthenticateConsumer(ctx context.Context, bearerToken
 	tok := strings.TrimSpace(bearerToken)
 	if tok == "" {
 		return nil, berr.New(berr.CodeUnauthenticated, "Missing consumer credential")
+	}
+	if authn.IsOAuthToken(tok) {
+		cons, _, err := s.AuthenticateConsumerWithScopes(ctx, tok)
+		return cons, err
 	}
 	if !authn.IsConsumerToken(tok) {
 		return nil, berr.New(berr.CodeUnauthenticated, "Invalid consumer credential prefix; expected bsql_c_*")
@@ -192,7 +199,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	consumer, err := s.resolveConsumerAndCheckCIDR(ctx, req)
 	if err != nil {
 		if be, ok := berr.AsBastionError(err); ok && be.Code == berr.CodeForbidden && consumer != nil {
-			s.recordInvocation(consumer.ID, "", req.APIID, 0, env, channel, store.OutcomeDenied, berr.CodeForbidden, started, 0, nil, "", traceID)
+			s.recordInvocation(consumer.ID, "", req.APIID, 0, env, channel, store.OutcomeDenied, berr.CodeForbidden, started, 0, nil, "", traceID, req.AgentSessionID, 0)
 		}
 		return ConsumeResponse{}, err
 	}
@@ -214,26 +221,35 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		return ConsumeResponse{}, err
 	}
 	if binding == nil || binding.RevokedAt != nil {
-		s.recordInvocation(consumer.ID, "", req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeForbidden, started, 0, nil, "", traceID)
+		s.recordInvocation(consumer.ID, "", req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeForbidden, started, 0, nil, "", traceID, req.AgentSessionID, 0)
 		return ConsumeResponse{}, berr.New(berr.CodeForbidden, fmt.Sprintf("Consumer %q is not authorized to invoke API %q in environment %q", consumer.ID, req.APIID, env)).
 			WithRemediation("request_access", "Ask an API administrator to grant an Access Binding for this API and environment.", false)
 	}
 	if !binding.ActiveAt(time.Now()) {
-		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeForbidden, started, 0, nil, "", traceID)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeForbidden, started, 0, nil, "", traceID, req.AgentSessionID, 0)
 		return ConsumeResponse{}, berr.New(berr.CodeForbidden, "Consumer access binding has expired")
 	}
-	quota, err := s.rateLimiter.AllowWithInfo(ctx, binding.ID, binding.RateLimitPerMin)
+	sideEffect := "read"
+	if compiled != nil && compiled.IR != nil && compiled.IR.SideEffect != "" {
+		sideEffect = compiled.IR.SideEffect
+	}
+	if !ScopeAllows(req.Scopes, rel.APIID, env, sideEffect) {
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeForbidden, started, 0, nil, "", traceID, req.AgentSessionID, 0)
+		return ConsumeResponse{}, berr.New(berr.CodeForbidden, "OAuth token scope does not permit this API")
+	}
+	quota, err := s.rateLimiter.AllowWithWindows(ctx, binding.ID, binding.RateLimitPerMin, binding.DailyRequestQuota, binding.MonthlyRequestQuota)
 	if err != nil {
-		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeRateLimited, started, 0, nil, "", traceID)
+		s.publishRateLimitAlert(ctx, consumer.ID, binding.ID, req.APIID, env, err)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeRateLimited, started, 0, nil, "", traceID, req.AgentSessionID, 0)
 		return ConsumeResponse{}, err
 	}
 	paramHash := s.computeLoopKey(env, req)
 	if err := s.loopBreaker.Check(ctx, consumer.ID, req.AgentSessionID, req.APIID, paramHash); err != nil {
-		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeLoopDetected, started, 0, nil, paramHash, traceID)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeLoopDetected, started, 0, nil, paramHash, traceID, req.AgentSessionID, 0)
 		return ConsumeResponse{}, err
 	}
 	if err := guardrails.RejectSpoofedActorParams(req.Params); err != nil {
-		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeValidationFailed), started, 0, nil, paramHash, traceID)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeValidationFailed), started, 0, nil, paramHash, traceID, req.AgentSessionID, 0)
 		return ConsumeResponse{}, err
 	}
 	def, ir, err := compileRelease(req.APIID, rel, compiled)
@@ -242,22 +258,22 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	}
 	if smoke && ir.SideEffect != "read" {
 		err := berr.New(berr.CodeValidationFailed, "Application smoke checks require a read-only release")
-		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, berr.CodeValidationFailed, started, 0, nil, paramHash, traceID)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, berr.CodeValidationFailed, started, 0, nil, paramHash, traceID, req.AgentSessionID, 0)
 		return ConsumeResponse{}, err
 	}
 	eff := contract.ProjectEffectiveFields(ir, env, binding.AllowedFields, binding.RateLimitPerMin)
 	obo, err := s.resolveOBO(ctx, req, ir)
 	if err != nil {
-		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, errCodeOr(err, berr.CodeOBORequired), started, 0, nil, paramHash, traceID)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, errCodeOr(err, berr.CodeOBORequired), started, 0, nil, paramHash, traceID, req.AgentSessionID, 0)
 		return ConsumeResponse{}, err
 	}
 	coercedParams, err := params.CoerceAndValidate(ir.Params, req.Params)
 	if err != nil {
-		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeValidationFailed), started, 0, nil, paramHash, traceID)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeValidationFailed), started, 0, nil, paramHash, traceID, req.AgentSessionID, 0)
 		return ConsumeResponse{}, err
 	}
 	if _, err := guardrails.ValidateRequestedFields(eff, req.RequestedFields); err != nil {
-		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, errCodeOr(err, berr.CodeForbidden), started, 0, nil, paramHash, traceID)
+		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, errCodeOr(err, berr.CodeForbidden), started, 0, nil, paramHash, traceID, req.AgentSessionID, 0)
 		return ConsumeResponse{}, err
 	}
 
@@ -265,6 +281,9 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	dialectHint, dsEnvHint, hasHint := s.catalog.GetDialectHint(ctx, ir.DataSource)
 	if ir.Kind == contract.KindSQLRead || ir.Kind == contract.KindPythonTransform {
 		dialect := text.FirstNonEmpty(dialectHint, "postgresql")
+		if execSQL, execParams, err = guardrails.ApplyDeclaredQuery(execSQL, dialect, ir.Query, req.Params, execParams); err != nil {
+			return ConsumeResponse{}, err
+		}
 		if execSQL, execParams, err = guardrails.ApplyOBORowScope(execSQL, dialect, ir.Agentic, obo, execParams); err != nil {
 			return ConsumeResponse{}, err
 		}
@@ -287,6 +306,9 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 			}
 			maxRows = pageSize
 		}
+	}
+	if binding.MaxRowsPerRequest > 0 && (maxRows <= 0 || binding.MaxRowsPerRequest < maxRows) {
+		maxRows = binding.MaxRowsPerRequest
 	}
 	execCtx := executor.ExecutionContext{
 		APIID: req.APIID, Environment: env, Kind: ir.Kind, Mode: text.FirstNonEmpty(req.Mode, "consume"), DataSourceID: ir.DataSource,
@@ -335,7 +357,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		var ageSec int
 		resp, hit, ageSec, err = s.catalog.responses.DoContext(ctx, cKey, req.APIID, ttl, ir.Cache.MaxEntries, runExec)
 		if err != nil {
-			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeExecutionFailed), started, 0, nil, paramHash, traceID)
+			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeExecutionFailed), started, 0, nil, paramHash, traceID, req.AgentSessionID, 0)
 			return ConsumeResponse{}, err
 		}
 		resp.Meta.TraceID = traceID
@@ -349,7 +371,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	} else {
 		resp, err = runExec()
 		if err != nil {
-			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeExecutionFailed), started, 0, nil, paramHash, traceID)
+			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeExecutionFailed), started, 0, nil, paramHash, traceID, req.AgentSessionID, 0)
 			return ConsumeResponse{}, err
 		}
 	}
@@ -363,7 +385,15 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	if smoke {
 		fields = uniformRowFields(resp.Data)
 	}
-	s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeAllow, "", started, resp.Meta.RowCount, fields, paramHash, traceID)
+	if resp.CacheStatus != "HIT" && !smoke {
+		if err := s.rateLimiter.CheckBudgets(ctx, binding.ID, int64(resp.Meta.RowCount), int64(resp.Meta.ByteLength),
+			binding.DailyRowBudget, binding.MonthlyRowBudget, binding.DailyByteBudget); err != nil {
+			s.publishRateLimitAlert(ctx, consumer.ID, binding.ID, req.APIID, env, err)
+			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeRateLimited, started, resp.Meta.RowCount, fields, paramHash, traceID, req.AgentSessionID, 0)
+			return ConsumeResponse{}, err
+		}
+	}
+	s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeAllow, "", started, resp.Meta.RowCount, fields, paramHash, traceID, req.AgentSessionID, int64(resp.Meta.ByteLength))
 	return resp, nil
 }
 
@@ -702,4 +732,39 @@ func tightenLimit(reqVal, v int) int {
 		return reqVal
 	}
 	return v
+}
+
+// publishRateLimitAlert emits one rate_limit.triggered event per binding per
+// minute so an agent retry loop cannot flood notification channels.
+func (s *ExecutionService) publishRateLimitAlert(ctx context.Context, consumerID, bindingID, apiID, env string, err error) {
+	if s.store == nil || s.store.EventBus() == nil || bindingID == "" {
+		return
+	}
+	minute := time.Now().UTC().Unix() / 60
+	s.alertMu.Lock()
+	if s.rateAlerts == nil {
+		s.rateAlerts = map[string]int64{}
+	}
+	if s.rateAlerts[bindingID] == minute {
+		s.alertMu.Unlock()
+		return
+	}
+	if len(s.rateAlerts) > 1024 {
+		clear(s.rateAlerts)
+	}
+	s.rateAlerts[bindingID] = minute
+	s.alertMu.Unlock()
+	payload := map[string]any{"bindingId": bindingID}
+	if be, ok := berr.AsBastionError(err); ok && be.Details != nil {
+		if window, ok := be.Details["window"]; ok {
+			payload["window"] = fmt.Sprint(window)
+		}
+		if limit, ok := be.Details["limit"]; ok {
+			payload["limit"] = limit
+		}
+		if budget, ok := be.Details["budget"]; ok {
+			payload["reason"] = fmt.Sprint(budget) + " budget"
+		}
+	}
+	_ = s.store.EventBus().Publish(ctx, store.DomainEvent{Type: "rate_limit.triggered", APIID: apiID, ConsumerID: consumerID, Environment: env, Payload: payload})
 }

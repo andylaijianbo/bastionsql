@@ -59,7 +59,7 @@ func newDatasourceCmd(opts *cliOpts) *cobra.Command {
 	}
 	createCmd.Flags().StringVar(&id, "id", "", "Datasource ID")
 	createCmd.Flags().StringVar(&name, "name", "", "Datasource display name")
-	createCmd.Flags().StringVar(&dialect, "dialect", "postgresql", "Dialect (postgresql|mysql|sqlite|http-upstream)")
+	createCmd.Flags().StringVar(&dialect, "dialect", "postgresql", "Dialect (postgresql|mysql|sqlite|starrocks|doris|clickhouse|trino|sqlserver|oracle|http-upstream)")
 	createCmd.Flags().StringVar(&env, "env", defaultProjectEnv("dev"), "Environment (dev|test|prod)")
 	createCmd.Flags().StringVar(&dsn, "dsn", "", "Connection string / DSN / base URL")
 	createCmd.Flags().StringVar(&ownerTeam, "owner-team", "", "Owning team")

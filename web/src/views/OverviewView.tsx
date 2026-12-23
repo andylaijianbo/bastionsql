@@ -6,6 +6,7 @@ import { api, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import { formatDate } from "../i18n/format";
 import type { TabId } from "../components/app/route";
+import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import { Badge, MethodBadge, PageHeader, Panel } from "../components/ui";
 import InvocationOutcome from "../components/InvocationOutcome";
 import QueryError from "../components/QueryError";
@@ -121,20 +122,26 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
       />
 
       {stats.length > 0 && (
-        <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:flex sm:flex-wrap sm:gap-x-12">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
           {stats.map((stat) => (
-            <button key={stat.key} type="button" onClick={stat.onClick} className="group min-w-0 text-left">
-              <span className="block truncate text-xs text-[var(--text-secondary)] transition group-hover:text-[var(--text-primary)]">
-                {stat.label}
-              </span>
-              <span
-                className={`tabular-nums mt-1 block text-2xl font-semibold tracking-tight transition group-hover:text-[var(--accent-fg)] ${
-                  stat.active ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"
-                }`}
-              >
-                {stat.value}
-              </span>
-            </button>
+            <Card key={stat.key} className="gap-0 py-0">
+              <button type="button" onClick={stat.onClick} className="group min-w-0 text-left">
+                <CardHeader className="gap-1 px-4 pb-0 pt-4">
+                  <CardTitle className="text-xs font-medium text-muted-foreground transition-colors group-hover:text-foreground">
+                    {stat.label}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="px-4 pb-4 pt-1">
+                  <span
+                    className={`tabular-nums block text-2xl font-bold tracking-tight transition-colors group-hover:text-primary ${
+                      stat.active ? "text-foreground" : "text-muted-foreground"
+                    }`}
+                  >
+                    {stat.value}
+                  </span>
+                </CardContent>
+              </button>
+            </Card>
           ))}
         </div>
       )}

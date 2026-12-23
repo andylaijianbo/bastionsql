@@ -106,6 +106,44 @@ func (v *OIDCVerifier) VerifyToken(ctx context.Context, rawJWT string) (*OBOIden
 	}
 	v.jwtMu.RUnlock()
 
+	claims, err := v.VerifyClaims(ctx, trimmed)
+	if err != nil {
+		return nil, err
+	}
+	sub, _ := claims["sub"].(string)
+	dept, _ := claims[v.cfg.DeptClaim].(string)
+	region, _ := claims[v.cfg.RegionClaim].(string)
+	ident := &OBOIdentity{AccountID: sub, Department: strings.TrimSpace(dept), Region: strings.TrimSpace(region)}
+	exp, _ := numericClaim(claims["exp"])
+
+	cacheExp := nowUnix + 30
+	if exp < cacheExp {
+		cacheExp = exp
+	}
+	if cacheExp > nowUnix {
+		v.jwtMu.Lock()
+		if len(v.jwtCache) >= 1024 {
+			for k, ent := range v.jwtCache {
+				if nowUnix >= ent.expAt {
+					delete(v.jwtCache, k)
+				}
+			}
+			if len(v.jwtCache) >= 1024 {
+				clear(v.jwtCache)
+			}
+		}
+		cp := *ident
+		v.jwtCache[tokHash] = cachedJWTEntry{ident: &cp, expAt: cacheExp}
+		v.jwtMu.Unlock()
+	}
+	return ident, nil
+}
+
+// VerifyClaims validates the JWT signature and standard claims and returns the
+// raw claims map. Login flows use it to read email, groups and nonce claims
+// that the OBO identity does not carry.
+func (v *OIDCVerifier) VerifyClaims(ctx context.Context, rawJWT string) (map[string]any, error) {
+	trimmed := strings.TrimSpace(rawJWT)
 	parts := strings.Split(trimmed, ".")
 	if len(parts) != 3 {
 		return nil, berr.New(berr.CodeOBORequired, "Invalid OIDC JWT format")
@@ -172,31 +210,7 @@ func (v *OIDCVerifier) VerifyToken(ctx context.Context, rawJWT string) (*OBOIden
 	if strings.TrimSpace(sub) == "" {
 		return nil, berr.New(berr.CodeOBORequired, "OIDC JWT missing sub claim")
 	}
-	dept, _ := claims[v.cfg.DeptClaim].(string)
-	region, _ := claims[v.cfg.RegionClaim].(string)
-	ident := &OBOIdentity{AccountID: sub, Department: strings.TrimSpace(dept), Region: strings.TrimSpace(region)}
-
-	cacheExp := nowUnix + 30
-	if exp < cacheExp {
-		cacheExp = exp
-	}
-	if cacheExp > nowUnix {
-		v.jwtMu.Lock()
-		if len(v.jwtCache) >= 1024 {
-			for k, ent := range v.jwtCache {
-				if nowUnix >= ent.expAt {
-					delete(v.jwtCache, k)
-				}
-			}
-			if len(v.jwtCache) >= 1024 {
-				clear(v.jwtCache)
-			}
-		}
-		cp := *ident
-		v.jwtCache[tokHash] = cachedJWTEntry{ident: &cp, expAt: cacheExp}
-		v.jwtMu.Unlock()
-	}
-	return ident, nil
+	return claims, nil
 }
 
 func (v *OIDCVerifier) lookupKeys(ctx context.Context, kid string) ([]any, error) {

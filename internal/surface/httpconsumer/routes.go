@@ -38,17 +38,26 @@ func (h *Handler) Mount(r chi.Router) {
 
 // Discovery and OpenAPI must project current grants on every request.
 // Routes and bindings are cached independently of the request origin.
-func (h *Handler) discover(r *http.Request, env string) (string, []contract.EffectiveContract, error) {
-	cons, err := h.execSvc.AuthorizeConsumer(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy))
+func (h *Handler) discover(r *http.Request, env string) (string, []contract.EffectiveContract, []string, error) {
+	cons, scopes, err := h.execSvc.AuthorizeConsumerWithScopes(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy))
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	contracts, err := h.execSvc.Catalog().VisibleContracts(r.Context(), cons.ID, env)
-	return cons.ID, contracts, err
+	if err != nil {
+		return cons.ID, nil, scopes, err
+	}
+	filtered := contracts[:0]
+	for _, c := range contracts {
+		if engine.ScopeAllows(scopes, c.IR.APIID, c.Environment, c.IR.SideEffect) {
+			filtered = append(filtered, c)
+		}
+	}
+	return cons.ID, filtered, scopes, nil
 }
 
 func (h *Handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
-	id, contracts, err := h.discover(r, r.URL.Query().Get("env"))
+	id, contracts, _, err := h.discover(r, r.URL.Query().Get("env"))
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -69,7 +78,7 @@ func (h *Handler) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 	if !environment.Valid(env) {
 		env = environment.Prod
 	}
-	_, contracts, err := h.discover(r, env)
+	_, contracts, _, err := h.discover(r, env)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -94,7 +103,7 @@ func (h *Handler) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 	token, subPath := httpx.ExtractBearerToken(r), text.FirstNonEmpty(strings.TrimPrefix(r.URL.Path, "/svc"), "/")
-	cons, err := h.execSvc.AuthenticateConsumer(r.Context(), token)
+	cons, scopes, err := h.execSvc.AuthenticateConsumerWithScopes(r.Context(), token)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -153,7 +162,7 @@ func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.execSvc.ExecuteConsume(r.Context(), engine.ConsumeRequest{
 		ConsumerOverride: cons, APIID: route.APIID, Environment: env, Channel: store.ChannelHTTP,
 		ExpectedRelease: r.Header.Get("X-Bastion-Expected-Release"), ExpectedConsumer: r.Header.Get("X-Bastion-Expected-Consumer"),
-		CompiledRouteOverride: route, Params: inputParams,
+		CompiledRouteOverride: route, Params: inputParams, Scopes: scopes,
 		RequestedFields: requestedFields, DelegatedUserToken: r.Header.Get("X-Delegated-User-Token"),
 		IdempotencyKey: r.Header.Get(contract.HeaderIdempotencyKey), ApprovalTicketID: r.Header.Get(contract.HeaderApprovalTicket),
 		AgentSessionID: r.Header.Get("X-Agent-Session-Id"), ClientIP: clientIP,

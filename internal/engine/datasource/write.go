@@ -20,12 +20,23 @@ var (
 	returningWordRe  = regexp.MustCompile(`(?i)\bRETURNING\b`)
 )
 
+func supportsWrite(driver string) bool {
+	switch driver {
+	case "postgresql", "mysql", "sqlite":
+		return true
+	}
+	return false
+}
+
 func (r *Registry) EstimateWriteRows(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs int) (int, error) {
 	ent, cleanSQL, err := r.prepareSQL(ctx, dsID, driverSQL, false)
 	if err != nil {
 		return 0, err
 	}
-	if ent.dialect == "sqlite" {
+	if !supportsWrite(ent.driver) {
+		return 0, berr.New(berr.CodeSQLRejected, fmt.Sprintf("Write execution is not supported for %s datasources", ent.driver))
+	}
+	if ent.driver == "sqlite" {
 		if whereWordRe.MatchString(cleanSQL) && !whereTautologyRe.MatchString(strings.TrimSpace(cleanSQL)) {
 			return 1, nil
 		}
@@ -34,11 +45,11 @@ func (r *Registry) EstimateWriteRows(ctx context.Context, dsID, driverSQL string
 	timeoutMs = contract.EffectiveTimeoutMs(timeoutMs)
 	qCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
-	db, err := r.getNetworkSQLDBWithFP(qCtx, ent.dialect, dsID, *ent.conn, ent.fp)
+	db, err := r.getNetworkSQLDBWithFP(qCtx, ent.driver, dsID, *ent.conn, ent.fp)
 	if err != nil {
 		return 0, err
 	}
-	if ent.dialect == "postgresql" {
+	if ent.driver == "postgresql" {
 		tx, err := db.BeginTx(qCtx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return 0, berr.Internal(berr.CodeDatasourceUnavailable, "Open PostgreSQL EXPLAIN transaction", err, map[string]any{"retry": true})
@@ -74,11 +85,14 @@ func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string
 	if err != nil {
 		return QueryResult{}, err
 	}
+	if !supportsWrite(ent.driver) {
+		return QueryResult{}, berr.New(berr.CodeSQLRejected, fmt.Sprintf("Write execution is not supported for %s datasources", ent.driver))
+	}
 	qCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
 
 	var db *sql.DB
-	if ent.dialect == "sqlite" {
+	if ent.driver == "sqlite" {
 		entry, sErr := r.getSQLiteEntry(dsID, *ent.conn)
 		if sErr != nil {
 			return QueryResult{}, sErr
@@ -89,7 +103,7 @@ func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string
 			entry.releaseROConnLocked()
 		}
 		db = entry.db
-	} else if db, err = r.getNetworkSQLDBWithFP(qCtx, ent.dialect, dsID, *ent.conn, ent.fp); err != nil {
+	} else if db, err = r.getNetworkSQLDBWithFP(qCtx, ent.driver, dsID, *ent.conn, ent.fp); err != nil {
 		return QueryResult{}, err
 	}
 
@@ -98,18 +112,18 @@ func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string
 		return QueryResult{}, berr.Internal(berr.CodeDatasourceUnavailable, "Open write transaction", err, map[string]any{"retry": true})
 	}
 	defer func() { _ = tx.Rollback() }()
-	if ent.dialect == "postgresql" {
+	if ent.driver == "postgresql" {
 		if _, err := tx.ExecContext(qCtx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs)); err != nil {
 			return QueryResult{}, berr.Internal(berr.CodeExecutionFailed, "Set write statement_timeout", err)
 		}
-	} else if ent.dialect == "mysql" {
+	} else if ent.driver == "mysql" {
 		_, _ = tx.ExecContext(qCtx, fmt.Sprintf(`SET SESSION max_execution_time = %d`, timeoutMs))
 	}
 
 	var outRows []map[string]any
 	var rowCount int
 	var truncated bool
-	if ent.dialect != "mysql" && returningWordRe.MatchString(cleanSQL) {
+	if ent.driver != "mysql" && returningWordRe.MatchString(cleanSQL) {
 		rows, err := tx.QueryContext(qCtx, cleanSQL, driverArgs...)
 		if err != nil {
 			return QueryResult{}, wrapQueryErr(qCtx, err, timeoutMs, "Write query failed")

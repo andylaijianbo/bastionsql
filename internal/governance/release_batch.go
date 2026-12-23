@@ -174,5 +174,8 @@ func (s *Service) ActivateBatch(ctx context.Context, actor *store.AccountRecord,
 	if err := s.store.ActivateCandidates(ctx, candidates, actor.ID, b.ID); err != nil {
 		return nil, err
 	}
+	for _, c := range candidates {
+		s.publish(ctx, "candidate.activated", c.APIID, c.Environment, map[string]any{"batchId": b.ID, "candidateId": c.ID})
+	}
 	return s.releaseBatch(ctx, id)
 }

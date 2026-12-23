@@ -47,3 +47,37 @@ func TestAllowWithInfoQuotaHeaders(t *testing.T) {
 		t.Fatalf("expected 3rd call rate limited, got %+v err=%v", q3, err)
 	}
 }
+
+func TestAllowWithWindowsDailyQuota(t *testing.T) {
+	lim := NewLimiter(nil)
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if _, err := lim.AllowWithWindows(ctx, "windows-a", 0, 2, 0); err != nil {
+			t.Fatalf("call %d within daily quota failed: %v", i+1, err)
+		}
+	}
+	_, err := lim.AllowWithWindows(ctx, "windows-a", 0, 2, 0)
+	be, ok := berr.AsBastionError(err)
+	if !ok || be.Code != berr.CodeRateLimited || be.Details["window"] != "day" || be.Details["retryAfterSec"] == nil {
+		t.Fatalf("expected a daily quota error, got %v", err)
+	}
+}
+
+func TestCheckBudgets(t *testing.T) {
+	lim := NewLimiter(nil)
+	ctx := context.Background()
+	if err := lim.CheckBudgets(ctx, "bind-1", 3, 100, 5, 1000, 1000); err != nil {
+		t.Fatalf("first budget check failed: %v", err)
+	}
+	err := lim.CheckBudgets(ctx, "bind-1", 3, 100, 5, 1000, 1000)
+	be, ok := berr.AsBastionError(err)
+	if !ok || be.Code != berr.CodeRateLimited || be.Details["budget"] != "rows" || be.Details["window"] != "day" {
+		t.Fatalf("expected a daily row budget error, got %v", err)
+	}
+	if err := lim.CheckBudgets(ctx, "bind-2", 0, 2000, 0, 0, 1500); err == nil {
+		t.Fatal("expected a byte budget error")
+	}
+	if err := lim.CheckBudgets(ctx, "bind-3", 999999, 999999, 0, 0, 0); err != nil {
+		t.Fatalf("disabled budgets must not reject: %v", err)
+	}
+}

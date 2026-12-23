@@ -95,6 +95,8 @@ type Service struct {
 	roleCache         map[string]map[string]bool
 	roleSeq           uint64
 	roleExpNano       int64
+	anomalyMu         sync.Mutex
+	anomalySeen       map[string]bool
 }
 
 func NewService(st store.Store, pol *policy.Policy, opts Options) *Service {

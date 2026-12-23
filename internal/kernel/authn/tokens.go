@@ -12,6 +12,7 @@ import (
 const (
 	AuthorTokenPrefix   = "bsql_a_"
 	ConsumerTokenPrefix = "bsql_c_"
+	OAuthTokenPrefix    = "bsql_o_"
 )
 
 // displayPrefixLen is how much of a raw token is stored in clear so people
@@ -44,3 +45,4 @@ func HashToken(raw string) string { return hash.SHA256Hex([]byte(raw)) }
 // IsAuthorToken and IsConsumerToken classify a raw bearer token by prefix.
 func IsAuthorToken(raw string) bool   { return strings.HasPrefix(raw, AuthorTokenPrefix) }
 func IsConsumerToken(raw string) bool { return strings.HasPrefix(raw, ConsumerTokenPrefix) }
+func IsOAuthToken(raw string) bool    { return strings.HasPrefix(raw, OAuthTokenPrefix) }

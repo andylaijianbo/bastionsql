@@ -50,6 +50,7 @@ type WebhookDispatcher struct {
 	hooksLoaded     bool
 	hooksSeq        uint64
 	hooksAt         time.Time
+	baseURL         string
 }
 
 // WebhookHost returns the host to check against the outbound policy, or an
@@ -102,6 +103,14 @@ func NewWebhookDispatcher(st store.Store, client *http.Client, validateURL func(
 		}
 	}
 	return d
+}
+
+// SetBaseURL sets the public Workbench origin used in chat notification links.
+func (d *WebhookDispatcher) SetBaseURL(baseURL string) {
+	if d == nil {
+		return
+	}
+	d.baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 }
 
 // DroppedEvents counts local queue overflows before per-hook delivery begins.
@@ -217,16 +226,13 @@ func (d *WebhookDispatcher) dispatchEvent(ctx context.Context, ev store.DomainEv
 	if err != nil || len(hooks) == 0 {
 		return
 	}
-	var payload []byte
 	for _, hk := range hooks {
 		if !hk.Enabled || !webhookMatchesEvent(hk.Events, ev.Type) {
 			continue
 		}
-		if payload == nil {
-			payload, err = json.Marshal(ev)
-			if err != nil {
-				return
-			}
+		payload, err := webhookPayload(hk.URL, ev, d.baseURL)
+		if err != nil {
+			continue
 		}
 		if !d.claimDelivery(ctx, hk, ev) {
 			continue
@@ -276,7 +282,7 @@ func (d *WebhookDispatcher) SendTest(ctx context.Context, webhookID string) (int
 		EmittedAt: time.Now().UTC(),
 		Payload:   map[string]any{"webhookId": hk.ID, "name": hk.Name},
 	}
-	payload, err := json.Marshal(ev)
+	payload, err := webhookPayload(hk.URL, ev, d.baseURL)
 	if err != nil {
 		return 0, err
 	}
@@ -335,6 +341,14 @@ func (d *WebhookDispatcher) deliverWithRetry(ctx context.Context, hk store.Webho
 		}
 	}
 	return lastStatus, lastErr
+}
+
+func webhookPayload(rawURL string, ev store.DomainEvent, baseURL string) ([]byte, error) {
+	format := WebhookFormatForURL(rawURL)
+	if format == "generic" {
+		return json.Marshal(ev)
+	}
+	return RenderWebhookPayload(format, ev, BuildNotification(ev, baseURL))
 }
 
 func webhookMatchesEvent(patterns []string, evType string) bool {

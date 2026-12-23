@@ -16,7 +16,9 @@ function parameterType(sqlType: string) {
 }
 
 function tableQueryDraft(id: string, ds: DatasourceItem, table: SchemaTable, columns: string[], filters: string[]): APIDefinitionPayload {
-  const delimiter = ds.dialect.toLowerCase() === "mysql" ? String.fromCharCode(96) : '"';
+  const lowerDialect = ds.dialect.toLowerCase();
+  const backtick = ["mysql", "mariadb", "starrocks", "doris", "clickhouse"].some((name) => lowerDialect.includes(name));
+  const delimiter = backtick ? String.fromCharCode(96) : '"';
   const quote = (name: string) => delimiter + name.replaceAll(delimiter, delimiter + delimiter) + delimiter;
   const fields = table.columns.filter((c) => columns.includes(c.name)).map((c) => ({
     name: c.name, type: c.dataType || "TEXT", permission: "Allowed" as const,

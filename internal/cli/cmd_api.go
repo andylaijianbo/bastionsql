@@ -105,7 +105,7 @@ func newAPICmd(opts *cliOpts) *cobra.Command {
 			})
 		},
 	}
-	lintCmd.Flags().StringVar(&lintDialect, "dialect", "sqlite", "SQL dialect for AST check (sqlite|postgresql|mysql)")
+	lintCmd.Flags().StringVar(&lintDialect, "dialect", "sqlite", "SQL dialect for AST check (sqlite|postgresql|mysql|starrocks|clickhouse|trino|sqlserver|oracle)")
 
 	var applyFile string
 	var keepLock bool

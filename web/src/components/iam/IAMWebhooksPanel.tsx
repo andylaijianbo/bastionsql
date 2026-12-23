@@ -136,6 +136,9 @@ export default function IAMWebhooksPanel({ webhooks, onSave, onTest, onDelete }:
               className={`${inputCls} font-mono`}
               required
             />
+            <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
+              {t("iam.webhookFormatHint")}
+            </p>
           </div>
           <div>
             <label htmlFor="webhook-events" className={fieldLabelCls}>{t("iam.webhookEvents")}</label>

@@ -3,11 +3,12 @@ import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type CandidateItem, type WorkflowDependency } from "../../api/client";
-import { routeHash } from "../app/route";
+import { routeHref } from "../app/route";
 import { queryKeys } from "../../api/queryKeys";
 import { useCan } from "../permissions";
 import QueryError from "../QueryError";
 import DefinitionDiff from "../DefinitionDiff";
+import { Card } from "../ui/card";
 import { ActionButton, ConfirmDialog, inputCls } from "../ui";
 import { formatDate } from "../../i18n/format";
 import PassBadge from "./PassBadge";
@@ -86,7 +87,7 @@ export default function CandidateCard({
   };
 
   return (
-    <article className="shadow-[var(--shadow-card)] space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 text-xs">
+    <Card as="article" className="gap-4 p-5 text-xs shadow-[var(--shadow-card)]">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -213,7 +214,7 @@ export default function CandidateCard({
                         const call = report[channel];
                         return (
                           <p key={channel} className="break-all text-[var(--text-secondary)]">
-                            <a className="underline" href={routeHash({ tab: "observability", trace: call.traceId })}>
+                            <a className="underline" href={routeHref({ tab: "observability", trace: call.traceId })}>
                               {channel.toUpperCase()} {t("common.trace", { id: call.traceId })}
                             </a>{" "}
                             <PassBadge passed={call.passed} /> · {call.errorCode || call.fields?.join(", ") || "—"}
@@ -356,7 +357,7 @@ export default function CandidateCard({
         variant="danger"
         onConfirm={onApprove}
       />
-    </article>
+    </Card>
   );
 }
 

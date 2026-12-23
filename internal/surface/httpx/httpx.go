@@ -65,12 +65,22 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	if be.HTTPStatus == http.StatusTooManyRequests {
 		w.Header().Set("Retry-After", "5")
 		if be.Details != nil {
-			if lim, ok := be.Details["limitPerMin"]; ok {
-				w.Header().Set("X-RateLimit-Limit", fmt.Sprint(lim))
+			if retry, ok := be.Details["retryAfterSec"]; ok {
+				w.Header().Set("Retry-After", fmt.Sprint(retry))
+			}
+			limit, hasLimit := be.Details["limitPerMin"]
+			if !hasLimit {
+				limit, hasLimit = be.Details["limit"]
+			}
+			if hasLimit {
+				w.Header().Set("X-RateLimit-Limit", fmt.Sprint(limit))
 				w.Header().Set("X-RateLimit-Remaining", "0")
 			}
 			if rst, ok := be.Details["resetUnix"]; ok {
 				w.Header().Set("X-RateLimit-Reset", fmt.Sprint(rst))
+			}
+			if window, ok := be.Details["window"]; ok {
+				w.Header().Set("X-Bastion-Quota-Window", fmt.Sprint(window))
 			}
 		}
 	}
