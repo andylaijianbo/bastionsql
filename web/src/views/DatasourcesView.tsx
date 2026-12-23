@@ -4,7 +4,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, Database, Plus, Search, Table2, XCircle } from "lucide-react";
-import { api, errorMessage, isReleaseEnvironment, type ReleaseEnvironment, type SchemaIntrospection } from "../api/client";
+import { api, datasourceDialects, errorMessage, isReleaseEnvironment, type ReleaseEnvironment, type SchemaIntrospection } from "../api/client";
 import { EnvironmentOptions } from "../components/EnvironmentSelect";
 import { queryKeys } from "../api/queryKeys";
 import {
@@ -300,16 +300,9 @@ export default function DatasourcesView({ onOpenDraft }: { onOpenDraft: (id: str
             <div>
               <label htmlFor="ds-dialect" className={fieldLabelCls}>{t("datasources.dialectLabel")}</label>
               <select id="ds-dialect" value={dialect} onChange={(e) => setDialect(e.target.value)} className={`${selectCls} w-full`}>
-                <option value="postgres">postgres</option>
-                <option value="mysql">mysql</option>
-                <option value="sqlite">sqlite</option>
-                <option value="starrocks">starrocks</option>
-                <option value="doris">doris</option>
-                <option value="clickhouse">clickhouse</option>
-                <option value="trino">trino</option>
-                <option value="sqlserver">sqlserver</option>
-                <option value="oracle">oracle</option>
-                <option value="http_upstream">http_upstream</option>
+                {datasourceDialects.map((item) => (
+                  <option key={item} value={item}>{item}</option>
+                ))}
               </select>
             </div>
             <div>

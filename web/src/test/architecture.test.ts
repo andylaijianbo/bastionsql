@@ -153,6 +153,11 @@ describe("frontend architecture constraints", () => {
     expect(offenders(envLiteral)).toEqual([]);
   });
 
+  it("derives selectable datasource dialects from api/client datasourceDialects", () => {
+    expect(offenders(/<option[^>]*value="(?:starrocks|clickhouse|trino|sqlserver|oracle)"/)).toEqual([]);
+    expect(offenders(/\["mysql",\s*"mariadb",\s*"starrocks"/)).toEqual([]);
+  });
+
   it("keeps concatenated text out of template literals and + around t()", () => {
     // `${t("x")}: ${id}` and `": " + t("x")` glue fragments together; interpolate inside the key instead.
     expect(offenders(/\$\{[^`}]*\bt\(|["'`]\s*\+\s*t\(/)).toEqual([]);

@@ -231,6 +231,26 @@ export type APIExecutionMeta = APIDefinitionPayload["api"];
 export const apiKinds = ["sql-read", "sql-write", "http-upstream", "python-transform", "workflow"] as const;
 export type APIKind = (typeof apiKinds)[number];
 
+// Mirrors internal/contract DatasourceDialects; internal/architecture checks that they stay equal.
+export const datasourceDialects = [
+  "postgres",
+  "mysql",
+  "sqlite",
+  "starrocks",
+  "doris",
+  "clickhouse",
+  "trino",
+  "sqlserver",
+  "oracle",
+  "http_upstream",
+] as const;
+export type DatasourceDialect = (typeof datasourceDialects)[number];
+
+export function usesBacktickIdentifiers(dialect: string): boolean {
+  const lower = dialect.toLowerCase();
+  return ["mysql", "mariadb", "starrocks", "doris", "clickhouse"].some((name) => lower.includes(name));
+}
+
 // Mirror internal/store/states.go; internal/architecture checks that they stay equal.
 // Candidate states are listed in lifecycle order for filters.
 export const candidateStates = ["PROPOSED", "APPROVED", "ACTIVATED", "REJECTED"] as const;

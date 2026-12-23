@@ -91,28 +91,6 @@ func signCursorBytes(hmacKey []byte, payloadB64 string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func derivedTableAlias(dialect, alias string) string {
-	if sqlast.NormalizeDialect(dialect) == "oracle" {
-		return alias
-	}
-	return "AS " + alias
-}
-
-func quoteIdent(dialect, col string) (string, error) {
-	switch sqlast.NormalizeDialect(dialect) {
-	case "mysql":
-		return "`" + col + "`", nil
-	case "postgresql", "sqlite", "clickhouse", "trino":
-		return `"` + col + `"`, nil
-	case "sqlserver":
-		return "[" + col + "]", nil
-	case "oracle":
-		return col, nil
-	default:
-		return "", berr.New(berr.CodeValidationFailed, fmt.Sprintf("Unsupported dialect %q for SQL identifier quoting", dialect))
-	}
-}
-
 func ApplyKeysetPagination(rawSQL, dialect string, cfg *contract.PaginationConfig, cursor *KeysetCursor, requestedLimit int, params map[string]any) (wrappedSQL string, pageSize int, outParams map[string]any, err error) {
 	if cfg == nil || !strings.EqualFold(cfg.Mode, "keyset") || len(cfg.OrderBy) == 0 {
 		return rawSQL, requestedLimit, params, nil
@@ -135,7 +113,7 @@ func ApplyKeysetPagination(rawSQL, dialect string, cfg *contract.PaginationConfi
 		if !validSQLIdentRe.MatchString(ob.Column) {
 			return "", 0, nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Invalid keyset orderBy column %q", ob.Column))
 		}
-		q, err := quoteIdent(dialect, ob.Column)
+		q, err := sqlast.QuoteIdentifier(dialect, ob.Column)
 		if err != nil {
 			return "", 0, nil, err
 		}
@@ -181,7 +159,7 @@ func ApplyKeysetPagination(rawSQL, dialect string, cfg *contract.PaginationConfi
 			whereClause = "WHERE (" + strings.Join(conds, " OR ") + ")"
 		}
 	}
-	return fmt.Sprintf("SELECT * FROM (\n%s\n) %s %s ORDER BY %s", cleanSQL, derivedTableAlias(dialect, "bastion_ks"), whereClause, strings.Join(orderParts, ", ")), pageSize, outParams, nil
+	return fmt.Sprintf("SELECT * FROM (\n%s\n) %s %s ORDER BY %s", cleanSQL, sqlast.DerivedTableAlias(dialect, "bastion_ks"), whereClause, strings.Join(orderParts, ", ")), pageSize, outParams, nil
 }
 
 func ExtractNextCursorValues(lastRow map[string]any, cfg *contract.PaginationConfig) ([]any, bool) {

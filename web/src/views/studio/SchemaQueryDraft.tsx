@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, errorMessage, type APIDefinitionPayload, type DatasourceItem, type ReleaseEnvironment, type SchemaTable } from "../../api/client";
+import { api, errorMessage, usesBacktickIdentifiers, type APIDefinitionPayload, type DatasourceItem, type ReleaseEnvironment, type SchemaTable } from "../../api/client";
 import { queryKeys } from "../../api/queryKeys";
 import { Badge, NoticeBanner, btnPrimaryCls, btnSecondaryCls, inputCls } from "../../components/ui";
 
@@ -16,9 +16,7 @@ function parameterType(sqlType: string) {
 }
 
 function tableQueryDraft(id: string, ds: DatasourceItem, table: SchemaTable, columns: string[], filters: string[]): APIDefinitionPayload {
-  const lowerDialect = ds.dialect.toLowerCase();
-  const backtick = ["mysql", "mariadb", "starrocks", "doris", "clickhouse"].some((name) => lowerDialect.includes(name));
-  const delimiter = backtick ? String.fromCharCode(96) : '"';
+  const delimiter = usesBacktickIdentifiers(ds.dialect) ? String.fromCharCode(96) : '"';
   const quote = (name: string) => delimiter + name.replaceAll(delimiter, delimiter + delimiter) + delimiter;
   const fields = table.columns.filter((c) => columns.includes(c.name)).map((c) => ({
     name: c.name, type: c.dataType || "TEXT", permission: "Allowed" as const,

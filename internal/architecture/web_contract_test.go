@@ -111,3 +111,9 @@ func TestWebComponentKindsMatchContract(t *testing.T) {
 		t.Fatalf("web componentKinds = %v, contract.ComponentKinds() = %v", web, contract.ComponentKinds())
 	}
 }
+
+func TestWebDatasourceDialectsMatchContract(t *testing.T) {
+	if web := webConstList(t, "datasourceDialects"); !slices.Equal(web, contract.DatasourceDialects()) {
+		t.Fatalf("web datasourceDialects = %v, contract.DatasourceDialects() = %v", web, contract.DatasourceDialects())
+	}
+}

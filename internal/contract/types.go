@@ -12,6 +12,23 @@ const (
 	KindPythonTransform CapabilityKind = "python-transform"
 )
 
+// DatasourceDialects returns the canonical UI/API selectable datasource
+// dialect names in display order.
+func DatasourceDialects() []string {
+	return []string{
+		"postgres",
+		"mysql",
+		"sqlite",
+		"starrocks",
+		"doris",
+		"clickhouse",
+		"trino",
+		"sqlserver",
+		"oracle",
+		"http_upstream",
+	}
+}
+
 // PythonTransformConfig declares a read-only SQL query whose rows are passed
 // through a Python transform running in an isolated sandbox process.
 type PythonTransformConfig struct {

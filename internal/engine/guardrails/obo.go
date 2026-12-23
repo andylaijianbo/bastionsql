@@ -77,7 +77,7 @@ func ApplyOBORowScope(rawSQL, dialect string, cfg *contract.AgenticConfig, obo *
 		if spec.val == "" {
 			return "", nil, berr.New(berr.CodeForbidden, fmt.Sprintf("OBO user %q has no %s assigned", obo.AccountID, spec.label))
 		}
-		q, err := quoteIdent(dialect, spec.col)
+		q, err := sqlast.QuoteIdentifier(dialect, spec.col)
 		if err != nil {
 			return "", nil, err
 		}
@@ -87,5 +87,5 @@ func ApplyOBORowScope(rawSQL, dialect string, cfg *contract.AgenticConfig, obo *
 	if len(preds) == 0 {
 		return rawSQL, params, nil
 	}
-	return fmt.Sprintf("SELECT * FROM (\n%s\n) %s WHERE %s", cleanSQL, derivedTableAlias(dialect, "bastion_obo"), strings.Join(preds, " AND ")), outParams, nil
+	return fmt.Sprintf("SELECT * FROM (\n%s\n) %s WHERE %s", cleanSQL, sqlast.DerivedTableAlias(dialect, "bastion_obo"), strings.Join(preds, " AND ")), outParams, nil
 }

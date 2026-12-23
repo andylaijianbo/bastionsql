@@ -46,7 +46,7 @@ func ApplyDeclaredQuery(rawSQL, dialect string, cfg *contract.QueryConfig, reque
 	b.WriteString("SELECT * FROM (\n")
 	b.WriteString(cleanSQL)
 	b.WriteString("\n) ")
-	b.WriteString(derivedTableAlias(dialect, "bastion_query"))
+	b.WriteString(sqlast.DerivedTableAlias(dialect, "bastion_query"))
 	if len(preds) > 0 {
 		b.WriteString(" WHERE ")
 		b.WriteString(strings.Join(preds, " AND "))
@@ -63,7 +63,7 @@ func buildFilterPredicates(f contract.FilterField, idx int, request map[string]a
 	for _, op := range f.Operators {
 		allowed[op] = true
 	}
-	col, err := quoteIdent(dialect, f.Column)
+	col, err := sqlast.QuoteIdentifier(dialect, f.Column)
 	if err != nil {
 		return nil, err
 	}
@@ -334,7 +334,7 @@ func buildOrderBy(cfg *contract.SortConfig, request map[string]any, dialect stri
 			return "", berr.New(berr.CodeValidationFailed, fmt.Sprintf("Sort key %q is repeated", key))
 		}
 		seen[low] = true
-		quoted, err := quoteIdent(dialect, col)
+		quoted, err := sqlast.QuoteIdentifier(dialect, col)
 		if err != nil {
 			return "", err
 		}

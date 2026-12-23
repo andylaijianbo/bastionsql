@@ -15,30 +15,6 @@ type ParamBinding struct {
 	Index int    `json:"index"`
 }
 
-// NormalizeDialect canonicalizes SQL dialect names to the parser family used
-// for validation. MySQL-wire warehouses (StarRocks, Doris, TiDB, MariaDB) share
-// the MySQL parser; ClickHouse and Trino keep their own grammar families.
-func NormalizeDialect(dialect string) string {
-	switch strings.ToLower(strings.TrimSpace(dialect)) {
-	case "", "postgresql", "postgres", "pg":
-		return "postgresql"
-	case "mysql", "mariadb", "starrocks", "doris", "tidb":
-		return "mysql"
-	case "sqlite", "sqlite3":
-		return "sqlite"
-	case "clickhouse", "ch":
-		return "clickhouse"
-	case "trino", "presto":
-		return "trino"
-	case "sqlserver", "mssql":
-		return "sqlserver"
-	case "oracle", "ora":
-		return "oracle"
-	default:
-		return strings.ToLower(strings.TrimSpace(dialect))
-	}
-}
-
 // RewritePlaceholders converts :param placeholders in SQL code segments into dialect-native
 // positional placeholders ($1..$n for postgresql; ? for mysql and sqlite).
 func RewritePlaceholders(sql, dialect string) (string, []ParamBinding, error) {

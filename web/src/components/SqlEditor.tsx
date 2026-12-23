@@ -4,6 +4,7 @@ import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { sql, PostgreSQL, MySQL, SQLite } from "@codemirror/lang-sql";
 import { oneDark } from "@codemirror/theme-one-dark";
+import { usesBacktickIdentifiers } from "../api/client";
 import type { ThemeMode } from "../theme";
 
 interface SqlEditorProps {
@@ -17,8 +18,7 @@ interface SqlEditorProps {
 
 function buildSqlExtension(dialect: string) {
   const lower = dialect.toLowerCase();
-  const mysqlFamily = lower.includes("mysql") || lower.includes("starrocks") || lower.includes("doris") || lower.includes("clickhouse");
-  const sqlDialect = mysqlFamily ? MySQL : lower.includes("sqlite") ? SQLite : PostgreSQL;
+  const sqlDialect = usesBacktickIdentifiers(dialect) ? MySQL : lower.includes("sqlite") ? SQLite : PostgreSQL;
   return sql({ dialect: sqlDialect });
 }
 
