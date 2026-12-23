@@ -26,7 +26,7 @@ var errorMessageAllowlist = map[string]string{
 	"internal/engine/guardrails/obo.go:ApplyOBORowScope":         "SQL analysis rejection from sqlast.StripTrailingSemicolon explains the malformed statement",
 	"internal/engine/datasource/netpin.go:BuildTLSConfig":        "x509 parse detail tells the author which client cert/key PEM is malformed",
 	"internal/engine/datasource/registry.go:prepareSQL":          "SQL analysis rejection from sqlast.StripTrailingSemicolon explains the malformed statement",
-	"internal/engine/datasource/registry.go:buildMySQLDSN":       "mysql.ParseDSN detail tells the author which DSN field is malformed and does not echo the password",
+	"internal/engine/datasource/connectors.go:buildMySQLDSN":     "mysql.ParseDSN detail tells the author which DSN field is malformed and does not echo the password",
 	"internal/governance/draft_flow.go:propose":                  "reports malformed acceptanceCases JSON to the author with the JSON parse detail",
 	"internal/governance/draft_flow.go:checkFrozenCandidate":     "reports malformed acceptanceCases JSON to the author with the JSON parse detail",
 }

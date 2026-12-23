@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"database/sql"
+	"fmt"
 	"net"
 	"net/url"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/go-sql-driver/mysql"
 	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/microsoft/go-mssqldb/msdsn"
 	go_ora "github.com/sijms/go-ora/v2"
@@ -272,4 +274,93 @@ func openOracleDB(conn store.DatasourceConnection, dsn, host string, ng *NetGuar
 	db := sql.OpenDB(connector)
 	db.SetMaxOpenConns(10)
 	return db, nil
+}
+
+func buildPGConnString(conn store.DatasourceConnection) (string, string, error) {
+	if conn.ConnectionString != "" {
+		u, err := url.Parse(conn.ConnectionString)
+		if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+			return "", "", berr.New(berr.CodeValidationFailed, "Invalid PostgreSQL connectionString")
+		}
+		if u.Query().Has("host") || strings.ContainsAny(u.Host, ",/") || u.Hostname() == "" {
+			return "", "", berr.New(berr.CodeValidationFailed, "Multi-host or socket override PostgreSQL URLs are not permitted")
+		}
+		return conn.ConnectionString, u.Hostname(), nil
+	}
+	if conn.Host == "" || strings.ContainsAny(conn.Host, ",/") {
+		return "", "", berr.New(berr.CodeValidationFailed, "Valid single PostgreSQL host is required")
+	}
+	port := conn.Port
+	if port <= 0 {
+		port = 5432
+	}
+	u := &url.URL{Scheme: "postgres", Host: net.JoinHostPort(conn.Host, strconv.Itoa(port)), Path: "/" + strings.TrimPrefix(conn.Database, "/")}
+	if conn.User != "" {
+		u.User = url.User(conn.User)
+		if conn.Password != "" {
+			u.User = url.UserPassword(conn.User, conn.Password)
+		}
+	}
+	if conn.SSL != nil && conn.SSL.Enabled {
+		m := conn.SSL.Mode
+		if m == "" {
+			m = "require"
+		}
+		u.RawQuery = "sslmode=" + url.QueryEscape(m)
+	}
+	return u.String(), conn.Host, nil
+}
+
+func buildMySQLDSN(conn store.DatasourceConnection, dialNet string, defaultPort ...int) (string, string, error) {
+	portDefault := 3306
+	if len(defaultPort) > 0 && defaultPort[0] > 0 {
+		portDefault = defaultPort[0]
+	}
+	var cfg *mysql.Config
+	var host string
+	if raw := strings.TrimSpace(conn.ConnectionString); raw != "" {
+		if strings.HasPrefix(raw, "mysql://") {
+			u, err := url.Parse(raw)
+			if err != nil || u.Hostname() == "" {
+				return "", "", berr.New(berr.CodeValidationFailed, "Invalid MySQL connection URL")
+			}
+			port := u.Port()
+			if port == "" {
+				port = strconv.Itoa(portDefault)
+			}
+			cfg, host = mysql.NewConfig(), u.Hostname()
+			if u.User != nil {
+				cfg.User = u.User.Username()
+				cfg.Passwd, _ = u.User.Password()
+			}
+			cfg.Addr, cfg.DBName = net.JoinHostPort(host, port), strings.TrimPrefix(u.Path, "/")
+			if sm := u.Query().Get("ssl-mode"); sm != "" && !strings.EqualFold(sm, "DISABLED") {
+				cfg.TLSConfig = "true"
+			}
+		} else {
+			var err error
+			if cfg, err = mysql.ParseDSN(raw); err != nil {
+				return "", "", berr.New(berr.CodeValidationFailed, fmt.Sprintf("Invalid MySQL DSN: %v", err))
+			}
+			host = cfg.Addr
+			if h, _, sErr := net.SplitHostPort(cfg.Addr); sErr == nil {
+				host = h
+			}
+		}
+	} else {
+		if conn.Host == "" {
+			return "", "", berr.New(berr.CodeValidationFailed, "MySQL host is required")
+		}
+		port := conn.Port
+		if port <= 0 {
+			port = portDefault
+		}
+		host, cfg = conn.Host, mysql.NewConfig()
+		cfg.User, cfg.Passwd, cfg.Addr, cfg.DBName = conn.User, conn.Password, net.JoinHostPort(host, strconv.Itoa(port)), conn.Database
+		if conn.SSL != nil && conn.SSL.Enabled {
+			cfg.TLSConfig = "true"
+		}
+	}
+	cfg.Net, cfg.ParseTime, cfg.AllowAllFiles, cfg.MultiStatements = dialNet, true, false, false
+	return cfg.FormatDSN(), host, nil
 }
