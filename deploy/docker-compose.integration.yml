@@ -1,0 +1,163 @@
+# Two-tier integration test stack for BastionSQL connectors and KMS providers.
+#
+# Usage:
+#   Fast tier (PostgreSQL 16, ClickHouse 24, Vault 1.18 dev + Transit init):
+#     docker compose -f deploy/docker-compose.integration.yml --profile fast up -d
+#
+#   Full tier (adds SQL Server 2022, Oracle Free 23, Trino 468, LocalStack KMS):
+#     docker compose -f deploy/docker-compose.integration.yml --profile full up -d
+#
+#   Teardown:
+#     docker compose -f deploy/docker-compose.integration.yml --profile full down -v
+#
+# Manual Vault Transit initialization (automated by the vault-init service):
+#   export VAULT_ADDR=http://127.0.0.1:8200
+#   export VAULT_TOKEN=bastion-dev-token
+#   vault secrets enable transit
+#   vault write -f transit/keys/bastion-master
+#
+# Run integration tests (host):
+#   CGO_ENABLED=0 \
+#   BASTION_IT_POSTGRES_DSN="postgres://bastionsql:bastionsql@127.0.0.1:5432/bastionsql?sslmode=disable" \
+#   BASTION_IT_CLICKHOUSE_DSN="clickhouse://bastionsql:bastionsql@127.0.0.1:9000/bastionsql" \
+#   BASTION_IT_VAULT_ADDR="http://127.0.0.1:8200" \
+#   BASTION_IT_VAULT_TOKEN="bastion-dev-token" \
+#   BASTION_IT_SQLSERVER_DSN="sqlserver://sa:BastionSQL%212026@127.0.0.1:1433?database=master&encrypt=disable" \
+#   BASTION_IT_ORACLE_DSN="oracle://bastion:BastionSQL2026@127.0.0.1:1521/FREEPDB1" \
+#   BASTION_IT_TRINO_DSN="http://bastion@127.0.0.1:8080?catalog=memory&schema=default" \
+#   BASTION_IT_AWS_KMS_ENDPOINT="http://127.0.0.1:4566" \
+#   BASTION_IT_AWS_REGION="us-east-1" \
+#   go test -tags=integration -v -count=1 ./tests/integration/...
+
+services:
+  # --- Fast profile (also included in full) ---
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["fast", "full"]
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_DB: bastionsql
+      POSTGRES_USER: bastionsql
+      POSTGRES_PASSWORD: bastionsql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bastionsql -d bastionsql"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24-alpine
+    profiles: ["fast", "full"]
+    ports:
+      - "127.0.0.1:8123:8123"
+      - "127.0.0.1:9000:9000"
+    environment:
+      CLICKHOUSE_DB: bastionsql
+      CLICKHOUSE_USER: bastionsql
+      CLICKHOUSE_PASSWORD: bastionsql
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  vault:
+    image: hashicorp/vault:1.18
+    profiles: ["fast", "full"]
+    ports:
+      - "127.0.0.1:8200:8200"
+    cap_add:
+      - IPC_LOCK
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: bastion-dev-token
+      VAULT_DEV_LISTEN_ADDRESS: "0.0.0.0:8200"
+      VAULT_ADDR: "http://127.0.0.1:8200"
+    healthcheck:
+      test: ["CMD-SHELL", "VAULT_ADDR=http://127.0.0.1:8200 vault status >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  vault-init:
+    image: hashicorp/vault:1.18
+    profiles: ["fast", "full"]
+    restart: "no"
+    depends_on:
+      vault:
+        condition: service_healthy
+    environment:
+      VAULT_ADDR: "http://vault:8200"
+      VAULT_TOKEN: bastion-dev-token
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        vault secrets list | grep -q '^transit/' || vault secrets enable transit
+        vault read transit/keys/bastion-master >/dev/null 2>&1 || vault write -f transit/keys/bastion-master
+
+  # --- Full profile (heavy engines run individually in nightly CI) ---
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    profiles: ["full"]
+    ports:
+      - "127.0.0.1:1433:1433"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+      MSSQL_SA_PASSWORD: "BastionSQL!2026"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          '/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -Q "SELECT 1" -b -o /dev/null',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  oracle:
+    image: gvenzl/oracle-free:23-slim-faststart
+    profiles: ["full"]
+    ports:
+      - "127.0.0.1:1521:1521"
+    environment:
+      ORACLE_PASSWORD: "BastionSQL2026"
+      APP_USER: "bastion"
+      APP_USER_PASSWORD: "BastionSQL2026"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  trino:
+    image: trinodb/trino:468
+    profiles: ["full"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", 'curl -fsS http://127.0.0.1:8080/v1/info | grep -q ''"starting":false''']
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  localstack:
+    image: localstack/localstack:4
+    profiles: ["full"]
+    ports:
+      - "127.0.0.1:4566:4566"
+    environment:
+      SERVICES: "kms"
+      DEFAULT_REGION: "us-east-1"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'curl -fsS http://127.0.0.1:4566/_localstack/health | grep -qE ''"kms": *"(available|running)"''',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20

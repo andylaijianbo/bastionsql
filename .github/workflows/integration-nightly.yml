@@ -1,0 +1,123 @@
+name: Integration Nightly (Heavy Engines & KMS)
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+  release:
+    types: [published]
+
+concurrency:
+  group: integration-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  integration-heavy:
+    name: Integration (${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        engine:
+          - sqlserver
+          - oracle
+          - trino
+          - localstack-kms
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Start ${{ matrix.engine }} container
+        run: |
+          set -euo pipefail
+          case "${{ matrix.engine }}" in
+            sqlserver)
+              docker run -d --name bastion-it-sqlserver \
+                -p 127.0.0.1:1433:1433 \
+                -e ACCEPT_EULA=Y \
+                -e MSSQL_PID=Developer \
+                -e "MSSQL_SA_PASSWORD=BastionSQL!2026" \
+                mcr.microsoft.com/mssql/server:2022-latest
+              for i in $(seq 1 40); do
+                if docker exec bastion-it-sqlserver /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'BastionSQL!2026' -Q "SELECT 1" -b -o /dev/null >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 5
+              done
+              docker exec bastion-it-sqlserver /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'BastionSQL!2026' -Q "SELECT 1" -b -o /dev/null
+              echo "BASTION_IT_SQLSERVER_DSN=sqlserver://sa:BastionSQL%212026@127.0.0.1:1433?database=master&encrypt=disable" >> "$GITHUB_ENV"
+              ;;
+            oracle)
+              docker run -d --name bastion-it-oracle \
+                -p 127.0.0.1:1521:1521 \
+                -e ORACLE_PASSWORD=BastionSQL2026 \
+                -e APP_USER=bastion \
+                -e APP_USER_PASSWORD=BastionSQL2026 \
+                gvenzl/oracle-free:23-slim-faststart
+              for i in $(seq 1 60); do
+                if docker exec bastion-it-oracle healthcheck.sh >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 5
+              done
+              docker exec bastion-it-oracle healthcheck.sh
+              echo "BASTION_IT_ORACLE_DSN=oracle://bastion:BastionSQL2026@127.0.0.1:1521/FREEPDB1" >> "$GITHUB_ENV"
+              ;;
+            trino)
+              docker run -d --name bastion-it-trino \
+                -p 127.0.0.1:8080:8080 \
+                trinodb/trino:468
+              for i in $(seq 1 40); do
+                if curl -fsS http://127.0.0.1:8080/v1/info 2>/dev/null | grep -q '"starting":false'; then
+                  break
+                fi
+                sleep 5
+              done
+              curl -fsS http://127.0.0.1:8080/v1/info | grep -q '"starting":false'
+              echo "BASTION_IT_TRINO_DSN=http://bastion@127.0.0.1:8080?catalog=memory&schema=default" >> "$GITHUB_ENV"
+              ;;
+            localstack-kms)
+              docker run -d --name bastion-it-localstack \
+                -p 127.0.0.1:4566:4566 \
+                -e SERVICES=kms \
+                -e DEFAULT_REGION=us-east-1 \
+                localstack/localstack:4
+              for i in $(seq 1 30); do
+                if curl -fsS http://127.0.0.1:4566/_localstack/health 2>/dev/null | grep -qE '"kms": *"(available|running)"'; then
+                  break
+                fi
+                sleep 3
+              done
+              curl -fsS http://127.0.0.1:4566/_localstack/health | grep -qE '"kms": *"(available|running)"'
+              echo "BASTION_IT_AWS_KMS_ENDPOINT=http://127.0.0.1:4566" >> "$GITHUB_ENV"
+              echo "BASTION_IT_AWS_REGION=us-east-1" >> "$GITHUB_ENV"
+              ;;
+            *)
+              echo "ERROR: unknown engine '${{ matrix.engine }}'"
+              exit 1
+              ;;
+          esac
+
+      - name: Run integration tests for ${{ matrix.engine }}
+        env:
+          CGO_ENABLED: "0"
+        run: go test -tags=integration -v -count=1 ./tests/integration/...
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: |
+          case "${{ matrix.engine }}" in
+            sqlserver) docker logs --tail 100 bastion-it-sqlserver || true ;;
+            oracle) docker logs --tail 100 bastion-it-oracle || true ;;
+            trino) docker logs --tail 100 bastion-it-trino || true ;;
+            localstack-kms) docker logs --tail 100 bastion-it-localstack || true ;;
+          esac
+
+      - name: Stop and remove container
+        if: always()
+        run: |
+          docker rm -f bastion-it-sqlserver bastion-it-oracle bastion-it-trino bastion-it-localstack >/dev/null 2>&1 || true

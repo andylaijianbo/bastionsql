@@ -268,3 +268,83 @@ jobs:
           done
           docker exec bastionsql-smoke /bastionsql healthcheck --url http://127.0.0.1:4174/readyz
           curl -fsS http://127.0.0.1:14175/metrics | grep -q 'bastionsql_up'
+
+  integration-fast:
+    name: Fast Integration Tests (PostgreSQL, ClickHouse, Vault)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: bastionsql
+          POSTGRES_PASSWORD: bastionsql
+          POSTGRES_DB: bastionsql
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U bastionsql -d bastionsql"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+      clickhouse:
+        image: clickhouse/clickhouse-server:24-alpine
+        env:
+          CLICKHOUSE_DB: bastionsql
+          CLICKHOUSE_USER: bastionsql
+          CLICKHOUSE_PASSWORD: bastionsql
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        ports:
+          - "8123:8123"
+          - "9000:9000"
+        options: >-
+          --health-cmd "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+      vault:
+        image: hashicorp/vault:1.18
+        env:
+          VAULT_DEV_ROOT_TOKEN_ID: bastion-dev-token
+          VAULT_DEV_LISTEN_ADDRESS: "0.0.0.0:8200"
+        ports:
+          - "8200:8200"
+        options: >-
+          --cap-add IPC_LOCK
+          --health-cmd "VAULT_ADDR=http://127.0.0.1:8200 vault status >/dev/null 2>&1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      CGO_ENABLED: "0"
+      BASTION_IT_POSTGRES_DSN: postgres://bastionsql:bastionsql@127.0.0.1:5432/bastionsql?sslmode=disable
+      BASTION_IT_CLICKHOUSE_DSN: clickhouse://bastionsql:bastionsql@127.0.0.1:9000/bastionsql
+      BASTION_IT_VAULT_ADDR: http://127.0.0.1:8200
+      BASTION_IT_VAULT_TOKEN: bastion-dev-token
+      BASTION_IT_VAULT_TRANSIT_KEY: bastion-master
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Initialize Vault Transit engine and test key
+        run: |
+          set -euo pipefail
+          curl -fsS -H "X-Vault-Token: ${BASTION_IT_VAULT_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -X POST -d '{"type":"transit"}' \
+            "${BASTION_IT_VAULT_ADDR}/v1/sys/mounts/transit"
+          curl -fsS -H "X-Vault-Token: ${BASTION_IT_VAULT_TOKEN}" \
+            -X POST \
+            "${BASTION_IT_VAULT_ADDR}/v1/transit/keys/${BASTION_IT_VAULT_TRANSIT_KEY}"
+          # Smoke-check Transit encrypt returns a vault:v* ciphertext.
+          sample_b64=$(printf '%032d' 0 | base64 -w0)
+          curl -fsS -H "X-Vault-Token: ${BASTION_IT_VAULT_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -X POST -d "{\"plaintext\":\"${sample_b64}\"}" \
+            "${BASTION_IT_VAULT_ADDR}/v1/transit/encrypt/${BASTION_IT_VAULT_TRANSIT_KEY}" | grep -q '"ciphertext":"vault:v'
+
+      - name: Run fast integration tests
+        run: go test -tags=integration -v -count=1 ./tests/integration/...

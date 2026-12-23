@@ -1,0 +1,461 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bastionsql/bastionsql/internal/contract"
+	"github.com/bastionsql/bastionsql/internal/engine/datasource"
+	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
+	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
+	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/bastionsql/bastionsql/internal/store/crypto"
+	"github.com/bastionsql/bastionsql/internal/store/migrations"
+	"github.com/bastionsql/bastionsql/internal/store/sqlite"
+)
+
+type engineSpec struct {
+	name        string
+	envVar      string
+	dialect     string
+	setupDriver string
+	tablePrefix string
+	createSQL   func(table string) string
+	dropSQL     func(table string) string
+}
+
+func connectorSpecs() []engineSpec {
+	return []engineSpec{
+		{
+			name:        "postgres",
+			envVar:      "BASTION_IT_POSTGRES_DSN",
+			dialect:     "postgresql",
+			setupDriver: "pgx",
+			createSQL: func(tbl string) string {
+				return fmt.Sprintf(`CREATE TABLE %s (
+					id INTEGER PRIMARY KEY,
+					status TEXT NOT NULL,
+					department TEXT NOT NULL,
+					region TEXT NOT NULL,
+					amount_cents INTEGER NOT NULL
+				)`, tbl)
+			},
+			dropSQL: func(tbl string) string { return "DROP TABLE IF EXISTS " + tbl },
+		},
+		{
+			name:        "clickhouse",
+			envVar:      "BASTION_IT_CLICKHOUSE_DSN",
+			dialect:     "clickhouse",
+			setupDriver: "clickhouse",
+			createSQL: func(tbl string) string {
+				return fmt.Sprintf(`CREATE TABLE %s (
+					id Int32,
+					status String,
+					department String,
+					region String,
+					amount_cents Int32
+				) ENGINE = MergeTree() ORDER BY id`, tbl)
+			},
+			dropSQL: func(tbl string) string { return "DROP TABLE IF EXISTS " + tbl },
+		},
+		{
+			name:        "sqlserver",
+			envVar:      "BASTION_IT_SQLSERVER_DSN",
+			dialect:     "sqlserver",
+			setupDriver: "sqlserver",
+			tablePrefix: "dbo.",
+			createSQL: func(tbl string) string {
+				return fmt.Sprintf(`CREATE TABLE %s (
+					id INT PRIMARY KEY,
+					status NVARCHAR(64) NOT NULL,
+					department NVARCHAR(64) NOT NULL,
+					region NVARCHAR(32) NOT NULL,
+					amount_cents INT NOT NULL
+				)`, tbl)
+			},
+			dropSQL: func(tbl string) string { return "DROP TABLE IF EXISTS " + tbl },
+		},
+		{
+			name:        "oracle",
+			envVar:      "BASTION_IT_ORACLE_DSN",
+			dialect:     "oracle",
+			setupDriver: "oracle",
+			createSQL: func(tbl string) string {
+				return fmt.Sprintf(`CREATE TABLE %s (
+					id NUMBER(10) PRIMARY KEY,
+					status VARCHAR2(64) NOT NULL,
+					department VARCHAR2(64) NOT NULL,
+					region VARCHAR2(32) NOT NULL,
+					amount_cents NUMBER(10) NOT NULL
+				)`, tbl)
+			},
+			dropSQL: func(tbl string) string { return "DROP TABLE " + tbl + " PURGE" },
+		},
+		{
+			name:        "trino",
+			envVar:      "BASTION_IT_TRINO_DSN",
+			dialect:     "trino",
+			setupDriver: "trino",
+			createSQL: func(tbl string) string {
+				return fmt.Sprintf(`CREATE TABLE %s (
+					id INTEGER,
+					status VARCHAR,
+					department VARCHAR,
+					region VARCHAR,
+					amount_cents INTEGER
+				)`, tbl)
+			},
+			dropSQL: func(tbl string) string { return "DROP TABLE IF EXISTS " + tbl },
+		},
+	}
+}
+
+func TestConnectorsIntegration(t *testing.T) {
+	analyzer, err := sqlast.NewAnalyzer(128, 2)
+	if err != nil {
+		t.Fatalf("NewAnalyzer: %v", err)
+	}
+
+	for _, spec := range connectorSpecs() {
+		t.Run(spec.name, func(t *testing.T) {
+			dsn := strings.TrimSpace(os.Getenv(spec.envVar))
+			if dsn == "" {
+				t.Skipf("%s not set; skipping %s integration test", spec.envVar, spec.name)
+			}
+			runConnectorSuite(t, spec, dsn, analyzer)
+		})
+	}
+}
+
+func runConnectorSuite(t *testing.T, spec engineSpec, dsn string, analyzer *sqlast.Analyzer) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	// Keep table names short for Oracle compatibility (<= 30 chars).
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		t.Fatalf("rand.Read: %v", err)
+	}
+	baseTable := "bit_ord_" + hex.EncodeToString(suffix[:])
+	fullTable := spec.tablePrefix + baseTable
+
+	// Seed table via the database/sql driver registered by datasource imports.
+	seedFixture(t, ctx, spec, dsn, fullTable)
+
+	// Configure a real SQLite metadata store and NetGuard allowing loopback
+	// (plus the explicit host in the test DSN).
+	metaPath := filepath.Join(t.TempDir(), "meta.db")
+	kr, err := crypto.NewKeyRing("it-k1", []byte("bastionsql-integration-master-key"))
+	if err != nil {
+		t.Fatalf("NewKeyRing: %v", err)
+	}
+	st, err := sqlite.NewStore(ctx, metaPath, migrations.FS, kr, []byte("bastionsql-integration-hmac-key!!"))
+	if err != nil {
+		t.Fatalf("sqlite.NewStore: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	allowedHosts := []string{"127.0.0.1", "localhost", "::1"}
+	if u, uErr := url.Parse(dsn); uErr == nil && u.Hostname() != "" {
+		allowedHosts = append(allowedHosts, u.Hostname())
+	}
+	reg := datasource.NewRegistry(st, datasource.NewNetGuard(allowedHosts, false))
+	t.Cleanup(func() { _ = reg.Close() })
+
+	dsID := "it-" + spec.name
+	if err := st.UpsertDatasource(ctx, store.DatasourceRecord{
+		ID:          dsID,
+		Name:        "Integration " + spec.name,
+		Dialect:     spec.dialect,
+		Environment: "test",
+		Status:      "healthy",
+	}, store.DatasourceConnection{ConnectionString: dsn}); err != nil {
+		t.Fatalf("UpsertDatasource: %v", err)
+	}
+
+	t.Run("TestConnection", func(t *testing.T) {
+		res := reg.TestConnection(ctx, dsID)
+		if !res.OK {
+			t.Fatalf("TestConnection(%s) failed: %s", spec.name, res.Error)
+		}
+	})
+
+	t.Run("IntrospectSchema", func(t *testing.T) {
+		schema, err := reg.IntrospectSchema(ctx, dsID)
+		if err != nil {
+			t.Fatalf("IntrospectSchema(%s): %v", spec.name, err)
+		}
+		var found *datasource.SchemaTable
+		for i := range schema.Tables {
+			if strings.EqualFold(schema.Tables[i].Name, baseTable) {
+				found = &schema.Tables[i]
+				break
+			}
+		}
+		if found == nil {
+			t.Fatalf("table %q not found in introspected schema for %s (%d tables)", baseTable, spec.name, len(schema.Tables))
+		}
+		cols := make(map[string]bool, len(found.Columns))
+		for _, c := range found.Columns {
+			cols[strings.ToLower(c.Name)] = true
+		}
+		for _, want := range []string{"id", "status", "department", "region", "amount_cents"} {
+			if !cols[want] {
+				t.Fatalf("column %q missing in %s.%s: %+v", want, spec.name, baseTable, found.Columns)
+			}
+		}
+	})
+
+	baseSQL := fmt.Sprintf("SELECT id, status, department, region, amount_cents FROM %s", fullTable)
+
+	t.Run("ParameterizedReadOnly", func(t *testing.T) {
+		q := baseSQL + " WHERE status = :status ORDER BY id ASC"
+		res := execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, q, map[string]any{"status": "paid"}, 100)
+		if res.Truncated {
+			t.Fatalf("expected untruncated result, got truncated=true")
+		}
+		assertIDs(t, res.Rows, []int64{1, 2, 3, 5})
+	})
+
+	t.Run("RowTruncation", func(t *testing.T) {
+		q := baseSQL + " ORDER BY id ASC"
+		res := execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, q, nil, 2)
+		if !res.Truncated || res.RowCount != 2 || len(res.Rows) != 2 {
+			t.Fatalf("expected 2 rows with truncated=true, got rowCount=%d len=%d truncated=%v", res.RowCount, len(res.Rows), res.Truncated)
+		}
+		assertIDs(t, res.Rows, []int64{1, 2})
+	})
+
+	t.Run("OBODerivedTableWrapping", func(t *testing.T) {
+		oboCfg := &contract.AgenticConfig{
+			OBOEnabled: true,
+			RowScope: &contract.RowScopeSpec{
+				DepartmentColumn: "department",
+				RegionColumn:     "region",
+			},
+		}
+		oboID := &guardrails.OBOIdentity{AccountID: "acct-it", Department: "finance", Region: "us"}
+		wrapped, params, err := guardrails.ApplyOBORowScope(baseSQL, spec.dialect, oboCfg, oboID, nil)
+		if err != nil {
+			t.Fatalf("ApplyOBORowScope: %v", err)
+		}
+		assertNoOracleAsAlias(t, spec.dialect, wrapped, "bastion_obo")
+		wrapped += " ORDER BY id ASC"
+		res := execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, wrapped, params, 100)
+		assertIDs(t, res.Rows, []int64{1, 4, 5})
+	})
+
+	t.Run("KeysetDerivedTableWrapping", func(t *testing.T) {
+		pgCfg := &contract.PaginationConfig{
+			Mode:            "keyset",
+			OrderBy:         []contract.OrderBySpec{{Column: "id", Direction: "ASC"}},
+			DefaultPageSize: 2,
+			MaxPageSize:     10,
+		}
+		page1SQL, page1Size, page1Params, err := guardrails.ApplyKeysetPagination(baseSQL, spec.dialect, pgCfg, nil, 2, nil)
+		if err != nil {
+			t.Fatalf("ApplyKeysetPagination page 1: %v", err)
+		}
+		assertNoOracleAsAlias(t, spec.dialect, page1SQL, "bastion_ks")
+		page1 := execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, page1SQL, page1Params, page1Size)
+		assertIDs(t, page1.Rows, []int64{1, 2})
+
+		cursor := &guardrails.KeysetCursor{Values: []any{int64(2)}}
+		page2SQL, page2Size, page2Params, err := guardrails.ApplyKeysetPagination(baseSQL, spec.dialect, pgCfg, cursor, 2, nil)
+		if err != nil {
+			t.Fatalf("ApplyKeysetPagination page 2: %v", err)
+		}
+		assertNoOracleAsAlias(t, spec.dialect, page2SQL, "bastion_ks")
+		page2 := execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, page2SQL, page2Params, page2Size)
+		assertIDs(t, page2.Rows, []int64{3, 4})
+	})
+
+	t.Run("QueryDerivedTableWrapping", func(t *testing.T) {
+		qCfg := &contract.QueryConfig{
+			Filters: []contract.FilterField{
+				{Name: "status", Column: "status", Type: "STRING", Operators: []string{"eq"}},
+				{Name: "amount_cents", Column: "amount_cents", Type: "INTEGER", Operators: []string{"gte"}},
+			},
+			Sort: &contract.SortConfig{
+				Param:   "sort",
+				Columns: map[string]string{"id": "id"},
+				MaxKeys: 2,
+			},
+		}
+		req := map[string]any{
+			"status":           "paid",
+			"amount_cents_gte": "2000",
+			"sort":             "-id",
+		}
+		wrapped, params, err := guardrails.ApplyDeclaredQuery(baseSQL, spec.dialect, qCfg, req, nil)
+		if err != nil {
+			t.Fatalf("ApplyDeclaredQuery: %v", err)
+		}
+		assertNoOracleAsAlias(t, spec.dialect, wrapped, "bastion_query")
+		res := execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, wrapped, params, 100)
+		assertIDs(t, res.Rows, []int64{5, 3, 2})
+	})
+}
+
+func seedFixture(t *testing.T, ctx context.Context, spec engineSpec, dsn, table string) {
+	t.Helper()
+	db, err := sql.Open(spec.setupDriver, dsn)
+	if err != nil {
+		t.Fatalf("sql.Open(%s): %v", spec.setupDriver, err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	var lastErr error
+	for attempt := 0; attempt < 20; attempt++ {
+		if err := db.PingContext(ctx); err == nil {
+			lastErr = nil
+			break
+		} else {
+			lastErr = err
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("context cancelled waiting for %s: %v", spec.name, lastErr)
+		case <-time.After(1 * time.Second):
+		}
+	}
+	if lastErr != nil {
+		t.Fatalf("ping %s failed: %v", spec.name, lastErr)
+	}
+
+	if _, err := db.ExecContext(ctx, spec.createSQL(table)); err != nil {
+		t.Fatalf("create table on %s: %v", spec.name, err)
+	}
+	t.Cleanup(func() {
+		dropCtx, dropCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer dropCancel()
+		_, _ = db.ExecContext(dropCtx, spec.dropSQL(table))
+	})
+
+	inserts := []string{
+		fmt.Sprintf("INSERT INTO %s (id, status, department, region, amount_cents) VALUES (1, 'paid', 'finance', 'us', 1000)", table),
+		fmt.Sprintf("INSERT INTO %s (id, status, department, region, amount_cents) VALUES (2, 'paid', 'finance', 'eu', 2000)", table),
+		fmt.Sprintf("INSERT INTO %s (id, status, department, region, amount_cents) VALUES (3, 'paid', 'sales', 'us', 3000)", table),
+		fmt.Sprintf("INSERT INTO %s (id, status, department, region, amount_cents) VALUES (4, 'pending', 'finance', 'us', 4000)", table),
+		fmt.Sprintf("INSERT INTO %s (id, status, department, region, amount_cents) VALUES (5, 'paid', 'finance', 'us', 5000)", table),
+	}
+	for _, stmt := range inserts {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("insert fixture on %s (%s): %v", spec.name, stmt, err)
+		}
+	}
+}
+
+func execAnalyzed(
+	t *testing.T,
+	ctx context.Context,
+	analyzer *sqlast.Analyzer,
+	reg *datasource.Registry,
+	dsID, dialect, rawSQL string,
+	params map[string]any,
+	maxRows int,
+) datasource.QueryResult {
+	t.Helper()
+	analysis, err := analyzer.ValidateReadOnly(rawSQL, dialect)
+	if err != nil {
+		t.Fatalf("ValidateReadOnly(%s) failed for %q: %v", dialect, rawSQL, err)
+	}
+	args := make([]any, len(analysis.Bindings))
+	for i, b := range analysis.Bindings {
+		val, ok := params[b.Name]
+		if !ok {
+			t.Fatalf("missing parameter %q for %q", b.Name, analysis.DriverSQL)
+		}
+		args[i] = val
+	}
+	res, err := reg.ExecuteReadOnly(ctx, dsID, analysis.DriverSQL, args, 15000, maxRows)
+	if err != nil {
+		t.Fatalf("ExecuteReadOnly(%s) failed for %q: %v", dialect, analysis.DriverSQL, err)
+	}
+	return res
+}
+
+func assertNoOracleAsAlias(t *testing.T, dialect, sqlText, alias string) {
+	t.Helper()
+	if sqlast.NormalizeDialect(dialect) == "oracle" && strings.Contains(strings.ToLower(sqlText), "as "+strings.ToLower(alias)) {
+		t.Fatalf("Oracle derived table must not use AS keyword for alias %q: %s", alias, sqlText)
+	}
+}
+
+func assertIDs(t *testing.T, rows []map[string]any, want []int64) {
+	t.Helper()
+	got := make([]int64, len(rows))
+	for i, row := range rows {
+		raw, ok := lookupCaseInsensitive(row, "id")
+		if !ok {
+			t.Fatalf("row %d missing id column: %#v", i, row)
+		}
+		n, err := toInt64(raw)
+		if err != nil {
+			t.Fatalf("row %d invalid id %T(%v): %v", i, raw, raw, err)
+		}
+		got[i] = n
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("row IDs mismatch: got %v, want %v", got, want)
+	}
+}
+
+func lookupCaseInsensitive(row map[string]any, col string) (any, bool) {
+	if v, ok := row[col]; ok {
+		return v, true
+	}
+	for k, v := range row {
+		if strings.EqualFold(k, col) {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+func toInt64(v any) (int64, error) {
+	switch x := v.(type) {
+	case int:
+		return int64(x), nil
+	case int8:
+		return int64(x), nil
+	case int16:
+		return int64(x), nil
+	case int32:
+		return int64(x), nil
+	case int64:
+		return x, nil
+	case uint:
+		return int64(x), nil
+	case uint8:
+		return int64(x), nil
+	case uint16:
+		return int64(x), nil
+	case uint32:
+		return int64(x), nil
+	case uint64:
+		return int64(x), nil
+	case float32:
+		return int64(x), nil
+	case float64:
+		return int64(x), nil
+	case string:
+		return strconv.ParseInt(strings.TrimSpace(x), 10, 64)
+	default:
+		return 0, fmt.Errorf("unsupported numeric type %T", v)
+	}
+}
