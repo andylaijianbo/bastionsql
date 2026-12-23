@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
+	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
@@ -41,14 +42,6 @@ type OIDCLoginConfig struct {
 	HTTPClient   *http.Client
 }
 
-type oidcState struct {
-	Nonce       string
-	Verifier    string
-	RedirectURI string
-	CreatedAt   time.Time
-	ExpiresAt   time.Time
-}
-
 type oidcEndpoints struct {
 	AuthorizationEndpoint string `json:"authorization_endpoint"`
 	TokenEndpoint         string `json:"token_endpoint"`
@@ -59,13 +52,12 @@ type oidcEndpoints struct {
 type oidcLoginState struct {
 	mu        sync.Mutex
 	cfg       OIDCLoginConfig
-	states    map[string]oidcState
 	endpoints *oidcEndpoints
 	verifier  *guardrails.OIDCVerifier
 }
 
 func newOIDCLoginState() *oidcLoginState {
-	return &oidcLoginState{states: make(map[string]oidcState)}
+	return &oidcLoginState{}
 }
 
 func (h *Handler) SetOIDCLogin(cfg OIDCLoginConfig) {
@@ -134,16 +126,23 @@ func (h *Handler) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	challengeBytes := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(challengeBytes[:])
 
+	if h.store == nil {
+		httpx.WriteError(w, r, berr.New(berr.CodeExecutionFailed, "OIDC state store unavailable"))
+		return
+	}
 	now := time.Now().UTC()
+	if err := h.store.PutOIDCState(r.Context(), store.OIDCStateRecord{
+		StateHash:   authn.HashToken(state),
+		Nonce:       nonce,
+		Verifier:    verifier,
+		RedirectURI: redirectURI,
+		CreatedAt:   now,
+		ExpiresAt:   now.Add(10 * time.Minute),
+	}); err != nil {
+		httpx.WriteError(w, r, berr.New(berr.CodeExecutionFailed, "Persist OIDC state"))
+		return
+	}
 	h.oidc.mu.Lock()
-	evictExpiredAndOldest(
-		h.oidc.states,
-		maxOIDCStates,
-		now,
-		func(v oidcState) time.Time { return v.CreatedAt },
-		func(v oidcState) time.Time { return v.ExpiresAt },
-	)
-	h.oidc.states[state] = oidcState{Nonce: nonce, Verifier: verifier, RedirectURI: redirectURI, CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}
 	cfg := h.oidc.cfg
 	h.oidc.mu.Unlock()
 
@@ -180,16 +179,19 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		h.oidcFail(w, r, "The sign-in response is missing state or code")
 		return
 	}
+	if h.store == nil {
+		h.oidcFail(w, r, "The sign-in state store is unavailable")
+		return
+	}
 	now := time.Now().UTC()
-	h.oidc.mu.Lock()
-	state, ok := h.oidc.states[stateKey]
-	delete(h.oidc.states, stateKey)
-	cfg := h.oidc.cfg
-	h.oidc.mu.Unlock()
-	if !ok || now.After(state.ExpiresAt) {
+	state, err := h.store.ConsumeOIDCState(r.Context(), authn.HashToken(stateKey), now)
+	if err != nil || state == nil {
 		h.oidcFail(w, r, "The sign-in state is invalid or expired")
 		return
 	}
+	h.oidc.mu.Lock()
+	cfg := h.oidc.cfg
+	h.oidc.mu.Unlock()
 	endpoints, err := h.oidc.discover(r.Context())
 	if err != nil {
 		h.oidcFail(w, r, "OIDC discovery failed")
@@ -333,7 +335,7 @@ func (s *oidcLoginState) discover(ctx context.Context) (*oidcEndpoints, error) {
 	return &out, nil
 }
 
-func (s *oidcLoginState) exchangeCode(ctx context.Context, endpoints *oidcEndpoints, cfg OIDCLoginConfig, code string, state oidcState) (string, error) {
+func (s *oidcLoginState) exchangeCode(ctx context.Context, endpoints *oidcEndpoints, cfg OIDCLoginConfig, code string, state *store.OIDCStateRecord) (string, error) {
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},

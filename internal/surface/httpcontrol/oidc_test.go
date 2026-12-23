@@ -1,17 +1,39 @@
 package httpcontrol
 
 import (
-	"fmt"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bastionsql/bastionsql/internal/kernel/authn"
+	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/bastionsql/bastionsql/internal/store/crypto"
+	"github.com/bastionsql/bastionsql/internal/store/migrations"
+	"github.com/bastionsql/bastionsql/internal/store/sqlite"
 )
 
+func newOIDCTestStore(t *testing.T, path string) *sqlite.Store {
+	t.Helper()
+	kr, err := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatalf("NewKeyRing: %v", err)
+	}
+	st, err := sqlite.NewStore(context.Background(), path, migrations.FS, kr, []byte("oidc-hmac-test-secret-0123456789"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
 func TestOIDCConfigAndStart(t *testing.T) {
-	h := NewHandler(nil, nil, nil, nil, nil)
+	st := newOIDCTestStore(t, ":memory:")
+	h := NewHandler(st, nil, nil, nil, nil)
 	h.SetOIDCLogin(OIDCLoginConfig{
 		ClientID: "bastion-client", AuthURL: "https://idp.example.com/authorize", TokenURL: "https://idp.example.com/token",
 		Issuer: "https://idp.example.com", Scopes: "openid email profile",
@@ -41,47 +63,62 @@ func TestOIDCConfigAndStart(t *testing.T) {
 	if q.Get("code_challenge_method") != "S256" || q.Get("response_type") != "code" {
 		t.Fatalf("unexpected authorization query: %s", loc.RawQuery)
 	}
+
+	// Plaintext state must not be persisted; only its SHA-256 hash is stored.
+	state := q.Get("state")
+	var plainCount, hashCount int
+	_ = st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM oidc_states WHERE state_hash=?`, state).Scan(&plainCount)
+	_ = st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM oidc_states WHERE state_hash=?`, authn.HashToken(state)).Scan(&hashCount)
+	if plainCount != 0 || hashCount != 1 {
+		t.Fatalf("expected hashed state in DB only: plain=%d hash=%d", plainCount, hashCount)
+	}
 }
 
-func TestOIDCStatesCapEvictionPreservesActiveLogins(t *testing.T) {
-	h := NewHandler(nil, nil, nil, nil, nil)
-	h.SetOIDCLogin(OIDCLoginConfig{
+func TestOIDCStateSharedAcrossInstancesAndSingleUse(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "shared-oidc.db")
+	stA := newOIDCTestStore(t, dbPath)
+	stB := newOIDCTestStore(t, dbPath)
+
+	cfg := OIDCLoginConfig{
 		ClientID: "bastion-client", AuthURL: "https://idp.example.com/authorize", TokenURL: "https://idp.example.com/token",
 		Issuer: "https://idp.example.com",
-	})
-	now := time.Now().UTC()
-	h.oidc.mu.Lock()
-	h.oidc.states["expired"] = oidcState{CreatedAt: now.Add(-20 * time.Minute), ExpiresAt: now.Add(-time.Minute)}
-	for i := 0; i < maxOIDCStates; i++ {
-		key := fmt.Sprintf("st_%04d", i)
-		h.oidc.states[key] = oidcState{CreatedAt: now.Add(time.Duration(i) * time.Millisecond), ExpiresAt: now.Add(10 * time.Minute)}
 	}
-	h.oidc.mu.Unlock()
+	hA := NewHandler(stA, nil, nil, nil, nil)
+	hA.SetOIDCLogin(cfg)
 
 	rec := httptest.NewRecorder()
-	h.handleOIDCStart(rec, httptest.NewRequest(http.MethodGet, "http://bastion.example.com/auth/oidc/start", nil))
+	hA.handleOIDCStart(rec, httptest.NewRequest(http.MethodGet, "http://bastion.example.com/auth/oidc/start", nil))
 	if rec.Code != http.StatusFound {
 		t.Fatalf("start status = %d, body=%s", rec.Code, rec.Body.String())
 	}
+	loc, _ := url.Parse(rec.Header().Get("Location"))
+	state := loc.Query().Get("state")
 
-	h.oidc.mu.Lock()
-	defer h.oidc.mu.Unlock()
-	if len(h.oidc.states) != maxOIDCStates {
-		t.Fatalf("states len = %d, want %d", len(h.oidc.states), maxOIDCStates)
+	// Instance B consumes the state created by Instance A.
+	now := time.Now().UTC()
+	got, err := stB.ConsumeOIDCState(ctx, authn.HashToken(state), now)
+	if err != nil || got == nil || got.Nonce != loc.Query().Get("nonce") {
+		t.Fatalf("cross-instance ConsumeOIDCState = (%+v, %v)", got, err)
 	}
-	if _, ok := h.oidc.states["expired"]; ok {
-		t.Fatal("expected expired OIDC state to be swept")
+	// Replay must fail.
+	if replay, err := stB.ConsumeOIDCState(ctx, authn.HashToken(state), now); err != nil || replay != nil {
+		t.Fatalf("replayed ConsumeOIDCState = (%+v, %v), want nil", replay, err)
 	}
-	if _, ok := h.oidc.states["st_0000"]; ok {
-		t.Fatal("expected oldest active OIDC state st_0000 to be evicted")
-	}
-	if _, ok := h.oidc.states[fmt.Sprintf("st_%04d", maxOIDCStates-1)]; !ok {
-		t.Fatal("expected newest active OIDC state to be preserved")
+
+	// Expired state cannot be consumed.
+	_ = stA.PutOIDCState(ctx, store.OIDCStateRecord{
+		StateHash: authn.HashToken("expired-state"), Nonce: "n", Verifier: "v", RedirectURI: "r",
+		CreatedAt: now.Add(-15 * time.Minute), ExpiresAt: now.Add(-time.Minute),
+	})
+	if exp, err := stB.ConsumeOIDCState(ctx, authn.HashToken("expired-state"), now); err != nil || exp != nil {
+		t.Fatalf("expired ConsumeOIDCState = (%+v, %v), want nil", exp, err)
 	}
 }
 
 func TestOIDCCallbackRejectsUnknownState(t *testing.T) {
-	h := NewHandler(nil, nil, nil, nil, nil)
+	st := newOIDCTestStore(t, ":memory:")
+	h := NewHandler(st, nil, nil, nil, nil)
 	h.SetOIDCLogin(OIDCLoginConfig{ClientID: "bastion-client", AuthURL: "https://idp.example.com/authorize", TokenURL: "https://idp.example.com/token"})
 	rec := httptest.NewRecorder()
 	h.handleOIDCCallback(rec, httptest.NewRequest(http.MethodGet, "/auth/oidc/callback?state=missing&code=abc", nil))

@@ -29,23 +29,23 @@ func scanAccount(withPW bool) func(rowScanner) (store.AccountRecord, error) {
 		var a store.AccountRecord
 		var rolesStr string
 		var team, dept, reg, pw sql.NullString
-		var cAt, uAt flexTime
+		var revBefore, cAt, uAt flexTime
 		var err error
 		if withPW {
-			err = r.Scan(&a.ID, &a.Name, &a.Kind, &rolesStr, &team, &dept, &reg, &a.Status, &pw, &cAt, &uAt)
+			err = r.Scan(&a.ID, &a.Name, &a.Kind, &rolesStr, &team, &dept, &reg, &a.Status, &pw, &revBefore, &cAt, &uAt)
 		} else {
-			err = r.Scan(&a.ID, &a.Name, &a.Kind, &rolesStr, &team, &dept, &reg, &a.Status, &cAt, &uAt)
+			err = r.Scan(&a.ID, &a.Name, &a.Kind, &rolesStr, &team, &dept, &reg, &a.Status, &revBefore, &cAt, &uAt)
 		}
 		_ = json.Unmarshal([]byte(rolesStr), &a.Roles)
-		a.Team, a.Department, a.Region, a.PasswordHash, a.CreatedAt, a.UpdatedAt = team.String, dept.String, reg.String, pw.String, cAt.T, uAt.T
+		a.Team, a.Department, a.Region, a.PasswordHash, a.TokensRevokedBefore, a.CreatedAt, a.UpdatedAt = team.String, dept.String, reg.String, pw.String, revBefore.Ptr(), cAt.T, uAt.T
 		return a, err
 	}
 }
 func (s *Store) GetAccount(ctx context.Context, id string) (*store.AccountRecord, error) {
-	return queryOne(ctx, s.db, s.q(`SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, password_hash, created_at, updated_at FROM accounts WHERE id = ?`), scanAccount(true), id)
+	return queryOne(ctx, s.db, s.q(`SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, password_hash, tokens_revoked_before, created_at, updated_at FROM accounts WHERE id = ?`), scanAccount(true), id)
 }
 func (s *Store) ListAccounts(ctx context.Context) ([]store.AccountRecord, error) {
-	return queryAll(ctx, s.db, `SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, created_at, updated_at FROM accounts ORDER BY id ASC`, scanAccount(false))
+	return queryAll(ctx, s.db, `SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, tokens_revoked_before, created_at, updated_at FROM accounts ORDER BY id ASC`, scanAccount(false))
 }
 func (s *Store) CreateAuthorToken(ctx context.Context, tok store.AuthorTokenRecord) error {
 	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO author_tokens (id, account_id, name, prefix, token_hash, revoked_at, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -56,11 +56,11 @@ func (s *Store) AuthenticateAuthorByTokenHash(ctx context.Context, tokenHash str
 	var acc store.AccountRecord
 	var rolesStr string
 	var team, dept, region sql.NullString
-	var tokRev, tokExp, cAt, uAt flexTime
+	var revBefore, tokRev, tokExp, cAt, uAt flexTime
 	err := s.db.QueryRowContext(ctx, s.q(`
-		SELECT a.id, a.name, a.kind, `+s.textCast("a.roles_json")+`, a.team, a.department, a.region, a.status, a.created_at, a.updated_at, t.revoked_at, t.expires_at
+		SELECT a.id, a.name, a.kind, `+s.textCast("a.roles_json")+`, a.team, a.department, a.region, a.status, a.tokens_revoked_before, a.created_at, a.updated_at, t.revoked_at, t.expires_at
 		FROM author_tokens t INNER JOIN accounts a ON a.id = t.account_id WHERE t.token_hash = ?
-	`), tokenHash).Scan(&acc.ID, &acc.Name, &acc.Kind, &rolesStr, &team, &dept, &region, &acc.Status, &cAt, &uAt, &tokRev, &tokExp)
+	`), tokenHash).Scan(&acc.ID, &acc.Name, &acc.Kind, &rolesStr, &team, &dept, &region, &acc.Status, &revBefore, &cAt, &uAt, &tokRev, &tokExp)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -68,7 +68,7 @@ func (s *Store) AuthenticateAuthorByTokenHash(ctx context.Context, tokenHash str
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(rolesStr), &acc.Roles)
-	acc.Team, acc.Department, acc.Region, acc.CreatedAt, acc.UpdatedAt = team.String, dept.String, region.String, cAt.T, uAt.T
+	acc.Team, acc.Department, acc.Region, acc.TokensRevokedBefore, acc.CreatedAt, acc.UpdatedAt = team.String, dept.String, region.String, revBefore.Ptr(), cAt.T, uAt.T
 	return &acc, nil
 }
 

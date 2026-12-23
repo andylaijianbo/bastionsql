@@ -303,6 +303,9 @@ func (a *App) startInvocationRetention(parent context.Context, days int) {
 			}
 			// Delivery receipts only need to outlive webhook retries.
 			_, _ = a.Store.PruneWebhookDeliveries(ctx, time.Now().UTC().AddDate(0, 0, -7))
+			if err := a.Store.PurgeExpiredAuthState(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
+				slog.Warn("Purge expired auth state", "error", err)
+			}
 			select {
 			case <-ctx.Done():
 				return

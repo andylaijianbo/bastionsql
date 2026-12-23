@@ -1,9 +1,15 @@
 package engine
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/bastionsql/bastionsql/internal/store/crypto"
+	"github.com/bastionsql/bastionsql/internal/store/migrations"
+	"github.com/bastionsql/bastionsql/internal/store/sqlite"
 )
 
 func TestOAuthTokenRoundTripAndScopes(t *testing.T) {
@@ -67,5 +73,63 @@ func TestOAuthTokenAudienceVerification(t *testing.T) {
 	}
 	if _, err := svc.VerifyOAuthTokenForAudience(noAudTok, "https://bastion.example.com/mcp"); err == nil {
 		t.Fatal("expected missing audience to fail when expectedAud is set")
+	}
+}
+
+func TestOAuthTokenActorBindingAndRevocation(t *testing.T) {
+	ctx := context.Background()
+	kr, err := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatalf("NewKeyRing: %v", err)
+	}
+	st, err := sqlite.NewStore(ctx, ":memory:", migrations.FS, kr, []byte("oauth-engine-hmac-0123456789abcd"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	if err := st.UpsertConsumer(ctx, store.ConsumerRecord{ID: "consumer-1", Name: "C1", Kind: "agent", Status: store.StatusActive}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertAccount(ctx, store.AccountRecord{ID: "alice", Name: "Alice", Kind: store.KindHuman, Roles: []string{"author"}, Status: store.StatusActive}); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewExecutionService(st, nil, nil, nil, []byte("oauth-test-key"))
+	actorTok, _, err := svc.IssueOAuthTokenForActor("consumer-1", "client-1", "alice", []string{"api:orders:prod"}, time.Hour, "https://bastion.example.com/mcp")
+	if err != nil {
+		t.Fatalf("IssueOAuthTokenForActor: %v", err)
+	}
+	clientTok, _, err := svc.IssueOAuthToken("consumer-1", "client-1", []string{"api:orders:prod"}, time.Hour)
+	if err != nil {
+		t.Fatalf("IssueOAuthToken: %v", err)
+	}
+
+	grant, err := svc.VerifyOAuthToken(actorTok)
+	if err != nil {
+		t.Fatalf("VerifyOAuthToken(actorTok): %v", err)
+	}
+	if !strings.HasPrefix(grant.TokenID, "tok_") || grant.ActorID != "alice" {
+		t.Fatalf("unexpected grant claims: %+v", grant)
+	}
+	cGrant, err := svc.VerifyOAuthToken(clientTok)
+	if err != nil {
+		t.Fatalf("VerifyOAuthToken(clientTok): %v", err)
+	}
+	if !strings.HasPrefix(cGrant.TokenID, "tok_") || cGrant.ActorID != "" {
+		t.Fatalf("unexpected client grant claims: %+v", cGrant)
+	}
+
+	if _, _, err := svc.AuthenticateConsumerWithScopes(ctx, actorTok); err != nil {
+		t.Fatalf("expected active actor token to authenticate, got %v", err)
+	}
+	if err := st.RevokeAccountAccess(ctx, "alice", "admin", time.Now().UTC()); err != nil {
+		t.Fatalf("RevokeAccountAccess: %v", err)
+	}
+	if _, _, err := svc.AuthenticateConsumerWithScopes(ctx, actorTok); err == nil {
+		t.Fatal("expected actor-bound token to be rejected after RevokeAccountAccess")
+	}
+	if _, _, err := svc.AuthenticateConsumerWithScopes(ctx, clientTok); err != nil {
+		t.Fatalf("expected client_credentials token to keep working after actor revocation, got %v", err)
 	}
 }

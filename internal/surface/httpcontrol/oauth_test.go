@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -137,7 +138,8 @@ func extractConsentToken(t *testing.T, body string) string {
 }
 
 func TestOAuthDynamicRegistrationAndMetadata(t *testing.T) {
-	h := NewHandler(nil, nil, nil, nil, nil)
+	f := newOAuthTestFixture(t)
+	h := f.handler
 	body := []byte(`{"client_name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"]}`)
 	rec := httptest.NewRecorder()
 	h.handleOAuthRegister(rec, httptest.NewRequest(http.MethodPost, "http://bastion.example.com/oauth/register", bytes.NewReader(body)))
@@ -194,7 +196,8 @@ func TestOAuthDynamicRegistrationAndMetadata(t *testing.T) {
 }
 
 func TestOAuthRegisterRateLimitAndCapEviction(t *testing.T) {
-	h := NewHandler(nil, nil, nil, nil, nil)
+	f := newOAuthTestFixture(t)
+	h := f.handler
 	body := []byte(`{"client_name":"Bot","redirect_uris":["https://claude.ai/cb"],"token_endpoint_auth_method":"none"}`)
 
 	for i := 0; i < oauthRegisterRatePerMin; i++ {
@@ -224,15 +227,21 @@ func TestOAuthRegisterRateLimitAndCapEviction(t *testing.T) {
 	}
 
 	// Cap eviction removes oldest/expired without wiping active clients.
+	ctx := context.Background()
 	now := time.Now().UTC()
-	h.oauth.mu.Lock()
-	h.oauth.clients = make(map[string]oauthClient)
-	h.oauth.clients["expired"] = oauthClient{ID: "expired", RedirectURIs: []string{"https://claude.ai/cb"}, CreatedAt: now.Add(-2 * time.Hour), ExpiresAt: now.Add(-time.Minute)}
+	_ = f.store.PutOAuthClient(ctx, store.OAuthClientRecord{
+		ClientID: "expired", AuthMethod: "none", RedirectURIs: []string{"https://claude.ai/cb"},
+		CreatedAt: now.Add(-2 * time.Hour), ExpiresAt: now.Add(-time.Minute),
+	}, 0)
 	for i := 0; i < maxOAuthClients; i++ {
 		id := fmt.Sprintf("c_%04d", i)
-		h.oauth.clients[id] = oauthClient{ID: id, RedirectURIs: []string{"https://claude.ai/cb"}, CreatedAt: now.Add(time.Duration(i) * time.Millisecond), ExpiresAt: now.Add(oauthClientTTL)}
+		if err := f.store.PutOAuthClient(ctx, store.OAuthClientRecord{
+			ClientID: id, AuthMethod: "none", RedirectURIs: []string{"https://claude.ai/cb"},
+			CreatedAt: now.Add(time.Duration(i) * time.Millisecond), ExpiresAt: now.Add(oauthClientTTL),
+		}, 0); err != nil {
+			t.Fatalf("seed client %s: %v", id, err)
+		}
 	}
-	h.oauth.mu.Unlock()
 
 	capReq := httptest.NewRequest(http.MethodPost, "http://bastion.example.com/oauth/register", bytes.NewReader(body))
 	capReq.RemoteAddr = "203.0.113.7:9999"
@@ -241,18 +250,13 @@ func TestOAuthRegisterRateLimitAndCapEviction(t *testing.T) {
 	if capRec.Code != http.StatusCreated {
 		t.Fatalf("cap register status=%d body=%s", capRec.Code, capRec.Body.String())
 	}
-	h.oauth.mu.Lock()
-	defer h.oauth.mu.Unlock()
-	if len(h.oauth.clients) != maxOAuthClients {
-		t.Fatalf("clients len=%d, want %d", len(h.oauth.clients), maxOAuthClients)
-	}
-	if _, ok := h.oauth.clients["expired"]; ok {
+	if got, _ := f.store.GetOAuthClient(ctx, "expired", now); got != nil {
 		t.Fatal("expected expired client to be evicted")
 	}
-	if _, ok := h.oauth.clients["c_0000"]; ok {
+	if got, _ := f.store.GetOAuthClient(ctx, "c_0000", now); got != nil {
 		t.Fatal("expected oldest active client c_0000 to be evicted")
 	}
-	if _, ok := h.oauth.clients["c_0511"]; !ok {
+	if got, _ := f.store.GetOAuthClient(ctx, "c_0511", now); got == nil {
 		t.Fatal("expected newest active client c_0511 to be preserved")
 	}
 }
@@ -513,33 +517,272 @@ func TestOAuthPublicClientAndResourceValidation(t *testing.T) {
 	}
 }
 
-func TestOAuthCodesEvictionPreservesActiveEntries(t *testing.T) {
-	now := time.Now().UTC()
-	codes := make(map[string]oauthCode)
-	codes["expired"] = oauthCode{CreatedAt: now.Add(-10 * time.Minute), ExpiresAt: now.Add(-time.Minute)}
-	for i := 0; i < maxOAuthCodes; i++ {
-		id := fmt.Sprintf("code_%04d", i)
-		codes[id] = oauthCode{CreatedAt: now.Add(time.Duration(i) * time.Millisecond), ExpiresAt: now.Add(oauthCodeTTL)}
+func TestOAuthCrossInstanceFlowAndHashedPersistence(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "shared-oauth.db")
+	kr, err := crypto.NewKeyRing("k1", []byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatalf("NewKeyRing: %v", err)
 	}
-	evictExpiredAndOldest(
-		codes,
-		maxOAuthCodes,
-		now,
-		func(v oauthCode) time.Time { return v.CreatedAt },
-		func(v oauthCode) time.Time { return v.ExpiresAt },
-	)
-	if len(codes) != maxOAuthCodes-1 {
-		t.Fatalf("codes len=%d, want %d", len(codes), maxOAuthCodes-1)
+	hmacKey := []byte("oauth-hmac-test-secret-0123456789")
+	tokenKey := []byte("oauth-token-key-0123456789abcdef")
+
+	stA, err := sqlite.NewStore(ctx, dbPath, migrations.FS, kr, hmacKey)
+	if err != nil {
+		t.Fatalf("NewStore A: %v", err)
 	}
-	if _, ok := codes["expired"]; ok {
-		t.Fatal("expected expired code to be swept")
+	defer func() { _ = stA.Close() }()
+	stB, err := sqlite.NewStore(ctx, dbPath, migrations.FS, kr, hmacKey)
+	if err != nil {
+		t.Fatalf("NewStore B: %v", err)
 	}
-	if _, ok := codes["code_0000"]; ok {
-		t.Fatal("expected oldest active code to be evicted")
+	defer func() { _ = stB.Close() }()
+
+	if err := stA.UpsertAccount(ctx, store.AccountRecord{ID: "alice", Name: "Alice", Kind: store.KindHuman, Roles: []string{rbac.RolePlatformAdmin}, Status: store.StatusActive}); err != nil {
+		t.Fatal(err)
 	}
-	if _, ok := codes[fmt.Sprintf("code_%04d", maxOAuthCodes-1)]; !ok {
-		t.Fatal("expected newest active code to be preserved")
+	if err := stA.CreateSession(ctx, store.SessionRecord{ID: "sess_alice", AccountID: "alice", CSRFToken: "csrf", ExpiresAt: time.Now().UTC().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
 	}
+	if err := stA.UpsertConsumer(ctx, store.ConsumerRecord{ID: "cons_1", Name: "Agent", Kind: "agent", Status: store.StatusActive}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stA.UpsertBinding(ctx, store.AccessBindingRecord{ID: "bind_1", ConsumerID: "cons_1", APIID: "orders", Environment: "prod", RateLimitPerMin: 60, ApprovedBy: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+
+	pol := &policy.Policy{Version: "1", ADR: "0030", Hash: "p1"}
+	execA := engine.NewExecutionService(stA, nil, nil, nil, tokenKey)
+	execB := engine.NewExecutionService(stB, nil, nil, nil, tokenKey)
+	hA := NewHandler(stA, governance.NewService(stA, pol, governance.Options{}), execA, nil, nil)
+	hB := NewHandler(stB, governance.NewService(stB, pol, governance.Options{}), execB, nil, nil)
+	rA, rB := chi.NewRouter(), chi.NewRouter()
+	hA.Mount(rA)
+	hB.Mount(rB)
+
+	// Instance A: DCR
+	redirectURI := "https://claude.ai/api/mcp/auth_callback"
+	regBody, _ := json.Marshal(map[string]any{"client_name": "MultiNode", "redirect_uris": []string{redirectURI}})
+	regReq := httptest.NewRequest(http.MethodPost, "http://bastion.example.com/oauth/register", bytes.NewReader(regBody))
+	regRec := httptest.NewRecorder()
+	rA.ServeHTTP(regRec, regReq)
+	if regRec.Code != http.StatusCreated {
+		t.Fatalf("instance A register status=%d body=%s", regRec.Code, regRec.Body.String())
+	}
+	var regResp map[string]any
+	_ = json.Unmarshal(regRec.Body.Bytes(), &regResp)
+	clientID := regResp["client_id"].(string)
+	clientSecret := regResp["client_secret"].(string)
+
+	// Verify secret is hashed, not stored plaintext.
+	var storedSecretHash string
+	if err := stA.DB().QueryRowContext(ctx, `SELECT secret_hash FROM oauth_clients WHERE client_id=?`, clientID).Scan(&storedSecretHash); err != nil {
+		t.Fatal(err)
+	}
+	if storedSecretHash == clientSecret || storedSecretHash != authn.HashToken(clientSecret) {
+		t.Fatalf("expected hashed secret in DB, got %q", storedSecretHash)
+	}
+
+	// Instance A: Consent + Authorize
+	verifier := "cross-instance-pkce-verifier-0123456789"
+	authURL := "http://bastion.example.com/oauth/authorize?" + url.Values{
+		"response_type":         {"code"},
+		"client_id":             {clientID},
+		"redirect_uri":          {redirectURI},
+		"code_challenge":        {pkcePair(verifier)},
+		"code_challenge_method": {"S256"},
+		"consumer_id":           {"cons_1"},
+		"scope":                 {"api:orders:prod"},
+		"resource":              {"http://bastion.example.com/mcp"},
+	}.Encode()
+	getReq := httptest.NewRequest(http.MethodGet, authURL, nil)
+	getReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "sess_alice"})
+	getRec := httptest.NewRecorder()
+	rA.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("instance A GET authorize status=%d body=%s", getRec.Code, getRec.Body.String())
+	}
+	consentTok := extractConsentToken(t, getRec.Body.String())
+
+	var consentCount int
+	_ = stA.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM oauth_consents WHERE token_hash=?`, consentTok).Scan(&consentCount)
+	if consentCount != 0 {
+		t.Fatal("plaintext consent token must not be stored in DB")
+	}
+
+	approveForm := url.Values{"consent_token": {consentTok}, "decision": {"approve"}}
+	approveReq := httptest.NewRequest(http.MethodPost, "http://bastion.example.com/oauth/authorize", strings.NewReader(approveForm.Encode()))
+	approveReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	approveReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "sess_alice"})
+	approveRec := httptest.NewRecorder()
+	rA.ServeHTTP(approveRec, approveReq)
+	if approveRec.Code != http.StatusFound {
+		t.Fatalf("instance A POST approve status=%d body=%s", approveRec.Code, approveRec.Body.String())
+	}
+	loc, _ := url.Parse(approveRec.Header().Get("Location"))
+	code := loc.Query().Get("code")
+
+	var codeCount int
+	_ = stA.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM oauth_codes WHERE code_hash=?`, code).Scan(&codeCount)
+	if codeCount != 0 {
+		t.Fatal("plaintext authorization code must not be stored in DB")
+	}
+
+	// Instance B: Token exchange succeeds using DB state written by Instance A.
+	tokForm := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"redirect_uri":  {redirectURI},
+		"code_verifier": {verifier},
+	}
+	tokReq := httptest.NewRequest(http.MethodPost, "http://bastion.example.com/oauth/token", strings.NewReader(tokForm.Encode()))
+	tokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	tokReq.SetBasicAuth(clientID, clientSecret)
+	tokRec := httptest.NewRecorder()
+	rB.ServeHTTP(tokRec, tokReq)
+	if tokRec.Code != http.StatusOK {
+		t.Fatalf("instance B token exchange status=%d body=%s", tokRec.Code, tokRec.Body.String())
+	}
+	var tokResp map[string]any
+	_ = json.Unmarshal(tokRec.Body.Bytes(), &tokResp)
+	rawTok := tokResp["access_token"].(string)
+	grant, err := execB.VerifyOAuthTokenForAudience(rawTok, "http://bastion.example.com/mcp")
+	if err != nil {
+		t.Fatalf("VerifyOAuthTokenForAudience: %v", err)
+	}
+	if grant.ActorID != "alice" || !strings.HasPrefix(grant.TokenID, "tok_") {
+		t.Fatalf("expected actor_id=alice and tok_ jti, got %+v", grant)
+	}
+}
+
+func TestThreePlaneAccountRevocationViaEndpoints(t *testing.T) {
+	runCase := func(t *testing.T, revokeFn func(f *oauthTestFixture)) {
+		t.Helper()
+		ctx := context.Background()
+		f := newOAuthTestFixture(t)
+
+		// Mint author token for Bob.
+		bobAuthor := authn.NewAuthorToken()
+		if err := f.store.CreateAuthorToken(ctx, store.AuthorTokenRecord{
+			ID: "atok_bob", AccountID: "bob", Name: "bob-cli", Prefix: bobAuthor.Prefix, TokenHash: bobAuthor.Hash,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Mint authorization_code OAuth token bound to Bob.
+		redirectURI := "https://claude.ai/api/mcp/auth_callback"
+		clientID, clientSecret := f.registerClient(t, "RevokeTest", redirectURI, "client_secret_basic")
+		verifier := "revoke-pkce-verifier-0123456789abcdefgh"
+		authURL := "http://bastion.example.com/oauth/authorize?" + url.Values{
+			"response_type":         {"code"},
+			"client_id":             {clientID},
+			"redirect_uri":          {redirectURI},
+			"code_challenge":        {pkcePair(verifier)},
+			"code_challenge_method": {"S256"},
+			"consumer_id":           {f.consumerID},
+			"scope":                 {"api:orders:prod"},
+		}.Encode()
+		getReq := httptest.NewRequest(http.MethodGet, authURL, nil)
+		getReq.AddCookie(f.sessBob)
+		getRec := httptest.NewRecorder()
+		f.router.ServeHTTP(getRec, getReq)
+		approveForm := url.Values{"consent_token": {extractConsentToken(t, getRec.Body.String())}, "decision": {"approve"}}
+		approveReq := httptest.NewRequest(http.MethodPost, "http://bastion.example.com/oauth/authorize", strings.NewReader(approveForm.Encode()))
+		approveReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		approveReq.AddCookie(f.sessBob)
+		approveRec := httptest.NewRecorder()
+		f.router.ServeHTTP(approveRec, approveReq)
+		loc, _ := url.Parse(approveRec.Header().Get("Location"))
+		tokForm := url.Values{
+			"grant_type": {"authorization_code"}, "code": {loc.Query().Get("code")},
+			"redirect_uri": {redirectURI}, "code_verifier": {verifier},
+		}
+		tokReq := httptest.NewRequest(http.MethodPost, "http://bastion.example.com/oauth/token", strings.NewReader(tokForm.Encode()))
+		tokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		tokReq.SetBasicAuth(clientID, clientSecret)
+		tokRec := httptest.NewRecorder()
+		f.router.ServeHTTP(tokRec, tokReq)
+		if tokRec.Code != http.StatusOK {
+			t.Fatalf("auth code token status=%d body=%s", tokRec.Code, tokRec.Body.String())
+		}
+		var authCodeResp map[string]any
+		_ = json.Unmarshal(tokRec.Body.Bytes(), &authCodeResp)
+		bobOAuthTok := authCodeResp["access_token"].(string)
+
+		// Mint client_credentials OAuth token (no actor).
+		cred := authn.NewConsumerToken()
+		if err := f.store.CreateConsumerCredential(ctx, store.ConsumerCredentialRecord{
+			ID: "cc_1", ConsumerID: f.consumerID, Name: "svc", Prefix: cred.Prefix, SecretHash: cred.Hash,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ccForm := url.Values{"grant_type": {"client_credentials"}, "scope": {"api:orders:prod"}}
+		ccReq := httptest.NewRequest(http.MethodPost, "http://bastion.example.com/oauth/token", strings.NewReader(ccForm.Encode()))
+		ccReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		ccReq.SetBasicAuth(f.consumerID, cred.Raw)
+		ccRec := httptest.NewRecorder()
+		f.router.ServeHTTP(ccRec, ccReq)
+		if ccRec.Code != http.StatusOK {
+			t.Fatalf("client_credentials token status=%d body=%s", ccRec.Code, ccRec.Body.String())
+		}
+		var ccResp map[string]any
+		_ = json.Unmarshal(ccRec.Body.Bytes(), &ccResp)
+		ccTok := ccResp["access_token"].(string)
+
+		// All 3 Bob planes + client_credentials work before revocation.
+		if s, _ := f.store.GetSession(ctx, "sess_bob"); s == nil {
+			t.Fatal("expected sess_bob active")
+		}
+		if a, _ := f.store.AuthenticateAuthorByTokenHash(ctx, bobAuthor.Hash); a == nil {
+			t.Fatal("expected bob author token active")
+		}
+		if _, _, err := f.execSvc.AuthenticateConsumerWithScopes(ctx, bobOAuthTok); err != nil {
+			t.Fatalf("expected bob oauth token active, got %v", err)
+		}
+
+		revokeFn(f)
+
+		// All 3 Bob planes must be immediately invalidated.
+		if s, err := f.store.GetSession(ctx, "sess_bob"); err != nil || s != nil {
+			t.Fatalf("expected sess_bob invalidated, got=(%+v, %v)", s, err)
+		}
+		if a, err := f.store.AuthenticateAuthorByTokenHash(ctx, bobAuthor.Hash); err != nil || a != nil {
+			t.Fatalf("expected bob author token invalidated, got=(%+v, %v)", a, err)
+		}
+		if _, _, err := f.execSvc.AuthenticateConsumerWithScopes(ctx, bobOAuthTok); err == nil {
+			t.Fatal("expected bob authorization_code bsql_o_ token invalidated")
+		}
+		// Machine client_credentials token keeps working.
+		if _, _, err := f.execSvc.AuthenticateConsumerWithScopes(ctx, ccTok); err != nil {
+			t.Fatalf("expected client_credentials bsql_o_ token to keep working, got %v", err)
+		}
+	}
+
+	t.Run("revoke-sessions endpoint", func(t *testing.T) {
+		runCase(t, func(f *oauthTestFixture) {
+			req := httptest.NewRequest(http.MethodPost, "http://bastion.example.com/api/v1/iam/accounts/bob/revoke-sessions", nil)
+			req.AddCookie(f.sessAlice)
+			req.Header.Set("X-Bastion-CSRF", "csrf_alice")
+			rec := httptest.NewRecorder()
+			f.router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revoked":true`) {
+				t.Fatalf("revoke-sessions status=%d body=%s", rec.Code, rec.Body.String())
+			}
+		})
+	})
+
+	t.Run("disable account endpoint", func(t *testing.T) {
+		runCase(t, func(f *oauthTestFixture) {
+			req := httptest.NewRequest(http.MethodPost, "http://bastion.example.com/api/v1/accounts/bob/status", strings.NewReader(`{"status":"disabled"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.AddCookie(f.sessAlice)
+			req.Header.Set("X-Bastion-CSRF", "csrf_alice")
+			rec := httptest.NewRecorder()
+			f.router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("disable account status=%d body=%s", rec.Code, rec.Body.String())
+			}
+		})
+	})
 }
 
 func TestOAuthScopeNarrowingAndRedirectValidation(t *testing.T) {

@@ -198,17 +198,18 @@ type ConsumerCredentialRecord struct {
 }
 
 type AccountRecord struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Kind         string    `json:"kind"`
-	Roles        []string  `json:"roles"`
-	Team         string    `json:"team,omitempty"`
-	Department   string    `json:"department,omitempty"`
-	Region       string    `json:"region,omitempty"`
-	Status       string    `json:"status"`
-	PasswordHash string    `json:"-"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
+	ID                  string     `json:"id"`
+	Name                string     `json:"name"`
+	Kind                string     `json:"kind"`
+	Roles               []string   `json:"roles"`
+	Team                string     `json:"team,omitempty"`
+	Department          string     `json:"department,omitempty"`
+	Region              string     `json:"region,omitempty"`
+	Status              string     `json:"status"`
+	PasswordHash        string     `json:"-"`
+	TokensRevokedBefore *time.Time `json:"tokensRevokedBefore,omitempty"`
+	CreatedAt           time.Time  `json:"createdAt"`
+	UpdatedAt           time.Time  `json:"updatedAt"`
 }
 
 type AuthorTokenRecord struct {
@@ -297,6 +298,59 @@ type DeviceCodeRecord struct {
 	Token      string
 }
 
+// OAuthClientRecord is a dynamically registered OAuth client persisted so
+// registrations survive restarts and work across replicas.
+type OAuthClientRecord struct {
+	ClientID     string
+	SecretHash   string
+	AuthMethod   string
+	Name         string
+	RedirectURIs []string
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
+}
+
+// OAuthCodeRecord is a hashed, single-use OAuth authorization code.
+type OAuthCodeRecord struct {
+	CodeHash    string
+	ClientID    string
+	ConsumerID  string
+	AccountID   string
+	RedirectURI string
+	Challenge   string
+	Scopes      []string
+	Resource    string
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+}
+
+// OAuthConsentRecord is a hashed, single-use OAuth consent prompt bound to one
+// signed-in account.
+type OAuthConsentRecord struct {
+	TokenHash   string
+	AccountID   string
+	ClientID    string
+	ClientName  string
+	ConsumerID  string
+	RedirectURI string
+	Challenge   string
+	Scopes      []string
+	Resource    string
+	State       string
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+}
+
+// OIDCStateRecord is a hashed, single-use browser OIDC login state entry.
+type OIDCStateRecord struct {
+	StateHash   string
+	Nonce       string
+	Verifier    string
+	RedirectURI string
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+}
+
 type InvocationRecord struct {
 	ID             string    `json:"id"`
 	ConsumerID     string    `json:"consumerId,omitempty"`
@@ -323,6 +377,10 @@ var ErrNotFound = errorsError("BASTION_NOT_FOUND")
 // ErrRenewalPending is returned by CreateAccessRequest when the binding
 // already has a pending renewal request.
 var ErrRenewalPending = errorsError("BASTION_RENEWAL_PENDING")
+
+// ErrConsentAccountMismatch is returned by ConsumeOAuthConsent when the consent
+// token exists and is unexpired but belongs to a different account.
+var ErrConsentAccountMismatch = errorsError("BASTION_CONSENT_ACCOUNT_MISMATCH")
 
 type ComponentRecord struct {
 	ID          string          `json:"id"`
@@ -513,6 +571,18 @@ type Store interface {
 	FindPendingDeviceCode(ctx context.Context, userCode string, now time.Time) (*DeviceCodeRecord, error)
 	ResolveDeviceCode(ctx context.Context, userCode, status, accountID, token string, now time.Time) (bool, error)
 	ConsumeDeviceCode(ctx context.Context, deviceCode string, now time.Time) (*DeviceCodeRecord, error)
+
+	// Durable OAuth/OIDC runtime state and 3-plane account revocation.
+	PutOAuthClient(ctx context.Context, rec OAuthClientRecord, maxClients int) error
+	GetOAuthClient(ctx context.Context, clientID string, now time.Time) (*OAuthClientRecord, error)
+	PutOAuthCode(ctx context.Context, rec OAuthCodeRecord) error
+	ConsumeOAuthCode(ctx context.Context, codeHash string, now time.Time) (*OAuthCodeRecord, error)
+	PutOAuthConsent(ctx context.Context, rec OAuthConsentRecord) error
+	ConsumeOAuthConsent(ctx context.Context, tokenHash, accountID string, now time.Time) (*OAuthConsentRecord, error)
+	PutOIDCState(ctx context.Context, rec OIDCStateRecord) error
+	ConsumeOIDCState(ctx context.Context, stateHash string, now time.Time) (*OIDCStateRecord, error)
+	PurgeExpiredAuthState(ctx context.Context, now time.Time) error
+	RevokeAccountAccess(ctx context.Context, accountID, actorID string, at time.Time) error
 	// SignBundle and VerifyBundle authenticate portable snapshots with a
 	// domain-separated HMAC derived from the store audit HMAC key.
 	SignBundle(ctx context.Context, payload []byte) (string, error)

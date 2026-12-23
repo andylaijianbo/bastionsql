@@ -13,6 +13,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/kernel/allowlist"
 	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
@@ -20,8 +21,10 @@ import (
 // token. Tokens are HMAC-signed with the instance param key so every control
 // and data plane replica can verify them without a shared token table.
 type OAuthGrant struct {
+	TokenID    string   `json:"jti,omitempty"`
 	ConsumerID string   `json:"sub"`
 	ClientID   string   `json:"client_id"`
+	ActorID    string   `json:"actor_id,omitempty"`
 	Audience   string   `json:"aud,omitempty"`
 	Scopes     []string `json:"scope,omitempty"`
 	IssuedAt   int64    `json:"iat"`
@@ -31,12 +34,18 @@ type OAuthGrant struct {
 // IssueOAuthToken mints a signed access token for a consumer. ttl is capped at
 // 24 hours and defaults to one hour.
 func (s *ExecutionService) IssueOAuthToken(consumerID, clientID string, scopes []string, ttl time.Duration) (string, int, error) {
-	return s.IssueOAuthTokenWithAudience(consumerID, clientID, scopes, ttl, "")
+	return s.IssueOAuthTokenForActor(consumerID, clientID, "", scopes, ttl, "")
 }
 
 // IssueOAuthTokenWithAudience mints a signed access token for a consumer bound
 // to an optional RFC 8707 resource audience claim.
 func (s *ExecutionService) IssueOAuthTokenWithAudience(consumerID, clientID string, scopes []string, ttl time.Duration, audience string) (string, int, error) {
+	return s.IssueOAuthTokenForActor(consumerID, clientID, "", scopes, ttl, audience)
+}
+
+// IssueOAuthTokenForActor mints a signed access token for a consumer bound to
+// an optional authorizing actor ID and RFC 8707 resource audience claim.
+func (s *ExecutionService) IssueOAuthTokenForActor(consumerID, clientID, actorID string, scopes []string, ttl time.Duration, audience string) (string, int, error) {
 	if strings.TrimSpace(consumerID) == "" {
 		return "", 0, berr.New(berr.CodeValidationFailed, "consumer id is required")
 	}
@@ -49,8 +58,10 @@ func (s *ExecutionService) IssueOAuthTokenWithAudience(consumerID, clientID stri
 	now := time.Now().UTC()
 	aud := normalizeOAuthAudience(audience)
 	grant := OAuthGrant{
+		TokenID:    ids.New("tok_", 12),
 		ConsumerID: consumerID,
 		ClientID:   clientID,
+		ActorID:    strings.TrimSpace(actorID),
 		Audience:   aud,
 		Scopes:     normalizeScopes(scopes),
 		IssuedAt:   now.Unix(),
@@ -127,6 +138,15 @@ func (s *ExecutionService) AuthenticateConsumerWithScopes(ctx context.Context, r
 		}
 		if cons == nil || cons.RevokedAt != nil || !strings.EqualFold(cons.Status, store.StatusActive) {
 			return nil, nil, berr.New(berr.CodeUnauthenticated, "OAuth consumer is disabled or revoked")
+		}
+		if grant.ActorID != "" {
+			acc, err := s.store.GetAccount(ctx, grant.ActorID)
+			if err != nil {
+				return nil, nil, berr.Internal(berr.CodeExecutionFailed, "Load OAuth actor account", err)
+			}
+			if acc == nil || !acc.IsActive() || (acc.TokensRevokedBefore != nil && grant.IssuedAt <= acc.TokensRevokedBefore.Unix()) {
+				return nil, nil, berr.New(berr.CodeUnauthenticated, "OAuth authorizing account is disabled or revoked")
+			}
 		}
 		return cons, grant.Scopes, nil
 	}

@@ -412,6 +412,7 @@ func (h *Handler) Mount(r chi.Router) {
 		api.Get("/accounts", h.requireAnyPerm("iam:manage permission required to view accounts", h.handleListAccounts, rbac.PermIAMManage))
 		api.Post("/accounts", jsonPermEP(h, rbac.PermIAMManage, "iam:manage permission required to manage accounts", 0, h.upsertAccount))
 		api.Post("/accounts/{id}/status", jsonPermEP(h, rbac.PermIAMManage, "iam:manage permission required to update account status", 0, h.updateAccountStatus))
+		api.Post("/iam/accounts/{id}/revoke-sessions", jsonPermEP(h, rbac.PermIAMManage, "iam:manage permission required to revoke account sessions", -1, h.revokeAccountSessions))
 		api.Get("/accounts/{id}/tokens", h.requireActor(h.handleListAuthorTokens))
 		api.Post("/accounts/{id}/tokens", jsonEP(h, nil, "", 0, h.issueAuthorToken))
 		api.Delete("/author-tokens/{id}", jsonEP(h, nil, "", -1, h.revokeAuthorToken))

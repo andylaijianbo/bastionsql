@@ -2293,6 +2293,31 @@ paths:
       responses:
         '200':
           description: Updated account
+  /api/v1/iam/accounts/{id}/revoke-sessions:
+    post:
+      tags: [Accounts]
+      summary: Revoke all sessions, author tokens, and actor-bound OAuth tokens for an account (requires iam:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Revocation confirmation
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revoked:
+                    type: boolean
+                  accountId:
+                    type: string
+                  tokensRevokedBefore:
+                    type: string
+                    format: date-time
   /api/v1/accounts/{id}/tokens:
     get:
       tags: [Accounts]

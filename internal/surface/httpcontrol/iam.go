@@ -139,8 +139,32 @@ func (h *Handler) updateAccountStatus(r *http.Request, actor *store.AccountRecor
 	if err := h.store.UpsertAccount(r.Context(), *acc); err != nil {
 		return nil, err
 	}
+	if status == store.StatusDisabled {
+		if err := h.store.RevokeAccountAccess(r.Context(), targetID, actor.ID, time.Now().UTC()); err != nil {
+			return nil, err
+		}
+	}
 	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "account.status_changed", ResourceType: "account", ResourceID: targetID, Summary: fmt.Sprintf("Account %s status set to %s", targetID, status)})
+	if updated, err := h.store.GetAccount(r.Context(), targetID); err == nil && updated != nil {
+		acc = updated
+	}
 	return accountDTO(acc), nil
+}
+
+func (h *Handler) revokeAccountSessions(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
+	targetID := strings.TrimSpace(chi.URLParam(r, "id"))
+	acc, err := h.store.GetAccount(r.Context(), targetID)
+	if err != nil {
+		return nil, err
+	}
+	if acc == nil {
+		return nil, berr.New(berr.CodeNotFound, "Account not found")
+	}
+	at := time.Now().UTC()
+	if err := h.store.RevokeAccountAccess(r.Context(), targetID, actor.ID, at); err != nil {
+		return nil, mapNotFoundErr(err, "Account not found")
+	}
+	return map[string]any{"revoked": true, "accountId": targetID, "tokensRevokedBefore": at}, nil
 }
 
 func (h *Handler) updateConsumerStatus(r *http.Request, actor *store.AccountRecord, body struct {

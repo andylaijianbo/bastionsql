@@ -1,15 +1,16 @@
 package httpcontrol
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/kernel/authn"
@@ -24,93 +25,16 @@ import (
 const (
 	maxOAuthClients          = 512
 	oauthClientTTL           = 24 * time.Hour
-	maxOAuthCodes            = 2048
 	oauthCodeTTL             = 5 * time.Minute
-	maxOAuthConsents         = 2048
 	oauthConsentTTL          = 5 * time.Minute
-	maxOIDCStates            = 1024
 	oauthRegisterRatePerMin  = 20
 	maxOAuthAuthorizeFormLen = 64 * 1024
 )
 
-type oauthClient struct {
-	ID           string
-	Secret       string
-	AuthMethod   string
-	RedirectURIs []string
-	Name         string
-	CreatedAt    time.Time
-	ExpiresAt    time.Time
-}
-
-type oauthCode struct {
-	ClientID    string
-	ConsumerID  string
-	AccountID   string
-	RedirectURI string
-	Challenge   string
-	Scopes      []string
-	Resource    string
-	CreatedAt   time.Time
-	ExpiresAt   time.Time
-}
-
-type oauthConsent struct {
-	ClientID    string
-	ClientName  string
-	ConsumerID  string
-	AccountID   string
-	RedirectURI string
-	Challenge   string
-	Scopes      []string
-	Resource    string
-	State       string
-	CreatedAt   time.Time
-	ExpiresAt   time.Time
-}
-
-type oauthState struct {
-	mu       sync.Mutex
-	clients  map[string]oauthClient
-	codes    map[string]oauthCode
-	consents map[string]oauthConsent
-}
+type oauthState struct{}
 
 func newOAuthState() *oauthState {
-	return &oauthState{
-		clients:  make(map[string]oauthClient),
-		codes:    make(map[string]oauthCode),
-		consents: make(map[string]oauthConsent),
-	}
-}
-
-func evictExpiredAndOldest[T any](m map[string]T, maxEntries int, now time.Time, createdAt func(T) time.Time, expiresAt func(T) time.Time) {
-	for k, v := range m {
-		exp := expiresAt(v)
-		if !exp.IsZero() && now.After(exp) {
-			delete(m, k)
-		}
-	}
-	if maxEntries <= 0 {
-		return
-	}
-	for len(m) >= maxEntries {
-		var oldestKey string
-		var oldestTime time.Time
-		first := true
-		for k, v := range m {
-			t := createdAt(v)
-			if first || t.Before(oldestTime) || (t.Equal(oldestTime) && k < oldestKey) {
-				oldestKey = k
-				oldestTime = t
-				first = false
-			}
-		}
-		if first {
-			break
-		}
-		delete(m, oldestKey)
-	}
+	return &oauthState{}
 }
 
 func (h *Handler) handleProtectedResourceMetadata(w http.ResponseWriter, r *http.Request) {
@@ -196,26 +120,24 @@ func (h *Handler) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 		secretHash = authn.HashToken(secret)
 		grantTypes = append(grantTypes, "client_credentials")
 	}
+	if h.store == nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "OAuth store unavailable")
+		return
+	}
 	now := time.Now().UTC()
-	client := oauthClient{
-		ID:           clientID,
-		Secret:       secretHash,
+	client := store.OAuthClientRecord{
+		ClientID:     clientID,
+		SecretHash:   secretHash,
 		AuthMethod:   authMethod,
 		RedirectURIs: redirectURIs,
 		Name:         strings.TrimSpace(body.ClientName),
 		CreatedAt:    now,
 		ExpiresAt:    now.Add(oauthClientTTL),
 	}
-	h.oauth.mu.Lock()
-	evictExpiredAndOldest(
-		h.oauth.clients,
-		maxOAuthClients,
-		now,
-		func(c oauthClient) time.Time { return c.CreatedAt },
-		func(c oauthClient) time.Time { return c.ExpiresAt },
-	)
-	h.oauth.clients[clientID] = client
-	h.oauth.mu.Unlock()
+	if err := h.store.PutOAuthClient(r.Context(), client, maxOAuthClients); err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not persist client")
+		return
+	}
 
 	resp := map[string]any{
 		"client_id":                  clientID,
@@ -238,7 +160,11 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "unsupported_response_type", "response_type must be code")
 		return
 	}
-	client, ok := h.oauthClient(q.Get("client_id"))
+	if h.store == nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "OAuth store unavailable")
+		return
+	}
+	client, ok := h.oauthClient(r.Context(), q.Get("client_id"))
 	if !ok {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_client", "Unknown client_id")
 		return
@@ -293,8 +219,9 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
-	entry := oauthConsent{
-		ClientID:    client.ID,
+	entry := store.OAuthConsentRecord{
+		TokenHash:   authn.HashToken(consentToken),
+		ClientID:    client.ClientID,
 		ClientName:  client.Name,
 		ConsumerID:  consumer.ID,
 		AccountID:   acc.ID,
@@ -306,16 +233,10 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:   now,
 		ExpiresAt:   now.Add(oauthConsentTTL),
 	}
-	h.oauth.mu.Lock()
-	evictExpiredAndOldest(
-		h.oauth.consents,
-		maxOAuthConsents,
-		now,
-		func(v oauthConsent) time.Time { return v.CreatedAt },
-		func(v oauthConsent) time.Time { return v.ExpiresAt },
-	)
-	h.oauth.consents[consentToken] = entry
-	h.oauth.mu.Unlock()
+	if err := h.store.PutOAuthConsent(r.Context(), entry); err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not persist consent request")
+		return
+	}
 
 	renderOAuthConsentPage(w, consentToken, entry)
 }
@@ -341,22 +262,24 @@ func (h *Handler) handleOAuthAuthorizeDecision(w http.ResponseWriter, r *http.Re
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "decision must be approve or deny")
 		return
 	}
-	now := time.Now().UTC()
-	h.oauth.mu.Lock()
-	entry, ok := h.oauth.consents[consentToken]
-	if !ok || now.After(entry.ExpiresAt) {
-		delete(h.oauth.consents, consentToken)
-		h.oauth.mu.Unlock()
-		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "Consent request is invalid or expired")
+	if h.store == nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "OAuth store unavailable")
 		return
 	}
-	if entry.AccountID != acc.ID {
-		h.oauth.mu.Unlock()
+	now := time.Now().UTC()
+	entry, err := h.store.ConsumeOAuthConsent(r.Context(), authn.HashToken(consentToken), acc.ID, now)
+	if errors.Is(err, store.ErrConsentAccountMismatch) {
 		writeOAuthError(w, http.StatusForbidden, "access_denied", "Signed-in account does not match the consent request")
 		return
 	}
-	delete(h.oauth.consents, consentToken)
-	h.oauth.mu.Unlock()
+	if err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not load consent request")
+		return
+	}
+	if entry == nil {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "Consent request is invalid or expired")
+		return
+	}
 
 	target, err := url.Parse(entry.RedirectURI)
 	if err != nil {
@@ -380,15 +303,8 @@ func (h *Handler) handleOAuthAuthorizeDecision(w http.ResponseWriter, r *http.Re
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not create authorization code")
 		return
 	}
-	h.oauth.mu.Lock()
-	evictExpiredAndOldest(
-		h.oauth.codes,
-		maxOAuthCodes,
-		now,
-		func(v oauthCode) time.Time { return v.CreatedAt },
-		func(v oauthCode) time.Time { return v.ExpiresAt },
-	)
-	h.oauth.codes[code] = oauthCode{
+	codeRec := store.OAuthCodeRecord{
+		CodeHash:    authn.HashToken(code),
 		ClientID:    entry.ClientID,
 		ConsumerID:  entry.ConsumerID,
 		AccountID:   entry.AccountID,
@@ -399,7 +315,10 @@ func (h *Handler) handleOAuthAuthorizeDecision(w http.ResponseWriter, r *http.Re
 		CreatedAt:   now,
 		ExpiresAt:   now.Add(oauthCodeTTL),
 	}
-	h.oauth.mu.Unlock()
+	if err := h.store.PutOAuthCode(r.Context(), codeRec); err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not persist authorization code")
+		return
+	}
 
 	targetQuery.Set("code", code)
 	target.RawQuery = targetQuery.Encode()
@@ -442,7 +361,7 @@ func (h *Handler) resolveOAuthSessionAccount(r *http.Request) (*store.AccountRec
 	return acc, nil
 }
 
-func renderOAuthConsentPage(w http.ResponseWriter, consentToken string, entry oauthConsent) {
+func renderOAuthConsentPage(w http.ResponseWriter, consentToken string, entry store.OAuthConsentRecord) {
 	clientLabel := strings.TrimSpace(entry.ClientName)
 	if clientLabel == "" {
 		clientLabel = entry.ClientID
@@ -543,16 +462,20 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "Requested scope is not granted to this consumer")
 			return
 		}
-		h.issueOAuthResponse(w, consumer.ID, clientID, scopes, resource)
+		h.issueOAuthResponse(w, consumer.ID, clientID, "", scopes, resource)
 	case "authorization_code":
-		client, ok := h.oauthClient(clientID)
+		if h.store == nil {
+			writeOAuthError(w, http.StatusInternalServerError, "server_error", "OAuth store unavailable")
+			return
+		}
+		client, ok := h.oauthClient(r.Context(), clientID)
 		if !ok {
 			writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "Unknown client_id")
 			return
 		}
 		if client.AuthMethod != "none" {
 			gotHash := authn.HashToken(clientSecret)
-			if clientSecret == "" || client.Secret == "" || subtle.ConstantTimeCompare([]byte(gotHash), []byte(client.Secret)) != 1 {
+			if clientSecret == "" || client.SecretHash == "" || subtle.ConstantTimeCompare([]byte(gotHash), []byte(client.SecretHash)) != 1 {
 				writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "Invalid client credentials")
 				return
 			}
@@ -560,11 +483,12 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 		code := strings.TrimSpace(r.Form.Get("code"))
 		verifier := strings.TrimSpace(r.Form.Get("code_verifier"))
 		redirectURI := strings.TrimSpace(r.Form.Get("redirect_uri"))
-		h.oauth.mu.Lock()
-		entry, ok := h.oauth.codes[code]
-		delete(h.oauth.codes, code)
-		h.oauth.mu.Unlock()
-		if !ok || time.Now().UTC().After(entry.ExpiresAt) || entry.ClientID != clientID || entry.RedirectURI != redirectURI {
+		entry, err := h.store.ConsumeOAuthCode(r.Context(), authn.HashToken(code), time.Now().UTC())
+		if err != nil {
+			writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not load authorization code")
+			return
+		}
+		if entry == nil || entry.ClientID != clientID || entry.RedirectURI != redirectURI {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "Authorization code is invalid or expired")
 			return
 		}
@@ -582,14 +506,14 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 			}
 			resource = normRes
 		}
-		h.issueOAuthResponse(w, entry.ConsumerID, clientID, entry.Scopes, resource)
+		h.issueOAuthResponse(w, entry.ConsumerID, clientID, entry.AccountID, entry.Scopes, resource)
 	default:
 		writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type", "Supported grants are client_credentials and authorization_code")
 	}
 }
 
-func (h *Handler) issueOAuthResponse(w http.ResponseWriter, consumerID, clientID string, scopes []string, audience string) {
-	token, expiresIn, err := h.execSvc.IssueOAuthTokenWithAudience(consumerID, clientID, scopes, time.Hour, audience)
+func (h *Handler) issueOAuthResponse(w http.ResponseWriter, consumerID, clientID, actorID string, scopes []string, audience string) {
+	token, expiresIn, err := h.execSvc.IssueOAuthTokenForActor(consumerID, clientID, actorID, scopes, time.Hour, audience)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not issue access token")
 		return
@@ -600,17 +524,13 @@ func (h *Handler) issueOAuthResponse(w http.ResponseWriter, consumerID, clientID
 	})
 }
 
-func (h *Handler) oauthClient(id string) (oauthClient, bool) {
-	now := time.Now().UTC()
-	h.oauth.mu.Lock()
-	defer h.oauth.mu.Unlock()
-	c, ok := h.oauth.clients[id]
-	if !ok {
-		return oauthClient{}, false
+func (h *Handler) oauthClient(ctx context.Context, id string) (*store.OAuthClientRecord, bool) {
+	if h.store == nil || id == "" {
+		return nil, false
 	}
-	if !c.ExpiresAt.IsZero() && now.After(c.ExpiresAt) {
-		delete(h.oauth.clients, id)
-		return oauthClient{}, false
+	c, err := h.store.GetOAuthClient(ctx, id, time.Now().UTC())
+	if err != nil || c == nil {
+		return nil, false
 	}
 	return c, true
 }
