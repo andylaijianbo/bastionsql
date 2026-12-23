@@ -6,9 +6,7 @@ import { persistLocale, type SupportedLocale } from "../i18n";
 import type { ThemeMode } from "../theme";
 import { Button } from "./ui/button";
 import { Card, CardContent } from "./ui/card";
-import { Input } from "./ui/input";
-import { Label } from "./ui/label";
-import { ActionButton, NoticeBanner } from "./ui";
+import { ActionButton, NoticeBanner, fieldLabelCls, inputCls } from "./ui";
 
 interface LoginViewProps {
   theme: ThemeMode;
@@ -102,27 +100,27 @@ export default function LoginView({ theme, onToggleTheme, onSuccess }: LoginView
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="bastion-username" className="text-xs text-muted-foreground">
+                <label htmlFor="bastion-username" className={fieldLabelCls}>
                   {t("login.username")}
-                </Label>
-                <Input
+                </label>
+                <input
                   id="bastion-username"
                   name="username"
                   autoComplete="username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder={t("login.usernamePlaceholder")}
-                  className="h-9"
+                  className={inputCls}
                   required
                 />
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="bastion-password" className="text-xs text-muted-foreground">
+                <label htmlFor="bastion-password" className={fieldLabelCls}>
                   {t("login.password")}
-                </Label>
+                </label>
                 <div className="relative">
-                  <Input
+                  <input
                     id="bastion-password"
                     name="password"
                     type={showPassword ? "text" : "password"}
@@ -130,7 +128,7 @@ export default function LoginView({ theme, onToggleTheme, onSuccess }: LoginView
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder={t("login.passwordPlaceholder")}
-                    className="h-9 pr-10"
+                    className={`${inputCls} pr-10`}
                     required
                   />
                   <button

@@ -153,6 +153,40 @@ describe("frontend architecture constraints", () => {
     expect(offenders(envLiteral)).toEqual([]);
   });
 
+  it("keeps no orphan template files under components/ui or lib", () => {
+    const allProd = sourceFiles(srcRoot).filter((path) =>
+      /\.tsx?$/.test(path) && !relative(srcRoot, path).replaceAll("\\", "/").startsWith("test/"),
+    );
+    const imported = new Set<string>();
+    for (const file of allProd) {
+      const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
+      const walk = (node: ts.Node) => {
+        if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+          const raw = node.moduleSpecifier.text;
+          const base = raw.startsWith("@/")
+            ? join(srcRoot, raw.slice(2))
+            : raw.startsWith(".")
+              ? join(dirname(file), raw)
+              : "";
+          if (base) {
+            const target = [base, base + ".ts", base + ".tsx", join(base, "index.ts"), join(base, "index.tsx")]
+              .find((candidate) => allProd.includes(candidate));
+            if (target && target !== file) imported.add(target);
+          }
+        }
+        ts.forEachChild(node, walk);
+      };
+      walk(source);
+    }
+    const orphans = allProd
+      .filter((file) => {
+        const rel = relative(srcRoot, file).replaceAll("\\", "/");
+        return /^(components\/ui|lib)\//.test(rel) && !imported.has(file);
+      })
+      .map((file) => relative(srcRoot, file).replaceAll("\\", "/"));
+    expect(orphans).toEqual([]);
+  });
+
   it("derives selectable datasource dialects from api/client datasourceDialects", () => {
     expect(offenders(/<option[^>]*value="(?:starrocks|clickhouse|trino|sqlserver|oracle)"/)).toEqual([]);
     expect(offenders(/\["mysql",\s*"mariadb",\s*"starrocks"/)).toEqual([]);
