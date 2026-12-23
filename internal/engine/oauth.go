@@ -22,6 +22,7 @@ import (
 type OAuthGrant struct {
 	ConsumerID string   `json:"sub"`
 	ClientID   string   `json:"client_id"`
+	Audience   string   `json:"aud,omitempty"`
 	Scopes     []string `json:"scope,omitempty"`
 	IssuedAt   int64    `json:"iat"`
 	ExpiresAt  int64    `json:"exp"`
@@ -30,6 +31,12 @@ type OAuthGrant struct {
 // IssueOAuthToken mints a signed access token for a consumer. ttl is capped at
 // 24 hours and defaults to one hour.
 func (s *ExecutionService) IssueOAuthToken(consumerID, clientID string, scopes []string, ttl time.Duration) (string, int, error) {
+	return s.IssueOAuthTokenWithAudience(consumerID, clientID, scopes, ttl, "")
+}
+
+// IssueOAuthTokenWithAudience mints a signed access token for a consumer bound
+// to an optional RFC 8707 resource audience claim.
+func (s *ExecutionService) IssueOAuthTokenWithAudience(consumerID, clientID string, scopes []string, ttl time.Duration, audience string) (string, int, error) {
 	if strings.TrimSpace(consumerID) == "" {
 		return "", 0, berr.New(berr.CodeValidationFailed, "consumer id is required")
 	}
@@ -40,7 +47,15 @@ func (s *ExecutionService) IssueOAuthToken(consumerID, clientID string, scopes [
 		ttl = 24 * time.Hour
 	}
 	now := time.Now().UTC()
-	grant := OAuthGrant{ConsumerID: consumerID, ClientID: clientID, Scopes: normalizeScopes(scopes), IssuedAt: now.Unix(), ExpiresAt: now.Add(ttl).Unix()}
+	aud := normalizeOAuthAudience(audience)
+	grant := OAuthGrant{
+		ConsumerID: consumerID,
+		ClientID:   clientID,
+		Audience:   aud,
+		Scopes:     normalizeScopes(scopes),
+		IssuedAt:   now.Unix(),
+		ExpiresAt:  now.Add(ttl).Unix(),
+	}
 	payload, err := json.Marshal(grant)
 	if err != nil {
 		return "", 0, berr.Internal(berr.CodeExecutionFailed, "Encode OAuth token", err)
@@ -54,6 +69,12 @@ func (s *ExecutionService) IssueOAuthToken(consumerID, clientID string, scopes [
 
 // VerifyOAuthToken validates the signature and expiry and returns the grant.
 func (s *ExecutionService) VerifyOAuthToken(raw string) (*OAuthGrant, error) {
+	return s.VerifyOAuthTokenForAudience(raw, "")
+}
+
+// VerifyOAuthTokenForAudience validates the signature, expiry, and (when
+// expectedAud is non-empty) the RFC 8707 audience claim.
+func (s *ExecutionService) VerifyOAuthTokenForAudience(raw, expectedAud string) (*OAuthGrant, error) {
 	tok := strings.TrimSpace(raw)
 	if !authn.IsOAuthToken(tok) {
 		return nil, berr.New(berr.CodeUnauthenticated, "Invalid OAuth token prefix")
@@ -81,7 +102,16 @@ func (s *ExecutionService) VerifyOAuthToken(raw string) (*OAuthGrant, error) {
 	if grant.ConsumerID == "" || grant.ExpiresAt <= time.Now().UTC().Unix() {
 		return nil, berr.New(berr.CodeUnauthenticated, "OAuth token is expired or incomplete")
 	}
+	if wantAud := normalizeOAuthAudience(expectedAud); wantAud != "" {
+		if normalizeOAuthAudience(grant.Audience) != wantAud {
+			return nil, berr.New(berr.CodeUnauthenticated, "OAuth token audience mismatch")
+		}
+	}
 	return &grant, nil
+}
+
+func normalizeOAuthAudience(raw string) string {
+	return strings.TrimRight(strings.TrimSpace(raw), "/")
 }
 
 func (s *ExecutionService) AuthenticateConsumerWithScopes(ctx context.Context, raw string) (*store.ConsumerRecord, []string, error) {

@@ -199,6 +199,7 @@ func (h *Handler) Mount(r chi.Router) {
 	r.Get("/.well-known/oauth-authorization-server", h.handleAuthorizationServerMetadata)
 	r.Post("/oauth/register", h.handleOAuthRegister)
 	r.Get("/oauth/authorize", h.handleOAuthAuthorize)
+	r.Post("/oauth/authorize", h.handleOAuthAuthorizeDecision)
 	r.Post("/oauth/token", h.handleOAuthToken)
 	r.Get("/auth/oidc/config", h.handleOIDCConfig)
 	r.Get("/auth/oidc/start", h.handleOIDCStart)

@@ -45,6 +45,7 @@ type oidcState struct {
 	Nonce       string
 	Verifier    string
 	RedirectURI string
+	CreatedAt   time.Time
 	ExpiresAt   time.Time
 }
 
@@ -135,15 +136,14 @@ func (h *Handler) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now().UTC()
 	h.oidc.mu.Lock()
-	for key, value := range h.oidc.states {
-		if now.After(value.ExpiresAt) {
-			delete(h.oidc.states, key)
-		}
-	}
-	if len(h.oidc.states) >= 1024 {
-		clear(h.oidc.states)
-	}
-	h.oidc.states[state] = oidcState{Nonce: nonce, Verifier: verifier, RedirectURI: redirectURI, ExpiresAt: now.Add(10 * time.Minute)}
+	evictExpiredAndOldest(
+		h.oidc.states,
+		maxOIDCStates,
+		now,
+		func(v oidcState) time.Time { return v.CreatedAt },
+		func(v oidcState) time.Time { return v.ExpiresAt },
+	)
+	h.oidc.states[state] = oidcState{Nonce: nonce, Verifier: verifier, RedirectURI: redirectURI, CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}
 	cfg := h.oidc.cfg
 	h.oidc.mu.Unlock()
 
