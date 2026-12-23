@@ -251,6 +251,22 @@ export function usesBacktickIdentifiers(dialect: string): boolean {
   return ["mysql", "mariadb", "starrocks", "doris", "clickhouse"].some((name) => lower.includes(name));
 }
 
+// Mirrors internal/contract QueryFilterOperators; internal/architecture checks that they stay equal.
+export const queryFilterOperators = [
+  "eq",
+  "ne",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "in",
+  "like",
+  "between",
+  "isnull",
+  "notnull",
+] as const;
+export type QueryFilterOperator = (typeof queryFilterOperators)[number];
+
 // Mirror internal/store/states.go; internal/architecture checks that they stay equal.
 // Candidate states are listed in lifecycle order for filters.
 export const candidateStates = ["PROPOSED", "APPROVED", "ACTIVATED", "REJECTED"] as const;

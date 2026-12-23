@@ -180,7 +180,7 @@ func (h *Handler) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_client_metadata", "Unsupported token_endpoint_auth_method")
 		return
 	}
-	clientID, err := randomOAuthSecret("bsql_client_")
+	clientID, err := randomOAuthSecret(authn.OAuthClientIDPrefix)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not create client")
 		return
@@ -188,7 +188,7 @@ func (h *Handler) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	var secret, secretHash string
 	grantTypes := []string{"authorization_code"}
 	if authMethod != "none" {
-		secret, err = randomOAuthSecret("bsql_secret_")
+		secret, err = randomOAuthSecret(authn.OAuthClientSecretPrefix)
 		if err != nil {
 			writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not create client")
 			return

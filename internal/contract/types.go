@@ -29,6 +29,22 @@ func DatasourceDialects() []string {
 	}
 }
 
+// QueryFilterOperators returns the canonical declarative filter operators
+// supported by CapabilityIR query whitelists.
+func QueryFilterOperators() []string {
+	return []string{"eq", "ne", "gt", "gte", "lt", "lte", "in", "like", "between", "isnull", "notnull"}
+}
+
+// IsQueryFilterOperator reports whether op is a canonical query filter operator.
+func IsQueryFilterOperator(op string) bool {
+	for _, candidate := range QueryFilterOperators() {
+		if candidate == op {
+			return true
+		}
+	}
+	return false
+}
+
 // PythonTransformConfig declares a read-only SQL query whose rows are passed
 // through a Python transform running in an isolated sandbox process.
 type PythonTransformConfig struct {

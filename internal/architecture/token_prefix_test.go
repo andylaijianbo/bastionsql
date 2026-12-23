@@ -21,7 +21,14 @@ import (
 func TestTokenPrefixesUseAuthnConstants(t *testing.T) {
 	root := repoRoot(t)
 	owners := map[string]bool{"internal/kernel/authn/tokens.go": true, "internal/store/defaults.go": true}
-	prefixes := []string{authn.AuthorTokenPrefix, authn.ConsumerTokenPrefix, store.WriteTicketIDPrefix}
+	prefixes := []string{
+		authn.AuthorTokenPrefix,
+		authn.ConsumerTokenPrefix,
+		authn.OAuthTokenPrefix,
+		authn.OAuthClientIDPrefix,
+		authn.OAuthClientSecretPrefix,
+		store.WriteTicketIDPrefix,
+	}
 	err := filepath.WalkDir(filepath.Join(root, "internal"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err

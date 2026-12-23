@@ -117,3 +117,9 @@ func TestWebDatasourceDialectsMatchContract(t *testing.T) {
 		t.Fatalf("web datasourceDialects = %v, contract.DatasourceDialects() = %v", web, contract.DatasourceDialects())
 	}
 }
+
+func TestWebQueryFilterOperatorsMatchContract(t *testing.T) {
+	if web := webConstList(t, "queryFilterOperators"); !slices.Equal(web, contract.QueryFilterOperators()) {
+		t.Fatalf("web queryFilterOperators = %v, contract.QueryFilterOperators() = %v", web, contract.QueryFilterOperators())
+	}
+}

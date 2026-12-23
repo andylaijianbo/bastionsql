@@ -10,9 +10,11 @@ import (
 // Bearer token prefixes. The prefix tells a surface which store to resolve a
 // token against before any lookup, and it is part of the published format.
 const (
-	AuthorTokenPrefix   = "bsql_a_"
-	ConsumerTokenPrefix = "bsql_c_"
-	OAuthTokenPrefix    = "bsql_o_"
+	AuthorTokenPrefix       = "bsql_a_"
+	ConsumerTokenPrefix     = "bsql_c_"
+	OAuthTokenPrefix        = "bsql_o_"
+	OAuthClientIDPrefix     = "bsql_client_"
+	OAuthClientSecretPrefix = "bsql_secret_"
 )
 
 // displayPrefixLen is how much of a raw token is stored in clear so people

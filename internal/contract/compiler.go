@@ -205,13 +205,7 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 	}, nil
 }
 
-var (
-	queryIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
-	queryOpSet   = map[string]bool{
-		"eq": true, "ne": true, "gt": true, "gte": true, "lt": true, "lte": true,
-		"in": true, "like": true, "between": true, "isnull": true, "notnull": true,
-	}
-)
+var queryIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 
 func normalizeQueryConfig(kind CapabilityKind, def APIDefinition, fields []FieldDef) (*QueryConfig, error) {
 	cfg := def.API.Query
@@ -276,7 +270,7 @@ func normalizeQueryConfig(kind CapabilityKind, def APIDefinition, fields []Field
 		seenOps := make(map[string]bool, len(ops))
 		for _, op := range ops {
 			low := strings.ToLower(strings.TrimSpace(op))
-			if !queryOpSet[low] {
+			if !IsQueryFilterOperator(low) {
 				return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("query filter %q has unsupported operator %q", name, op))
 			}
 			if seenOps[low] {
