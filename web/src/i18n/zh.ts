@@ -782,6 +782,7 @@ export const zh = {
         batchThreshold: "批量阈值",
         upstreamUrl: "上游 URL",
         upstreamMethod: "上游方法",
+        starlarkScript: "Starlark 脚本",
         diffTitle: "与已发布版本的差异",
         diffMatches: "与已发布版本一致。",
         removeField: "移除",

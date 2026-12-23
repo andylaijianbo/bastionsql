@@ -5,11 +5,12 @@ import "github.com/bastionsql/bastionsql/internal/kernel/params"
 type CapabilityKind string
 
 const (
-	KindWorkflow        CapabilityKind = "workflow"
-	KindSQLRead         CapabilityKind = "sql-read"
-	KindSQLWrite        CapabilityKind = "sql-write"
-	KindHTTPUpstream    CapabilityKind = "http-upstream"
-	KindPythonTransform CapabilityKind = "python-transform"
+	KindWorkflow          CapabilityKind = "workflow"
+	KindSQLRead           CapabilityKind = "sql-read"
+	KindSQLWrite          CapabilityKind = "sql-write"
+	KindHTTPUpstream      CapabilityKind = "http-upstream"
+	KindPythonTransform   CapabilityKind = "python-transform"
+	KindStarlarkTransform CapabilityKind = "starlark-transform"
 )
 
 // DatasourceDialects returns the canonical UI/API selectable datasource
@@ -53,6 +54,14 @@ type PythonTransformConfig struct {
 	TimeoutMs   int    `json:"timeoutMs,omitempty"`
 }
 
+// StarlarkTransformConfig declares a read-only SQL query whose rows are passed
+// through an embedded zero-IO Starlark transform.
+type StarlarkTransformConfig struct {
+	Script    string `json:"script"`
+	MaxSteps  int    `json:"maxSteps,omitempty"`
+	TimeoutMs int    `json:"timeoutMs,omitempty"`
+}
+
 type FieldPermission string
 
 const (
@@ -75,26 +84,27 @@ type CacheConfig struct {
 }
 
 type APIMeta struct {
-	Workflow       *WorkflowConfig        `json:"workflow,omitempty"`
-	ID             string                 `json:"id"`
-	Name           string                 `json:"name"`
-	Description    string                 `json:"description,omitempty"`
-	Kind           CapabilityKind         `json:"kind"`
-	Toolset        string                 `json:"toolset,omitempty"`
-	BusinessDomain string                 `json:"businessDomain,omitempty"`
-	Method         string                 `json:"method"`
-	Operation      string                 `json:"operation,omitempty"`
-	Path           string                 `json:"path"`
-	DataSource     string                 `json:"dataSource,omitempty"`
-	Pagination     *PaginationConfig      `json:"pagination,omitempty"`
-	Agentic        *AgenticConfig         `json:"agentic,omitempty"`
-	Query          *QueryConfig           `json:"query,omitempty"`
-	Limits         LimitsConfig           `json:"limits"`
-	Upstream       *UpstreamConfig        `json:"upstream,omitempty"`
-	Python         *PythonTransformConfig `json:"python,omitempty"`
-	Cache          *CacheConfig           `json:"cache,omitempty"`
-	Deprecated     bool                   `json:"deprecated,omitempty"`
-	SunsetAt       string                 `json:"sunsetAt,omitempty"`
+	Workflow       *WorkflowConfig          `json:"workflow,omitempty"`
+	ID             string                   `json:"id"`
+	Name           string                   `json:"name"`
+	Description    string                   `json:"description,omitempty"`
+	Kind           CapabilityKind           `json:"kind"`
+	Toolset        string                   `json:"toolset,omitempty"`
+	BusinessDomain string                   `json:"businessDomain,omitempty"`
+	Method         string                   `json:"method"`
+	Operation      string                   `json:"operation,omitempty"`
+	Path           string                   `json:"path"`
+	DataSource     string                   `json:"dataSource,omitempty"`
+	Pagination     *PaginationConfig        `json:"pagination,omitempty"`
+	Agentic        *AgenticConfig           `json:"agentic,omitempty"`
+	Query          *QueryConfig             `json:"query,omitempty"`
+	Limits         LimitsConfig             `json:"limits"`
+	Upstream       *UpstreamConfig          `json:"upstream,omitempty"`
+	Python         *PythonTransformConfig   `json:"python,omitempty"`
+	Starlark       *StarlarkTransformConfig `json:"starlark,omitempty"`
+	Cache          *CacheConfig             `json:"cache,omitempty"`
+	Deprecated     bool                     `json:"deprecated,omitempty"`
+	SunsetAt       string                   `json:"sunsetAt,omitempty"`
 }
 
 type LimitsConfig struct {
@@ -182,30 +192,31 @@ type FieldDef struct {
 }
 
 type CapabilityIR struct {
-	Workflow       *WorkflowConfig        `json:"workflow,omitempty"`
-	APIID          string                 `json:"apiId"`
-	ToolName       string                 `json:"toolName"`
-	Name           string                 `json:"name"`
-	Desc           string                 `json:"description,omitempty"`
-	Kind           CapabilityKind         `json:"kind"`
-	SideEffect     string                 `json:"sideEffect"`
-	Method         string                 `json:"method"`
-	Path           string                 `json:"path"`
-	Toolset        string                 `json:"toolset,omitempty"`
-	BusinessDomain string                 `json:"businessDomain,omitempty"`
-	DataSource     string                 `json:"dataSource,omitempty"`
-	SQL            string                 `json:"sql,omitempty"`
-	Params         []params.ParamDef      `json:"params,omitempty"`
-	Fields         []FieldDef             `json:"fields,omitempty"`
-	Limits         LimitsConfig           `json:"limits"`
-	Pagination     *PaginationConfig      `json:"pagination,omitempty"`
-	Agentic        *AgenticConfig         `json:"agentic,omitempty"`
-	Query          *QueryConfig           `json:"query,omitempty"`
-	Upstream       *UpstreamConfig        `json:"upstream,omitempty"`
-	Python         *PythonTransformConfig `json:"python,omitempty"`
-	Cache          *CacheConfig           `json:"cache,omitempty"`
-	Deprecated     bool                   `json:"deprecated,omitempty"`
-	SunsetAt       string                 `json:"sunsetAt,omitempty"`
+	Workflow       *WorkflowConfig          `json:"workflow,omitempty"`
+	APIID          string                   `json:"apiId"`
+	ToolName       string                   `json:"toolName"`
+	Name           string                   `json:"name"`
+	Desc           string                   `json:"description,omitempty"`
+	Kind           CapabilityKind           `json:"kind"`
+	SideEffect     string                   `json:"sideEffect"`
+	Method         string                   `json:"method"`
+	Path           string                   `json:"path"`
+	Toolset        string                   `json:"toolset,omitempty"`
+	BusinessDomain string                   `json:"businessDomain,omitempty"`
+	DataSource     string                   `json:"dataSource,omitempty"`
+	SQL            string                   `json:"sql,omitempty"`
+	Params         []params.ParamDef        `json:"params,omitempty"`
+	Fields         []FieldDef               `json:"fields,omitempty"`
+	Limits         LimitsConfig             `json:"limits"`
+	Pagination     *PaginationConfig        `json:"pagination,omitempty"`
+	Agentic        *AgenticConfig           `json:"agentic,omitempty"`
+	Query          *QueryConfig             `json:"query,omitempty"`
+	Upstream       *UpstreamConfig          `json:"upstream,omitempty"`
+	Python         *PythonTransformConfig   `json:"python,omitempty"`
+	Starlark       *StarlarkTransformConfig `json:"starlark,omitempty"`
+	Cache          *CacheConfig             `json:"cache,omitempty"`
+	Deprecated     bool                     `json:"deprecated,omitempty"`
+	SunsetAt       string                   `json:"sunsetAt,omitempty"`
 }
 
 type EffectiveContract struct {

@@ -782,6 +782,7 @@ export const en = {
         batchThreshold: "Batch threshold",
         upstreamUrl: "Upstream URL",
         upstreamMethod: "Upstream method",
+        starlarkScript: "Starlark script",
         diffTitle: "Changes from published",
         diffMatches: "Matches the published version.",
         removeField: "Remove",

@@ -17,11 +17,13 @@ import (
 // compiler applies them, and executors fall back to the same values when
 // called without a compiled contract.
 const (
-	MaxAllowedTimeoutMs   = 120_000
-	MaxAllowedRows        = 10_000
-	DefaultTimeoutMs      = 3000
-	DefaultMaxRows        = 100
-	DefaultBatchThreshold = 100
+	MaxAllowedTimeoutMs     = 120_000
+	MaxAllowedRows          = 10_000
+	DefaultTimeoutMs        = 3000
+	DefaultMaxRows          = 100
+	DefaultBatchThreshold   = 100
+	DefaultStarlarkMaxSteps = 200_000
+	MaxStarlarkSteps        = 2_000_000
 )
 
 func clonePtr[T any](p *T) *T {
@@ -88,6 +90,13 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 		}
 		if strings.TrimSpace(def.SQL) == "" {
 			return nil, berr.New(berr.CodeValidationFailed, "python-transform APIs require a read-only SQL source")
+		}
+	case KindStarlarkTransform:
+		if def.API.Starlark == nil || strings.TrimSpace(def.API.Starlark.Script) == "" {
+			return nil, berr.New(berr.CodeValidationFailed, "starlark-transform APIs require starlark.script")
+		}
+		if strings.TrimSpace(def.SQL) == "" {
+			return nil, berr.New(berr.CodeValidationFailed, "starlark-transform APIs require a read-only SQL source")
 		}
 	case KindSQLWrite:
 		sideEffect = "write"
@@ -177,6 +186,22 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 			pyCopy.TimeoutMs = MaxAllowedTimeoutMs
 		}
 	}
+	slCopy := clonePtr(def.API.Starlark)
+	if slCopy != nil {
+		if strings.TrimSpace(slCopy.Script) == "" || len(slCopy.Script) > 64*1024 {
+			return nil, berr.New(berr.CodeValidationFailed, "starlark.script must be between 1 and 65536 bytes")
+		}
+		if slCopy.MaxSteps <= 0 {
+			slCopy.MaxSteps = DefaultStarlarkMaxSteps
+		} else if slCopy.MaxSteps > MaxStarlarkSteps {
+			slCopy.MaxSteps = MaxStarlarkSteps
+		}
+		if slCopy.TimeoutMs <= 0 {
+			slCopy.TimeoutMs = limits.TimeoutMs
+		} else if slCopy.TimeoutMs > MaxAllowedTimeoutMs {
+			slCopy.TimeoutMs = MaxAllowedTimeoutMs
+		}
+	}
 	upCopy := clonePtr(def.API.Upstream)
 	if upCopy != nil && def.API.Upstream.Headers != nil {
 		upCopy.Headers = maps.Clone(def.API.Upstream.Headers)
@@ -200,7 +225,7 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 		Method: method, Path: path, Toolset: def.API.Toolset, DataSource: def.API.DataSource,
 		BusinessDomain: strings.TrimSpace(def.API.BusinessDomain),
 		SQL:            def.SQL, Params: paramsCopy, Fields: fields, Limits: limits,
-		Pagination: pagCopy, Agentic: agCopy, Query: queryCopy, Upstream: upCopy, Python: pyCopy,
+		Pagination: pagCopy, Agentic: agCopy, Query: queryCopy, Upstream: upCopy, Python: pyCopy, Starlark: slCopy,
 		Workflow: cloneWorkflow(def.API.Workflow), Cache: cacheCopy, Deprecated: def.API.Deprecated, SunsetAt: strings.TrimSpace(def.API.SunsetAt),
 	}, nil
 }
@@ -212,7 +237,7 @@ func normalizeQueryConfig(kind CapabilityKind, def APIDefinition, fields []Field
 	if cfg == nil {
 		return nil, nil
 	}
-	if kind != KindSQLRead && kind != KindPythonTransform {
+	if kind != KindSQLRead && kind != KindPythonTransform && kind != KindStarlarkTransform {
 		return nil, berr.New(berr.CodeValidationFailed, "query filters and sort are only supported for SQL-backed read APIs")
 	}
 	restricted := make(map[string]bool, len(fields))

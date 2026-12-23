@@ -66,7 +66,13 @@ export function SqlPanel({
         {draftDef.api.kind === "python-transform" && draftDef.api.python && (
           <label className="block text-xs">Python
             <textarea rows={5} className={`${inputCls} mt-1 font-mono`} value={draftDef.api.python.script} onChange={(e) =>
-              onDraftChange({ ...draftDef, api: { ...draftDef.api, python: { ...draftDef.api.python, script: e.target.value } } })} />
+              onDraftChange({ ...draftDef, api: { ...draftDef.api, python: { ...draftDef.api.python!, script: e.target.value } } })} />
+          </label>
+        )}
+        {draftDef.api.kind === "starlark-transform" && draftDef.api.starlark && (
+          <label className="block text-xs">{t("studioExt.starlarkScript")}
+            <textarea rows={5} className={`${inputCls} mt-1 font-mono`} value={draftDef.api.starlark.script} onChange={(e) =>
+              onDraftChange({ ...draftDef, api: { ...draftDef.api, starlark: { ...draftDef.api.starlark!, script: e.target.value } } })} />
           </label>
         )}
         <div className="flex flex-wrap items-center gap-2">

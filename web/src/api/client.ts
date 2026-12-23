@@ -219,6 +219,7 @@ export interface APIDefinitionPayload {
     agentic?: { oboEnabled: boolean; oboRequired: boolean; rowScope?: { regionColumn?: string; departmentColumn?: string } };
     upstream?: { url: string; method?: string; headers?: Record<string, string> };
     python?: { script: string; maxMemoryMB?: number; timeoutMs?: number };
+    starlark?: StarlarkTransformConfig;
   };
   sql?: string;
   params?: ParamDef[];
@@ -227,8 +228,14 @@ export interface APIDefinitionPayload {
 
 export type APIExecutionMeta = APIDefinitionPayload["api"];
 
+export interface StarlarkTransformConfig {
+  script: string;
+  maxSteps?: number;
+  timeoutMs?: number;
+}
+
 // Mirrors contract.CapabilityKind; internal/architecture checks that they stay equal.
-export const apiKinds = ["sql-read", "sql-write", "http-upstream", "python-transform", "workflow"] as const;
+export const apiKinds = ["sql-read", "sql-write", "http-upstream", "python-transform", "starlark-transform", "workflow"] as const;
 export type APIKind = (typeof apiKinds)[number];
 
 // Mirrors internal/contract DatasourceDialects; internal/architecture checks that they stay equal.

@@ -20,6 +20,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
 	"github.com/bastionsql/bastionsql/internal/engine/pythonsandbox"
 	"github.com/bastionsql/bastionsql/internal/engine/ratelimit"
+	"github.com/bastionsql/bastionsql/internal/engine/starlarktransform"
 	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/governance/policy"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
@@ -137,13 +138,24 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		reader,
 		executor.NewSQLWriteExecutor(executor.SQLWriteOptions{Datasources: dsReg, Analyzer: analyzer, Ledger: ledger, Store: st}),
 		executor.NewHTTPUpstreamExecutor(netGuard),
+		executor.NewStarlarkTransformExecutor(reader, starlarktransform.NewRunner()),
 	}
-	if cfg.PythonTransformEnabled {
+	switch {
+	case strings.TrimSpace(cfg.PythonSidecarURL) != "":
+		sidecarRunner, err := pythonsandbox.NewSidecarRunner(cfg.PythonSidecarURL, cfg.PythonSidecarToken, netGuard.NewHTTPClient(30*time.Second, 0))
+		if err != nil {
+			return closeOnErr("init python transform sidecar", err)
+		}
+		executors = append(executors, executor.NewPythonTransformExecutor(reader, sidecarRunner))
+	case cfg.PythonTransformEnabled && cfg.PythonAllowLocal:
+		slog.Warn("local Python transform subprocess enabled; prefer BASTION_PYTHON_SIDECAR_URL or starlark-transform in production")
 		pyRunner, err := pythonsandbox.NewRunner(cfg.PythonBin)
 		if err != nil {
-			return nil, fmt.Errorf("init python transform sandbox: %w", err)
+			return closeOnErr("init python transform sandbox", err)
 		}
 		executors = append(executors, executor.NewPythonTransformExecutor(reader, pyRunner))
+	case cfg.PythonTransformEnabled && !cfg.PythonAllowLocal:
+		slog.Warn("BASTION_PYTHON_TRANSFORM_ENABLED is true without BASTION_PYTHON_SIDECAR_URL or BASTION_PYTHON_ALLOW_LOCAL=true; python-transform executor not registered")
 	}
 	execReg := executor.NewRegistry(executors...)
 	limiter := ratelimit.NewLimiter(pgPool)
@@ -462,7 +474,7 @@ func (r *inProcessAcceptanceRunner) buildReq(env string, capIR *contract.Capabil
 	defBytes, err := json.Marshal(contract.APIDefinition{
 		API: contract.APIMeta{
 			ID: capIR.APIID, Name: capIR.Name, Description: capIR.Desc, Kind: capIR.Kind, Toolset: capIR.Toolset,
-			Method: capIR.Method, Path: capIR.Path, DataSource: capIR.DataSource, Pagination: capIR.Pagination, Query: capIR.Query, Agentic: capIR.Agentic, Limits: capIR.Limits, Upstream: capIR.Upstream, Python: capIR.Python, Cache: capIR.Cache, Workflow: capIR.Workflow, Deprecated: capIR.Deprecated, SunsetAt: capIR.SunsetAt,
+			Method: capIR.Method, Path: capIR.Path, DataSource: capIR.DataSource, Pagination: capIR.Pagination, Query: capIR.Query, Agentic: capIR.Agentic, Limits: capIR.Limits, Upstream: capIR.Upstream, Python: capIR.Python, Starlark: capIR.Starlark, Cache: capIR.Cache, Workflow: capIR.Workflow, Deprecated: capIR.Deprecated, SunsetAt: capIR.SunsetAt,
 		},
 		SQL: capIR.SQL, Params: capIR.Params, Fields: capIR.Fields,
 	})

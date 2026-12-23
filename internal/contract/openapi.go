@@ -156,6 +156,9 @@ func buildOperationSpec(c EffectiveContract) map[string]any {
 	if ir.SunsetAt != "" {
 		op["x-sunset"] = ir.SunsetAt
 	}
+	if ir.Kind == KindStarlarkTransform {
+		op["x-transform"] = "starlark"
+	}
 	if len(bodyProps) > 0 {
 		rb := map[string]any{"type": "object", "properties": bodyProps}
 		if len(bodyReq) > 0 {

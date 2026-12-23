@@ -7,9 +7,9 @@ export type ContractTab = "fields" | "params" | "orchestration" | "releases";
 
 export type ResultView = "table" | "json";
 
-// Studio's "new API" form does not create python-transform APIs.
-export type NewApiKind = Exclude<APIKind, "python-transform">;
-export const newApiKinds = apiKinds.filter((kind): kind is NewApiKind => kind !== "python-transform");
+// Studio's "new API" form does not create transform APIs directly.
+export type NewApiKind = Exclude<APIKind, "python-transform" | "starlark-transform">;
+export const newApiKinds = apiKinds.filter((kind): kind is NewApiKind => kind !== "python-transform" && kind !== "starlark-transform");
 
 export interface NewApiFormState {
   apiId: string;

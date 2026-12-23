@@ -286,7 +286,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 
 	execSQL, execParams, maxRows := ir.SQL, coercedParams, ir.Limits.MaxRows
 	dialectHint, dsEnvHint, hasHint := s.catalog.GetDialectHint(ctx, ir.DataSource)
-	if ir.Kind == contract.KindSQLRead || ir.Kind == contract.KindPythonTransform {
+	if ir.Kind == contract.KindSQLRead || ir.Kind == contract.KindPythonTransform || ir.Kind == contract.KindStarlarkTransform {
 		dialect := text.FirstNonEmpty(dialectHint, "postgresql")
 		if execSQL, execParams, err = guardrails.ApplyDeclaredQuery(execSQL, dialect, ir.Query, req.Params, execParams); err != nil {
 			return ConsumeResponse{}, err
@@ -463,7 +463,7 @@ func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (
 	}
 	dialectHint, dsEnvHint, hasHint := s.catalog.GetDialectHint(ctx, ir.DataSource)
 	execSQL, execParams := ir.SQL, coercedParams
-	if ir.Kind == contract.KindSQLRead || ir.Kind == contract.KindPythonTransform {
+	if ir.Kind == contract.KindSQLRead || ir.Kind == contract.KindPythonTransform || ir.Kind == contract.KindStarlarkTransform {
 		dialect := text.FirstNonEmpty(dialectHint, "postgresql")
 		if execSQL, execParams, err = guardrails.ApplyDeclaredQuery(execSQL, dialect, ir.Query, req.Params, execParams); err != nil {
 			return ConsumeResponse{}, err

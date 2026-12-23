@@ -52,7 +52,10 @@ Required in every mode unless local development explicitly sets `BASTION_ALLOW_E
 | `BASTION_AUDIT_CHECKPOINT_TOKEN` | Bearer token sent to the checkpoint endpoint (`Authorization: Bearer …`) |
 | `BASTION_REDIS_URL` | Optional `redis://` / `rediss://` URL; switches rate limiting to Redis |
 | `BASTION_PYTHON_TRANSFORM_ENABLED` | `true` to register the `python-transform` executor (off by default) |
-| `BASTION_PYTHON_BIN` | Interpreter used by the sandbox (`python3` by default; must exist in the image) |
+| `BASTION_PYTHON_BIN` | Interpreter used by the local subprocess sandbox (`python3` by default; used only when `BASTION_PYTHON_ALLOW_LOCAL=true`) |
+| `BASTION_PYTHON_SIDECAR_URL` | Base URL of the isolated Python sidecar worker (`deploy/python-sidecar`); preferred way to run `python-transform` in production |
+| `BASTION_PYTHON_SIDECAR_TOKEN` | Optional bearer token sent to the Python sidecar (`Authorization: Bearer …`) |
+| `BASTION_PYTHON_ALLOW_LOCAL` | `true` to permit the in-container Python subprocess fallback when `BASTION_PYTHON_SIDECAR_URL` is unset (off by default; fails closed) |
 | `BASTION_OIDC_JWKS_URL` | JWKS endpoint used to validate OIDC tokens |
 | `BASTION_OIDC_ISSUER` | Expected OIDC issuer |
 | `BASTION_OIDC_AUDIENCE` | Expected OIDC audience |
@@ -190,11 +193,15 @@ override file.
   the same JSON to an external sink — the sink must store anchors append-only,
   since a rewritable sink defeats the purpose. Checkpoint delivery failures do
   not affect serving; the next daily tick retries.
-- **Python transforms**: require `BASTION_PYTHON_TRANSFORM_ENABLED=true` and a
-  `python3` interpreter in the image (`deploy/Dockerfile` does not include
-  one). The sandbox runs a separate process with a hard timeout, an 8 MB
-  output cap, and Unix rlimits; it is defence in depth, so run it in a
-  container without network access and with a read-only root filesystem.
+- **Transforms**: `starlark-transform` is built into the binary with zero IO,
+  step limits, and timeouts (recommended for row reshaping). `python-transform`
+  prefers an isolated HTTP sidecar via `BASTION_PYTHON_SIDECAR_URL`
+  (`deploy/python-sidecar`, optionally authenticated with
+  `BASTION_PYTHON_SIDECAR_TOKEN`). Setting `BASTION_PYTHON_TRANSFORM_ENABLED=true`
+  without `BASTION_PYTHON_SIDECAR_URL` fails closed unless
+  `BASTION_PYTHON_ALLOW_LOCAL=true` explicitly opts into the local subprocess
+  fallback (`BASTION_PYTHON_BIN`). The local sandbox runs a separate process
+  with a hard timeout, an 8 MB output cap, and Unix rlimits as defence in depth.
 - **CLI Diagnostics**:
   ```bash
   bastionsql doctor

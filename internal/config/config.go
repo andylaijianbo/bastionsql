@@ -39,7 +39,8 @@ type Config struct {
 	AuditCheckpointURL, AuditCheckpointToken                        string
 	RedisURL                                                        string
 	PythonBin                                                       string
-	PythonTransformEnabled                                          bool
+	PythonSidecarURL, PythonSidecarToken                            string
+	PythonTransformEnabled, PythonAllowLocal                        bool
 	OIDCJWKSURL, OIDCIssuer, OIDCAudience                           string
 	OIDCDeptClaim, OIDCRegionClaim                                  string
 	OIDCClientID, OIDCClientSecret                                  string
@@ -94,7 +95,10 @@ func LoadFromEnv() Config {
 		AuditCheckpointToken:    os.Getenv("BASTION_AUDIT_CHECKPOINT_TOKEN"),
 		RedisURL:                os.Getenv("BASTION_REDIS_URL"),
 		PythonBin:               os.Getenv("BASTION_PYTHON_BIN"),
+		PythonSidecarURL:        os.Getenv("BASTION_PYTHON_SIDECAR_URL"),
+		PythonSidecarToken:      os.Getenv("BASTION_PYTHON_SIDECAR_TOKEN"),
 		PythonTransformEnabled:  envBool("BASTION_PYTHON_TRANSFORM_ENABLED"),
+		PythonAllowLocal:        envBool("BASTION_PYTHON_ALLOW_LOCAL"),
 		OIDCJWKSURL:             os.Getenv("BASTION_OIDC_JWKS_URL"), OIDCIssuer: os.Getenv("BASTION_OIDC_ISSUER"), OIDCAudience: os.Getenv("BASTION_OIDC_AUDIENCE"),
 		OIDCDeptClaim: firstEnv("BASTION_OIDC_DEPT_CLAIM", "department"), OIDCRegionClaim: firstEnv("BASTION_OIDC_REGION_CLAIM", "region"),
 		OIDCClientID: os.Getenv("BASTION_OIDC_CLIENT_ID"), OIDCClientSecret: os.Getenv("BASTION_OIDC_CLIENT_SECRET"),
