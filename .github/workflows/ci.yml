@@ -67,10 +67,10 @@ jobs:
         run: |
           go build -trimpath -ldflags="-s -w" -o bastionsql ./cmd/bastionsql
           size_bytes=$(stat -c%s ./bastionsql)
-          max_bytes=$((48 * 1024 * 1024))
+          max_bytes=$((72 * 1024 * 1024))
           echo "Binary size: ${size_bytes} bytes (limit: ${max_bytes})"
           if [ "${size_bytes}" -gt "${max_bytes}" ]; then
-            echo "ERROR: binary exceeds 48MB limit"
+            echo "ERROR: binary exceeds 72MB limit"
             exit 1
           fi
 

@@ -117,7 +117,7 @@ curl -s "http://127.0.0.1:4174/svc/commerce/orders?env=prod&status=paid" \
 
 ## 核心特性
 
-- **真单静态二进制**：零 CGO（精简构建产物约 `43–48 MB`），通过 `//go:embed` 编译打包 React 19 UI（零 sourcemap）、数据库迁移 SQL、`approval-policy.yaml` 与 ADR-0031。
+- **真单静态二进制**：零 CGO（精简构建产物约 `65 MB`），通过 `//go:embed` 编译打包 React 19 UI（零 sourcemap）、数据库迁移 SQL、`approval-policy.yaml` 与 ADR-0031。
 - **SQL AST 安全防火墙**：`:param` 词法扫描 + 有界 `wasilibs/go-pgquery` WASM 解析池 + `tidb/pkg/parser` + ClickHouse 语法解析器 + 1024 LRU 缓存；严格拦截多语句、`FOR UPDATE` 锁表、`SELECT ... INTO`、写 CTE 与副作用函数（`pg_sleep`、`LOAD_FILE`）。ClickHouse 消费端 SQL 另拒绝 `system` 库、表函数（仅允许有界 `numbers`/`zeros`/`ones`）、`SETTINGS` 与 `FORMAT`；Trino 拒绝 `system.*` 表。写入支持 PostgreSQL、MySQL/MariaDB/TiDB 与 SQLite；StarRocks、Doris、ClickHouse、Trino 当前只读。
 - **控制面与数据面严格隔离**：
   - 控制面（`/api/v1/*`、`/mcp-author`）仅接受人类登录 Cookie+CSRF 或 `bsql_a_*` 令牌，拒绝 `bsql_c_*`。
@@ -138,7 +138,7 @@ curl -s "http://127.0.0.1:4174/svc/commerce/orders?env=prod&status=paid" \
 | **SQL-to-API + MCP 双面同源** | 单一 `CapabilityIR` 同时编译 HTTP + OpenAPI 3.1 + MCP | 仅 HTTP 代理与路由 | 仅 REST / GraphQL | 仅裸 SQL 工具调用 |
 | **SQL AST 防火墙（零 CGO）** | 内置 PG WASM + MySQL 解析器（缓存命中 `~235 ns`） | 无 | 仅表结构反射 | 多数允许 LLM 自由拼接 SQL |
 | **职责分离与风控审批流** | 原生 ADR-0031 风险策略 + 互斥编辑锁 + 接入审批队列 | 依赖外部 CI/CD 插件 | 无 | 无 |
-| **交付与运维形态** | 单一静态二进制（`~43–48 MB`），内嵌零配置 SQLite | Nginx/LuaJIT + etcd/PG + 复杂插件生态 | 需外部 PG 配合 | 需 Node/Python 运行时 |
+| **交付与运维形态** | 单一静态二进制（`~65 MB`），内嵌零配置 SQLite | Nginx/LuaJIT + etcd/PG + 复杂插件生态 | 需外部 PG 配合 | 需 Node/Python 运行时 |
 
 **明确取舍（刻意不做的功能，以保持轻量化与安全边界）：**
 - **不做通用 L4/L7 流量代理与通用 WAF 插件市场**：聚焦受控数据库能力、受控 HTTP 上游与 AI Agent MCP 工具；如需边缘 WAF 或复杂流量染色，可在前置接入 Envoy/Nginx。
