@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Dependencies are refreshed: i18next 27 with react-i18next 18, lucide-react
+  1.x, libopenapi 0.46, jsdom 31.3, Playwright 1.66 and the GitHub Actions
+  toolchain at v7. Dependabot now groups minor and patch updates per ecosystem
+  so routine bumps arrive as one pull request.
+- Catalog header selects (application, environment, version) can no longer
+  widen the page on narrow viewports; long application names wrap instead of
+  forcing horizontal scrolling.
 - Data sources add SQL Server (`go-mssqldb`) and Oracle (`go-ora`) as read-only
   connectors; Hive is documented as reached through Trino. The dialect layer
   now distinguishes SQL Server/Oracle quoting and placeholder styles.

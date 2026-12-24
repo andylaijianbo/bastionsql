@@ -10,7 +10,7 @@ require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/microsoft/go-mssqldb v1.12.0
-	github.com/pb33f/libopenapi v0.45.2
+	github.com/pb33f/libopenapi v0.46.0
 	github.com/pganalyze/pg_query_go/v6 v6.2.5
 	github.com/pingcap/tidb/pkg/parser v0.0.0-20261204192017-86e528b330bf
 	github.com/redis/go-redis/v9 v9.24.1

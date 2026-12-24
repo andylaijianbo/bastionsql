@@ -241,8 +241,8 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
           title={t("catalog.title")}
           actions={
             <>
-              {canReadAccess && <label className="inline-flex min-w-0 max-w-full items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">{t("apps.application")}
-                <select className={selectCls} value={reqConsumer} onChange={(e) => onAppChange(e.target.value)} disabled={!applications.length}>
+              {canReadAccess && <label className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">{t("apps.application")}
+                <select className={`${selectCls} max-w-full`} value={reqConsumer} onChange={(e) => onAppChange(e.target.value)} disabled={!applications.length}>
                   {!application && <option value="">{t(appsQ.isLoading ? "common.loading" : applications.length ? "apps.application" : "apps.empty")}</option>}
                   {applications.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.id})</option>)}
                 </select>
@@ -292,8 +292,8 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
           </div>
   
           <div className="min-w-0 space-y-5">
-            {onVersionChange && (active || version) && <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">{t("directory.version")}
-              <select className={selectCls} value={version} onChange={(e) => onVersionChange(e.target.value || undefined)}>
+            {onVersionChange && (active || version) && <label className="inline-flex max-w-full flex-wrap items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">{t("directory.version")}
+              <select className={`${selectCls} max-w-full`} value={version} onChange={(e) => onVersionChange(e.target.value || undefined)}>
                 <option value="">{t("directory.current")}</option>
                 {[...new Set([...(versionsQ.data?.versions || []).map(String), ...(version ? [version] : [])])].map((v) => <option key={v} value={v}>v{v}</option>)}
               </select>

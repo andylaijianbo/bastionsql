@@ -12,9 +12,9 @@ export default function EnvironmentSelect({ value, onChange }: {
 }) {
   const { t } = useTranslation();
   return (
-    <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
+    <label className="inline-flex max-w-full items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
       {t("common.environment")}
-      <select value={value} onChange={(e) => onChange(e.target.value as ReleaseEnvironment)} className={selectCls}>
+      <select value={value} onChange={(e) => onChange(e.target.value as ReleaseEnvironment)} className={`${selectCls} max-w-full`}>
         <EnvironmentOptions />
       </select>
     </label>
