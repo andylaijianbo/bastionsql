@@ -38,7 +38,7 @@ jobs:
           node --test sdk/typescript/bastionsql.test.ts
           python3 -m unittest discover -s sdk/python -p "test_*.py" -v
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -163,7 +163,7 @@ jobs:
           npm --prefix web ci
           npm --prefix web run build
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -194,7 +194,7 @@ jobs:
             web/package-lock.json
             tests/e2e-go/package-lock.json
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -224,7 +224,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -325,7 +325,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
