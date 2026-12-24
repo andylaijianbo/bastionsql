@@ -14,7 +14,7 @@ jobs:
     name: Build (CGO_ENABLED=0) & Empty-Dir Standalone Smoke
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
@@ -150,7 +150,7 @@ jobs:
       BASTION_TEST_PG_URL: postgres://bastionsql:bastionsql@127.0.0.1:5432/bastionsql?sslmode=disable
       BASTION_TEST_MYSQL_URL: mysql://bastionsql:bastionsql@127.0.0.1:3306/bastionsql?parseTime=true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
@@ -184,7 +184,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
@@ -222,7 +222,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v7
         with:
@@ -245,7 +245,7 @@ jobs:
     name: Distroless Container Build & Healthcheck Smoke
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build distroless image
         run: docker build -f deploy/Dockerfile -t bastionsql:ci-smoke .
@@ -323,7 +323,7 @@ jobs:
       BASTION_IT_VAULT_TOKEN: bastion-dev-token
       BASTION_IT_VAULT_TRANSIT_KEY: bastion-master
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v7
         with:
