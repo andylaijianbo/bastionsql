@@ -137,9 +137,11 @@ type WorkbenchStore interface {
 	CommitRollback(context.Context, ReleaseRecord, int) error
 	InvocationTrends(context.Context, time.Time, time.Time, string, string, string) (*InvocationTrends, error)
 	ConsumerUsage(context.Context, time.Time, time.Time, string) ([]ConsumerUsageRow, error)
-	LastBindingActivity(context.Context, string) (map[string]time.Time, error)
+	ConsumerUsageSummary(context.Context, time.Time, time.Time, string) ([]ConsumerUsageRow, error)
+	LastBindingActivity(context.Context, string, time.Time) (map[string]time.Time, error)
 	LatestGrantReviews(context.Context, string) (map[string]GrantReview, error)
 	SaveGrantReviews(context.Context, []GrantReview, []GrantNotice) error
 	CreateGrantNotice(context.Context, GrantNotice) (bool, error)
 	GrantNotices(context.Context, string, string) ([]GrantNotice, error)
+	GrantNoticesByConsumers(context.Context, []string, string) (map[string][]GrantNotice, error)
 }

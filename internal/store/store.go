@@ -467,15 +467,24 @@ type SessionRecord struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-type Store interface {
-	WorkbenchStore
+type LifecycleStore interface {
 	Dialect() string
 	Ping(ctx context.Context) error
 	Close() error
-	// MutationSeq advances on every committed change and DataMutationSeq on
-	// changes that affect the data plane; caches compare them to invalidate.
+	// MutationSeq advances on every committed change, DataMutationSeq on
+	// changes that affect the data plane, and the domain counters advance only
+	// when their respective caches must reload.
 	MutationSeq() uint64
 	DataMutationSeq() uint64
+	CatalogMutationSeq() uint64
+	AccessMutationSeq() uint64
+	DatasourceMutationSeq() uint64
+	WebhookMutationSeq() uint64
+	RoleMutationSeq() uint64
+	EventBus() EventBus
+}
+
+type CatalogStore interface {
 	UpsertDatasource(ctx context.Context, rec DatasourceRecord, conn DatasourceConnection) error
 	GetDatasource(ctx context.Context, id string) (*DatasourceRecord, *DatasourceConnection, error)
 	ListDatasources(ctx context.Context) ([]DatasourceRecord, error)
@@ -491,6 +500,16 @@ type Store interface {
 	ListActiveReleases(ctx context.Context) ([]ReleaseRecord, error)
 	ListReleases(ctx context.Context, apiID, env string) ([]ReleaseRecord, error)
 	GetReleaseVersion(ctx context.Context, apiID, env string, releaseNo int) (*ReleaseRecord, error)
+	AcquireEditLock(ctx context.Context, apiID, holderID, holderName string, ttl time.Duration) (*EditLockRecord, error)
+	GetEditLock(ctx context.Context, apiID string) (*EditLockRecord, error)
+	ReleaseEditLock(ctx context.Context, apiID, holderID string, force bool) error
+	UpsertComponent(ctx context.Context, c ComponentRecord) error
+	GetComponent(ctx context.Context, id string) (*ComponentRecord, error)
+	ListComponents(ctx context.Context, kind string) ([]ComponentRecord, error)
+	DeleteComponent(ctx context.Context, id string) error
+}
+
+type GovernanceStore interface {
 	// CreateCandidate stores the candidate and its AuditCandidateProposed
 	// event, with details as metadata, in one transaction.
 	CreateCandidate(ctx context.Context, cand CandidateRecord, details map[string]any) error
@@ -499,9 +518,25 @@ type Store interface {
 	UpdateCandidateState(ctx context.Context, id, state string, riskJSON json.RawMessage) error
 	ReviewCandidate(ctx context.Context, approval ApprovalRecord, required int) (string, error)
 	ListApprovals(ctx context.Context, candidateID string) ([]ApprovalRecord, error)
-	AcquireEditLock(ctx context.Context, apiID, holderID, holderName string, ttl time.Duration) (*EditLockRecord, error)
-	GetEditLock(ctx context.Context, apiID string) (*EditLockRecord, error)
-	ReleaseEditLock(ctx context.Context, apiID, holderID string, force bool) error
+	UpsertBinding(ctx context.Context, b AccessBindingRecord) error
+	GetBinding(ctx context.Context, consumerID, apiID, env string) (*AccessBindingRecord, error)
+	ListBindings(ctx context.Context, filter BindingFilter) ([]AccessBindingRecord, error)
+	RevokeBinding(ctx context.Context, id, actor string) error
+	CreateAccessRequest(ctx context.Context, req AccessRequestRecord) error
+	GetAccessRequest(ctx context.Context, id string) (*AccessRequestRecord, error)
+	ListAccessRequests(ctx context.Context, state string) ([]AccessRequestRecord, error)
+	DecideAccessRequest(ctx context.Context, id, state, reviewer, comment string) (*AccessRequestRecord, *AccessBindingRecord, error)
+	CreateWriteTicket(ctx context.Context, ticket WriteTicketRecord) error
+	GetWriteTicket(ctx context.Context, id string) (*WriteTicketRecord, error)
+	ListWriteTickets(ctx context.Context, filter WriteTicketFilter) ([]WriteTicketRecord, error)
+	ApproveWriteTicket(ctx context.Context, id, approverID string, expiresAt time.Time, allowSelfApproval bool) error
+	RevokeWriteTicket(ctx context.Context, id string) error
+	ConsumeWriteTicket(ctx context.Context, id string) error
+	ClaimAlertDedup(ctx context.Context, key string, expiresAt time.Time) (bool, error)
+	PruneWriteIdempotency(ctx context.Context, before time.Time) (int64, error)
+}
+
+type ConsumerStore interface {
 	UpsertConsumer(ctx context.Context, c ConsumerRecord) error
 	GetConsumer(ctx context.Context, id string) (*ConsumerRecord, error)
 	ListConsumers(ctx context.Context) ([]ConsumerRecord, error)
@@ -513,17 +548,16 @@ type Store interface {
 	// AuthenticateConsumerCredential resolves an active credential hash to its
 	// consumer and the credential's expiry.
 	AuthenticateConsumerCredential(ctx context.Context, secretHash string) (*ConsumerRecord, *time.Time, error)
+}
+
+type IAMStore interface {
 	UpsertAccount(ctx context.Context, acc AccountRecord) error
 	GetAccount(ctx context.Context, id string) (*AccountRecord, error)
+	GetAccountByNameFold(ctx context.Context, name string) (*AccountRecord, error)
 	GetAccountByExternalID(ctx context.Context, externalID string) (*AccountRecord, error)
+	ListAccountsByIDs(ctx context.Context, ids []string) (map[string]AccountRecord, error)
 	CountActivePlatformAdmins(ctx context.Context) (int, error)
 	ListAccounts(ctx context.Context) ([]AccountRecord, error)
-	UpsertSCIMGroup(ctx context.Context, rec SCIMGroupRecord) error
-	GetSCIMGroup(ctx context.Context, id string) (*SCIMGroupRecord, error)
-	ListSCIMGroups(ctx context.Context) ([]SCIMGroupRecord, error)
-	DeleteSCIMGroup(ctx context.Context, id string) error
-	ReplaceSCIMGroupMembers(ctx context.Context, groupID string, memberIDs []string) error
-	ListAccountSCIMGroups(ctx context.Context, accountID string) ([]SCIMGroupRecord, error)
 	CreateAuthorToken(ctx context.Context, tok AuthorTokenRecord) error
 	ListAuthorTokens(ctx context.Context, accountID string) ([]AuthorTokenRecord, error)
 	RevokeAuthorToken(ctx context.Context, id, actor string) error
@@ -531,48 +565,44 @@ type Store interface {
 	CreateSession(ctx context.Context, sess SessionRecord) error
 	GetSession(ctx context.Context, id string) (*SessionRecord, error)
 	DeleteSession(ctx context.Context, id string) error
-	UpsertBinding(ctx context.Context, b AccessBindingRecord) error
-	GetBinding(ctx context.Context, consumerID, apiID, env string) (*AccessBindingRecord, error)
-	ListBindings(ctx context.Context, filter BindingFilter) ([]AccessBindingRecord, error)
-	RevokeBinding(ctx context.Context, id, actor string) error
 	UpsertRole(ctx context.Context, r RoleRecord) error
 	ListRoles(ctx context.Context) ([]RoleRecord, error)
 	DeleteRole(ctx context.Context, id string) error
-	UpsertComponent(ctx context.Context, c ComponentRecord) error
-	GetComponent(ctx context.Context, id string) (*ComponentRecord, error)
-	ListComponents(ctx context.Context, kind string) ([]ComponentRecord, error)
-	DeleteComponent(ctx context.Context, id string) error
+	RevokeAccountAccess(ctx context.Context, accountID, actorID string, at time.Time) error
+}
+
+type SCIMStore interface {
+	UpsertSCIMGroup(ctx context.Context, rec SCIMGroupRecord) error
+	GetSCIMGroup(ctx context.Context, id string) (*SCIMGroupRecord, error)
+	GetSCIMGroupByDisplayName(ctx context.Context, name string) (*SCIMGroupRecord, error)
+	ListSCIMGroups(ctx context.Context) ([]SCIMGroupRecord, error)
+	DeleteSCIMGroup(ctx context.Context, id string) error
+	ReplaceSCIMGroupMembers(ctx context.Context, groupID string, memberIDs []string) error
+	ListAccountSCIMGroups(ctx context.Context, accountID string) ([]SCIMGroupRecord, error)
+	ListAccountSCIMGroupRefs(ctx context.Context, accountIDs []string) (map[string][]SCIMGroupRecord, error)
+}
+
+type WebhookStore interface {
 	UpsertWebhook(ctx context.Context, w WebhookRecord) error
 	GetWebhook(ctx context.Context, id string) (*WebhookRecord, error)
 	ListWebhooks(ctx context.Context) ([]WebhookRecord, error)
+	ListEnabledWebhooksWithSecrets(ctx context.Context) ([]WebhookRecord, error)
 	DeleteWebhook(ctx context.Context, id string) error
-
 	// Webhook deliveries are claimed with a lease so that replicas receiving
 	// the same domain event deliver it exactly once per hook.
 	ClaimWebhookDelivery(ctx context.Context, rec WebhookDeliveryRecord, now, leaseUntil time.Time) (bool, error)
 	CompleteWebhookDelivery(ctx context.Context, deliveryKey, owner, status string, now time.Time) error
 	PruneWebhookDeliveries(ctx context.Context, before time.Time) (int, error)
-
-	// Alert deduplication keys survive restarts and prevent duplicate anomaly
-	// alerts across replicas within their TTL window.
-	ClaimAlertDedup(ctx context.Context, key string, expiresAt time.Time) (bool, error)
-
 	// Durable webhook outbox persists domain events before async delivery so
 	// queue spikes, restarts, and replica failovers never drop events.
 	EnqueueWebhookOutbox(ctx context.Context, rec WebhookOutboxRecord) error
 	ClaimWebhookOutbox(ctx context.Context, owner string, now, leaseUntil time.Time, limit int) ([]WebhookOutboxRecord, error)
 	CompleteWebhookOutbox(ctx context.Context, id, owner string, now time.Time) error
 	RescheduleWebhookOutbox(ctx context.Context, id, owner string, attempts int, nextAttemptAt time.Time, failed bool, now time.Time) error
-	CreateAccessRequest(ctx context.Context, req AccessRequestRecord) error
-	GetAccessRequest(ctx context.Context, id string) (*AccessRequestRecord, error)
-	ListAccessRequests(ctx context.Context, state string) ([]AccessRequestRecord, error)
-	DecideAccessRequest(ctx context.Context, id, state, reviewer, comment string) (*AccessRequestRecord, *AccessBindingRecord, error)
-	CreateWriteTicket(ctx context.Context, ticket WriteTicketRecord) error
-	GetWriteTicket(ctx context.Context, id string) (*WriteTicketRecord, error)
-	ListWriteTickets(ctx context.Context, filter WriteTicketFilter) ([]WriteTicketRecord, error)
-	ApproveWriteTicket(ctx context.Context, id, approverID string, expiresAt time.Time, allowSelfApproval bool) error
-	RevokeWriteTicket(ctx context.Context, id string) error
-	ConsumeWriteTicket(ctx context.Context, id string) error
+	PruneWebhookOutbox(ctx context.Context, before time.Time) (int64, error)
+}
+
+type InvocationStore interface {
 	RecordInvocation(ctx context.Context, inv InvocationRecord) error
 	RecordInvocationsBatch(ctx context.Context, batch []InvocationRecord) error
 	ListInvocations(ctx context.Context, apiID string, limit int) ([]InvocationRecord, error)
@@ -581,7 +611,9 @@ type Store interface {
 	// PurgeInvocations deletes at most batch invocation rows older than before
 	// and returns the number removed. Audit events are retained separately.
 	PurgeInvocations(ctx context.Context, before time.Time, batch int) (int, error)
+}
 
+type AuthStateStore interface {
 	// Device authorization codes are stored in the metadata store so the flow
 	// survives restarts and works across replicas. Tokens are sealed at rest.
 	CreateDeviceCode(ctx context.Context, rec DeviceCodeRecord) error
@@ -590,8 +622,7 @@ type Store interface {
 	FindPendingDeviceCode(ctx context.Context, userCode string, now time.Time) (*DeviceCodeRecord, error)
 	ResolveDeviceCode(ctx context.Context, userCode, status, accountID, token string, now time.Time) (bool, error)
 	ConsumeDeviceCode(ctx context.Context, deviceCode string, now time.Time) (*DeviceCodeRecord, error)
-
-	// Durable OAuth/OIDC runtime state and 3-plane account revocation.
+	// Durable OAuth/OIDC runtime state.
 	PutOAuthClient(ctx context.Context, rec OAuthClientRecord, maxClients int) error
 	GetOAuthClient(ctx context.Context, clientID string, now time.Time) (*OAuthClientRecord, error)
 	PutOAuthCode(ctx context.Context, rec OAuthCodeRecord) error
@@ -601,7 +632,9 @@ type Store interface {
 	PutOIDCState(ctx context.Context, rec OIDCStateRecord) error
 	ConsumeOIDCState(ctx context.Context, stateHash string, now time.Time) (*OIDCStateRecord, error)
 	PurgeExpiredAuthState(ctx context.Context, now time.Time) error
-	RevokeAccountAccess(ctx context.Context, accountID, actorID string, at time.Time) error
+}
+
+type AuditStore interface {
 	// SignBundle and VerifyBundle authenticate portable snapshots with a
 	// domain-separated HMAC derived from the store audit HMAC key.
 	SignBundle(ctx context.Context, payload []byte) (string, error)
@@ -613,5 +646,18 @@ type Store interface {
 	VerifyAuditChain(ctx context.Context) error
 	// VerifyAuditChainFast verifies from the latest trusted checkpoint.
 	VerifyAuditChainFast(ctx context.Context) error
-	EventBus() EventBus
+}
+
+type Store interface {
+	LifecycleStore
+	CatalogStore
+	GovernanceStore
+	ConsumerStore
+	IAMStore
+	SCIMStore
+	WebhookStore
+	InvocationStore
+	AuthStateStore
+	AuditStore
+	WorkbenchStore
 }

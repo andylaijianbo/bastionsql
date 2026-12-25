@@ -115,7 +115,16 @@ func (d *WebhookDispatcher) SetBaseURL(baseURL string) {
 	if d == nil {
 		return
 	}
+	d.hookMu.Lock()
 	d.baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	d.hookMu.Unlock()
+}
+
+func (d *WebhookDispatcher) getBaseURL() string {
+	d.hookMu.RLock()
+	u := d.baseURL
+	d.hookMu.RUnlock()
+	return u
 }
 
 // DroppedEvents counts local queue overflows before per-hook delivery begins.
@@ -253,7 +262,7 @@ func (d *WebhookDispatcher) drainOutbox() {
 	for !d.closed.Load() {
 		now := time.Now().UTC()
 		claimCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		rows, err := d.store.ClaimWebhookOutbox(claimCtx, d.owner, now, now.Add(webhookLeaseTTL), 1)
+		rows, err := d.store.ClaimWebhookOutbox(claimCtx, d.owner, now, now.Add(webhookLeaseTTL), 10)
 		cancel()
 		if err != nil {
 			if !d.closed.Load() {
@@ -264,7 +273,9 @@ func (d *WebhookDispatcher) drainOutbox() {
 		if len(rows) == 0 {
 			return
 		}
-		d.processOutboxRecord(rows[0])
+		for _, rec := range rows {
+			d.processOutboxRecord(rec)
+		}
 	}
 }
 
@@ -316,7 +327,7 @@ func (d *WebhookDispatcher) InvalidateCache() {
 	d.hookMu.Unlock()
 }
 
-func (d *WebhookDispatcher) storeSeq() uint64 { return d.store.MutationSeq() }
+func (d *WebhookDispatcher) storeSeq() uint64 { return d.store.WebhookMutationSeq() }
 
 func (d *WebhookDispatcher) loadEnabledHooks(ctx context.Context, forceRefresh bool) ([]store.WebhookRecord, error) {
 	seq, now := d.storeSeq(), time.Now()
@@ -330,18 +341,9 @@ func (d *WebhookDispatcher) loadEnabledHooks(ctx context.Context, forceRefresh b
 		d.hookMu.RUnlock()
 	}
 
-	list, err := d.store.ListWebhooks(ctx)
+	resolved, err := d.store.ListEnabledWebhooksWithSecrets(ctx)
 	if err != nil {
 		return nil, err
-	}
-	var resolved []store.WebhookRecord
-	for _, hk := range list {
-		if !hk.Enabled {
-			continue
-		}
-		if full, gErr := d.store.GetWebhook(ctx, hk.ID); gErr == nil && full != nil && full.Enabled {
-			resolved = append(resolved, *full)
-		}
 	}
 	d.hookMu.Lock()
 	d.hooks = resolved
@@ -373,7 +375,7 @@ func (d *WebhookDispatcher) dispatchEvent(ctx context.Context, ev store.DomainEv
 		if !hk.Enabled || !webhookMatchesEvent(hk.Events, ev.Type) {
 			continue
 		}
-		payload, err := webhookPayload(hk.URL, ev, d.baseURL)
+		payload, err := webhookPayload(hk.URL, ev, d.getBaseURL())
 		if err != nil {
 			continue
 		}
@@ -430,7 +432,7 @@ func (d *WebhookDispatcher) SendTest(ctx context.Context, webhookID string) (int
 		EmittedAt: time.Now().UTC(),
 		Payload:   map[string]any{"webhookId": hk.ID, "name": hk.Name},
 	}
-	payload, err := webhookPayload(hk.URL, ev, d.baseURL)
+	payload, err := webhookPayload(hk.URL, ev, d.getBaseURL())
 	if err != nil {
 		return 0, err
 	}

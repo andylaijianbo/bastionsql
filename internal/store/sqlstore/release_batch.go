@@ -25,11 +25,11 @@ func (s *Store) CreateReleaseBatch(ctx context.Context, b store.ReleaseBatch, it
 			return err
 		}
 		details := map[string]any{"batchId": b.ID, "apiId": c.APIID, "environment": c.Environment, "definitionHash": c.DefinitionHash}
-		if err = s.auditChange(ctx, tx, c.ProposedBy, store.AuditCandidateProposed, "candidate", c.ID, "Batch release candidate proposed", details); err != nil {
+		if err = tx.queueAuditChange(c.ProposedBy, store.AuditCandidateProposed, "candidate", c.ID, "Batch release candidate proposed", details); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return tx.commit(ctx)
 }
 
 func (s *Store) ReleaseBatches(ctx context.Context, id string) ([]store.ReleaseBatch, error) {

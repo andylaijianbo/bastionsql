@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 )
 
 const respCacheShards = 16
@@ -63,11 +65,7 @@ func NewResponseCache(maxEntries int) *ResponseCache {
 }
 
 func cacheShardIndex(key string) int {
-	var h uint32 = 2166136261
-	for i := 0; i < min(len(key), 64); i++ {
-		h = (h ^ uint32(key[i])) * 16777619
-	}
-	return int(h & (respCacheShards - 1))
+	return hash.ShardIndex(key, respCacheShards-1)
 }
 
 func (rc *ResponseCache) Get(key string, now time.Time) (ConsumeResponse, int, bool) {
@@ -100,12 +98,9 @@ func (rc *ResponseCache) Put(key, apiID string, resp ConsumeResponse, ttl time.D
 		return
 	}
 	sh := &rc.shards[cacheShardIndex(key)]
-	capLimit := sh.maxCap
+	perAPI := 0
 	if maxEntriesOverride > 0 {
-		per := max((maxEntriesOverride+respCacheShards-1)/respCacheShards, 4)
-		if per < capLimit {
-			capLimit = per
-		}
+		perAPI = max((maxEntriesOverride+respCacheShards-1)/respCacheShards, 4)
 	}
 	stored := resp
 	stored.RawData = append([]byte(nil), resp.RawData...)
@@ -120,7 +115,25 @@ func (rc *ResponseCache) Put(key, apiID string, resp ConsumeResponse, ttl time.D
 		sh.lru.MoveToFront(el)
 		return
 	}
-	for sh.lru.Len() >= capLimit {
+	if perAPI > 0 {
+		apiCount := 0
+		for _, el := range sh.entries {
+			if el.Value.(*respCacheItem).apiID == apiID {
+				apiCount++
+			}
+		}
+		for el := sh.lru.Back(); el != nil && apiCount >= perAPI; {
+			prev := el.Prev()
+			old := el.Value.(*respCacheItem)
+			if old.apiID == apiID {
+				sh.lru.Remove(el)
+				delete(sh.entries, old.key)
+				apiCount--
+			}
+			el = prev
+		}
+	}
+	for sh.lru.Len() >= sh.maxCap {
 		back := sh.lru.Back()
 		if back == nil {
 			break
@@ -191,24 +204,31 @@ func (rc *ResponseCache) DoContext(ctx context.Context, key, apiID string, ttl t
 	sh.inflight[key] = call
 	sh.sfMu.Unlock()
 
-	var resp ConsumeResponse
-	var err error
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("response cache producer panic: %v", r)
+	go func() {
+		var resp ConsumeResponse
+		var err error
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("response cache producer panic: %v", r)
+			}
+			call.resp, call.err = resp, err
+			sh.sfMu.Lock()
+			delete(sh.inflight, key)
+			sh.sfMu.Unlock()
+			close(call.done)
+		}()
+		resp, err = fn()
+		if err == nil {
+			rc.Put(key, apiID, resp, ttl, maxEntries, time.Now().UTC())
 		}
-		call.resp, call.err = resp, err
-		sh.sfMu.Lock()
-		delete(sh.inflight, key)
-		sh.sfMu.Unlock()
-		close(call.done)
 	}()
 
-	resp, err = fn()
-	if err == nil {
-		rc.Put(key, apiID, resp, ttl, maxEntries, time.Now().UTC())
+	select {
+	case <-call.done:
+		return call.resp, false, 0, call.err
+	case <-ctx.Done():
+		return ConsumeResponse{}, false, 0, ctx.Err()
 	}
-	return resp, false, 0, err
 }
 
 func buildResponseCacheKey(apiID, env string, releaseNo int, defHash, paramHash, oboID, oboDept, oboRegion string, explicitFields bool, allowedFields []string, effFields []string, reqFields []string, pageSize, maxBytes int) string {

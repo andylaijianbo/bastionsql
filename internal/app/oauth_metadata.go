@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
 )
@@ -14,16 +13,7 @@ import (
 // the authorization server without reaching the Control Plane first.
 func mountDataPlaneOAuthMetadata(r chi.Router, trustProxy bool, controlBase string) {
 	origin := func(req *http.Request) string {
-		scheme := "http"
-		if req.TLS != nil {
-			scheme = "https"
-		}
-		if trustProxy {
-			if protos := text.SplitCSV(req.Header.Get("X-Forwarded-Proto")); len(protos) > 0 {
-				scheme = protos[0]
-			}
-		}
-		return scheme + "://" + req.Host
+		return httpx.RequestOrigin(req, trustProxy)
 	}
 	authServer := func(req *http.Request) string {
 		if base := strings.TrimRight(strings.TrimSpace(controlBase), "/"); base != "" {

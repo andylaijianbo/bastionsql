@@ -12,8 +12,10 @@ import (
 	"net/smtp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
@@ -29,11 +31,17 @@ type EmailConfig struct {
 // EmailNotifier sends human-readable event emails over SMTP. It reuses the
 // same event patterns as webhooks and never forwards raw event payloads.
 type EmailNotifier struct {
-	cfg    EmailConfig
-	stop   chan struct{}
-	cancel context.CancelFunc
-	done   chan struct{}
-	close  sync.Once
+	cfg     EmailConfig
+	store   store.Store
+	owner   string
+	queue   chan store.DomainEvent
+	dropped atomic.Uint64
+	ctx     context.Context
+	cancel  context.CancelFunc
+	stop    chan struct{}
+	done    chan struct{}
+	wg      sync.WaitGroup
+	close   sync.Once
 }
 
 // NewEmailNotifier starts the notifier, or returns nil when email is not
@@ -49,9 +57,20 @@ func NewEmailNotifier(st store.Store, cfg EmailConfig) *EmailNotifier {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	n := &EmailNotifier{cfg: normalized, stop: make(chan struct{}), cancel: cancel, done: make(chan struct{})}
+	n := &EmailNotifier{
+		cfg:    normalized,
+		store:  st,
+		owner:  ids.New("mail_", 16),
+		queue:  make(chan store.DomainEvent, 64),
+		ctx:    ctx,
+		cancel: cancel,
+		stop:   make(chan struct{}),
+		done:   make(chan struct{}),
+	}
 	if bus := st.EventBus(); bus != nil {
 		if ch, err := bus.Subscribe(ctx); err == nil && ch != nil {
+			n.wg.Add(1)
+			go n.worker()
 			go n.run(ch)
 			return n
 		}
@@ -108,6 +127,7 @@ func (n *EmailNotifier) Close() {
 		n.cancel()
 		close(n.stop)
 		<-n.done
+		n.wg.Wait()
 	})
 }
 
@@ -124,6 +144,23 @@ func (n *EmailNotifier) run(events <-chan store.DomainEvent) {
 			if !webhookMatchesEvent(n.cfg.Events, ev.Type) {
 				continue
 			}
+			select {
+			case n.queue <- ev:
+			default:
+				dropped := n.dropped.Add(1)
+				slog.Warn("Email notification queue full; event dropped", "event", ev.Type, "droppedTotal", dropped)
+			}
+		}
+	}
+}
+
+func (n *EmailNotifier) worker() {
+	defer n.wg.Done()
+	for {
+		select {
+		case <-n.stop:
+			return
+		case ev := <-n.queue:
 			n.send(ev)
 		}
 	}
@@ -131,6 +168,24 @@ func (n *EmailNotifier) run(events <-chan store.DomainEvent) {
 
 func (n *EmailNotifier) send(ev store.DomainEvent) {
 	ev.EnsureID()
+	deliveryKey := "email:" + ev.ID
+	if n.store != nil {
+		now := time.Now().UTC()
+		ok, err := n.store.ClaimWebhookDelivery(n.ctx, store.WebhookDeliveryRecord{
+			DeliveryKey: deliveryKey,
+			WebhookID:   "email",
+			EventID:     ev.ID,
+			EventType:   ev.Type,
+			Owner:       n.owner,
+		}, now, now.Add(webhookLeaseTTL))
+		if err != nil {
+			if n.ctx.Err() != nil {
+				return
+			}
+		} else if !ok {
+			return
+		}
+	}
 	nb := BuildNotification(ev, n.cfg.BaseURL)
 	var body strings.Builder
 	body.WriteString(nb.Title)
@@ -147,12 +202,14 @@ func (n *EmailNotifier) send(ev store.DomainEvent) {
 		body.WriteString("\n")
 	}
 	subject := "[BastionSQL] " + nb.Title
+	outcome := "failed"
 	for attempt := 1; attempt <= 3; attempt++ {
-		if err := sendSMTP(n.cfg, subject, body.String()); err == nil {
-			return
+		if err := sendSMTPContext(n.ctx, n.cfg, subject, body.String()); err == nil {
+			outcome = "delivered"
+			break
 		} else if attempt == 3 {
 			slog.Warn("Email notification delivery failed", "event", ev.Type, "attempts", attempt, "error", err)
-			return
+			break
 		}
 		select {
 		case <-time.After(time.Duration(attempt) * 250 * time.Millisecond):
@@ -160,11 +217,21 @@ func (n *EmailNotifier) send(ev store.DomainEvent) {
 			return
 		}
 	}
+	if n.store != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = n.store.CompleteWebhookDelivery(ctx, deliveryKey, n.owner, outcome, time.Now().UTC())
+		cancel()
+	}
 }
 
 func sendSMTP(cfg EmailConfig, subject, body string) error {
+	return sendSMTPContext(context.Background(), cfg, subject, body)
+}
+
+func sendSMTPContext(ctx context.Context, cfg EmailConfig, subject, body string) error {
 	host, _, _ := net.SplitHostPort(cfg.Addr)
-	conn, err := net.DialTimeout("tcp", cfg.Addr, 10*time.Second)
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", cfg.Addr)
 	if err != nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/governance"
@@ -88,12 +89,17 @@ func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*Seeded
 		{store.AccountRecord{ID: "alice", Name: "Alice Chen", Kind: store.KindHuman, Roles: []string{rbac.RoleAuthor}, Team: "sales", Department: "sales", Region: "cn-east", Status: store.StatusActive, PasswordHash: pwHash}, DemoAliceOBOToken},
 		{store.AccountRecord{ID: "bob", Name: "Bob Miller", Kind: store.KindHuman, Roles: []string{rbac.RoleViewer}, Team: "finance", Department: "finance", Region: "us-west", Status: store.StatusActive, PasswordHash: pwHash}, DemoBobOBOToken},
 	}
+	// Demo tokens follow the same never-permanent rule as issued ones; the demo
+	// store is in-memory and reseeded on every start, so the seed lifetime only
+	// needs to outlive a demo session.
+	now := time.Now().UTC()
+	authorExp, consumerExp := now.Add(30*24*time.Hour), now.Add(90*24*time.Hour)
 	for _, a := range accounts {
 		if err := st.UpsertAccount(ctx, a.rec); err != nil {
 			return fail(err)
 		}
 		if err := st.CreateAuthorToken(ctx, store.AuthorTokenRecord{
-			ID: "atok_" + a.rec.ID, AccountID: a.rec.ID, Name: "demo-" + a.rec.ID, Prefix: authn.KnownToken(a.token).Prefix, TokenHash: authn.KnownToken(a.token).Hash,
+			ID: "atok_" + a.rec.ID, AccountID: a.rec.ID, Name: "demo-" + a.rec.ID, Prefix: authn.KnownToken(a.token).Prefix, TokenHash: authn.KnownToken(a.token).Hash, ExpiresAt: &authorExp,
 		}); err != nil {
 			return fail(err)
 		}
@@ -110,7 +116,7 @@ func Seed(ctx context.Context, st store.Store, gov *governance.Service) (*Seeded
 			return fail(err)
 		}
 		if err := st.CreateConsumerCredential(ctx, store.ConsumerCredentialRecord{
-			ID: "cred_" + c.rec.ID, ConsumerID: c.rec.ID, Name: "demo-key", Prefix: authn.KnownToken(c.tok).Prefix, SecretHash: authn.KnownToken(c.tok).Hash,
+			ID: "cred_" + c.rec.ID, ConsumerID: c.rec.ID, Name: "demo-key", Prefix: authn.KnownToken(c.tok).Prefix, SecretHash: authn.KnownToken(c.tok).Hash, ExpiresAt: &consumerExp,
 		}); err != nil {
 			return fail(err)
 		}

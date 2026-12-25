@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 )
@@ -35,7 +37,7 @@ func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var verifyErr error
-	forceFull := r.URL.Query().Get("full") == "true" || len(items) < 200
+	forceFull := r.URL.Query().Get("full") == "true"
 	if !forceFull {
 		verifyErr = h.store.VerifyAuditChainFast(r.Context())
 	} else {
@@ -59,7 +61,10 @@ func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
-func (h *Handler) handleSSEEvents(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleSSEEvents(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
+	canAdmin := h.hasAnyPerm(r.Context(), actor, rbac.PermIAMManage, rbac.PermAPIApprove)
+	canEdit := canAdmin || h.hasAnyPerm(r.Context(), actor, rbac.PermAPIEdit)
+	canDS := canEdit || h.hasAnyPerm(r.Context(), actor, rbac.PermDatasourceManage)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	ch, err := h.store.EventBus().Subscribe(ctx)
@@ -93,9 +98,28 @@ func (h *Handler) handleSSEEvents(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
+			if !canReceiveSSEEvent(ev.Type, canAdmin, canEdit, canDS) {
+				continue
+			}
 			b, _ := json.Marshal(ev)
 			_, _ = fmt.Fprintf(w, "event: domain\ndata: %s\n\n", b)
 			flush()
 		}
+	}
+}
+
+func canReceiveSSEEvent(evType string, canAdmin, canEdit, canDS bool) bool {
+	switch {
+	case strings.HasPrefix(evType, "account."), strings.HasPrefix(evType, "author_token."),
+		strings.HasPrefix(evType, "role."), strings.HasPrefix(evType, "webhook."),
+		strings.HasPrefix(evType, "scim."):
+		return canAdmin
+	case strings.HasPrefix(evType, "consumer."), strings.HasPrefix(evType, "credential."),
+		strings.HasPrefix(evType, "write_ticket."):
+		return canEdit
+	case strings.HasPrefix(evType, "datasource."):
+		return canDS
+	default:
+		return true
 	}
 }

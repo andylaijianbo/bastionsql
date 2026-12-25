@@ -52,7 +52,7 @@ func (s *Store) RecordInvocationsBatch(ctx context.Context, batch []store.Invoca
 			}
 			args = append(args, inv.ID, nullStr(inv.ConsumerID), nullStr(inv.BindingID), inv.APIID, inv.ReleaseNo, environment.Default(inv.Environment), inv.Channel, inv.Outcome, nullStr(inv.ErrorCode), inv.DurationMs, inv.RowCount, inv.ResponseBytes, inv.AgentSessionID, fj, inv.ParamHash, inv.TraceID, created)
 		}
-		_, err := dbOrTx.ExecContext(ctx, s.q(sb.String()+" ON CONFLICT(id) DO NOTHING"), args...)
+		_, err := dbOrTx.ExecContext(ctx, s.qDynamic(sb.String()+" ON CONFLICT(id) DO NOTHING"), args...)
 		return err
 	}
 
@@ -156,7 +156,7 @@ func (s *Store) PurgeInvocations(ctx context.Context, before time.Time, batch in
 		return 0, err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, s.q(`DELETE FROM invocations WHERE id IN (`+strings.Join(placeholders, ",")+`)`), args...)
+	res, err := tx.ExecContext(ctx, s.qDynamic(`DELETE FROM invocations WHERE id IN (`+strings.Join(placeholders, ",")+`)`), args...)
 	if err != nil {
 		return 0, err
 	}

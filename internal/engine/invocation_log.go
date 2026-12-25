@@ -46,16 +46,19 @@ func (s *ExecutionService) persistGaps() {
 	s.gapMu.Lock()
 	pending := s.pendingGaps
 	s.pendingGaps = nil
-	s.gapMu.Unlock()
 	s.gapErr = nil
+	s.gapMu.Unlock()
 	for env, gap := range pending {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		err := s.store.RecordInvocationGap(ctx, env, gap.first, gap.last)
 		cancel()
 		if err != nil {
 			s.rememberGap(env, gap.first, gap.last)
-			s.gapErr = fmt.Errorf("persist invocation gap for %s (%s to %s): %w", env, gap.first, gap.last, err)
-			slog.Warn("Invocation gap pending", "error", s.gapErr)
+			gapErr := fmt.Errorf("persist invocation gap for %s (%s to %s): %w", env, gap.first, gap.last, err)
+			s.gapMu.Lock()
+			s.gapErr = gapErr
+			s.gapMu.Unlock()
+			slog.Warn("Invocation gap pending", "error", gapErr)
 		}
 	}
 }
@@ -116,7 +119,11 @@ func (s *ExecutionService) Close() error {
 			err = s.catalog.Close()
 		}
 	})
-	return errors.Join(err, s.gapErr)
+	s.workerWG.Wait()
+	s.gapMu.Lock()
+	gapErr := s.gapErr
+	s.gapMu.Unlock()
+	return errors.Join(err, gapErr)
 }
 
 func (s *ExecutionService) runInvocationFlusher() {

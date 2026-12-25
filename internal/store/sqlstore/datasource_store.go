@@ -74,7 +74,23 @@ func (s *Store) ReEncryptAllDatasources(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := `SELECT id, encrypted_connection FROM datasources`
+	now := s.timeArg(time.Now().UTC())
+	nDS, err := s.reEncryptTable(ctx, tx, "datasources", "encrypted_connection", "", now)
+	if err != nil {
+		return 0, err
+	}
+	nWH, err := s.reEncryptTable(ctx, tx, "webhooks", "encrypted_secret", "WHERE encrypted_secret != ''", now)
+	if err != nil {
+		return 0, err
+	}
+	return nDS + nWH, tx.Commit()
+}
+
+func (s *Store) reEncryptTable(ctx context.Context, tx *sql.Tx, table, col, where string, now any) (int, error) {
+	q := `SELECT id, ` + col + ` FROM ` + table
+	if where != "" {
+		q += ` ` + where
+	}
 	if s.dialect.IsPG() {
 		q += ` FOR UPDATE`
 	}
@@ -96,7 +112,7 @@ func (s *Store) ReEncryptAllDatasources(ctx context.Context) (int, error) {
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	now, upd, count := s.timeArg(time.Now().UTC()), s.q(`UPDATE datasources SET encrypted_connection = ?, updated_at = ? WHERE id = ?`), 0
+	upd, count := s.q(`UPDATE `+table+` SET `+col+` = ?, updated_at = ? WHERE id = ?`), 0
 	for _, it := range items {
 		newEnc, changed, err := s.keyRing.ReEncrypt(it.enc)
 		if err != nil {
@@ -109,39 +125,5 @@ func (s *Store) ReEncryptAllDatasources(ctx context.Context) (int, error) {
 			count++
 		}
 	}
-	whQ := `SELECT id, encrypted_secret FROM webhooks WHERE encrypted_secret != ''`
-	if s.dialect.IsPG() {
-		whQ += ` FOR UPDATE`
-	}
-	whRows, err := tx.QueryContext(ctx, whQ)
-	if err != nil {
-		return 0, err
-	}
-	var whItems []item
-	for whRows.Next() {
-		var it item
-		if err := whRows.Scan(&it.id, &it.enc); err != nil {
-			_ = whRows.Close()
-			return 0, err
-		}
-		whItems = append(whItems, it)
-	}
-	_ = whRows.Close()
-	if err := whRows.Err(); err != nil {
-		return 0, err
-	}
-	whUpd := s.q(`UPDATE webhooks SET encrypted_secret = ?, updated_at = ? WHERE id = ?`)
-	for _, it := range whItems {
-		newEnc, changed, err := s.keyRing.ReEncrypt(it.enc)
-		if err != nil {
-			return 0, err
-		}
-		if changed {
-			if _, err := tx.ExecContext(ctx, whUpd, newEnc, now, it.id); err != nil {
-				return 0, err
-			}
-			count++
-		}
-	}
-	return count, tx.Commit()
+	return count, nil
 }

@@ -1,10 +1,12 @@
+import { lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import WorkflowEditor from "./WorkflowEditor";
 import type { APIDefinitionPayload, ReleaseEnvironment } from "../../api/client";
-import SqlEditor from "../../components/SqlEditor";
 import { Badge, Panel, inputCls, selectCls } from "../../components/ui";
 import type { ThemeMode } from "../../theme";
 import type { DraftUpdater } from "./types";
+
+const SqlEditor = lazy(() => import("../../components/SqlEditor"));
 
 export interface SqlPanelProps {
   draftDef: APIDefinitionPayload;
@@ -61,7 +63,9 @@ export function SqlPanel({
             </label>
           </div>
         ) : (
-          <SqlEditor value={draftDef.sql || ""} onChange={onSqlChange} dialect={dialect} theme={theme} />
+          <Suspense fallback={<div className="h-[220px] animate-pulse rounded-lg border border-border bg-muted/40" />}>
+            <SqlEditor value={draftDef.sql || ""} onChange={onSqlChange} dialect={dialect} theme={theme} />
+          </Suspense>
         )}
         {draftDef.api.kind === "python-transform" && draftDef.api.python && (
           <label className="block text-xs">Python

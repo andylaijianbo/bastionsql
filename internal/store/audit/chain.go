@@ -29,9 +29,6 @@ type Event struct {
 }
 
 func ComputeEventHash(ev Event, hmacKey []byte) (string, error) {
-	if len(hmacKey) == 0 {
-		return "", fmt.Errorf("audit hmac key is required")
-	}
 	var metaObj any = map[string]any{}
 	if ev.MetadataJSON != "" {
 		dec := json.NewDecoder(bytes.NewBufferString(ev.MetadataJSON))
@@ -39,6 +36,15 @@ func ComputeEventHash(ev Event, hmacKey []byte) (string, error) {
 		if dec.Decode(&metaObj) != nil {
 			metaObj = ev.MetadataJSON
 		}
+	}
+	return ComputeEventHashWithMeta(ev, metaObj, hmacKey)
+}
+
+// ComputeEventHashWithMeta computes the HMAC-SHA256 hash using an already-decoded
+// metadata value, avoiding a redundant JSON round-trip on the write path.
+func ComputeEventHashWithMeta(ev Event, metaObj any, hmacKey []byte) (string, error) {
+	if len(hmacKey) == 0 {
+		return "", fmt.Errorf("audit hmac key is required")
 	}
 	createdAt := ev.CreatedAt
 	if ts, err := time.Parse(time.RFC3339Nano, createdAt); err == nil {

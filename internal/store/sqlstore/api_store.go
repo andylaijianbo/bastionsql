@@ -165,10 +165,10 @@ func (s *Store) CreateCandidate(ctx context.Context, c store.CandidateRecord, de
 	if err = s.insertCandidate(ctx, tx, c); err != nil {
 		return err
 	}
-	if err = s.auditChange(ctx, tx, c.ProposedBy, store.AuditCandidateProposed, "candidate", c.ID, "Release candidate proposed", details); err != nil {
+	if err = tx.queueAuditChange(c.ProposedBy, store.AuditCandidateProposed, "candidate", c.ID, "Release candidate proposed", details); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return tx.commit(ctx)
 }
 
 type sqlWriter interface {
@@ -268,10 +268,10 @@ func (s *Store) ReviewCandidate(ctx context.Context, a store.ApprovalRecord, req
 	}
 	action := store.AuditCandidateReviewed(state)
 	details := map[string]any{"approvalId": a.ID, "candidateId": a.CandidateID, "decision": a.Decision, "definitionHash": a.DefinitionHash, "policyHash": a.PolicyHash, "comment": a.Comment}
-	if err = s.auditChange(ctx, tx, a.ReviewerID, action, "approval", a.ID, "Candidate review recorded", details); err != nil {
+	if err = tx.queueAuditChange(a.ReviewerID, action, "approval", a.ID, "Candidate review recorded", details); err != nil {
 		return "", err
 	}
-	if err = tx.Commit(); err != nil {
+	if err = tx.commit(ctx); err != nil {
 		return "", err
 	}
 	s.bumpEvent(ctx, store.DomainEvent{Type: action, APIID: a.APIID, Environment: a.Environment, Payload: details})

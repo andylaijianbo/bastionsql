@@ -100,7 +100,7 @@ describe("StudioView draft save flow", () => {
       });
     const user = userEvent.setup();
     await renderLoadedStudio();
-    const sql = screen.getByTestId("sql-editor");
+    const sql = await screen.findByTestId("sql-editor");
     await user.clear(sql);
     await user.type(sql, "SELECT 1");
     await user.keyboard("{Control>}s{/Control}");

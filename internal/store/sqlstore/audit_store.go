@@ -3,8 +3,6 @@ package sqlstore
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -18,17 +16,11 @@ import (
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 )
 
-func (s *Store) snapshotSignKey() []byte {
-	mac := hmac.New(sha256.New, s.hmacKey)
-	_, _ = mac.Write([]byte("snapshot-sign-v1"))
-	return mac.Sum(nil)
-}
-
 func (s *Store) SignBundle(_ context.Context, payload []byte) (string, error) {
 	if len(payload) == 0 {
 		return "", berr.New(berr.CodeValidationFailed, "snapshot payload is required")
 	}
-	return "hmac-sha256:" + hash.HMACSHA256Hex(s.snapshotSignKey(), payload), nil
+	return "hmac-sha256:" + hash.HMACSHA256Hex(s.snapSignKey, payload), nil
 }
 
 func (s *Store) VerifyBundle(_ context.Context, payload []byte, signature string) error {
@@ -45,16 +37,151 @@ func (s *Store) VerifyBundle(_ context.Context, payload []byte, signature string
 	return nil
 }
 
-func (s *Store) beginAuditTx(ctx context.Context) (*sql.Tx, error) {
+type pendingAudit struct {
+	ev      audit.Event
+	metaObj any
+	hasMeta bool
+}
+
+// auditTx buffers audit rows until commit so business DML and row locks finish
+// before acquiring the cluster-wide AuditLock, preventing AB-BA deadlocks and
+// reusing a single tip query across batch loops.
+// It intentionally does not embed *sql.Tx so callers cannot call Commit() directly.
+type auditTx struct {
+	store    *Store
+	raw      *sql.Tx
+	locked   bool
+	hasTip   bool
+	lastSeq  int64
+	prevHash string
+	pending  []pendingAudit
+}
+
+func (a *auditTx) rawTx() *sql.Tx { return a.raw }
+
+func (a *auditTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return a.raw.QueryRowContext(ctx, query, args...)
+}
+
+func (a *auditTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return a.raw.QueryContext(ctx, query, args...)
+}
+
+func (a *auditTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return a.raw.ExecContext(ctx, query, args...)
+}
+
+func (a *auditTx) Rollback() error { return a.raw.Rollback() }
+
+func (s *Store) beginAuditTx(ctx context.Context) (*auditTx, error) {
 	tx, err := s.dialect.BeginWriteTx(ctx, s.db)
 	if err != nil {
 		return nil, err
 	}
-	if err = s.dialect.AuditLock(ctx, tx); err != nil {
-		tx.Rollback()
-		return nil, err
+	return &auditTx{store: s, raw: tx}, nil
+}
+
+func (a *auditTx) ensureAuditLock(ctx context.Context) error {
+	if a.locked {
+		return nil
 	}
-	return tx, nil
+	if err := a.store.dialect.AuditLock(ctx, a.raw); err != nil {
+		return err
+	}
+	a.locked = true
+	return nil
+}
+
+func (a *auditTx) loadTip(ctx context.Context) error {
+	if a.hasTip {
+		return nil
+	}
+	var lastSeq int64
+	var prevHash string
+	if err := a.raw.QueryRowContext(ctx, `SELECT seq, event_hash FROM audit_events ORDER BY seq DESC LIMIT 1`).Scan(&lastSeq, &prevHash); errors.Is(err, sql.ErrNoRows) {
+		lastSeq, prevHash = 0, audit.GenesisHash
+	} else if err != nil {
+		return err
+	}
+	a.lastSeq, a.prevHash, a.hasTip = lastSeq, prevHash, true
+	return nil
+}
+
+func (a *auditTx) queueAuditChange(actor, action, kind, id, summary string, details map[string]any) error {
+	meta, err := json.Marshal(details)
+	if err != nil {
+		return err
+	}
+	var metaObj any
+	if details != nil {
+		metaObj = details
+	}
+	a.pending = append(a.pending, pendingAudit{
+		ev: audit.Event{
+			ActorID:      actor,
+			Action:       action,
+			ResourceType: kind,
+			ResourceID:   id,
+			Summary:      summary,
+			MetadataJSON: string(meta),
+		},
+		metaObj: metaObj,
+		hasMeta: true,
+	})
+	return nil
+}
+
+func (a *auditTx) appendAuditNow(ctx context.Context, ev audit.Event, metaObj any, hasMeta bool) (audit.Event, error) {
+	if err := a.ensureAuditLock(ctx); err != nil {
+		return ev, err
+	}
+	if err := a.loadTip(ctx); err != nil {
+		return ev, err
+	}
+	if ev.EventID == "" {
+		ev.EventID = ids.New("evt_", 16)
+	}
+	if !hasMeta {
+		if ev.MetadataJSON == "" {
+			ev.MetadataJSON = "{}"
+		} else {
+			var compact bytes.Buffer
+			if json.Compact(&compact, []byte(ev.MetadataJSON)) == nil {
+				ev.MetadataJSON = compact.String()
+			}
+		}
+	}
+	ev.Seq, ev.PrevHash = a.lastSeq+1, a.prevHash
+	if ev.CreatedAt == "" {
+		ev.CreatedAt = time.Now().UTC().Format(audit.TimestampFormat)
+	} else if ts, err := time.Parse(time.RFC3339Nano, ev.CreatedAt); err == nil {
+		ev.CreatedAt = ts.UTC().Format(audit.TimestampFormat)
+	}
+	var err error
+	if hasMeta {
+		ev.EventHash, err = audit.ComputeEventHashWithMeta(ev, metaObj, a.store.hmacKey)
+	} else {
+		ev.EventHash, err = audit.ComputeEventHash(ev, a.store.hmacKey)
+	}
+	if err != nil {
+		return ev, err
+	}
+	if _, err := a.raw.ExecContext(ctx, a.store.q(`INSERT INTO audit_events (seq, event_id, actor_id, action, resource_type, resource_id, summary, metadata_json, prev_hash, event_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, `+a.store.jsonCast("?")+`, ?, ?, ?)`),
+		ev.Seq, ev.EventID, ev.ActorID, ev.Action, ev.ResourceType, ev.ResourceID, ev.Summary, ev.MetadataJSON, ev.PrevHash, ev.EventHash, ev.CreatedAt); err != nil {
+		return ev, err
+	}
+	a.lastSeq, a.prevHash = ev.Seq, ev.EventHash
+	return ev, nil
+}
+
+func (a *auditTx) commit(ctx context.Context) error {
+	for _, p := range a.pending {
+		if _, err := a.appendAuditNow(ctx, p.ev, p.metaObj, p.hasMeta); err != nil {
+			return err
+		}
+	}
+	a.pending = nil
+	return a.raw.Commit()
 }
 
 func (s *Store) AppendAudit(ctx context.Context, ev audit.Event) (audit.Event, error) {
@@ -63,57 +190,11 @@ func (s *Store) AppendAudit(ctx context.Context, ev audit.Event) (audit.Event, e
 		return ev, err
 	}
 	defer tx.Rollback()
-	ev, err = s.appendAuditTx(ctx, tx, ev)
+	ev, err = tx.appendAuditNow(ctx, ev, nil, false)
 	if err != nil {
 		return ev, err
 	}
-	return ev, tx.Commit()
-}
-
-func (s *Store) auditChange(ctx context.Context, tx *sql.Tx, actor, action, kind, id, summary string, details map[string]any) error {
-	meta, err := json.Marshal(details)
-	if err != nil {
-		return err
-	}
-	_, err = s.appendAuditTx(ctx, tx, audit.Event{ActorID: actor, Action: action, ResourceType: kind, ResourceID: id, Summary: summary, MetadataJSON: string(meta)})
-	return err
-}
-
-// The caller holds the audit chain's database lock until the business change commits.
-func (s *Store) appendAuditTx(ctx context.Context, tx *sql.Tx, ev audit.Event) (audit.Event, error) {
-	if ev.EventID == "" {
-		ev.EventID = ids.New("evt_", 16)
-	}
-	if ev.MetadataJSON == "" {
-		ev.MetadataJSON = "{}"
-	} else {
-		var compact bytes.Buffer
-		if json.Compact(&compact, []byte(ev.MetadataJSON)) == nil {
-			ev.MetadataJSON = compact.String()
-		}
-	}
-	var err error
-	var lastSeq int64
-	var prevHash string
-	if err := tx.QueryRowContext(ctx, `SELECT seq, event_hash FROM audit_events ORDER BY seq DESC LIMIT 1`).Scan(&lastSeq, &prevHash); errors.Is(err, sql.ErrNoRows) {
-		lastSeq, prevHash = 0, audit.GenesisHash
-	} else if err != nil {
-		return ev, err
-	}
-	ev.Seq, ev.PrevHash = lastSeq+1, prevHash
-	if ev.CreatedAt == "" {
-		ev.CreatedAt = time.Now().UTC().Format(audit.TimestampFormat)
-	} else if ts, err := time.Parse(time.RFC3339Nano, ev.CreatedAt); err == nil {
-		ev.CreatedAt = ts.UTC().Format(audit.TimestampFormat)
-	}
-	if ev.EventHash, err = audit.ComputeEventHash(ev, s.hmacKey); err != nil {
-		return ev, err
-	}
-	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO audit_events (seq, event_id, actor_id, action, resource_type, resource_id, summary, metadata_json, prev_hash, event_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, `+s.jsonCast("?")+`, ?, ?, ?)`),
-		ev.Seq, ev.EventID, ev.ActorID, ev.Action, ev.ResourceType, ev.ResourceID, ev.Summary, ev.MetadataJSON, ev.PrevHash, ev.EventHash, ev.CreatedAt); err != nil {
-		return ev, err
-	}
-	return ev, nil
+	return ev, tx.commit(ctx)
 }
 
 func (s *Store) auditCols() string {
@@ -129,20 +210,20 @@ func scanAudit(r rowScanner) (audit.Event, error) {
 	return ev, err
 }
 func (s *Store) GetAuditEvent(ctx context.Context, seq int64) (*audit.Event, error) {
-	return queryOne(ctx, s.db, s.q(`SELECT `+s.auditCols()+` FROM audit_events WHERE seq = ?`), scanAudit, seq)
+	return queryOne(ctx, s.ro(), s.q(`SELECT `+s.auditCols()+` FROM audit_events WHERE seq = ?`), scanAudit, seq)
 }
 
 func (s *Store) ListResourceAudit(ctx context.Context, kind, resourceID, action string, limit int) ([]audit.Event, error) {
 	q := "SELECT " + s.auditCols() + " FROM audit_events WHERE resource_type=? AND resource_id=? AND action=? ORDER BY seq DESC LIMIT ?"
-	return queryAll(ctx, s.db, s.q(q), scanAudit, kind, resourceID, action, limit)
+	return queryAll(ctx, s.ro(), s.q(q), scanAudit, kind, resourceID, action, limit)
 }
 
 func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]audit.Event, error) {
 	q := `SELECT ` + s.auditCols() + ` FROM audit_events`
 	if limit > 0 {
-		return queryAll(ctx, s.db, s.q(q+` ORDER BY seq DESC LIMIT ?`), scanAudit, limit)
+		return queryAll(ctx, s.ro(), s.q(q+` ORDER BY seq DESC LIMIT ?`), scanAudit, limit)
 	}
-	return queryAll(ctx, s.db, q+` ORDER BY seq ASC`, scanAudit)
+	return queryAll(ctx, s.ro(), q+` ORDER BY seq ASC`, scanAudit)
 }
 func (s *Store) VerifyAuditChain(ctx context.Context) error {
 	return s.verifyAuditFrom(ctx, 0, audit.GenesisHash)
@@ -157,7 +238,7 @@ func (s *Store) VerifyAuditChainFast(ctx context.Context) error {
 	return s.VerifyAuditChain(ctx)
 }
 func (s *Store) verifyAuditFrom(ctx context.Context, afterSeq int64, prevHash string) error {
-	rows, err := s.db.QueryContext(ctx, s.q(`SELECT `+s.auditCols()+` FROM audit_events WHERE seq > ? ORDER BY seq ASC`), afterSeq)
+	rows, err := s.ro().QueryContext(ctx, s.q(`SELECT `+s.auditCols()+` FROM audit_events WHERE seq > ? ORDER BY seq ASC`), afterSeq)
 	if err != nil {
 		return err
 	}
@@ -209,10 +290,10 @@ func (s *Store) revokeByID(ctx context.Context, table, kind, action, id, actor s
 	if _, err = tx.ExecContext(ctx, s.q("UPDATE "+table+" SET revoked_at=? WHERE id=?"), s.timeArg(time.Now()), id); err != nil {
 		return err
 	}
-	if err = s.auditChange(ctx, tx, actor, action, kind, id, "Credential revoked", nil); err != nil {
+	if err = tx.queueAuditChange(actor, action, kind, id, "Credential revoked", nil); err != nil {
 		return err
 	}
-	if err = tx.Commit(); err != nil {
+	if err = tx.commit(ctx); err != nil {
 		return err
 	}
 	s.bump(ctx, action, "", "", id)

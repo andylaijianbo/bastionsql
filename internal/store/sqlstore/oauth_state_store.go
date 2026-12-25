@@ -259,10 +259,10 @@ func (s *Store) ConsumeOIDCState(ctx context.Context, stateHash string, now time
 	return &rec, nil
 }
 
-// PurgeExpiredAuthState removes expired OAuth/OIDC runtime state rows.
+// PurgeExpiredAuthState removes expired session, device-code, and OAuth/OIDC runtime state rows.
 func (s *Store) PurgeExpiredAuthState(ctx context.Context, now time.Time) error {
 	nowArg := s.timeArg(now.UTC())
-	for _, tbl := range []string{"oauth_clients", "oauth_codes", "oauth_consents", "oidc_states"} {
+	for _, tbl := range []string{"sessions", "device_codes", "oauth_clients", "oauth_codes", "oauth_consents", "oidc_states"} {
 		if _, err := s.db.ExecContext(ctx, s.q(`DELETE FROM `+tbl+` WHERE expires_at <= ?`), nowArg); err != nil {
 			return err
 		}
@@ -309,14 +309,14 @@ func (s *Store) RevokeAccountAccess(ctx context.Context, accountID, actorID stri
 	}
 	authorTokensRevoked, _ := tokRes.RowsAffected()
 
-	if err := s.auditChange(ctx, tx, actorID, "account.access_revoked", "account", accountID, "Revoked account sessions and tokens", map[string]any{
+	if err := tx.queueAuditChange(actorID, "account.access_revoked", "account", accountID, "Revoked account sessions and tokens", map[string]any{
 		"sessionsRevoked":     sessionsRevoked,
 		"authorTokensRevoked": authorTokensRevoked,
 		"tokensRevokedBefore": at.Format(time.RFC3339Nano),
 	}); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := tx.commit(ctx); err != nil {
 		return err
 	}
 	s.bump(ctx, "account.access_revoked", "", "", accountID)

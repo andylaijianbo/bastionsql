@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Send, Trash2, Webhook } from "lucide-react";
 import type { WebhookRecord } from "../../api/client";
+import { useDialogTarget } from "../../hooks/useDialogTarget";
 import { splitCSV } from "../../text";
 import {
   ActionButton,
@@ -35,8 +36,7 @@ export default function IAMWebhooksPanel({ webhooks, onSave, onTest, onDelete }:
   const [secret, setSecret] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<WebhookRecord | null>(null);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const deleteDialog = useDialogTarget<WebhookRecord>();
 
   const openSheet = () => {
     setName("");
@@ -100,7 +100,7 @@ export default function IAMWebhooksPanel({ webhooks, onSave, onTest, onDelete }:
                     <Send className="h-3 w-3" />
                     {t("iam.testWebhookBtn")}
                   </ActionButton>
-                  <ActionButton variant="danger" onClick={() => { setDeleteTarget(webhook); setDeleteOpen(true); }}>
+                  <ActionButton variant="danger" onClick={() => deleteDialog.show(webhook)}>
                     <Trash2 className="h-3 w-3" />
                     {t("iam.deleteWebhookBtn")}
                   </ActionButton>
@@ -171,14 +171,14 @@ export default function IAMWebhooksPanel({ webhooks, onSave, onTest, onDelete }:
       </Sheet>
 
       <ConfirmDialog
-        open={deleteOpen}
-        onClose={() => setDeleteOpen(false)}
-        title={t("iam.deleteWebhookTitle", { name: deleteTarget?.name || "" })}
+        open={deleteDialog.open}
+        onClose={deleteDialog.close}
+        title={t("iam.deleteWebhookTitle", { name: deleteDialog.target?.name || "" })}
         body={t("iam.deleteWebhookBody")}
         confirmLabel={t("iam.deleteWebhookBtn")}
         variant="danger"
         onConfirm={async () => {
-          if (deleteTarget) await onDelete(deleteTarget.id);
+          if (deleteDialog.target) await onDelete(deleteDialog.target.id);
         }}
       />
     </div>

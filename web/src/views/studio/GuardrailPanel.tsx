@@ -243,7 +243,7 @@ export function GuardrailPanel({
               {filters.map((f, idx) => (
                 <div
                   key={idx}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-2)]/40 p-2"
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)]/40 p-2"
                 >
                   <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2">
                     <input
@@ -265,7 +265,7 @@ export function GuardrailPanel({
                       onClick={() => removeFilter(idx)}
                       aria-label={t("studioExt.queryRemove")}
                       title={t("studioExt.queryRemove")}
-                      className="grid h-8 w-8 place-items-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--danger-bg)] hover:text-[var(--danger)]"
+                      className="grid h-8 w-8 place-items-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--danger-soft)] hover:text-[var(--danger-fg)]"
                     >
                       ×
                     </button>
@@ -300,7 +300,7 @@ export function GuardrailPanel({
 
           <div className="mt-3">
             {sort ? (
-              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-2)]/40 p-2">
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)]/40 p-2">
                 <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2">
                   <input
                     value={sort.param || "sort"}
@@ -323,7 +323,7 @@ export function GuardrailPanel({
                     onClick={() => commitQuery(filters, undefined)}
                     aria-label={t("studioExt.queryRemove")}
                     title={t("studioExt.queryRemove")}
-                    className="grid h-8 w-8 place-items-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--danger-bg)] hover:text-[var(--danger)]"
+                    className="grid h-8 w-8 place-items-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--danger-soft)] hover:text-[var(--danger-fg)]"
                   >
                     ×
                   </button>

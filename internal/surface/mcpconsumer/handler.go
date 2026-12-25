@@ -38,7 +38,7 @@ func (h *Handler) Mount(r chi.Router)  { r.Post("/mcp", h.handlePost); r.Get("/m
 func (h *Handler) handleGet(w http.ResponseWriter, r *http.Request) {
 	_, _, err := h.execSvc.AuthorizeConsumerWithScopes(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy))
 	if err != nil {
-		setMCPAuthChallenge(w, r, err)
+		setMCPAuthChallenge(w, r, h.trustProxy, err)
 		mcptransport.WriteFailure(w, r, err)
 		return
 	}
@@ -121,7 +121,7 @@ func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request) {
 	clientIP := httpx.ExtractClientIP(r, h.trustProxy)
 	cons, scopes, err := h.execSvc.AuthorizeConsumerWithScopes(r.Context(), httpx.ExtractBearerToken(r), clientIP)
 	if err != nil {
-		setMCPAuthChallenge(w, r, err)
+		setMCPAuthChallenge(w, r, h.trustProxy, err)
 		mcptransport.WriteFailure(w, r, err)
 		return
 	}
@@ -302,12 +302,12 @@ func (h *Handler) listResources(ctx context.Context, consumerID, env string) ([]
 }
 
 func (h *Handler) readResource(ctx context.Context, consumerID, env, uri string) (string, error) {
-	contracts, err := h.execSvc.Catalog().VisibleContracts(ctx, consumerID, env)
-	if err != nil {
-		return "", err
-	}
-	contracts = filterContractsByScopes(contracts, consumerScopesFromContext(ctx))
 	if uri == "bastion://catalog/summary" {
+		contracts, err := h.execSvc.Catalog().VisibleContracts(ctx, consumerID, env)
+		if err != nil {
+			return "", err
+		}
+		contracts = filterContractsByScopes(contracts, consumerScopesFromContext(ctx))
 		dtos := make([]consumerContractDTO, len(contracts))
 		for i, c := range contracts {
 			dtos[i] = toConsumerContractDTO(c)
@@ -315,10 +315,21 @@ func (h *Handler) readResource(ctx context.Context, consumerID, env, uri string)
 		b, _ := json.MarshalIndent(map[string]any{"consumerId": consumerID, "environment": env, "apis": dtos}, "", "  ")
 		return string(b), nil
 	}
-	for _, c := range contracts {
-		if fmt.Sprintf("bastionsql://contracts/%s/%s", c.Environment, c.IR.APIID) == uri {
-			b, _ := json.MarshalIndent(toConsumerContractDTO(c), "", "  ")
-			return string(b), nil
+	if rest, ok := strings.CutPrefix(uri, "bastionsql://contracts/"); ok {
+		parts := strings.SplitN(rest, "/", 2)
+		if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+			rt, err := h.execSvc.Catalog().GetByAPIEnv(ctx, parts[1], parts[0])
+			if err != nil {
+				return "", err
+			}
+			if c, visible := h.execSvc.Catalog().VisibleContract(ctx, consumerID, rt); visible {
+				filtered := filterContractsByScopes([]contract.EffectiveContract{c}, consumerScopesFromContext(ctx))
+				if len(filtered) > 0 {
+					b, _ := json.MarshalIndent(toConsumerContractDTO(filtered[0]), "", "  ")
+					return string(b), nil
+				}
+			}
+			return "", berr.New(berr.CodeNotFound, fmt.Sprintf("Resource %q not found or forbidden", uri))
 		}
 	}
 	return "", berr.New(berr.CodeNotFound, fmt.Sprintf("Resource %q not found or forbidden", uri))
@@ -349,19 +360,12 @@ func filterContractsByScopes(contracts []contract.EffectiveContract, scopes []st
 	return out
 }
 
-func setMCPAuthChallenge(w http.ResponseWriter, r *http.Request, err error) {
+func setMCPAuthChallenge(w http.ResponseWriter, r *http.Request, trustProxy bool, err error) {
 	be, ok := berr.AsBastionError(err)
 	if !ok || be.Code != berr.CodeUnauthenticated {
 		return
 	}
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	if protos := text.SplitCSV(r.Header.Get("X-Forwarded-Proto")); len(protos) > 0 {
-		scheme = protos[0]
-	}
-	resource := scheme + "://" + r.Host + "/.well-known/oauth-protected-resource/mcp"
+	resource := httpx.RequestOrigin(r, trustProxy) + "/.well-known/oauth-protected-resource/mcp"
 	w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s"`, resource))
 }
 

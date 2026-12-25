@@ -82,9 +82,10 @@ type dsLoadCall struct {
 }
 
 type sqlDBEntry struct {
-	fp   string
-	db   *sql.DB
-	pool *pgxpool.Pool
+	fp        string
+	db        *sql.DB
+	pool      *pgxpool.Pool
+	httpTrans *http.Transport
 }
 
 func (e *sqlDBEntry) close() {
@@ -94,6 +95,15 @@ func (e *sqlDBEntry) close() {
 	if e.pool != nil {
 		e.pool.Close()
 	}
+	if e.httpTrans != nil {
+		e.httpTrans.CloseIdleConnections()
+	}
+}
+
+type poolLoadCall struct {
+	done chan struct{}
+	db   *sql.DB
+	err  error
 }
 
 type Registry struct {
@@ -108,6 +118,7 @@ type Registry struct {
 	protectedPaths map[string]bool
 	mu             sync.Mutex
 	sqlDBs         map[string]*sqlDBEntry
+	sqlDBInflight  map[string]*poolLoadCall
 	sqliteDBs      map[string]*sqliteEntry
 	dialNetKey     string
 	dialOnce       sync.Once
@@ -123,7 +134,7 @@ func NewRegistry(metadataStore store.Store, netGuard *NetGuard) *Registry {
 		dsCache:        make(map[string]dsCacheEntry),
 		dsInflight:     make(map[string]*dsLoadCall),
 		protectedPaths: make(map[string]bool),
-		sqlDBs:         make(map[string]*sqlDBEntry), sqliteDBs: make(map[string]*sqliteEntry),
+		sqlDBs:         make(map[string]*sqlDBEntry), sqlDBInflight: make(map[string]*poolLoadCall), sqliteDBs: make(map[string]*sqliteEntry),
 	}
 }
 
@@ -178,7 +189,7 @@ func (r *Registry) Close() error {
 	return nil
 }
 
-func (r *Registry) storeSeq() uint64 { return r.store.MutationSeq() }
+func (r *Registry) storeSeq() uint64 { return r.store.DatasourceMutationSeq() }
 func (r *Registry) GetMetadata(ctx context.Context, dsID string) (*store.DatasourceRecord, error) {
 	rec, _, err := r.store.GetDatasource(ctx, dsID)
 	return rec, err
@@ -210,36 +221,54 @@ func (r *Registry) loadDatasourceEntry(ctx context.Context, dsID string) (dsCach
 	r.dsInflight[dsID] = call
 	r.dsSfMu.Unlock()
 
-	defer func() {
-		r.dsSfMu.Lock()
-		delete(r.dsInflight, dsID)
-		r.dsSfMu.Unlock()
-		close(call.done)
+	go func() {
+		var ent dsCacheEntry
+		var callErr error
+		defer func() {
+			if rec := recover(); rec != nil {
+				callErr = berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to load datasource %q", dsID), fmt.Errorf("panic: %v", rec), map[string]any{"retry": true})
+			}
+			call.ent, call.err = ent, callErr
+			r.dsSfMu.Lock()
+			delete(r.dsInflight, dsID)
+			r.dsSfMu.Unlock()
+			close(call.done)
+		}()
+
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		rec, connCfg, err := r.store.GetDatasource(loadCtx, dsID)
+		if err != nil {
+			callErr = berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to load datasource %q", dsID), err, map[string]any{"retry": true})
+			return
+		}
+		if rec == nil || connCfg == nil {
+			callErr = berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is not registered", dsID))
+			return
+		}
+		ent = dsCacheEntry{
+			dialect: sqlast.NormalizeDialect(rec.Dialect),
+			driver:  driverKind(rec.Dialect),
+			status:  rec.Status,
+			fp:      connFingerprint(*connCfg),
+			conn:    connCfg,
+			seq:     r.storeSeq(),
+			expNano: time.Now().UnixNano() + int64(dsCacheTTL),
+		}
+		r.dsMu.Lock()
+		r.dsCache[dsID] = ent
+		r.dsMu.Unlock()
 	}()
 
-	rec, connCfg, err := r.store.GetDatasource(ctx, dsID)
-	if err != nil {
-		call.err = berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to load datasource %q", dsID), err, map[string]any{"retry": true})
-		return dsCacheEntry{}, call.err
+	select {
+	case <-call.done:
+		if call.err != nil {
+			return dsCacheEntry{}, call.err
+		}
+		return call.ent, nil
+	case <-ctx.Done():
+		return dsCacheEntry{}, ctx.Err()
 	}
-	if rec == nil || connCfg == nil {
-		call.err = berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Data source %q is not registered", dsID))
-		return dsCacheEntry{}, call.err
-	}
-	ent = dsCacheEntry{
-		dialect: sqlast.NormalizeDialect(rec.Dialect),
-		driver:  driverKind(rec.Dialect),
-		status:  rec.Status,
-		fp:      connFingerprint(*connCfg),
-		conn:    connCfg,
-		seq:     r.storeSeq(),
-		expNano: time.Now().UnixNano() + int64(dsCacheTTL),
-	}
-	call.ent = ent
-	r.dsMu.Lock()
-	r.dsCache[dsID] = ent
-	r.dsMu.Unlock()
-	return ent, nil
 }
 
 func (r *Registry) prepareSQL(ctx context.Context, dsID, driverSQL string, checkStatus bool) (dsCacheEntry, string, error) {
@@ -289,40 +318,78 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, driver, dsID strin
 		return nil, berr.New(berr.CodeSQLRejected, fmt.Sprintf("Unsupported dialect %q", driver))
 	}
 	key := driver + ":" + dsID
+	sfKey := key + ":" + fp
 	r.mu.Lock()
 	if cur, ok := r.sqlDBs[key]; ok && cur.fp == fp {
 		r.mu.Unlock()
 		return cur.db, nil
 	}
+	if call, ok := r.sqlDBInflight[sfKey]; ok {
+		r.mu.Unlock()
+		select {
+		case <-call.done:
+			return call.db, call.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &poolLoadCall{done: make(chan struct{})}
+	r.sqlDBInflight[sfKey] = call
 	r.mu.Unlock()
 
 	var entry *sqlDBEntry
+	var initErr error
+	defer func() {
+		if rec := recover(); rec != nil {
+			initErr = berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to initialize pool for %q", dsID), fmt.Errorf("panic: %v", rec), map[string]any{"retry": true})
+		}
+		if initErr == nil && entry != nil {
+			call.db = entry.db
+		} else {
+			call.err = initErr
+		}
+		r.mu.Lock()
+		delete(r.sqlDBInflight, sfKey)
+		r.mu.Unlock()
+		close(call.done)
+	}()
+
+	initCtx, initCancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer initCancel()
+
 	switch driver {
 	case "postgresql":
 		connStr, host, err := buildPGConnString(conn)
 		if err != nil {
-			return nil, err
+			initErr = err
+			return nil, initErr
 		}
 		if err := r.ValidateHost(host); err != nil {
-			return nil, err
+			initErr = err
+			return nil, initErr
 		}
 		cfg, err := pgxpool.ParseConfig(connStr)
 		if err != nil {
 			slog.Warn("invalid PostgreSQL datasource configuration", "datasource", dsID, "error", err)
-			return nil, berr.Internal(berr.CodeValidationFailed,
+			initErr = berr.Internal(berr.CodeValidationFailed,
 				"Invalid PostgreSQL configuration: expected a postgres:// or postgresql:// URL such as postgres://user:password@host:5432/database?sslmode=require with a single host and valid query parameters (sslmode=disable|allow|prefer|require|verify-ca|verify-full, connect_timeout in seconds)", err)
+			return nil, initErr
 		}
-		cfg.MaxConns, cfg.ConnConfig.ConnectTimeout, cfg.ConnConfig.DialFunc = 10, 5*time.Second, r.netGuard.DialContext
+		cfg.MaxConns, cfg.MaxConnIdleTime, cfg.ConnConfig.ConnectTimeout, cfg.ConnConfig.DialFunc = 10, 2*time.Minute, 5*time.Second, r.netGuard.DialContext
 		if conn.SSL != nil && conn.SSL.Enabled {
 			if cfg.ConnConfig.TLSConfig, _, err = BuildTLSConfig(host, conn.SSL, r.netGuard.DevInsecure); err != nil {
-				return nil, err
+				initErr = err
+				return nil, initErr
 			}
 		}
-		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		pool, err := pgxpool.NewWithConfig(initCtx, cfg)
 		if err != nil {
-			return nil, berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot initialize PostgreSQL pool for %q", dsID), err, map[string]any{"retry": true})
+			initErr = berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot initialize PostgreSQL pool for %q", dsID), err, map[string]any{"retry": true})
+			return nil, initErr
 		}
-		entry = &sqlDBEntry{fp: fp, db: stdlib.OpenDBFromPool(pool), pool: pool}
+		db := stdlib.OpenDBFromPool(pool)
+		db.SetConnMaxIdleTime(2 * time.Minute)
+		entry = &sqlDBEntry{fp: fp, db: db, pool: pool}
 	case "mysql", "starrocks":
 		defaultPort := 0
 		if driver == "starrocks" {
@@ -330,20 +397,24 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, driver, dsID strin
 		}
 		dsn, host, err := buildMySQLDSN(conn, r.ensureMySQLDialer(), defaultPort)
 		if err != nil {
-			return nil, err
+			initErr = err
+			return nil, initErr
 		}
 		if err := r.ValidateHost(host); err != nil {
-			return nil, err
+			initErr = err
+			return nil, initErr
 		}
 		if conn.SSL != nil && conn.SSL.Enabled {
 			tlsCfg, tlsKey, tErr := BuildTLSConfig(host, conn.SSL, r.netGuard.DevInsecure)
 			if tErr != nil {
-				return nil, tErr
+				initErr = tErr
+				return nil, initErr
 			}
 			if tlsCfg != nil {
 				if err := mysql.RegisterTLSConfig(tlsKey, tlsCfg); err != nil {
 					slog.Warn("register MySQL TLS configuration", "datasource", dsID, "error", err)
-					return nil, berr.Internal(berr.CodeValidationFailed, "Register MySQL TLS configuration", err)
+					initErr = berr.Internal(berr.CodeValidationFailed, "Register MySQL TLS configuration", err)
+					return nil, initErr
 				}
 				if mCfg, _ := mysql.ParseDSN(dsn); mCfg != nil {
 					mCfg.TLSConfig = tlsKey
@@ -353,18 +424,21 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, driver, dsID strin
 		}
 		db, err := sql.Open("mysql", dsn)
 		if err != nil {
-			return nil, berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot open MySQL pool for %q", dsID), err, map[string]any{"retry": true})
+			initErr = berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot open MySQL pool for %q", dsID), err, map[string]any{"retry": true})
+			return nil, initErr
 		}
 		db.SetMaxOpenConns(10)
-		db.SetConnMaxIdleTime(30 * time.Second)
+		db.SetConnMaxIdleTime(2 * time.Minute)
 		entry = &sqlDBEntry{fp: fp, db: db}
 	case "clickhouse":
 		opts, host, err := buildClickHouseOptions(conn, r.netGuard.DevInsecure)
 		if err != nil {
-			return nil, err
+			initErr = err
+			return nil, initErr
 		}
 		if err := r.ValidateHost(host); err != nil {
-			return nil, err
+			initErr = err
+			return nil, initErr
 		}
 		opts.DialContext = func(ctx context.Context, addr string) (net.Conn, error) {
 			return r.netGuard.DialContext(ctx, "tcp", addr)
@@ -372,40 +446,52 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, driver, dsID strin
 		opts.DialTimeout = 5 * time.Second
 		opts.ReadTimeout = 30 * time.Second
 		opts.MaxOpenConns = 10
-		entry = &sqlDBEntry{fp: fp, db: chdriver.OpenDB(opts)}
+		db := chdriver.OpenDB(opts)
+		db.SetConnMaxIdleTime(2 * time.Minute)
+		entry = &sqlDBEntry{fp: fp, db: db}
 	case "sqlserver":
 		dsn, host, err := buildSQLServerDSN(conn)
 		if err != nil {
-			return nil, err
+			initErr = err
+			return nil, initErr
 		}
 		if err := r.ValidateHost(host); err != nil {
-			return nil, err
+			initErr = err
+			return nil, initErr
 		}
 		db, err := openSQLServerDB(dsn, r.netGuard)
 		if err != nil {
-			return nil, err
+			initErr = err
+			return nil, initErr
 		}
+		db.SetConnMaxIdleTime(2 * time.Minute)
 		entry = &sqlDBEntry{fp: fp, db: db}
 	case "oracle":
 		dsn, host, err := buildOracleDSN(conn)
 		if err != nil {
-			return nil, err
+			initErr = err
+			return nil, initErr
 		}
 		if err := r.ValidateHost(host); err != nil {
-			return nil, err
+			initErr = err
+			return nil, initErr
 		}
 		db, err := openOracleDB(conn, dsn, host, r.netGuard, r.netGuard.DevInsecure)
 		if err != nil {
-			return nil, err
+			initErr = err
+			return nil, initErr
 		}
+		db.SetConnMaxIdleTime(2 * time.Minute)
 		entry = &sqlDBEntry{fp: fp, db: db}
 	case "trino":
 		dsn, host, tlsCfg, err := buildTrinoDSN(conn, r.netGuard.DevInsecure)
 		if err != nil {
-			return nil, err
+			initErr = err
+			return nil, initErr
 		}
 		if err := r.ValidateHost(host); err != nil {
-			return nil, err
+			initErr = err
+			return nil, initErr
 		}
 		clientKey := "bastion_trino_" + dsID
 		transport := &http.Transport{
@@ -430,20 +516,26 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, driver, dsID strin
 			},
 		}
 		if err := trinodriver.RegisterCustomClient(clientKey, client); err != nil {
-			return nil, berr.Internal(berr.CodeDatasourceUnavailable, "Register Trino HTTP client", err)
+			transport.CloseIdleConnections()
+			initErr = berr.Internal(berr.CodeDatasourceUnavailable, "Register Trino HTTP client", err)
+			return nil, initErr
 		}
 		dsn = withQueryParam(dsn, "custom_client", clientKey)
 		db, err := sql.Open("trino", dsn)
 		if err != nil {
-			return nil, berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot open Trino pool for %q", dsID), err, map[string]any{"retry": true})
+			transport.CloseIdleConnections()
+			initErr = berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot open Trino pool for %q", dsID), err, map[string]any{"retry": true})
+			return nil, initErr
 		}
 		db.SetMaxOpenConns(10)
-		entry = &sqlDBEntry{fp: fp, db: db}
+		db.SetConnMaxIdleTime(2 * time.Minute)
+		entry = &sqlDBEntry{fp: fp, db: db, httpTrans: transport}
 	}
 	r.mu.Lock()
 	if cur, ok := r.sqlDBs[key]; ok && cur.fp == fp {
 		r.mu.Unlock()
 		entry.close()
+		entry = cur
 		return cur.db, nil
 	} else if ok {
 		retirePoolAsync(cur)

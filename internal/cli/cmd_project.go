@@ -17,6 +17,7 @@ import (
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
+	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -102,6 +103,7 @@ func readProject(dialect string) (projectConfig, []projectResource, error) {
 			return pc, nil, err
 		}
 		seen := make(map[string]string)
+		var sharedAnalyzer *sqlast.Analyzer
 		for _, name := range files {
 			rel, err := filepath.Rel(root, name)
 			if err != nil {
@@ -115,7 +117,12 @@ func readProject(dialect string) (projectConfig, []projectResource, error) {
 				it.api, err = readContract(name)
 				it.ID = it.api.Definition.API.ID
 				if err == nil {
-					_, _, err = lintDefinition(it.api.Definition, dialect)
+					if sharedAnalyzer == nil {
+						sharedAnalyzer, err = sqlast.NewAnalyzer(64, 2)
+					}
+					if err == nil {
+						_, _, err = lintDefinitionWithAnalyzer(it.api.Definition, dialect, sharedAnalyzer)
+					}
 				}
 			}
 			if err != nil {

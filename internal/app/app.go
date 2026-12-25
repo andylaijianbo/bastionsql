@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -67,6 +68,7 @@ type App struct {
 	webhooks      *governance.WebhookDispatcher
 	emailNotify   *governance.EmailNotifier
 	limiter       *ratelimit.Limiter
+	ledger        *idempotency.Ledger
 	netGuard      *datasource.NetGuard
 
 	retentionCancel  context.CancelFunc
@@ -104,7 +106,11 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	} else {
 		ledger = idempotency.NewSQLiteLedger(st.DB())
 	}
-	closeOnErr := func(msg string, err error) (*App, error) { _ = st.Close(); return nil, fmt.Errorf("%s: %w", msg, err) }
+	closeOnErr := func(msg string, err error) (*App, error) {
+		_ = ledger.Close()
+		_ = st.Close()
+		return nil, fmt.Errorf("%s: %w", msg, err)
+	}
 
 	if err := bootstrapFirstAdmin(ctx, st, cfg); err != nil {
 		return closeOnErr("bootstrap admin", err)
@@ -162,7 +168,8 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	if strings.TrimSpace(cfg.RedisURL) != "" {
 		redisLimiter, err := ratelimit.NewRedisCounter(cfg.RedisURL)
 		if err != nil {
-			return nil, fmt.Errorf("init redis rate limiter: %w", err)
+			_ = dsReg.Close()
+			return closeOnErr("init redis rate limiter", err)
 		}
 		limiter = ratelimit.NewLimiterWithCounter(redisLimiter)
 	}
@@ -192,13 +199,17 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	}
 	if emailCfg.Addr != "" || emailCfg.From != "" || len(emailCfg.To) > 0 {
 		if err := governance.ValidateEmailConfig(emailCfg); err != nil {
-			return nil, fmt.Errorf("email notifications: %w", err)
+			_ = whDisp.Close()
+			_ = execSvc.Close()
+			_ = limiter.Close()
+			_ = dsReg.Close()
+			return closeOnErr("email notifications", err)
 		}
 	}
 	a := &App{
 		Config: cfg, Store: st, KeyRing: kr, Policy: pol, Analyzer: analyzer, Datasources: dsReg,
 		ExecService: execSvc, Governance: govSvc, Metrics: &ops.Metrics{}, wasmWarmupMs: warmupDur.Milliseconds(), schemaVersion: migStatus.LatestVersion,
-		webhooks: whDisp, limiter: limiter, netGuard: netGuard,
+		webhooks: whDisp, limiter: limiter, ledger: ledger, netGuard: netGuard,
 	}
 	a.emailNotify = governance.NewEmailNotifier(st, emailCfg)
 	if cfg.OTLPEndpoint != "" {
@@ -327,8 +338,15 @@ func (a *App) startInvocationRetention(parent context.Context, days int) {
 			if days > 0 {
 				purgeInvocations(ctx, a.Store, days)
 			}
-			// Delivery receipts only need to outlive webhook retries.
-			_, _ = a.Store.PruneWebhookDeliveries(ctx, time.Now().UTC().AddDate(0, 0, -7))
+			// Delivery receipts and finished outbox/idempotency rows only need to outlive retries.
+			pruneBefore := time.Now().UTC().AddDate(0, 0, -7)
+			_, _ = a.Store.PruneWebhookDeliveries(ctx, pruneBefore)
+			if _, err := a.Store.PruneWebhookOutbox(ctx, pruneBefore); err != nil && ctx.Err() == nil {
+				slog.Warn("Prune webhook outbox", "error", err)
+			}
+			if _, err := a.Store.PruneWriteIdempotency(ctx, pruneBefore); err != nil && ctx.Err() == nil {
+				slog.Warn("Prune write idempotency", "error", err)
+			}
 			if err := a.Store.PurgeExpiredAuthState(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
 				slog.Warn("Purge expired auth state", "error", err)
 			}
@@ -400,7 +418,9 @@ func writeAuditCheckpoint(ctx context.Context, st store.Store, path, sinkURL, si
 		ExportedAt:     time.Now().UTC(),
 	}
 	if path != "" {
-		_ = audit.WriteCheckpoint(path, cp)
+		if err := audit.WriteCheckpoint(path, cp); err != nil {
+			slog.Warn("audit checkpoint write failed", "path", path, "seq", cp.Seq, "error", err)
+		}
 	}
 	if sinkURL != "" && client != nil {
 		postAuditCheckpoint(ctx, client, sinkURL, sinkToken, cp)
@@ -413,10 +433,12 @@ func writeAuditCheckpoint(ctx context.Context, st store.Store, path, sinkURL, si
 func postAuditCheckpoint(ctx context.Context, client *http.Client, sinkURL, token string, cp audit.Checkpoint) {
 	body, err := json.Marshal(cp)
 	if err != nil {
+		slog.Warn("audit checkpoint marshal failed", "error", err)
 		return
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, sinkURL, bytes.NewReader(body))
 	if err != nil {
+		slog.Warn("audit checkpoint request build failed", "error", err)
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -425,9 +447,14 @@ func postAuditCheckpoint(ctx context.Context, client *http.Client, sinkURL, toke
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		slog.Warn("audit checkpoint delivery failed", "url", sinkURL, "seq", cp.Seq, "error", err)
 		return
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		slog.Warn("audit checkpoint rejected", "url", sinkURL, "seq", cp.Seq, "status", resp.StatusCode)
+	}
 }
 
 // StopStreams releases long-lived workbench requests before HTTP shutdown
@@ -467,6 +494,9 @@ func (a *App) Close() error {
 	if a.otlp != nil {
 		errs = append(errs, a.otlp.Close())
 	}
+	if a.ledger != nil {
+		errs = append(errs, a.ledger.Close())
+	}
 	if a.Store != nil {
 		errs = append(errs, a.Store.Close())
 	}
@@ -496,7 +526,10 @@ func (r *inProcessAcceptanceRunner) buildReq(env string, capIR *contract.Capabil
 		return engine.ConsumeRequest{}, err
 	}
 	cons := &store.ConsumerRecord{ID: store.AcceptanceRunnerConsumerID, Name: "Acceptance Runner", Kind: store.KindAgent, Status: store.StatusActive}
-	mode := map[bool]string{true: "dry-run", false: "consume"}[dryRun]
+	mode := "consume"
+	if dryRun {
+		mode = "dry-run"
+	}
 	return engine.ConsumeRequest{
 		ConsumerOverride: cons, BindingOverride: &store.AccessBindingRecord{ID: store.AcceptanceBindingID, ConsumerID: cons.ID, APIID: capIR.APIID, Environment: env, RateLimitPerMin: 1000, ApprovedBy: "acceptance"},
 		ReleaseOverride:    &store.ReleaseRecord{APIID: capIR.APIID, ReleaseNo: 0, Environment: env, DefinitionJSON: defBytes},

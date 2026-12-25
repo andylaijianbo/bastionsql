@@ -10,11 +10,12 @@ type HeaderProps = React.HTMLAttributes<HTMLElement> & {
 }
 
 export function Header({ className, fixed, children, triggerLabel, ...props }: HeaderProps) {
-  const [offset, setOffset] = useState(0)
+  const [scrolled, setScrolled] = useState(false)
 
   useEffect(() => {
     const onScroll = () => {
-      setOffset(document.body.scrollTop || document.documentElement.scrollTop)
+      const next = (document.body.scrollTop || document.documentElement.scrollTop) > 10
+      setScrolled((prev) => (prev === next ? prev : next))
     }
 
     // Add scroll listener to the body
@@ -29,7 +30,7 @@ export function Header({ className, fixed, children, triggerLabel, ...props }: H
       className={cn(
         'z-50 h-16',
         fixed && 'header-fixed peer/header sticky top-0 w-[inherit]',
-        offset > 10 && fixed ? 'shadow' : 'shadow-none',
+        scrolled && fixed ? 'shadow' : 'shadow-none',
         className
       )}
       {...props}
@@ -37,7 +38,7 @@ export function Header({ className, fixed, children, triggerLabel, ...props }: H
       <div
         className={cn(
           'relative flex h-full items-center gap-3 p-4 sm:gap-4',
-          offset > 10 &&
+          scrolled &&
             fixed &&
             'after:absolute after:inset-0 after:-z-10 after:bg-background/20 after:backdrop-blur-lg'
         )}

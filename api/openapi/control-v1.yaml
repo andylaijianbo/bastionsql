@@ -636,13 +636,21 @@ components:
     IssueCredentialRequest:
       type: object
       properties:
-        label:
+        name:
           type: string
+          description: Key label (defaults to `default-key`).
         expiresInDays:
           type: integer
+          minimum: 1
+          maximum: 180
+          description: Lifetime in days. Defaults to 90 when omitted; values over 180 are rejected.
+        expiresInSeconds:
+          type: integer
+          minimum: 300
+          description: Lifetime in seconds; wins over `expiresInDays` when both are supplied.
     IssueCredentialResponse:
       type: object
-      required: [credentialId, token, prefix]
+      required: [credentialId, token, prefix, expiresAt]
       properties:
         credentialId:
           type: string
@@ -653,6 +661,9 @@ components:
         expiresAt:
           type: string
           format: date-time
+          description: Always set; consumer keys are never permanent.
+        expiresInSeconds:
+          type: integer
     AccessBindingSummary:
       type: object
       required: [id, consumerId, apiId, env, mode, allowedFields, deniedFields]

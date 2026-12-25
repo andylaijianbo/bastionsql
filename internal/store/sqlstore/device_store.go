@@ -70,6 +70,19 @@ func (s *Store) ResolveDeviceCode(ctx context.Context, userCode, status, account
 // ConsumeDeviceCode returns a resolved flow and removes it. Pending flows are
 // returned without deletion so the client can keep polling.
 func (s *Store) ConsumeDeviceCode(ctx context.Context, deviceCode string, now time.Time) (*store.DeviceCodeRecord, error) {
+	// Fast read avoids opening a write transaction on every pending poll.
+	cur, err := s.scanDeviceCodeRow(s.ro().QueryRowContext(ctx,
+		s.q(`SELECT device_code, user_code, status, expires_at, account_id, token_enc FROM device_codes WHERE device_code = ? AND expires_at > ?`),
+		deviceCode, s.timeArg(now)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if cur.Status == "pending" {
+		return cur, nil
+	}
 	tx, err := s.dialect.BeginWriteTx(ctx, s.db)
 	if err != nil {
 		return nil, err

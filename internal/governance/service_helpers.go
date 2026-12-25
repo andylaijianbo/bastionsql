@@ -83,7 +83,16 @@ func (s *Service) policyHash() string {
 	return ""
 }
 func permRank(p contract.FieldPermission) int {
-	return map[contract.FieldPermission]int{contract.FieldDenied: 1, contract.FieldMasked: 2, contract.FieldAllowed: 3}[p]
+	switch p {
+	case contract.FieldDenied:
+		return 1
+	case contract.FieldMasked:
+		return 2
+	case contract.FieldAllowed:
+		return 3
+	default:
+		return 0
+	}
 }
 func dedupeStrings(in []string) []string {
 	seen, out := make(map[string]bool, len(in)), make([]string, 0, len(in))

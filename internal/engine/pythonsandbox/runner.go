@@ -199,11 +199,15 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 		l.overflow = true
 		return len(p), nil
 	}
-	if len(p) > l.remaining {
-		p = p[:l.remaining]
+	toWrite := p
+	if len(toWrite) > l.remaining {
+		toWrite = toWrite[:l.remaining]
 		l.overflow = true
 	}
-	n, err := l.w.Write(p)
+	n, err := l.w.Write(toWrite)
 	l.remaining -= n
-	return n, err
+	if err != nil {
+		return n, err
+	}
+	return len(p), nil
 }

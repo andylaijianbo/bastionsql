@@ -54,7 +54,7 @@ func (s *Store) ActivateCandidates(ctx context.Context, candidates []store.Candi
 		}
 		rel := store.ReleaseRecord{APIID: c.APIID, Environment: c.Environment, ReleaseNo: no, CandidateID: c.ID, DefinitionJSON: c.DefinitionJSON, DefinitionHash: c.DefinitionHash, CreatedBy: actor}
 		if !published {
-			if err := s.insertRelease(ctx, tx, rel); err != nil {
+			if err := s.insertRelease(ctx, tx.rawTx(), rel); err != nil {
 				return err
 			}
 		}
@@ -70,7 +70,7 @@ func (s *Store) ActivateCandidates(ctx context.Context, candidates []store.Candi
 		}
 		events = append(events, store.DomainEvent{Type: "release.activated", APIID: c.APIID, Environment: c.Environment, Payload: details})
 	}
-	if err := tx.Commit(); err != nil {
+	if err := tx.commit(ctx); err != nil {
 		return err
 	}
 	for _, event := range events {
@@ -79,11 +79,11 @@ func (s *Store) ActivateCandidates(ctx context.Context, candidates []store.Candi
 	return nil
 }
 
-func (s *Store) finishRelease(ctx context.Context, tx *sql.Tx, rel store.ReleaseRecord, action, summary string, details map[string]any) error {
+func (s *Store) finishRelease(ctx context.Context, tx *auditTx, rel store.ReleaseRecord, action, summary string, details map[string]any) error {
 	if _, err := tx.ExecContext(ctx, s.q("UPDATE apis SET active_release_no=?, updated_at=? WHERE id=?"), rel.ReleaseNo, s.timeArg(time.Now()), rel.APIID); err != nil {
 		return err
 	}
-	return s.auditChange(ctx, tx, rel.CreatedBy, action, "release", store.ReleaseRef(rel.APIID, rel.Environment, rel.ReleaseNo), summary, details)
+	return tx.queueAuditChange(rel.CreatedBy, action, "release", store.ReleaseRef(rel.APIID, rel.Environment, rel.ReleaseNo), summary, details)
 }
 
 func (s *Store) CommitRollback(ctx context.Context, rel store.ReleaseRecord, target int) error {
@@ -99,14 +99,14 @@ func (s *Store) CommitRollback(ctx context.Context, rel store.ReleaseRecord, tar
 	if latest+1 != rel.ReleaseNo {
 		return berr.New(berr.CodeApprovalStale, "The active release changed before rollback")
 	}
-	if err = s.insertRelease(ctx, tx, rel); err != nil {
+	if err = s.insertRelease(ctx, tx.rawTx(), rel); err != nil {
 		return err
 	}
 	details := map[string]any{"targetVersion": target, "newReleaseNo": rel.ReleaseNo, "releaseNo": rel.ReleaseNo, "candidateId": rel.CandidateID}
 	if err = s.finishRelease(ctx, tx, rel, store.AuditReleaseRolledBack, "Release rolled back", details); err != nil {
 		return err
 	}
-	if err = tx.Commit(); err != nil {
+	if err = tx.commit(ctx); err != nil {
 		return err
 	}
 	s.bumpEvent(ctx, store.DomainEvent{Type: "release.rolled_back", APIID: rel.APIID, Environment: rel.Environment, Payload: details})

@@ -1,6 +1,7 @@
 package audit_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/bastionsql/bastionsql/internal/store/audit"
@@ -58,5 +59,53 @@ func TestAuditChainVerifyAndTamperDetection(t *testing.T) {
 	// Reorder or skip e1
 	if err := audit.VerifyChain([]audit.Event{e2}, key); err == nil {
 		t.Fatal("expected broken prevHash failure when e1 omitted")
+	}
+}
+
+func TestComputeEventHashWithMetaParity(t *testing.T) {
+	key := []byte("audit-chain-hmac-secret-key-32b")
+	type customMeta struct {
+		Count int    `json:"count"`
+		Tag   string `json:"tag"`
+	}
+	cases := []struct {
+		name    string
+		details any
+	}{
+		{name: "nil", details: nil},
+		{name: "empty_map", details: map[string]any{}},
+		{name: "nested_html", details: map[string]any{"b": 2, "a": "<tag>&val", "arr": []any{"x", 1, true, nil}, "nested": map[string]any{"z": 3.5, "m": []string{"p", "q"}}}},
+		{name: "struct_fallback", details: customMeta{Count: 7, Tag: "a&b"}},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(tc.details)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			ev := audit.Event{
+				Seq:          int64(i + 1),
+				EventID:      "evt-parity-" + tc.name,
+				ActorID:      "actor",
+				Action:       "test.parity",
+				ResourceType: "item",
+				ResourceID:   "id-1",
+				Summary:      "parity check",
+				MetadataJSON: string(raw),
+				PrevHash:     audit.GenesisHash,
+				CreatedAt:    "2026-12-06T00:00:00Z",
+			}
+			want, err := audit.ComputeEventHash(ev, key)
+			if err != nil {
+				t.Fatalf("ComputeEventHash: %v", err)
+			}
+			got, err := audit.ComputeEventHashWithMeta(ev, tc.details, key)
+			if err != nil {
+				t.Fatalf("ComputeEventHashWithMeta: %v", err)
+			}
+			if got != want {
+				t.Fatalf("hash mismatch for %s: got %s want %s", tc.name, got, want)
+			}
+		})
 	}
 }

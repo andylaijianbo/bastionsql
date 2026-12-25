@@ -56,6 +56,8 @@ func DecodeStored(apiID string, raw []byte) (APIDefinition, error) {
 	return def, nil
 }
 
+var toolNameReplacer = strings.NewReplacer("-", "_", ".", "_", "/", "_", " ", "_")
+
 func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error) {
 	id := strings.TrimSpace(apiID)
 	if id == "" {
@@ -70,7 +72,11 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 	}
 	method := strings.ToUpper(strings.TrimSpace(def.API.Method))
 	if method == "" {
-		method = map[bool]string{true: "POST", false: "GET"}[kind == KindSQLWrite]
+		if kind == KindSQLWrite {
+			method = "POST"
+		} else {
+			method = "GET"
+		}
 	}
 	switch method {
 	case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD":
@@ -220,7 +226,7 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 		}
 	}
 	return &CapabilityIR{
-		APIID: id, ToolName: strings.NewReplacer("-", "_", ".", "_", "/", "_", " ", "_").Replace(id),
+		APIID: id, ToolName: toolNameReplacer.Replace(id),
 		Name: def.API.Name, Desc: def.API.Description, Kind: kind, SideEffect: sideEffect,
 		Method: method, Path: path, Toolset: def.API.Toolset, DataSource: def.API.DataSource,
 		BusinessDomain: strings.TrimSpace(def.API.BusinessDomain),

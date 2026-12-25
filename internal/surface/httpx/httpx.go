@@ -156,7 +156,9 @@ func (g *gzipResponseWriter) initDecide(status int) {
 	g.status = status
 	ct := strings.ToLower(g.Header().Get("Content-Type"))
 	if status == http.StatusNoContent || status == http.StatusNotModified || status < 200 ||
-		strings.Contains(ct, "text/event-stream") || g.Header().Get("Content-Encoding") != "" {
+		strings.Contains(ct, "text/event-stream") || g.Header().Get("Content-Encoding") != "" ||
+		strings.HasPrefix(ct, "application/zip") || strings.HasPrefix(ct, "application/gzip") ||
+		strings.HasPrefix(ct, "image/") || strings.HasPrefix(ct, "font/woff2") {
 		g.bypass = true
 	}
 }
@@ -269,8 +271,33 @@ func ExtractBearerToken(r *http.Request) string {
 	return ""
 }
 
+// RequestScheme returns "https" when the request arrived over TLS or, if
+// trustProxy is enabled, when the first X-Forwarded-Proto entry is "https".
+func RequestScheme(r *http.Request, trustProxy bool) string {
+	if r == nil {
+		return "http"
+	}
+	if r.TLS != nil {
+		return "https"
+	}
+	if trustProxy {
+		if protos := text.SplitCSV(r.Header.Get("X-Forwarded-Proto")); len(protos) > 0 && strings.EqualFold(protos[0], "https") {
+			return "https"
+		}
+	}
+	return "http"
+}
+
+// RequestOrigin returns "<scheme>://<host>" derived via RequestScheme.
+func RequestOrigin(r *http.Request, trustProxy bool) string {
+	if r == nil {
+		return ""
+	}
+	return RequestScheme(r, trustProxy) + "://" + r.Host
+}
+
 func SetSessionCookie(w http.ResponseWriter, r *http.Request, name, value string, maxAge int, trustProxy ...bool) {
 	tp := len(trustProxy) > 0 && trustProxy[0]
-	isHTTPS := r != nil && (r.TLS != nil || (tp && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")))
+	isHTTPS := RequestScheme(r, tp) == "https"
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: isHTTPS, MaxAge: maxAge})
 }

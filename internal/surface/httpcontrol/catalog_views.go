@@ -10,14 +10,10 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
-	"github.com/bastionsql/bastionsql/internal/governance"
 	"github.com/bastionsql/bastionsql/internal/kernel/environment"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
-	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/store/audit"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
 )
@@ -33,55 +29,25 @@ func (h *Handler) handleSystemInfo(w http.ResponseWriter, _ *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, info)
 }
 
-func (h *Handler) handleListDatasources(w http.ResponseWriter, r *http.Request) {
-	list, err := h.store.ListDatasources(r.Context())
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	items := make([]map[string]any, len(list))
-	for i, d := range list {
-		items[i] = map[string]any{"id": d.ID, "name": d.Name, "dialect": d.Dialect, "kind": d.Dialect, "environment": d.Environment, "status": d.Status, "ownerTeam": d.OwnerTeam, "hasSecret": true, "createdAt": d.CreatedAt, "updatedAt": d.UpdatedAt}
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
-}
-
-func (h *Handler) upsertDatasource(r *http.Request, actor *store.AccountRecord, req struct{ ID, Name, Dialect, Kind, Environment, ConnectionString, DSN, BaseURL, Path, OwnerTeam string }) (any, error) {
-	dialect := text.FirstNonEmpty(req.Dialect, req.Kind)
-	if req.Name == "" || dialect == "" {
-		return nil, berr.New(berr.CodeValidationFailed, "name and dialect/kind are required")
-	}
-	id := text.FirstNonEmpty(req.ID, ids.New("ds_", 6))
-	if err := h.store.UpsertDatasource(r.Context(), store.DatasourceRecord{ID: id, Name: req.Name, Dialect: dialect, Environment: environment.Normalize(text.FirstNonEmpty(req.Environment, environment.Dev)), Status: "healthy", OwnerTeam: req.OwnerTeam},
-		store.DatasourceConnection{ConnectionString: text.FirstNonEmpty(req.ConnectionString, req.DSN, req.BaseURL), RawPath: req.Path}); err != nil {
-		return nil, err
-	}
-	if h.dsRegistry != nil {
-		h.dsRegistry.Evict(id)
-	}
-	if h.execSvc != nil {
-		h.execSvc.Catalog().Invalidate()
-	}
-	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "datasource.upserted", ResourceType: "datasource", ResourceID: id, Summary: "Datasource configuration updated"})
-	rec, _, _ := h.store.GetDatasource(r.Context(), id)
-	return rec, nil
-}
-
 func (h *Handler) handleListAPIs(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
 	inspect := h.canInspectDefinitions(r.Context(), actor)
-	apis, err := h.store.ListAPIs(r.Context())
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
+	published := r.URL.Query().Get("published") == "true"
+	catalogView := r.URL.Query().Get("view") == "catalog"
 	releases, err := h.store.ListActiveReleases(r.Context())
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	if r.URL.Query().Get("published") == "true" {
+	var apis []store.APIRecord
+	if !published || catalogView {
+		apis, err = h.store.ListAPIs(r.Context())
+		if err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+	}
+	if published {
 		env := environment.Normalize(r.URL.Query().Get("env"))
-		catalogView := r.URL.Query().Get("view") == "catalog"
 		owners := make(map[string]store.APIRecord, len(apis))
 		for _, a := range apis {
 			owners[a.ID] = a
@@ -125,20 +91,16 @@ func (h *Handler) handleListAPIs(w http.ResponseWriter, r *http.Request, actor *
 		item := map[string]any{"id": a.ID, "name": a.Name, "ownerTeam": a.OwnerTeam, "ownerId": a.OwnerID, "activeReleaseNo": a.ActiveReleaseNo, "updatedAt": a.UpdatedAt}
 		if rel, ok := relByAPI[a.ID]; ok {
 			item["environment"] = rel.Environment
-			if inspect {
-				var def any
-				_ = json.Unmarshal(rel.DefinitionJSON, &def)
-				item["definition"] = def
+			if inspect && len(rel.DefinitionJSON) > 0 && json.Valid(rel.DefinitionJSON) {
+				item["definition"] = json.RawMessage(rel.DefinitionJSON)
 			}
 		}
 		// The list must expose the same definition visibility as the detail
 		// view: api:read alone may browse the catalog but not read SQL,
 		// upstream headers, or authoring drafts.
 		if inspect {
-			if len(a.DraftDefinitionJSON) > 0 {
-				var draft any
-				_ = json.Unmarshal(a.DraftDefinitionJSON, &draft)
-				item["draftDefinition"] = draft
+			if len(a.DraftDefinitionJSON) > 0 && json.Valid(a.DraftDefinitionJSON) {
+				item["draftDefinition"] = json.RawMessage(a.DraftDefinitionJSON)
 			}
 			if a.DraftUpdatedBy != "" {
 				item["draftUpdatedBy"] = a.DraftUpdatedBy
@@ -320,157 +282,4 @@ func (h *Handler) handleGetAPI(w http.ResponseWriter, r *http.Request, actor *st
 		cands = redactCandidateDefinitions(cands)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"api": apiRec, "lock": lock, "releases": rels, "candidates": cands})
-}
-
-func (h *Handler) handleCandidateImpact(w http.ResponseWriter, r *http.Request) {
-	if err := h.flushInvocations(r); err != nil {
-		writeRes(w, r, nil, err)
-		return
-	}
-	report, err := h.gov.CandidateImpact(r.Context(), chi.URLParam(r, "id"))
-	writeRes(w, r, report, err)
-}
-
-func (h *Handler) decideCandidate(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord, decision string) {
-	var body struct {
-		Comment string `json:"comment"`
-	}
-	if r.Body != nil {
-		_ = httpx.DecodeJSON(w, r, httpx.DefaultMaxJSONBytes, &body)
-	}
-	cand, err := h.gov.ApproveCandidate(r.Context(), actor, governance.ViaHTTP, chi.URLParam(r, "id"), decision, body.Comment)
-	writeRes(w, r, cand, err)
-}
-
-func (h *Handler) decideAccessRequest(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord, decision string) {
-	var body struct {
-		Comment string `json:"comment"`
-	}
-	if r.Body != nil {
-		_ = httpx.DecodeJSON(w, r, httpx.DefaultMaxJSONBytes, &body)
-	}
-	req, binding, err := h.gov.ReviewAccessRequest(r.Context(), actor, governance.ViaHTTP, chi.URLParam(r, "id"), decision, body.Comment)
-	if err == nil && binding != nil && h.execSvc != nil {
-		h.execSvc.Catalog().Invalidate()
-	}
-	writeRes(w, r, map[string]any{"request": req, "binding": binding}, err)
-}
-
-func (h *Handler) handleCatalogOpenAPI(w http.ResponseWriter, r *http.Request) {
-	var releases []store.ReleaseRecord
-	var err error
-	if r.URL.Query().Has("version") {
-		var rel *store.ReleaseRecord
-		rel, err = h.catalogVersion(r)
-		if err == nil {
-			releases = []store.ReleaseRecord{*rel}
-		}
-	} else {
-		releases, err = h.store.ListActiveReleases(r.Context())
-	}
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	qAPI, qEnv := strings.TrimSpace(r.URL.Query().Get("apiId")), strings.TrimSpace(r.URL.Query().Get("env"))
-	contracts := make([]contract.EffectiveContract, 0, len(releases))
-	for _, rel := range releases {
-		if (qAPI != "" && rel.APIID != qAPI) || (qEnv != "" && rel.Environment != qEnv) {
-			continue
-		}
-		_, ir, err := contract.CompileStored(rel.APIID, rel.DefinitionJSON)
-		if err != nil {
-			continue
-		}
-		contracts = append(contracts, contract.ProjectEffectiveFields(ir, rel.Environment, nil, store.DefaultBindingRateLimitPerMin))
-	}
-	baseURL := ""
-	if h.sysInfo != nil {
-		baseURL = strings.TrimRight(strings.TrimSpace(h.sysInfo.DataPlaneURL()), "/")
-	}
-	if baseURL == "" {
-		scheme := "http"
-		if r.TLS != nil || (h.trustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
-			scheme = "https"
-		}
-		baseURL = scheme + "://" + r.Host
-	}
-	raw, err := contract.BuildConsumerOpenAPI(baseURL, contracts)
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(raw)
-}
-
-func (h *Handler) handleCatalogExport(w http.ResponseWriter, r *http.Request) {
-	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
-	if format == "" {
-		format = "postman"
-	}
-	if err := contract.ValidateExportFormat(format); err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	var releases []store.ReleaseRecord
-	var err error
-	if r.URL.Query().Has("version") {
-		rel, vErr := h.catalogVersion(r)
-		if vErr != nil {
-			httpx.WriteError(w, r, vErr)
-			return
-		}
-		releases = []store.ReleaseRecord{*rel}
-	} else {
-		releases, err = h.store.ListActiveReleases(r.Context())
-	}
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	qAPI, qEnv := strings.TrimSpace(r.URL.Query().Get("apiId")), strings.TrimSpace(r.URL.Query().Get("env"))
-	contracts := make([]contract.EffectiveContract, 0, len(releases))
-	for _, rel := range releases {
-		if (qAPI != "" && rel.APIID != qAPI) || (qEnv != "" && rel.Environment != qEnv) {
-			continue
-		}
-		_, ir, cErr := contract.CompileStored(rel.APIID, rel.DefinitionJSON)
-		if cErr != nil {
-			continue
-		}
-		contracts = append(contracts, contract.ProjectEffectiveFields(ir, rel.Environment, nil, store.DefaultBindingRateLimitPerMin))
-	}
-	baseURL := ""
-	if h.sysInfo != nil {
-		baseURL = strings.TrimRight(strings.TrimSpace(h.sysInfo.DataPlaneURL()), "/")
-	}
-	if baseURL == "" {
-		scheme := "http"
-		if r.TLS != nil || (h.trustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
-			scheme = "https"
-		}
-		baseURL = scheme + "://" + r.Host
-	}
-	var raw []byte
-	ext, contentType := "json", "application/json; charset=utf-8"
-	if format == "bruno" {
-		raw, err = contract.BuildBrunoCollection(baseURL, contracts)
-		ext, contentType = "zip", "application/zip"
-	} else {
-		raw, err = contract.BuildPostmanCollection(baseURL, contracts)
-	}
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	name := qEnv
-	if name == "" {
-		name = "all"
-	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"bastionsql-%s-%s.%s\"", format, name, ext))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(raw)
 }

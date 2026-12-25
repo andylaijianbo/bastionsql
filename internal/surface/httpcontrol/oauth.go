@@ -10,6 +10,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +18,6 @@ import (
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
 	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
-	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
 )
@@ -30,12 +30,6 @@ const (
 	oauthRegisterRatePerMin  = 20
 	maxOAuthAuthorizeFormLen = 64 * 1024
 )
-
-type oauthState struct{}
-
-func newOAuthState() *oauthState {
-	return &oauthState{}
-}
 
 func (h *Handler) handleProtectedResourceMetadata(w http.ResponseWriter, r *http.Request) {
 	base := h.oauthBaseURL(r)
@@ -170,7 +164,7 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectURI := q.Get("redirect_uri")
-	if !containsString(client.RedirectURIs, redirectURI) {
+	if !slices.Contains(client.RedirectURIs, redirectURI) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri", "redirect_uri is not registered for this client")
 		return
 	}
@@ -434,6 +428,14 @@ button.approve{background:#111827;border-color:#111827;color:#fff}
 }
 
 func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
+	if h.loginLimiter != nil {
+		clientIP := httpx.ExtractClientIP(r, h.trustProxy)
+		if err := h.loginLimiter.Allow(r.Context(), "oauthtoken:"+clientIP, 60); err != nil {
+			writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "Too many token requests")
+			return
+		}
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "Malformed form body")
 		return
@@ -564,16 +566,7 @@ func normalizeOAuthResource(raw string) (string, bool) {
 }
 
 func (h *Handler) oauthBaseURL(r *http.Request) string {
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	if h.trustProxy {
-		if proto := strings.TrimSpace(text.FirstNonEmpty(text.SplitCSV(r.Header.Get("X-Forwarded-Proto"))...)); proto != "" {
-			scheme = proto
-		}
-	}
-	return scheme + "://" + r.Host
+	return httpx.RequestOrigin(r, h.trustProxy)
 }
 
 func oauthClientCredentials(r *http.Request) (string, string) {
@@ -603,15 +596,6 @@ func validOAuthRedirectURI(raw string) bool {
 	if u.Scheme == "http" {
 		host := strings.ToLower(u.Hostname())
 		return host == "127.0.0.1" || host == "localhost" || host == "::1"
-	}
-	return false
-}
-
-func containsString(values []string, want string) bool {
-	for _, v := range values {
-		if v == want {
-			return true
-		}
 	}
 	return false
 }

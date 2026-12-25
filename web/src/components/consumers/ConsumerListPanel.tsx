@@ -2,7 +2,8 @@ import { useTranslation } from "react-i18next";
 import { Key, Users } from "lucide-react";
 import type { ConsumerItem } from "../../api/client";
 import { ActionButton, Badge, ConfirmDialog, EmptyState, Panel } from "../ui";
-import { useDialogTarget } from "./useDialogTarget";
+import { useDialogTarget } from "../../hooks/useDialogTarget";
+import { useFormatDate } from "../../i18n/format";
 
 type ConsumerCredential = NonNullable<ConsumerItem["credentials"]>[number];
 
@@ -24,6 +25,7 @@ export default function ConsumerListPanel({
   onRevokeKey,
 }: ConsumerListPanelProps) {
   const { t } = useTranslation();
+  const fmtDate = useFormatDate();
   const disableDialog = useDialogTarget<ConsumerItem>();
   const revokeDialog = useDialogTarget<ConsumerCredential>();
 
@@ -72,29 +74,42 @@ export default function ConsumerListPanel({
                 </div>
                 {(consumer.credentials || []).length > 0 && (
                   <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5">
-                    {(consumer.credentials || []).map((credential) => (
-                      <div
-                        key={credential.id}
-                        className="flex flex-wrap items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                          <span className="font-medium text-[var(--text-primary)]">{credential.name}</span>
-                          <span className="font-mono text-[var(--text-muted)]">{credential.prefix}…</span>
-                          <Badge tone={credential.revokedAt ? "danger" : "success"}>
-                            {credential.revokedAt ? t("consumersExt.revoked") : t("consumersExt.active")}
-                          </Badge>
+                    {(consumer.credentials || []).map((credential) => {
+                      const expired = !!credential.expiresAt && new Date(credential.expiresAt).getTime() <= Date.now();
+                      const inactive = !!credential.revokedAt || expired;
+                      return (
+                        <div
+                          key={credential.id}
+                          className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <span className="font-medium text-[var(--text-primary)]">{credential.name}</span>
+                            <span className="font-mono text-[var(--text-muted)]">{credential.prefix}…</span>
+                            <Badge tone={credential.revokedAt ? "danger" : expired ? "warning" : "success"}>
+                              {credential.revokedAt
+                                ? t("consumersExt.revoked")
+                                : expired
+                                  ? t("consumersExt.expired")
+                                  : t("consumersExt.active")}
+                            </Badge>
+                            {credential.expiresAt && (
+                              <span className="font-mono text-xs text-[var(--text-muted)]">
+                                {t("consumersExt.keyExpires", { date: fmtDate(credential.expiresAt, "date") })}
+                              </span>
+                            )}
+                          </div>
+                          {canManage && !inactive && (
+                            <button
+                              type="button"
+                              onClick={() => revokeDialog.show(credential)}
+                              className="rounded-md px-2 py-0.5 text-xs font-medium text-[var(--danger-fg)] transition hover:bg-[var(--danger-soft)]"
+                            >
+                              {t("consumersExt.revokeKey")}
+                            </button>
+                          )}
                         </div>
-                        {canManage && !credential.revokedAt && (
-                          <button
-                            type="button"
-                            onClick={() => revokeDialog.show(credential)}
-                            className="rounded-md px-2 py-0.5 text-xs font-medium text-[var(--danger-fg)] transition hover:bg-[var(--danger-soft)]"
-                          >
-                            {t("consumersExt.revokeKey")}
-                          </button>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -102,6 +117,9 @@ export default function ConsumerListPanel({
           </div>
         ) : (
           <EmptyState icon={<Users className="h-5 w-5" />} title={t("consumers.empty")} />
+        )}
+        {canManage && (
+          <p className="mt-3 text-xs text-[var(--text-muted)]">{t("consumersExt.keyTTLHint")}</p>
         )}
       </Panel>
 

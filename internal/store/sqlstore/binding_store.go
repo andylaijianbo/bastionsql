@@ -20,14 +20,14 @@ func (s *Store) UpsertBinding(ctx context.Context, b store.AccessBindingRecord) 
 		return err
 	}
 	defer tx.Rollback()
-	id, err := s.writeBinding(ctx, tx, b)
+	id, err := s.writeBinding(ctx, tx.rawTx(), b)
 	if err != nil {
 		return err
 	}
-	if err = s.auditChange(ctx, tx, b.ApprovedBy, "binding.upserted", "binding", id, "Access binding saved", map[string]any{"consumerId": b.ConsumerID, "apiId": b.APIID, "environment": environment.Default(b.Environment), "allowedFields": b.AllowedFields, "rateLimitPerMin": b.RateLimitPerMin, "dailyRequestQuota": b.DailyRequestQuota, "monthlyRequestQuota": b.MonthlyRequestQuota, "maxRowsPerRequest": b.MaxRowsPerRequest, "dailyRowBudget": b.DailyRowBudget, "monthlyRowBudget": b.MonthlyRowBudget, "dailyByteBudget": b.DailyByteBudget}); err != nil {
+	if err = tx.queueAuditChange(b.ApprovedBy, "binding.upserted", "binding", id, "Access binding saved", map[string]any{"consumerId": b.ConsumerID, "apiId": b.APIID, "environment": environment.Default(b.Environment), "allowedFields": b.AllowedFields, "rateLimitPerMin": b.RateLimitPerMin, "dailyRequestQuota": b.DailyRequestQuota, "monthlyRequestQuota": b.MonthlyRequestQuota, "maxRowsPerRequest": b.MaxRowsPerRequest, "dailyRowBudget": b.DailyRowBudget, "monthlyRowBudget": b.MonthlyRowBudget, "dailyByteBudget": b.DailyByteBudget}); err != nil {
 		return err
 	}
-	if err = tx.Commit(); err != nil {
+	if err = tx.commit(ctx); err != nil {
 		return err
 	}
 	s.bump(ctx, "binding.upserted", b.APIID, b.ConsumerID, environment.Default(b.Environment))
@@ -174,7 +174,7 @@ func (s *Store) DecideAccessRequest(ctx context.Context, id, state, reviewer, co
 					return nil, nil, berr.New(berr.CodeApprovalStale, "The renewal or binding changed")
 				}
 			} else {
-				req.BindingID, err = s.writeBinding(ctx, tx, store.AccessBindingRecord{ID: ids.New("bind_", 16), ConsumerID: req.ConsumerID, APIID: req.APIID, Environment: req.Environment, AllowedFields: req.RequestedFields, RateLimitPerMin: req.RateLimitPerMin, ApprovedBy: reviewer})
+				req.BindingID, err = s.writeBinding(ctx, tx.rawTx(), store.AccessBindingRecord{ID: ids.New("bind_", 16), ConsumerID: req.ConsumerID, APIID: req.APIID, Environment: req.Environment, AllowedFields: req.RequestedFields, RateLimitPerMin: req.RateLimitPerMin, ApprovedBy: reviewer})
 				if err != nil {
 					return nil, nil, err
 				}
@@ -192,7 +192,7 @@ func (s *Store) DecideAccessRequest(ctx context.Context, id, state, reviewer, co
 			return nil, nil, berr.New(berr.CodeApprovalStale, "Another reviewer already decided this request")
 		}
 		req.State, req.ReviewedBy, req.ReviewComment, req.UpdatedAt, req.ReviewedAt = state, reviewer, comment, now, &now
-		if err = s.auditChange(ctx, tx, reviewer, store.AuditAccessRequestDecided(state), "access_request", id, "Consumer access decision", map[string]any{"bindingId": req.BindingID, "consumerId": req.ConsumerID, "apiId": req.APIID, "environment": req.Environment, "comment": comment}); err != nil {
+		if err = tx.queueAuditChange(reviewer, store.AuditAccessRequestDecided(state), "access_request", id, "Consumer access decision", map[string]any{"bindingId": req.BindingID, "consumerId": req.ConsumerID, "apiId": req.APIID, "environment": req.Environment, "comment": comment}); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -206,7 +206,7 @@ func (s *Store) DecideAccessRequest(ctx context.Context, id, state, reviewer, co
 			binding = &b
 		}
 	}
-	if err = tx.Commit(); err != nil {
+	if err = tx.commit(ctx); err != nil {
 		return nil, nil, err
 	}
 	if changed {

@@ -12,6 +12,10 @@ import (
 	"github.com/bastionsql/bastionsql/internal/kernel/text"
 )
 
+var sqlFilterOpMap = map[string]string{
+	"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<=", "like": "LIKE",
+}
+
 // ApplyDeclaredQuery applies the contract's whitelisted filters and sort keys
 // to a read-only query. Caller values are always bound as parameters; the
 // request can only select a declared column, operator and direction.
@@ -166,9 +170,7 @@ func buildOperatorPredicate(f contract.FilterField, idx int, op string, values [
 			return "", err
 		}
 		outParams[name] = coerced
-		sqlOp := map[string]string{
-			"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<=", "like": "LIKE",
-		}[op]
+		sqlOp := sqlFilterOpMap[op]
 		return fmt.Sprintf("%s %s :%s", col, sqlOp, name), nil
 	}
 }

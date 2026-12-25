@@ -102,13 +102,20 @@ func (m *cacheMap[K, V]) clear() {
 	m.mu.Unlock()
 }
 
+type cachedBinding struct {
+	binding *store.AccessBindingRecord
+	found   bool
+}
+
 type CompiledCatalog struct {
 	store         store.Store
 	snap          atomic.Pointer[catalogSnapshot]
 	buildMu       sync.Mutex
 	forceGen      atomic.Uint64
 	consumerCache cacheMap[string, cachedConsumer]
-	bindingCache  cacheMap[bindingKey, *store.AccessBindingRecord]
+	consByIDCache cacheMap[string, *store.ConsumerRecord]
+	accountCache  cacheMap[string, *store.AccountRecord]
+	bindingCache  cacheMap[bindingKey, cachedBinding]
 	oboCache      cacheMap[string, *guardrails.OBOIdentity]
 	cancelSub     context.CancelFunc
 	subWG         sync.WaitGroup
@@ -152,7 +159,8 @@ func (c *CompiledCatalog) Close() error {
 	return nil
 }
 
-func (c *CompiledCatalog) storeSeq() uint64 { return c.store.DataMutationSeq() }
+func (c *CompiledCatalog) storeSeq() uint64  { return c.store.CatalogMutationSeq() }
+func (c *CompiledCatalog) accessSeq() uint64 { return c.store.AccessMutationSeq() }
 
 func (c *CompiledCatalog) handleEvent(ev store.DomainEvent) {
 	t := ev.Type
@@ -161,9 +169,11 @@ func (c *CompiledCatalog) handleEvent(ev store.DomainEvent) {
 		return
 	case strings.HasPrefix(t, "account."), strings.HasPrefix(t, "author_token."):
 		c.oboCache.clear()
+		c.accountCache.clear()
 		return
 	case strings.HasPrefix(t, "consumer."), strings.HasPrefix(t, "credential."):
 		c.consumerCache.clear()
+		c.consByIDCache.clear()
 		c.bindingCache.clear()
 		return
 	case strings.HasPrefix(t, "binding."):
@@ -191,6 +201,8 @@ func (c *CompiledCatalog) Invalidate() {
 	c.forceGen.Add(1)
 	c.snap.Store(nil)
 	c.consumerCache.clear()
+	c.consByIDCache.clear()
+	c.accountCache.clear()
 	c.bindingCache.clear()
 	c.oboCache.clear()
 	c.PurgeResponses("")
@@ -328,7 +340,7 @@ func (c *CompiledCatalog) AllowedMethods(ctx context.Context, rawPath, env strin
 		}
 		matched := rt.NormalizedPath == norm
 		if !matched && len(rt.ParamIndices) > 0 {
-			matched = matchSegments(rt, segs) != nil
+			matched = segmentsMatch(rt, segs)
 		}
 		if matched && !seen[rt.Method] {
 			seen[rt.Method] = true
@@ -340,6 +352,18 @@ func (c *CompiledCatalog) AllowedMethods(ctx context.Context, rawPath, env strin
 	}
 	sort.Strings(methods)
 	return methods, nil
+}
+
+func segmentsMatch(rt *CompiledRoute, reqSegs []string) bool {
+	if len(rt.Segments) != len(reqSegs) {
+		return false
+	}
+	for i, seg := range rt.Segments {
+		if !strings.HasPrefix(seg, ":") && !(strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}")) && seg != reqSegs[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func matchSegments(rt *CompiledRoute, reqSegs []string) map[string]string {
@@ -393,9 +417,41 @@ func (c *CompiledCatalog) VisibleContracts(ctx context.Context, consumerID, env 
 		return nil, err
 	}
 	env = environment.Normalize(env)
+	now, seq, gen := time.Now(), c.accessSeq(), c.forceGen.Load()
+	nowNano := now.UnixNano()
+	// Batch-load active bindings in one query to avoid R-B negative DB lookups.
+	var byKey map[bindingKey]*store.AccessBindingRecord
+	if c.store != nil {
+		bindings, bErr := c.store.ListBindings(ctx, store.BindingFilter{ConsumerID: consumerID, Environment: env})
+		if bErr == nil {
+			byKey = make(map[bindingKey]*store.AccessBindingRecord, len(bindings))
+			for i := range bindings {
+				b := &bindings[i]
+				if b.RevokedAt != nil {
+					continue
+				}
+				k := bindingKey{consumerID: b.ConsumerID, apiID: b.APIID, env: environment.Default(b.Environment)}
+				byKey[k] = b
+				c.bindingCache.set(k, cachedBinding{binding: b, found: true}, nowNano, seq, gen)
+			}
+		}
+	}
 	out := make([]contract.EffectiveContract, 0, len(s.routes))
 	for _, rt := range s.routes {
 		if env != "" && rt.Environment != env {
+			continue
+		}
+		if rt == nil || rt.IR == nil {
+			continue
+		}
+		if byKey != nil {
+			k := bindingKey{consumerID: consumerID, apiID: rt.APIID, env: rt.Environment}
+			b := byKey[k]
+			if !b.ActiveAt(now) {
+				c.bindingCache.set(k, cachedBinding{found: false}, nowNano, seq, gen)
+				continue
+			}
+			out = append(out, contract.ProjectEffectiveFields(rt.IR, rt.Environment, b.AllowedFields, b.RateLimitPerMin))
 			continue
 		}
 		if eff, ok := c.VisibleContract(ctx, consumerID, rt); ok {
@@ -426,7 +482,7 @@ func (c *CompiledCatalog) GetDialectHint(ctx context.Context, dsID string) (stri
 }
 
 func (c *CompiledCatalog) authenticateConsumerCached(ctx context.Context, secretHash string) (cachedConsumer, error) {
-	now, seq, gen := time.Now().UnixNano(), c.storeSeq(), c.forceGen.Load()
+	now, seq, gen := time.Now().UnixNano(), c.accessSeq(), c.forceGen.Load()
 	if ent, ok := c.consumerCache.get(secretHash, now, seq, gen); ok {
 		if ent.CredExpiresAt != nil && !ent.CredExpiresAt.After(time.Now().UTC()) {
 			c.consumerCache.mu.Lock()
@@ -445,28 +501,61 @@ func (c *CompiledCatalog) authenticateConsumerCached(ctx context.Context, secret
 	return cc, nil
 }
 
+func (c *CompiledCatalog) getConsumerByIDCached(ctx context.Context, consumerID string) (*store.ConsumerRecord, error) {
+	now, seq, gen := time.Now().UnixNano(), c.accessSeq(), c.forceGen.Load()
+	if ent, ok := c.consByIDCache.get(consumerID, now, seq, gen); ok {
+		return ent, nil
+	}
+	cons, err := c.store.GetConsumer(ctx, consumerID)
+	if err != nil {
+		return nil, err
+	}
+	c.consByIDCache.set(consumerID, cons, now, seq, gen)
+	return cons, nil
+}
+
+func (c *CompiledCatalog) getAccountCached(ctx context.Context, accountID string) (*store.AccountRecord, error) {
+	now, seq, gen := time.Now().UnixNano(), c.accessSeq(), c.forceGen.Load()
+	if ent, ok := c.accountCache.get(accountID, now, seq, gen); ok {
+		return ent, nil
+	}
+	acc, err := c.store.GetAccount(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	c.accountCache.set(accountID, acc, now, seq, gen)
+	return acc, nil
+}
+
 func (c *CompiledCatalog) getBindingCached(ctx context.Context, consumerID, apiID, env string) (*store.AccessBindingRecord, error) {
 	env = environment.Default(env)
-	key, now, seq, gen := bindingKey{consumerID: consumerID, apiID: apiID, env: env}, time.Now().UnixNano(), c.storeSeq(), c.forceGen.Load()
-	if b, ok := c.bindingCache.get(key, now, seq, gen); ok {
-		if b != nil && !b.ActiveAt(time.Now()) {
+	key, now, seq, gen := bindingKey{consumerID: consumerID, apiID: apiID, env: env}, time.Now().UnixNano(), c.accessSeq(), c.forceGen.Load()
+	if ent, ok := c.bindingCache.get(key, now, seq, gen); ok {
+		if !ent.found || ent.binding == nil {
+			return nil, nil
+		}
+		if !ent.binding.ActiveAt(time.Now()) {
 			c.bindingCache.mu.Lock()
 			delete(c.bindingCache.items, key)
 			c.bindingCache.mu.Unlock()
 		} else {
-			return b, nil
+			return ent.binding, nil
 		}
 	}
 	b, err := c.store.GetBinding(ctx, consumerID, apiID, env)
-	if err != nil || b == nil || b.RevokedAt != nil {
+	if err != nil {
 		return nil, err
 	}
-	c.bindingCache.set(key, b, now, seq, gen)
+	if b == nil || b.RevokedAt != nil {
+		c.bindingCache.set(key, cachedBinding{found: false}, now, seq, gen)
+		return nil, nil
+	}
+	c.bindingCache.set(key, cachedBinding{binding: b, found: true}, now, seq, gen)
 	return b, nil
 }
 
 func (c *CompiledCatalog) GetOBOAuthorCached(tokenHash string) (*guardrails.OBOIdentity, bool) {
-	return c.oboCache.get(tokenHash, time.Now().UnixNano(), c.storeSeq(), c.forceGen.Load())
+	return c.oboCache.get(tokenHash, time.Now().UnixNano(), c.accessSeq(), c.forceGen.Load())
 }
 
 func (c *CompiledCatalog) SetOBOAuthorCached(tokenHash string, ident *guardrails.OBOIdentity) {
@@ -474,5 +563,5 @@ func (c *CompiledCatalog) SetOBOAuthorCached(tokenHash string, ident *guardrails
 		return
 	}
 	cp := *ident
-	c.oboCache.set(tokenHash, &cp, time.Now().UnixNano(), c.storeSeq(), c.forceGen.Load())
+	c.oboCache.set(tokenHash, &cp, time.Now().UnixNano(), c.accessSeq(), c.forceGen.Load())
 }

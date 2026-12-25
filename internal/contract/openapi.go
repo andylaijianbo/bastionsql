@@ -73,7 +73,11 @@ func buildOperationSpec(c EffectiveContract) map[string]any {
 	for _, p := range ir.Params {
 		src := strings.ToLower(strings.TrimSpace(p.Source))
 		if src == "" {
-			src = map[bool]string{true: "body", false: "query"}[allowsBody]
+			if allowsBody {
+				src = "body"
+			} else {
+				src = "query"
+			}
 		}
 		schema := paramJSONSchema(p)
 		if src == "body" && allowsBody {

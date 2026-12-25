@@ -1,4 +1,5 @@
 import { queries } from "../api/queries";
+import { downloadJson } from "../lib/download";
 import type { Notice } from "../components/ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -85,7 +86,7 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
   const q = filters.search.trim().toLowerCase();
   const directoryLoading = apisQ.isLoading || (filters.boundOnly && appsQ.isLoading);
   const directoryFailed = (apisQ.isError && !apisQ.data) || (filters.boundOnly && appsQ.isError && !appsQ.data);
-  const filteredApis = apis.filter((a) => {
+  const filteredApis = useMemo(() => apis.filter((a) => {
     const meta = a.contract.api;
     if (filters.toolset && meta.toolset !== filters.toolset) return false;
     if (filters.kind && meta.kind !== filters.kind) return false;
@@ -93,14 +94,17 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
     if (filters.owner && a.ownerTeam !== filters.owner && a.ownerId !== filters.owner) return false;
     if (filters.boundOnly && !bindings.some((b) => b.apiId === a.id)) return false;
     return [a.id, meta.name, meta.path, meta.toolset, meta.businessDomain, a.ownerTeam, a.ownerId].some((v) => v?.toLowerCase().includes(q));
-  });
+  }), [apis, filters.toolset, filters.kind, filters.businessDomain, filters.owner, filters.boundOnly, bindings, q]);
   const active = selectedId ? apis.find((a) => a.id === selectedId) : filteredApis[0];
   const activeId = selectedId || active?.id || "";
   const versionsQ = useQuery({ queryKey: queryKeys.catalogVersions(activeId, env), queryFn: () => api.catalogVersions(activeId, env),
     enabled: Boolean(activeId && onVersionChange) });
   const pinnedQ = useQuery({ queryKey: queryKeys.catalogVersion(activeId, env, version), queryFn: () => api.catalogVersion(activeId, env, version),
-    enabled: Boolean(activeId && version) });
-  const selectedApi = !version ? active : pinnedQ.data && { ...active, ...pinnedQ.data, activeReleaseNo: pinnedQ.data.releaseNo };
+    enabled: Boolean(activeId && version), staleTime: Infinity });
+  const selectedApi = useMemo(
+    () => !version ? active : pinnedQ.data && { ...active, ...pinnedQ.data, activeReleaseNo: pinnedQ.data.releaseNo },
+    [version, active, pinnedQ.data]
+  );
   const historical = Boolean(version && selectedApi && selectedApi.activeReleaseNo !== active?.activeReleaseNo);
   const def = selectedApi?.contract;
   const meta = def?.api;
@@ -139,7 +143,7 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
   const openApiQ = useQuery({
     queryKey: queryKeys.catalogOpenAPI(activeId, env, version),
     queryFn: () => api.getCatalogOpenAPI(activeId, env, version),
-    enabled: Boolean(selectedApi),
+    enabled: Boolean(selectedApi) && docTab === "openapi",
   });
 
   const telemetry = useMemo(() => {
@@ -197,15 +201,16 @@ export default function CatalogView({ preferences, selectedApp, onAppChange, onN
     return `/api/v1/catalog/export?${q.toString()}`;
   };
 
-  const handleDownloadOpenAPI = () => {
-    if (!openApiQ.data) return;
-    const blob = new Blob([JSON.stringify(openApiQ.data, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${activeId}-${env}${version ? "-v" + version : ""}-openapi-3.1.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleDownloadOpenAPI = async () => {
+    try {
+      const data = openApiQ.data ?? (await qc.fetchQuery({
+        queryKey: queryKeys.catalogOpenAPI(activeId, env, version),
+        queryFn: () => api.getCatalogOpenAPI(activeId, env, version),
+      }));
+      downloadJson(`${activeId}-${env}${version ? "-v" + version : ""}-openapi-3.1.json`, data);
+    } catch (err) {
+      setNotice({ kind: "err", text: errorMessage(err) });
+    }
   };
 
   const handleSubmitAccessRequest = async (e: FormEvent) => {

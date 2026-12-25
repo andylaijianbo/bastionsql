@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -44,18 +45,36 @@ type projectConfig struct {
 	Components         []string `yaml:"components"`
 }
 
+var (
+	projCfgMu     sync.Mutex
+	projCfgLoaded bool
+	projCfgCWD    string
+	projCfgVal    projectConfig
+	projCfgPath   string
+)
+
 func loadProjectConfig() (projectConfig, string) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return projectConfig{}, ""
 	}
+	projCfgMu.Lock()
+	if projCfgLoaded && projCfgCWD == cwd {
+		pc, path := projCfgVal, projCfgPath
+		projCfgMu.Unlock()
+		return pc, path
+	}
+	projCfgMu.Unlock()
+
+	var loadedCfg projectConfig
+	var loadedPath string
 	dir := cwd
 	for {
 		cand := filepath.Join(dir, "bastionsql.yaml")
 		if raw, rErr := os.ReadFile(cand); rErr == nil {
-			var pc projectConfig
-			_ = yaml.Unmarshal(raw, &pc)
-			return pc, cand
+			_ = yaml.Unmarshal(raw, &loadedCfg)
+			loadedPath = cand
+			break
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -63,7 +82,10 @@ func loadProjectConfig() (projectConfig, string) {
 		}
 		dir = parent
 	}
-	return projectConfig{}, ""
+	projCfgMu.Lock()
+	projCfgLoaded, projCfgCWD, projCfgVal, projCfgPath = true, cwd, loadedCfg, loadedPath
+	projCfgMu.Unlock()
+	return loadedCfg, loadedPath
 }
 
 func defaultProjectEnv(fallback string) string {

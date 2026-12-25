@@ -4,9 +4,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { Shield } from "lucide-react";
-import { api, isOpenCandidate, setCsrfToken, useDomainEvents, type AccountInfo, type APIDefinitionPayload, type ReleaseEnvironment } from "./api/client";
+import { api, isOpenCandidate, setCsrfToken, type AccountInfo, type APIDefinitionPayload, type ReleaseEnvironment } from "./api/client";
+import { useDomainEvents } from "./hooks/useDomainEvents";
 import { queryKeys } from "./api/queryKeys";
-import { persistLocale, type SupportedLocale } from "./i18n";
+
+const EMPTY_STRINGS: string[] = [];
+import { switchLocale, type SupportedLocale } from "./i18n";
 import { applyTheme, detectInitialTheme, type ThemeMode } from "./theme";
 import type { CatalogPreferences } from "./components/catalog/types";
 import CommandPalette from "./components/app/CommandPalette";
@@ -68,8 +71,7 @@ export default function App() {
 
   const toggleLanguage = () => {
     const next: SupportedLocale = locale === "en" ? "zh" : "en";
-    persistLocale(next);
-    void i18n.changeLanguage(next);
+    void switchLocale(next);
   };
 
   const toggleTheme = () => {
@@ -104,7 +106,7 @@ export default function App() {
   const account = sessionQ.data!.account!;
 
   return (
-    <PermissionProvider permissions={account.permissions || []} roles={account.roles || []}>
+    <PermissionProvider permissions={account.permissions || EMPTY_STRINGS} roles={account.roles || EMPTY_STRINGS}>
       <AuthenticatedShell key={account.id}
         account={account}
         onLogout={() => void handleLogout()}
@@ -241,7 +243,7 @@ function AuthenticatedShell({
             theme={theme}
             paletteTriggerRef={paletteTriggerRef}
             onOpenPalette={() => setPaletteOpen(true)}
-            onRefresh={() => void qc.invalidateQueries()}
+            onRefresh={() => void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== queryKeys.session[0] })}
             onToggleTheme={onToggleTheme}
             onToggleLanguage={onToggleLanguage}
             onLogout={onLogout}

@@ -93,9 +93,20 @@ func NewStore(ctx context.Context, dsn string, migrationsFS fs.FS, keyRing *cryp
 			u.RawQuery = q.Encode()
 			roDSN = u.String()
 		}
+		if u, uErr := url.Parse(roDSN); uErr == nil {
+			q := u.Query()
+			q.Set("mode", "ro")
+			q.Add("_pragma", "busy_timeout(5000)")
+			q.Add("_pragma", "query_only(1)")
+			q.Add("_pragma", "temp_store(MEMORY)")
+			q.Add("_pragma", "cache_size(-32000)")
+			u.RawQuery = q.Encode()
+			roDSN = u.String()
+		}
 		if roDB, rErr := sql.Open("sqlite", roDSN); rErr == nil {
 			roDB.SetMaxOpenConns(min(max(runtime.NumCPU(), 2), 8))
-			if _, pErr := roDB.ExecContext(ctx, `PRAGMA busy_timeout = 5000; PRAGMA query_only = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -32000;`); pErr == nil {
+			roDB.SetConnMaxLifetime(0)
+			if pErr := roDB.PingContext(ctx); pErr == nil {
 				base.SetReadDB(roDB)
 			} else {
 				_ = roDB.Close()

@@ -49,10 +49,34 @@ func scanAccount(withPW bool) func(rowScanner) (store.AccountRecord, error) {
 	}
 }
 func (s *Store) GetAccount(ctx context.Context, id string) (*store.AccountRecord, error) {
-	return queryOne(ctx, s.db, s.q(`SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, password_hash, tokens_revoked_before, external_id, managed_by, created_at, updated_at FROM accounts WHERE id = ?`), scanAccount(true), id)
+	return queryOne(ctx, s.ro(), s.q(`SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, password_hash, tokens_revoked_before, external_id, managed_by, created_at, updated_at FROM accounts WHERE id = ?`), scanAccount(true), id)
+}
+func (s *Store) GetAccountByNameFold(ctx context.Context, name string) (*store.AccountRecord, error) {
+	return queryOne(ctx, s.ro(), s.q(`SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, password_hash, tokens_revoked_before, external_id, managed_by, created_at, updated_at FROM accounts WHERE LOWER(id) = LOWER(?) OR LOWER(name) = LOWER(?) ORDER BY CASE WHEN LOWER(id) = LOWER(?) THEN 0 ELSE 1 END LIMIT 1`), scanAccount(true), name, name, name)
+}
+func (s *Store) ListAccountsByIDs(ctx context.Context, ids []string) (map[string]store.AccountRecord, error) {
+	out := make(map[string]store.AccountRecord, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	ph := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		ph[i] = "?"
+		args[i] = id
+	}
+	q := `SELECT id, name, kind, ` + s.textCast("roles_json") + `, team, department, region, status, tokens_revoked_before, external_id, managed_by, created_at, updated_at FROM accounts WHERE id IN (` + strings.Join(ph, ",") + `)`
+	rows, err := queryAll(ctx, s.ro(), s.qDynamic(q), scanAccount(false), args...)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range rows {
+		out[a.ID] = a
+	}
+	return out, nil
 }
 func (s *Store) ListAccounts(ctx context.Context) ([]store.AccountRecord, error) {
-	return queryAll(ctx, s.db, `SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, tokens_revoked_before, external_id, managed_by, created_at, updated_at FROM accounts ORDER BY id ASC`, scanAccount(false))
+	return queryAll(ctx, s.ro(), `SELECT id, name, kind, `+s.textCast("roles_json")+`, team, department, region, status, tokens_revoked_before, external_id, managed_by, created_at, updated_at FROM accounts ORDER BY id ASC`, scanAccount(false))
 }
 func (s *Store) CreateAuthorToken(ctx context.Context, tok store.AuthorTokenRecord) error {
 	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO author_tokens (id, account_id, name, prefix, token_hash, revoked_at, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -64,7 +88,7 @@ func (s *Store) AuthenticateAuthorByTokenHash(ctx context.Context, tokenHash str
 	var rolesStr string
 	var team, dept, region sql.NullString
 	var revBefore, tokRev, tokExp, cAt, uAt flexTime
-	err := s.db.QueryRowContext(ctx, s.q(`
+	err := s.ro().QueryRowContext(ctx, s.q(`
 		SELECT a.id, a.name, a.kind, `+s.textCast("a.roles_json")+`, a.team, a.department, a.region, a.status, a.tokens_revoked_before, a.external_id, a.managed_by, a.created_at, a.updated_at, t.revoked_at, t.expires_at
 		FROM author_tokens t INNER JOIN accounts a ON a.id = t.account_id WHERE t.token_hash = ?
 	`), tokenHash).Scan(&acc.ID, &acc.Name, &acc.Kind, &rolesStr, &team, &dept, &region, &acc.Status, &revBefore, &acc.ExternalID, &acc.ManagedBy, &cAt, &uAt, &tokRev, &tokExp)
@@ -86,7 +110,7 @@ func (s *Store) CreateSession(ctx context.Context, sess store.SessionRecord) err
 }
 func (s *Store) GetSession(ctx context.Context, id string) (*store.SessionRecord, error) {
 	var expValid bool
-	sess, err := queryOne(ctx, s.db, s.q(`SELECT id, account_id, csrf_token, expires_at, created_at FROM sessions WHERE id = ?`),
+	sess, err := queryOne(ctx, s.ro(), s.q(`SELECT id, account_id, csrf_token, expires_at, created_at FROM sessions WHERE id = ?`),
 		func(r rowScanner) (store.SessionRecord, error) {
 			var sr store.SessionRecord
 			var eAt, cAt flexTime

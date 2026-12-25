@@ -38,12 +38,12 @@ func QueryFilterOperators() []string {
 
 // IsQueryFilterOperator reports whether op is a canonical query filter operator.
 func IsQueryFilterOperator(op string) bool {
-	for _, candidate := range QueryFilterOperators() {
-		if candidate == op {
-			return true
-		}
+	switch op {
+	case "eq", "ne", "gt", "gte", "lt", "lte", "in", "like", "between", "isnull", "notnull":
+		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // PythonTransformConfig declares a read-only SQL query whose rows are passed

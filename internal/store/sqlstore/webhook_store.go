@@ -63,11 +63,17 @@ func scanWebhook(decryptFn func(string) ([]byte, string, error)) func(rowScanner
 }
 
 func (s *Store) GetWebhook(ctx context.Context, id string) (*store.WebhookRecord, error) {
-	return queryOne(ctx, s.db, s.q(`SELECT `+s.webhookCols()+` FROM webhooks WHERE id = ?`), scanWebhook(s.keyRing.Decrypt), id)
+	return queryOne(ctx, s.ro(), s.q(`SELECT `+s.webhookCols()+` FROM webhooks WHERE id = ?`), scanWebhook(s.keyRing.Decrypt), id)
 }
 
 func (s *Store) ListWebhooks(ctx context.Context) ([]store.WebhookRecord, error) {
-	return queryAll(ctx, s.db, `SELECT `+s.webhookCols()+` FROM webhooks ORDER BY id ASC`, scanWebhook(nil))
+	return queryAll(ctx, s.ro(), `SELECT `+s.webhookCols()+` FROM webhooks ORDER BY id ASC`, scanWebhook(nil))
+}
+
+// ListEnabledWebhooksWithSecrets loads all enabled webhooks with decrypted
+// signing secrets in a single query.
+func (s *Store) ListEnabledWebhooksWithSecrets(ctx context.Context) ([]store.WebhookRecord, error) {
+	return queryAll(ctx, s.ro(), `SELECT `+s.webhookCols()+` FROM webhooks WHERE enabled = TRUE ORDER BY id ASC`, scanWebhook(s.keyRing.Decrypt))
 }
 
 func (s *Store) DeleteWebhook(ctx context.Context, id string) error {
@@ -123,4 +129,20 @@ func (s *Store) PruneWebhookDeliveries(ctx context.Context, before time.Time) (i
 	}
 	n, _ := res.RowsAffected()
 	return int(n), nil
+}
+
+func (s *Store) PruneWebhookOutbox(ctx context.Context, before time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM webhook_outbox WHERE status IN ('delivered','failed') AND updated_at < ?`), s.timeArg(before))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (s *Store) PruneWriteIdempotency(ctx context.Context, before time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM write_idempotency WHERE updated_at < ? AND state IN ('COMPLETED','ABORTED')`), s.timeArg(before))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }

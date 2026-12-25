@@ -81,10 +81,10 @@ func BuiltinRoles() []store.RoleRecord {
 }
 
 func IsBuiltinRole(id string) bool {
-	for _, role := range BuiltinRoles() {
-		if role.ID == id {
-			return true
-		}
+	switch id {
+	case rbac.RoleViewer, rbac.RoleAuthor, rbac.RoleDeveloper, rbac.RoleReviewer,
+		rbac.RoleAPIAdmin, rbac.RolePlatformAdmin, rbac.RoleAdmin:
+		return true
 	}
 	return false
 }

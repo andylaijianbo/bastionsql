@@ -1,6 +1,7 @@
 package httpconsumer
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -85,11 +86,7 @@ func (h *Handler) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	baseURL := h.serverURL
 	if baseURL == "" {
-		scheme := "http"
-		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-			scheme = "https"
-		}
-		baseURL = scheme + "://" + r.Host
+		baseURL = httpx.RequestOrigin(r, h.trustProxy)
 	}
 	raw, err := contract.BuildConsumerOpenAPI(baseURL, contracts)
 	if err != nil {
@@ -103,12 +100,12 @@ func (h *Handler) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 	token, subPath := httpx.ExtractBearerToken(r), text.FirstNonEmpty(strings.TrimPrefix(r.URL.Path, "/svc"), "/")
-	cons, scopes, err := h.execSvc.AuthenticateConsumerWithScopes(r.Context(), token)
+	clientIP := httpx.ExtractClientIP(r, h.trustProxy)
+	cons, scopes, err := h.execSvc.AuthorizeConsumerWithScopes(r.Context(), token, clientIP)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	clientIP := httpx.ExtractClientIP(r, h.trustProxy)
 	q := r.URL.Query()
 	env, apiPath := environment.Default(q.Get("env")), subPath
 	for _, ce := range []string{environment.Dev, environment.Test, environment.Prod} {
@@ -201,12 +198,15 @@ func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if method == http.MethodHead {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		if payload, mErr := json.Marshal(resp); mErr == nil {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
-			if method != http.MethodHead {
-				_, _ = w.Write(payload)
-			}
+			_, _ = w.Write(payload)
 			return
 		}
 	}
@@ -245,7 +245,7 @@ func extractRequestParams(w http.ResponseWriter, r *http.Request, q map[string][
 		if err != nil {
 			return nil, err
 		}
-		if len(strings.TrimSpace(string(body))) > 0 {
+		if len(bytes.TrimSpace(body)) > 0 {
 			var bodyMap map[string]any
 			if json.Unmarshal(body, &bodyMap) != nil {
 				return nil, berr.New(berr.CodeValidationFailed, "Request JSON body must be a JSON object")

@@ -288,7 +288,7 @@ describe("IAMView", () => {
 
     expect(await within(dialog).findByText("bsql_a_secret")).toBeInTheDocument();
     expect(within(dialog).getByText("Copy this token now. It won't be shown again.")).toBeInTheDocument();
-    expect(tokenBody).toEqual({ name: "cli-workstation", expiresInDays: 90 });
+    expect(tokenBody).toEqual({ name: "cli-workstation", expiresInDays: 7 });
   });
 
   it("opens role and webhook forms on demand and saves a webhook", async () => {

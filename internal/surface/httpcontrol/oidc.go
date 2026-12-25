@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,7 +18,6 @@ import (
 	"github.com/bastionsql/bastionsql/internal/kernel/authn"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/kernel/ids"
-	"github.com/bastionsql/bastionsql/internal/kernel/text"
 	"github.com/bastionsql/bastionsql/internal/store"
 	"github.com/bastionsql/bastionsql/internal/store/audit"
 	"github.com/bastionsql/bastionsql/internal/surface/httpx"
@@ -102,6 +102,13 @@ func (h *Handler) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, berr.New(berr.CodeNotFound, "OIDC login is not configured"))
 		return
 	}
+	if h.loginLimiter != nil {
+		clientIP := httpx.ExtractClientIP(r, h.trustProxy)
+		if err := h.loginLimiter.Allow(r.Context(), "oidcstart:"+clientIP, 30); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+	}
 	endpoints, err := h.oidc.discover(r.Context())
 	if err != nil {
 		httpx.WriteError(w, r, berr.New(berr.CodeExecutionFailed, "OIDC discovery failed"))
@@ -169,6 +176,13 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		h.oidcFail(w, r, "OIDC login is not configured")
 		return
 	}
+	if h.loginLimiter != nil {
+		clientIP := httpx.ExtractClientIP(r, h.trustProxy)
+		if err := h.loginLimiter.Allow(r.Context(), "oidccallback:"+clientIP, 30); err != nil {
+			h.oidcFail(w, r, "Too many sign-in attempts; please retry shortly")
+			return
+		}
+	}
 	if r.URL.Query().Get("error") != "" {
 		h.oidcFail(w, r, "The identity provider rejected the sign-in")
 		return
@@ -232,7 +246,8 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	groups := claimStrings(claims[cfg.GroupClaim])
-	roles := oidcRoles(groups, cfg.GroupRoles)
+	validRoles, _ := h.validRoleSet(r.Context())
+	roles := oidcRoles(groups, cfg.GroupRoles, validRoles)
 	name := firstClaimString(claims, "name", "email", "preferred_username")
 	if name == "" {
 		name = sub
@@ -274,16 +289,7 @@ func (h *Handler) oidcRedirectURI(r *http.Request) string {
 			return configured
 		}
 	}
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	if h.trustProxy {
-		if protos := text.SplitCSV(r.Header.Get("X-Forwarded-Proto")); len(protos) > 0 {
-			scheme = protos[0]
-		}
-	}
-	return scheme + "://" + r.Host + "/auth/oidc/callback"
+	return httpx.RequestOrigin(r, h.trustProxy) + "/auth/oidc/callback"
 }
 
 func (s *oidcLoginState) discover(ctx context.Context) (*oidcEndpoints, error) {
@@ -315,12 +321,15 @@ func (s *oidcLoginState) discover(ctx context.Context) (*oidcEndpoints, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("OIDC discovery returned HTTP %d", resp.StatusCode)
 	}
 	var out oidcEndpoints
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
 		return nil, err
 	}
 	if out.AuthorizationEndpoint == "" || out.TokenEndpoint == "" {
@@ -355,14 +364,17 @@ func (s *oidcLoginState) exchangeCode(ctx context.Context, endpoints *oidcEndpoi
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("token endpoint returned HTTP %d", resp.StatusCode)
 	}
 	var payload struct {
 		IDToken string `json:"id_token"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(payload.IDToken) == "" {
@@ -447,12 +459,15 @@ var oidcKnownRoles = map[string]bool{
 	"api-admin": true, "platform-admin": true, "admin": true,
 }
 
-func oidcRoles(groups []string, mapping map[string]string) []string {
+func oidcRoles(groups []string, mapping map[string]string, validRoles map[string]bool) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, 4)
 	add := func(role string) {
 		role = strings.TrimSpace(role)
 		if role == "" || seen[role] {
+			return
+		}
+		if len(validRoles) > 0 && !validRoles[role] {
 			return
 		}
 		seen[role] = true
@@ -461,12 +476,20 @@ func oidcRoles(groups []string, mapping map[string]string) []string {
 	for _, group := range groups {
 		if mapped := strings.TrimSpace(mapping[group]); mapped != "" {
 			add(mapped)
-		} else if oidcKnownRoles[strings.ToLower(group)] {
-			add(strings.ToLower(group))
+		} else {
+			lower := strings.ToLower(group)
+			if len(validRoles) > 0 {
+				if validRoles[lower] {
+					add(lower)
+				}
+			} else if oidcKnownRoles[lower] {
+				add(lower)
+			}
 		}
 	}
 	if len(out) == 0 {
-		add("viewer")
+		seen["viewer"] = true
+		out = append(out, "viewer")
 	}
 	return out
 }

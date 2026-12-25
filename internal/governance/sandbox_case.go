@@ -30,11 +30,13 @@ type SandboxCase struct {
 	DryRun          bool           `json:"dryRun,omitempty"`
 }
 
+var credKeyReplacer = strings.NewReplacer("-", "", "_", "")
+
 func containsCredential(value any) bool {
 	switch v := value.(type) {
 	case map[string]any:
 		for key, item := range v {
-			k := strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(key))
+			k := credKeyReplacer.Replace(strings.ToLower(key))
 			for _, sensitive := range []string{"password", "authorization", "token", "secret", "apikey", "cookie", "credential"} {
 				if strings.Contains(k, sensitive) {
 					return true

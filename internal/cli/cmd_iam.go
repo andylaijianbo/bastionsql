@@ -98,13 +98,20 @@ func newUserCmd(opts *cliOpts) *cobra.Command {
 				return err
 			}
 			return c.render(cmd, res, func(w *tabwriter.Writer) {
-				fmt.Fprintln(w, "TOKEN_ID\tNAME\tPREFIX\tREVOKED\tCREATED_AT")
+				fmt.Fprintln(w, "TOKEN_ID\tNAME\tPREFIX\tREVOKED\tEXPIRES_AT\tCREATED_AT")
 				for _, t := range res.Items {
 					rev := "-"
 					if t.RevokedAt != nil {
 						rev = t.RevokedAt.Format(time.RFC3339)
 					}
-					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.ID, t.Name, t.Prefix, rev, t.CreatedAt.Format(time.RFC3339))
+					exp := "never"
+					if t.ExpiresAt != nil {
+						exp = t.ExpiresAt.Format(time.RFC3339)
+						if !t.ExpiresAt.After(time.Now()) {
+							exp += " (expired)"
+						}
+					}
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Name, t.Prefix, rev, exp, t.CreatedAt.Format(time.RFC3339))
 				}
 			})
 		},
@@ -118,16 +125,20 @@ func newUserCmd(opts *cliOpts) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newAPIClient(opts)
 			var res map[string]any
-			if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/accounts/"+url.PathEscape(args[0])+"/tokens", map[string]any{"name": tokName, "expiresInDays": tokDays}, &res); err != nil {
+			payload := map[string]any{"name": tokName}
+			if cmd.Flags().Changed("days") {
+				payload["expiresInDays"] = tokDays
+			}
+			if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/accounts/"+url.PathEscape(args[0])+"/tokens", payload, &res); err != nil {
 				return err
 			}
 			return c.render(cmd, res, func(w *tabwriter.Writer) {
-				fmt.Fprintf(w, "Issued author token %v for %s: %v\n", res["tokenId"], args[0], res["token"])
+				fmt.Fprintf(w, "Issued author token %v for %s (expires %v): %v\n", res["tokenId"], args[0], res["expiresAt"], res["token"])
 			})
 		},
 	}
 	issueTokCmd.Flags().StringVar(&tokName, "name", "cli-token", "Token label")
-	issueTokCmd.Flags().IntVar(&tokDays, "days", 90, "Expiration in days (0 for none)")
+	issueTokCmd.Flags().IntVar(&tokDays, "days", 7, "Expiration in days (1-30; omit for the server default of 7 days)")
 
 	revokeTokCmd := &cobra.Command{
 		Use:   "revoke <token-id>",
@@ -310,16 +321,20 @@ func newConsumerCmd(opts *cliOpts) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newAPIClient(opts)
 			var res map[string]any
-			if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/consumers/"+url.PathEscape(args[0])+"/credentials", map[string]any{"name": kName, "expiresInDays": kDays}, &res); err != nil {
+			payload := map[string]any{"name": kName}
+			if cmd.Flags().Changed("days") {
+				payload["expiresInDays"] = kDays
+			}
+			if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/consumers/"+url.PathEscape(args[0])+"/credentials", payload, &res); err != nil {
 				return err
 			}
 			return c.render(cmd, res, func(w *tabwriter.Writer) {
-				fmt.Fprintf(w, "Issued consumer key %v for %s: %v\n", res["credentialId"], args[0], res["token"])
+				fmt.Fprintf(w, "Issued consumer key %v for %s (expires %v): %v\n", res["credentialId"], args[0], res["expiresAt"], res["token"])
 			})
 		},
 	}
 	issueKeyCmd.Flags().StringVar(&kName, "name", "default-key", "Key label")
-	issueKeyCmd.Flags().IntVar(&kDays, "days", 90, "Expiration in days")
+	issueKeyCmd.Flags().IntVar(&kDays, "days", 90, "Expiration in days (1-180; omit for the server default of 90 days)")
 
 	revokeKeyCmd := &cobra.Command{
 		Use:   "revoke <credential-id>",

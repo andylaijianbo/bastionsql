@@ -85,6 +85,7 @@ func TestExecutionServiceCacheIsolationAndPurge(t *testing.T) {
 
 	_ = st.UpsertDatasource(ctx, store.DatasourceRecord{ID: "ds1", Name: "DS", Dialect: "sqlite", Environment: "prod", Status: "connected"}, store.DatasourceConnection{RawPath: ":memory:"})
 	an, _ := sqlast.NewAnalyzer(64, 2)
+	_, _ = an.Warmup()
 	dsReg := datasource.NewRegistry(st, datasource.NewNetGuard([]string{"127.0.0.1"}, true))
 	dsReg.RegisterSQLiteDB("ds1", bizDB)
 	defer func() { _ = dsReg.Close() }()
@@ -139,7 +140,8 @@ type consumerAuthStore struct {
 	lookups int
 }
 
-func (s *consumerAuthStore) DataMutationSeq() uint64 { return 1 }
+func (s *consumerAuthStore) DataMutationSeq() uint64   { return 1 }
+func (s *consumerAuthStore) AccessMutationSeq() uint64 { return 1 }
 func (s *consumerAuthStore) AuthenticateConsumerCredential(context.Context, string) (*store.ConsumerRecord, *time.Time, error) {
 	s.lookups++
 	return &store.ConsumerRecord{ID: "restricted", AllowedCIDRs: []string{"invalid"}}, nil, nil
@@ -160,7 +162,12 @@ func TestMalformedConsumerNetworkDeniedOnCacheHitAndMiss(t *testing.T) {
 
 type discoveryStore struct{ store.Store }
 
-func (discoveryStore) DataMutationSeq() uint64 { return 1 }
+func (discoveryStore) DataMutationSeq() uint64    { return 1 }
+func (discoveryStore) CatalogMutationSeq() uint64 { return 1 }
+func (discoveryStore) AccessMutationSeq() uint64  { return 1 }
+func (discoveryStore) ListBindings(context.Context, store.BindingFilter) ([]store.AccessBindingRecord, error) {
+	return nil, store.ErrNotFound
+}
 func (discoveryStore) GetBinding(_ context.Context, consumerID, apiID, env string) (*store.AccessBindingRecord, error) {
 	if consumerID != "reader" {
 		return nil, nil

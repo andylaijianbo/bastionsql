@@ -90,7 +90,7 @@ func (s *Store) GetSCIMGroup(ctx context.Context, id string) (*store.SCIMGroupRe
 	if id == "" {
 		return nil, nil
 	}
-	g, err := queryOne(ctx, s.db, s.q(`SELECT id, external_id, display_name, created_at, updated_at FROM scim_groups WHERE id = ?`), scanSCIMGroup, id)
+	g, err := queryOne(ctx, s.ro(), s.q(`SELECT id, external_id, display_name, created_at, updated_at FROM scim_groups WHERE id = ?`), scanSCIMGroup, id)
 	if err != nil || g == nil {
 		return nil, err
 	}
@@ -102,8 +102,25 @@ func (s *Store) GetSCIMGroup(ctx context.Context, id string) (*store.SCIMGroupRe
 	return g, nil
 }
 
+func (s *Store) GetSCIMGroupByDisplayName(ctx context.Context, name string) (*store.SCIMGroupRecord, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, nil
+	}
+	g, err := queryOne(ctx, s.ro(), s.q(`SELECT id, external_id, display_name, created_at, updated_at FROM scim_groups WHERE LOWER(display_name) = LOWER(?) LIMIT 1`), scanSCIMGroup, name)
+	if err != nil || g == nil {
+		return nil, err
+	}
+	members, err := s.listSCIMGroupMembers(ctx, g.ID)
+	if err != nil {
+		return nil, err
+	}
+	g.Members = members
+	return g, nil
+}
+
 func (s *Store) ListSCIMGroups(ctx context.Context) ([]store.SCIMGroupRecord, error) {
-	groups, err := queryAll(ctx, s.db, `SELECT id, external_id, display_name, created_at, updated_at FROM scim_groups ORDER BY display_name ASC, id ASC`, scanSCIMGroup)
+	groups, err := queryAll(ctx, s.ro(), `SELECT id, external_id, display_name, created_at, updated_at FROM scim_groups ORDER BY display_name ASC, id ASC`, scanSCIMGroup)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +196,7 @@ func (s *Store) ListAccountSCIMGroups(ctx context.Context, accountID string) ([]
 	if accountID == "" {
 		return nil, nil
 	}
-	groups, err := queryAll(ctx, s.db, s.q(`
+	groups, err := queryAll(ctx, s.ro(), s.q(`
 		SELECT g.id, g.external_id, g.display_name, g.created_at, g.updated_at
 		FROM scim_groups g
 		INNER JOIN scim_group_members m ON m.group_id = g.id
@@ -195,6 +212,44 @@ func (s *Store) ListAccountSCIMGroups(ctx context.Context, accountID string) ([]
 	return groups, nil
 }
 
+// ListAccountSCIMGroupRefs returns group metadata (without peer member lists)
+// for the given account IDs in a single query.
+func (s *Store) ListAccountSCIMGroupRefs(ctx context.Context, accountIDs []string) (map[string][]store.SCIMGroupRecord, error) {
+	out := make(map[string][]store.SCIMGroupRecord, len(accountIDs))
+	if len(accountIDs) == 0 {
+		return out, nil
+	}
+	ph := make([]string, len(accountIDs))
+	args := make([]any, len(accountIDs))
+	for i, id := range accountIDs {
+		ph[i] = "?"
+		args[i] = id
+	}
+	q := `
+		SELECT m.account_id, g.id, g.external_id, g.display_name, g.created_at, g.updated_at
+		FROM scim_group_members m
+		INNER JOIN scim_groups g ON g.id = m.group_id
+		WHERE m.account_id IN (` + strings.Join(ph, ",") + `)
+		ORDER BY g.display_name ASC, g.id ASC`
+	rows, err := s.ro().QueryContext(ctx, s.qDynamic(q), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var aid string
+		var g store.SCIMGroupRecord
+		var cAt, uAt flexTime
+		if err := rows.Scan(&aid, &g.ID, &g.ExternalID, &g.DisplayName, &cAt, &uAt); err != nil {
+			return nil, err
+		}
+		g.Members = []string{}
+		g.CreatedAt, g.UpdatedAt = cAt.T, uAt.T
+		out[aid] = append(out[aid], g)
+	}
+	return out, rows.Err()
+}
+
 func scanSCIMGroup(r rowScanner) (store.SCIMGroupRecord, error) {
 	var g store.SCIMGroupRecord
 	var cAt, uAt flexTime
@@ -205,7 +260,7 @@ func scanSCIMGroup(r rowScanner) (store.SCIMGroupRecord, error) {
 }
 
 func (s *Store) listSCIMGroupMembers(ctx context.Context, groupID string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, s.q(`SELECT account_id FROM scim_group_members WHERE group_id = ? ORDER BY account_id ASC`), groupID)
+	rows, err := s.ro().QueryContext(ctx, s.q(`SELECT account_id FROM scim_group_members WHERE group_id = ? ORDER BY account_id ASC`), groupID)
 	if err != nil {
 		return nil, err
 	}
@@ -222,12 +277,19 @@ func (s *Store) listSCIMGroupMembers(ctx context.Context, groupID string) ([]str
 }
 
 func (s *Store) populateGroupMembers(ctx context.Context, groups []store.SCIMGroupRecord) error {
+	if len(groups) == 0 {
+		return nil
+	}
 	index := make(map[string]int, len(groups))
+	ph := make([]string, len(groups))
+	args := make([]any, len(groups))
 	for i := range groups {
 		groups[i].Members = []string{}
 		index[groups[i].ID] = i
+		ph[i] = "?"
+		args[i] = groups[i].ID
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT group_id, account_id FROM scim_group_members ORDER BY group_id ASC, account_id ASC`)
+	rows, err := s.ro().QueryContext(ctx, s.qDynamic(`SELECT group_id, account_id FROM scim_group_members WHERE group_id IN (`+strings.Join(ph, ",")+`) ORDER BY group_id ASC, account_id ASC`), args...)
 	if err != nil {
 		return err
 	}

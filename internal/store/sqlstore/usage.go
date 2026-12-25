@@ -12,6 +12,16 @@ import (
 // window. Authoring and smoke calls are excluded so the numbers match real
 // consumer traffic. An empty env includes every environment.
 func (s *Store) ConsumerUsage(ctx context.Context, start, end time.Time, env string) ([]store.ConsumerUsageRow, error) {
+	return s.consumerUsage(ctx, start, end, env, true)
+}
+
+// ConsumerUsageSummary returns aggregate consumer usage without the denials or
+// channels breakdown queries (used by anomaly detection).
+func (s *Store) ConsumerUsageSummary(ctx context.Context, start, end time.Time, env string) ([]store.ConsumerUsageRow, error) {
+	return s.consumerUsage(ctx, start, end, env, false)
+}
+
+func (s *Store) consumerUsage(ctx context.Context, start, end time.Time, env string, includeBreakdowns bool) ([]store.ConsumerUsageRow, error) {
 	where := "created_at>=? AND created_at<? AND " + sqlExcludeAuthoringChannels + " AND " + sqlExcludeSmokeChannels +
 		" AND (consumer_id IS NULL OR consumer_id<>?)"
 	args := []any{s.timeArg(start), s.timeArg(end), store.AcceptanceRunnerConsumerID}
@@ -67,11 +77,13 @@ FROM ranked GROUP BY cid ORDER BY COUNT(*) DESC, cid ASC`
 	if len(order) == 0 {
 		return []store.ConsumerUsageRow{}, nil
 	}
-	if err := s.collectUsageMap(ctx, `SELECT `+cid+`, COALESCE(NULLIF(error_code,''),'unknown'), COUNT(*) FROM invocations WHERE `+where+` AND outcome='`+store.OutcomeDenied+`' GROUP BY 1,2`, args, byID, func(r *store.ConsumerUsageRow) map[string]int64 { return r.Denials }); err != nil {
-		return nil, err
-	}
-	if err := s.collectUsageMap(ctx, `SELECT `+cid+`, channel, COUNT(*) FROM invocations WHERE `+where+` GROUP BY 1,2`, args, byID, func(r *store.ConsumerUsageRow) map[string]int64 { return r.Channels }); err != nil {
-		return nil, err
+	if includeBreakdowns {
+		if err := s.collectUsageMap(ctx, `SELECT `+cid+`, COALESCE(NULLIF(error_code,''),'unknown'), COUNT(*) FROM invocations WHERE `+where+` AND outcome='`+store.OutcomeDenied+`' GROUP BY 1,2`, args, byID, func(r *store.ConsumerUsageRow) map[string]int64 { return r.Denials }); err != nil {
+			return nil, err
+		}
+		if err := s.collectUsageMap(ctx, `SELECT `+cid+`, channel, COUNT(*) FROM invocations WHERE `+where+` GROUP BY 1,2`, args, byID, func(r *store.ConsumerUsageRow) map[string]int64 { return r.Channels }); err != nil {
+			return nil, err
+		}
 	}
 	out := make([]store.ConsumerUsageRow, 0, len(order))
 	for _, id := range order {

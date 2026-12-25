@@ -47,25 +47,21 @@ func (s *Store) CreateConsumerCredential(ctx context.Context, c store.ConsumerCr
 		`INSERT INTO consumer_credentials (id, consumer_id, name, prefix, secret_hash, revoked_at, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.ConsumerID, c.Name, c.Prefix, c.SecretHash, s.nullTimeArg(c.RevokedAt), s.nullTimeArg(c.ExpiresAt), s.timeArg(time.Now().UTC()))
 }
+func scanConsumerCredential(r rowScanner) (store.ConsumerCredentialRecord, error) {
+	var cr store.ConsumerCredentialRecord
+	var rev, exp, cAt flexTime
+	err := r.Scan(&cr.ID, &cr.ConsumerID, &cr.Name, &cr.Prefix, &rev, &exp, &cAt)
+	cr.RevokedAt, cr.ExpiresAt, cr.CreatedAt = rev.Ptr(), exp.Ptr(), cAt.T
+	return cr, err
+}
+
 func (s *Store) ListConsumerCredentials(ctx context.Context, consumerID string) ([]store.ConsumerCredentialRecord, error) {
 	return queryAll(ctx, s.ro(), s.q(`SELECT id, consumer_id, name, prefix, revoked_at, expires_at, created_at FROM consumer_credentials WHERE consumer_id = ? ORDER BY created_at DESC`),
-		func(r rowScanner) (store.ConsumerCredentialRecord, error) {
-			var cr store.ConsumerCredentialRecord
-			var rev, exp, cAt flexTime
-			err := r.Scan(&cr.ID, &cr.ConsumerID, &cr.Name, &cr.Prefix, &rev, &exp, &cAt)
-			cr.RevokedAt, cr.ExpiresAt, cr.CreatedAt = rev.Ptr(), exp.Ptr(), cAt.T
-			return cr, err
-		}, consumerID)
+		scanConsumerCredential, consumerID)
 }
 func (s *Store) ListAllConsumerCredentials(ctx context.Context) ([]store.ConsumerCredentialRecord, error) {
 	return queryAll(ctx, s.ro(), `SELECT id, consumer_id, name, prefix, revoked_at, expires_at, created_at FROM consumer_credentials ORDER BY created_at DESC`,
-		func(r rowScanner) (store.ConsumerCredentialRecord, error) {
-			var cr store.ConsumerCredentialRecord
-			var rev, exp, cAt flexTime
-			err := r.Scan(&cr.ID, &cr.ConsumerID, &cr.Name, &cr.Prefix, &rev, &exp, &cAt)
-			cr.RevokedAt, cr.ExpiresAt, cr.CreatedAt = rev.Ptr(), exp.Ptr(), cAt.T
-			return cr, err
-		})
+		scanConsumerCredential)
 }
 func (s *Store) AuthenticateConsumerCredential(ctx context.Context, secretHash string) (*store.ConsumerRecord, *time.Time, error) {
 	var c store.ConsumerRecord

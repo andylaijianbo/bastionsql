@@ -43,7 +43,8 @@ func (s *Service) GrantAssessments(ctx context.Context, env string) ([]GrantAsse
 	if err != nil {
 		return nil, err
 	}
-	activity, err := s.store.LastBindingActivity(ctx, env)
+	// Only activity within the grant-review window is needed to mark idle grants.
+	activity, err := s.store.LastBindingActivity(ctx, env, time.Now().UTC().AddDate(0, 0, -grantActivityWindowDays))
 	if err != nil {
 		return nil, err
 	}

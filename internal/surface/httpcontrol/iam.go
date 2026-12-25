@@ -209,9 +209,22 @@ func (h *Handler) handleListAuthorTokens(w http.ResponseWriter, r *http.Request,
 	writeRes(w, r, map[string]any{"items": items}, err)
 }
 
+const (
+	defaultAuthorTokenTTL = 7 * 24 * time.Hour
+	minAuthorTokenTTL     = 5 * time.Minute
+	maxAuthorTokenTTL     = 30 * 24 * time.Hour
+)
+
+// authorTokenTTL resolves the lifetime requested for a new author token.
+// Author tokens are never permanent: see credentialTTL for the policy.
+func authorTokenTTL(seconds, days int) (time.Duration, error) {
+	return credentialTTL(seconds, days, defaultAuthorTokenTTL, minAuthorTokenTTL, maxAuthorTokenTTL, "token")
+}
+
 func (h *Handler) issueAuthorToken(r *http.Request, actor *store.AccountRecord, body struct {
-	Name          string `json:"name"`
-	ExpiresInDays int    `json:"expiresInDays"`
+	Name             string `json:"name"`
+	ExpiresInDays    int    `json:"expiresInDays"`
+	ExpiresInSeconds int    `json:"expiresInSeconds"`
 }) (any, error) {
 	targetID := chi.URLParam(r, "id")
 	if actor.ID != targetID && (h.gov == nil || !h.gov.HasPermission(r.Context(), actor, rbac.PermIAMManage)) {
@@ -224,22 +237,22 @@ func (h *Handler) issueAuthorToken(r *http.Request, actor *store.AccountRecord, 
 	if target == nil {
 		return nil, berr.New(berr.CodeNotFound, "Account not found")
 	}
-	minted := authn.NewAuthorToken()
-	var exp *time.Time
-	if body.ExpiresInDays > 0 {
-		t := time.Now().UTC().Add(time.Duration(body.ExpiresInDays) * 24 * time.Hour)
-		exp = &t
+	ttl, err := authorTokenTTL(body.ExpiresInSeconds, body.ExpiresInDays)
+	if err != nil {
+		return nil, err
 	}
+	minted := authn.NewAuthorToken()
+	exp := time.Now().UTC().Add(ttl)
 	tok := store.AuthorTokenRecord{
 		ID: ids.New("atok_", 8), AccountID: targetID,
 		Name: text.FirstNonEmpty(body.Name, "cli-token"), Prefix: minted.Prefix,
-		TokenHash: minted.Hash, ExpiresAt: exp,
+		TokenHash: minted.Hash, ExpiresAt: &exp,
 	}
 	if err := h.store.CreateAuthorToken(r.Context(), tok); err != nil {
 		return nil, err
 	}
-	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "account.token_issued", ResourceType: "author_token", ResourceID: tok.ID, Summary: fmt.Sprintf("Author token issued for %s", targetID)})
-	return map[string]any{"tokenId": tok.ID, "accountId": targetID, "name": tok.Name, "prefix": tok.Prefix, "token": minted.Raw, "expiresAt": tok.ExpiresAt}, nil
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "account.token_issued", ResourceType: "author_token", ResourceID: tok.ID, Summary: fmt.Sprintf("Author token issued for %s, expires %s", targetID, exp.Format(time.RFC3339))})
+	return map[string]any{"tokenId": tok.ID, "accountId": targetID, "name": tok.Name, "prefix": tok.Prefix, "token": minted.Raw, "expiresAt": tok.ExpiresAt, "expiresInSeconds": int(ttl / time.Second)}, nil
 }
 
 func (h *Handler) revokeAuthorToken(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {

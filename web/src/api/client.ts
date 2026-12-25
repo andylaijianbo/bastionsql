@@ -1,6 +1,3 @@
-import { useEffect } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { invalidateAreas, type AffectedArea } from "./queryKeys";
 import { newTraceparent, traceIdFromResponse } from "./trace";
 
 export interface BastionApiErrorPayload {
@@ -740,7 +737,7 @@ export const api = {
       body: JSON.stringify({ status }),
     }),
   issueCredential: (consumerId: string, name: string) =>
-    apiFetch<{ credentialId: string; token: string; prefix: string }>(
+    apiFetch<{ credentialId: string; token: string; prefix: string; expiresAt?: string; expiresInSeconds?: number }>(
       `/api/v1/consumers/${encodeURIComponent(consumerId)}/credentials`,
       { method: "POST", body: JSON.stringify({ name }) }
     ),
@@ -820,8 +817,8 @@ export const api = {
     }),
   listAuthorTokens: (accountId: string) =>
     apiFetch<{ items: AuthorTokenRecord[] }>(`/api/v1/accounts/${encodeURIComponent(accountId)}/tokens`),
-  issueAuthorToken: (accountId: string, name: string, expiresInDays = 90) =>
-    apiFetch<{ tokenId: string; accountId: string; name: string; prefix: string; token: string; expiresAt?: string }>(
+  issueAuthorToken: (accountId: string, name: string, expiresInDays = 7) =>
+    apiFetch<{ tokenId: string; accountId: string; name: string; prefix: string; token: string; expiresAt?: string; expiresInSeconds?: number }>(
       `/api/v1/accounts/${encodeURIComponent(accountId)}/tokens`,
       { method: "POST", body: JSON.stringify({ name, expiresInDays }) }
     ),
@@ -874,40 +871,3 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 };
-
-// Subscribe to Control Plane SSE domain events and invalidate affected TanStack Query caches.
-export function useDomainEvents(enabled: boolean): void {
-  const qc = useQueryClient();
-
-  useEffect(() => {
-    if (!enabled || typeof EventSource === "undefined") {
-      return;
-    }
-    const es = new EventSource("/api/v1/events", { withCredentials: true });
-    const onDomain = (msg: MessageEvent) => {
-      let evType = "";
-      try {
-        const parsed = JSON.parse(String(msg.data || "{}")) as { type?: string };
-        evType = parsed.type || "";
-      } catch {
-        // fallback to targeted refresh
-      }
-      // An event without a type refreshes everything.
-      const areas: AffectedArea[] = ["activity"];
-      const on = (match: RegExp, area: AffectedArea) => { if (!evType || match.test(evType)) areas.push(area); };
-      on(/^datasource/, "datasources");
-      on(/^(api|release|candidate)/, "releases");
-      on(/^(release|binding|consumer|datasource|grant)/, "dependencies");
-      on(/^(consumer|binding|grant|access_request)/, "access");
-      on(/^component/, "components");
-      on(/^(account|role)/, "identity");
-      on(/^webhook/, "webhooks");
-      void invalidateAreas(qc, ...areas);
-    };
-    es.addEventListener("domain", onDomain);
-    return () => {
-      es.removeEventListener("domain", onDomain);
-      es.close();
-    };
-  }, [enabled, qc]);
-}

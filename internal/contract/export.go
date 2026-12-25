@@ -49,7 +49,11 @@ func bodySample(ir *CapabilityIR) string {
 	for _, p := range ir.Params {
 		src := strings.ToLower(strings.TrimSpace(p.Source))
 		if src == "" {
-			src = map[bool]string{true: "body", false: "query"}[allowsBody]
+			if allowsBody {
+				src = "body"
+			} else {
+				src = "query"
+			}
 		}
 		if src != "body" || !allowsBody {
 			continue
@@ -101,7 +105,11 @@ func BuildPostmanCollection(baseURL string, contracts []EffectiveContract) ([]by
 		for _, p := range ir.Params {
 			src := strings.ToLower(strings.TrimSpace(p.Source))
 			if src == "" {
-				src = map[bool]string{true: "query", false: "body"}[pathVars[p.Name] || allowsBody]
+				if allowsBody && !pathVars[p.Name] {
+					src = "body"
+				} else {
+					src = "query"
+				}
 			}
 			sample := paramSample(p)
 			switch {
@@ -131,14 +139,12 @@ func BuildPostmanCollection(baseURL string, contracts []EffectiveContract) ([]by
 			}
 			rawURL += "?" + strings.Join(parts, "&")
 		}
-		urlObj := map[string]any{"raw": rawURL, "host": []string{"{{baseUrl}}"}, "path": append([]string{strings.TrimPrefix(strings.Split(exportBasePath(c), "/")[0], "/")}, segments...)}
-		// Build full path segments from the consumer path.
 		pathSegs := []string{"svc"}
 		if c.Environment != "" && c.Environment != "prod" {
 			pathSegs = append(pathSegs, c.Environment)
 		}
 		pathSegs = append(pathSegs, segments...)
-		urlObj["path"] = pathSegs
+		urlObj := map[string]any{"raw": rawURL, "host": []string{"{{baseUrl}}"}, "path": pathSegs}
 		if len(query) > 0 {
 			urlObj["query"] = query
 		}
@@ -259,8 +265,12 @@ func BuildBrunoCollection(baseURL string, contracts []EffectiveContract) ([]byte
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "meta {\n  name: %s %s\n  type: http\n  seq: %d\n}\n\n", ir.Method, ir.Name, seq)
+		sample := ""
+		if allowsBody {
+			sample = bodySample(ir)
+		}
 		fmt.Fprintf(&b, "%s {\n  url: %s\n", strings.ToLower(ir.Method), fullPath)
-		if sample := bodySample(ir); allowsBody && sample != "" {
+		if sample != "" {
 			b.WriteString("  body: json\n")
 		} else {
 			b.WriteString("  body: none\n")
@@ -270,8 +280,8 @@ func BuildBrunoCollection(baseURL string, contracts []EffectiveContract) ([]byte
 		if len(headers) > 0 {
 			b.WriteString("headers {\n" + strings.Join(headers, "\n") + "\n}\n\n")
 		}
-		if allowsBody && bodySample(ir) != "" {
-			b.WriteString("body:json {\n" + bodySample(ir) + "\n}\n\n")
+		if sample != "" {
+			b.WriteString("body:json {\n" + sample + "\n}\n\n")
 		}
 		b.WriteString("vars:pre-request {\n" + strings.Join(vars, "\n") + "\n}\n")
 		if err := write(fmt.Sprintf("%02d-%s-%s.bru", seq, strings.ToLower(ir.Method), safeFile(ir.APIID)), b.String()); err != nil {
