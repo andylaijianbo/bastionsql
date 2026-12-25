@@ -40,8 +40,8 @@ export default function GrantReviewPanel() {
       reset(); setNote("");
       setNotice({kind:"ok", text:t("ops.reviewed", {count: result.reviewed})});
       await invalidateAreas(qc, "access", "dependencies", "activity");
-    } catch (err) {setNotice({kind:"err",text:errorMessage(err)}); setSelected({}); setConfirm(false);}
-    finally {await q.refetch(); setBusy(false);}
+    } catch (err) {setNotice({kind:"err",text:errorMessage(err)}); setSelected({}); setConfirm(false); await q.refetch();}
+    finally {setBusy(false);}
   };
   return <Panel title={t("ops.reviews")}>
     <fieldset disabled={busy} className="space-y-3 text-xs">

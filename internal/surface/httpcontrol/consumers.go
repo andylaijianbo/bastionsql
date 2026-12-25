@@ -23,22 +23,18 @@ func (h *Handler) handleListConsumers(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	var credsByCons map[string][]store.ConsumerCredentialRecord
-	if allCreds, err := h.store.ListAllConsumerCredentials(r.Context()); err == nil {
-		credsByCons = make(map[string][]store.ConsumerCredentialRecord, len(list))
-		for _, cr := range allCreds {
-			credsByCons[cr.ConsumerID] = append(credsByCons[cr.ConsumerID], cr)
-		}
+	allCreds, err := h.store.ListAllConsumerCredentials(r.Context())
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	credsByCons := make(map[string][]store.ConsumerCredentialRecord, len(list))
+	for _, cr := range allCreds {
+		credsByCons[cr.ConsumerID] = append(credsByCons[cr.ConsumerID], cr)
 	}
 	items := make([]map[string]any, len(list))
 	for i, c := range list {
-		var creds []store.ConsumerCredentialRecord
-		if credsByCons != nil {
-			creds = credsByCons[c.ID]
-		} else {
-			creds, _ = h.store.ListConsumerCredentials(r.Context(), c.ID)
-		}
-		items[i] = map[string]any{"id": c.ID, "name": c.Name, "kind": c.Kind, "team": c.Team, "allowedCidrs": c.AllowedCIDRs, "status": c.Status, "credentials": creds, "createdAt": c.CreatedAt}
+		items[i] = map[string]any{"id": c.ID, "name": c.Name, "kind": c.Kind, "team": c.Team, "allowedCidrs": c.AllowedCIDRs, "status": c.Status, "credentials": credsByCons[c.ID], "createdAt": c.CreatedAt}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
@@ -67,23 +63,36 @@ func (h *Handler) upsertConsumer(r *http.Request, _ *store.AccountRecord, body s
 	return h.store.GetConsumer(r.Context(), id)
 }
 
+const (
+	defaultConsumerKeyTTL = 90 * 24 * time.Hour
+	minConsumerKeyTTL     = 5 * time.Minute
+	maxConsumerKeyTTL     = 180 * 24 * time.Hour
+)
+
+// consumerKeyTTL resolves the lifetime requested for a new consumer API key.
+// Consumer keys are never permanent: see credentialTTL for the policy.
+func consumerKeyTTL(seconds, days int) (time.Duration, error) {
+	return credentialTTL(seconds, days, defaultConsumerKeyTTL, minConsumerKeyTTL, maxConsumerKeyTTL, "consumer key")
+}
+
 func (h *Handler) issueCredential(r *http.Request, actor *store.AccountRecord, body struct {
-	Name          string `json:"name"`
-	ExpiresInDays int    `json:"expiresInDays"`
+	Name             string `json:"name"`
+	ExpiresInDays    int    `json:"expiresInDays"`
+	ExpiresInSeconds int    `json:"expiresInSeconds"`
 }) (any, error) {
+	ttl, err := consumerKeyTTL(body.ExpiresInSeconds, body.ExpiresInDays)
+	if err != nil {
+		return nil, err
+	}
 	consumerID, minted := chi.URLParam(r, "id"), authn.NewConsumerToken()
 	rawSecret := minted.Raw
-	var exp *time.Time
-	if body.ExpiresInDays > 0 {
-		t := time.Now().UTC().Add(time.Duration(body.ExpiresInDays) * 24 * time.Hour)
-		exp = &t
-	}
-	cred := store.ConsumerCredentialRecord{ID: ids.New("cred_", 8), ConsumerID: consumerID, Name: text.FirstNonEmpty(body.Name, "default-key"), Prefix: minted.Prefix, SecretHash: minted.Hash, ExpiresAt: exp}
+	exp := time.Now().UTC().Add(ttl)
+	cred := store.ConsumerCredentialRecord{ID: ids.New("cred_", 8), ConsumerID: consumerID, Name: text.FirstNonEmpty(body.Name, "default-key"), Prefix: minted.Prefix, SecretHash: minted.Hash, ExpiresAt: &exp}
 	if err := h.store.CreateConsumerCredential(r.Context(), cred); err != nil {
 		return nil, err
 	}
-	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "consumer.credential_issued", ResourceType: "consumer", ResourceID: consumerID, Summary: "Consumer API key issued"})
-	return map[string]any{"credentialId": cred.ID, "token": rawSecret, "prefix": cred.Prefix, "expiresAt": cred.ExpiresAt}, nil
+	audit.Record(r.Context(), h.store, audit.Event{ActorID: actor.ID, Action: "consumer.credential_issued", ResourceType: "consumer", ResourceID: consumerID, Summary: fmt.Sprintf("Consumer API key %s issued, expires %s", cred.ID, exp.Format(time.RFC3339))})
+	return map[string]any{"credentialId": cred.ID, "token": rawSecret, "prefix": cred.Prefix, "expiresAt": cred.ExpiresAt, "expiresInSeconds": int(ttl / time.Second)}, nil
 }
 
 func (h *Handler) upsertBinding(r *http.Request, actor *store.AccountRecord, body struct {

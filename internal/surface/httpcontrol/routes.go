@@ -57,7 +57,6 @@ type Handler struct {
 	loginLimiter *ratelimit.Limiter
 	trustProxy   bool
 	oidc         *oidcLoginState
-	oauth        *oauthState
 	scim         *scimState
 	closeOnce    sync.Once
 	closeCh      chan struct{}
@@ -86,7 +85,7 @@ func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.Executi
 	if len(optLimiter) > 0 && optLimiter[0] != nil {
 		lim = optLimiter[0]
 	}
-	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry, sysInfo: sysInfo, loginLimiter: lim, oidc: newOIDCLoginState(), oauth: newOAuthState(), scim: newSCIMState(), closeCh: make(chan struct{})}
+	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry, sysInfo: sysInfo, loginLimiter: lim, oidc: newOIDCLoginState(), scim: newSCIMState(), closeCh: make(chan struct{})}
 }
 
 type actorCtxKey struct{}
@@ -256,7 +255,7 @@ func (h *Handler) Mount(r chi.Router) {
 		api.Post("/apis/{id}/lock", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {
 			return h.gov.AcquireEditLock(r.Context(), a, chi.URLParam(r, "id"))
 		}))
-		api.Delete("/apis/{id}/lock", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {
+		api.Delete("/apis/{id}/lock", jsonPermEP(h, rbac.PermAPIEdit, "api:edit permission required to release edit locks", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {
 			return map[string]any{"ok": true}, h.gov.ReleaseEditLock(r.Context(), a, chi.URLParam(r, "id"))
 		}))
 		api.Post("/apis/{id}/debug-run", jsonPermEP(h, rbac.PermAPIEdit, "api:edit permission required to execute debug runs", 0, func(r *http.Request, actor *store.AccountRecord, req struct {
@@ -437,7 +436,7 @@ func (h *Handler) Mount(r chi.Router) {
 		api.Delete("/components/{id}", jsonPermEP(h, rbac.PermComponentManage, "component:manage permission required to delete API components", -1, h.deleteComponent))
 		api.Get("/invocations", h.requireAnyPerm("Insufficient permissions to view invocations", h.handleListInvocations, rbac.PermAPIApprove, rbac.PermIAMManage, rbac.PermAPIEdit))
 		api.Get("/audit", h.requireAnyPerm("Insufficient permissions to view audit log", h.handleListAudit, rbac.PermAPIApprove, rbac.PermIAMManage, rbac.PermAPIEdit))
-		api.Get("/events", h.handleSSEEvents)
+		api.Get("/events", h.requireActor(h.handleSSEEvents))
 		api.Get("/snapshot/export", h.requireAnyPerm("iam:manage permission required to export snapshots", func(w http.ResponseWriter, r *http.Request) {
 			snap, err := bundle.Export(r.Context(), h.store)
 			writeRes(w, r, snap, err)

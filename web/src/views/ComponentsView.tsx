@@ -1,4 +1,5 @@
 import { queries } from "../api/queries";
+import { useDialogTarget } from "../hooks/useDialogTarget";
 import type { Notice } from "../components/ui";
 import { useMemo, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -77,7 +78,7 @@ export default function ComponentsView() {
   const [kindFilter, setKindFilter] = useState<string>("all");
   const [selectedId, setSelectedId] = useState<string>("");
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<ComponentRecord | null>(null);
+  const deleteDialog = useDialogTarget<ComponentRecord>();
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editingId, setEditingId] = useState("");
@@ -250,7 +251,7 @@ export default function ComponentsView() {
                           <Pencil className="h-3 w-3" />
                           {t("components.editBtn")}
                         </button>
-                        <button type="button" onClick={() => setDeleteTarget(comp)} className={btnDangerSmCls}>
+                        <button type="button" onClick={() => deleteDialog.show(comp)} className={btnDangerSmCls}>
                           <Trash2 className="h-3 w-3" />
                           {t("components.deleteBtn")}
                         </button>
@@ -390,14 +391,14 @@ export default function ComponentsView() {
       </Sheet>
 
       <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
-        title={t("components.deleteTitle", { name: deleteTarget?.name || "" })}
+        open={deleteDialog.open}
+        onClose={deleteDialog.close}
+        title={t("components.deleteTitle", { name: deleteDialog.target?.name || "" })}
         body={t("components.deleteBody")}
         confirmLabel={t("components.deleteBtn")}
         variant="danger"
         onConfirm={async () => {
-          if (deleteTarget) await handleDelete(deleteTarget.id);
+          if (deleteDialog.target) await handleDelete(deleteDialog.target.id);
         }}
       />
     </div>

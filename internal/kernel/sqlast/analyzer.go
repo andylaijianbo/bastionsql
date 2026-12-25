@@ -11,6 +11,7 @@ import (
 
 	chparser "github.com/AfterShip/clickhouse-sql-parser/parser"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	pg_query_go "github.com/pganalyze/pg_query_go/v6"
 	"github.com/pingcap/tidb/pkg/parser"
 	"github.com/pingcap/tidb/pkg/parser/ast"
@@ -63,20 +64,23 @@ var (
 
 func isSideEffectFuncName(name string) bool {
 	fn := strings.ToLower(strings.TrimSpace(name))
-	for _, p := range blockedFuncPrefixes {
-		if strings.HasPrefix(fn, p) {
-			return true
-		}
-	}
-	if idx := strings.LastIndexByte(fn, '.'); idx >= 0 {
-		fn = fn[idx+1:]
-	}
 	if blockedSideEffectFunctions[fn] {
 		return true
 	}
 	for _, p := range blockedFuncPrefixes {
 		if strings.HasPrefix(fn, p) {
 			return true
+		}
+	}
+	if idx := strings.LastIndexByte(fn, '.'); idx >= 0 {
+		base := fn[idx+1:]
+		if blockedSideEffectFunctions[base] {
+			return true
+		}
+		for _, p := range blockedFuncPrefixes {
+			if strings.IndexByte(p, '.') < 0 && strings.HasPrefix(base, p) {
+				return true
+			}
 		}
 	}
 	return false
@@ -156,11 +160,7 @@ func dialectID(norm string) uint8 {
 }
 
 func shardIdx(s string) int {
-	var h uint32 = 2166136261
-	for i := 0; i < min(len(s), 128); i++ {
-		h = (h ^ uint32(s[i])) * 16777619
-	}
-	return int(h & (cacheShards - 1))
+	return hash.ShardIndex(s, cacheShards-1)
 }
 
 func (a *Analyzer) cacheGet(key analysisKey) (Analysis, bool) {
@@ -402,24 +402,36 @@ func pgTopLevelHasWhere(n *pg_query_go.Node) bool {
 }
 
 func classifyPgStmt(n *pg_query_go.Node) string {
-	checks := []struct {
-		ok bool
-		t  string
-	}{
-		{n.GetSelectStmt() != nil, "SELECT"}, {n.GetInsertStmt() != nil, "INSERT"},
-		{n.GetUpdateStmt() != nil, "UPDATE"}, {n.GetDeleteStmt() != nil, "DELETE"},
-		{n.GetCreateStmt() != nil, "CREATE"}, {n.GetDropStmt() != nil, "DROP"},
-		{n.GetAlterTableStmt() != nil, "ALTER"}, {n.GetTruncateStmt() != nil, "TRUNCATE"},
-		{n.GetCopyStmt() != nil, "COPY"}, {n.GetDoStmt() != nil, "DO"},
-		{n.GetCallStmt() != nil, "CALL"}, {n.GetVariableSetStmt() != nil, "SET"},
-		{n.GetTransactionStmt() != nil, "TRANSACTION"},
+	switch n.GetNode().(type) {
+	case *pg_query_go.Node_SelectStmt:
+		return "SELECT"
+	case *pg_query_go.Node_InsertStmt:
+		return "INSERT"
+	case *pg_query_go.Node_UpdateStmt:
+		return "UPDATE"
+	case *pg_query_go.Node_DeleteStmt:
+		return "DELETE"
+	case *pg_query_go.Node_CreateStmt:
+		return "CREATE"
+	case *pg_query_go.Node_DropStmt:
+		return "DROP"
+	case *pg_query_go.Node_AlterTableStmt:
+		return "ALTER"
+	case *pg_query_go.Node_TruncateStmt:
+		return "TRUNCATE"
+	case *pg_query_go.Node_CopyStmt:
+		return "COPY"
+	case *pg_query_go.Node_DoStmt:
+		return "DO"
+	case *pg_query_go.Node_CallStmt:
+		return "CALL"
+	case *pg_query_go.Node_VariableSetStmt:
+		return "SET"
+	case *pg_query_go.Node_TransactionStmt:
+		return "TRANSACTION"
+	default:
+		return "OTHER"
 	}
-	for _, c := range checks {
-		if c.ok {
-			return c.t
-		}
-	}
-	return "OTHER"
 }
 
 func walkPgProto(msg protoreflect.Message, visit func(protoreflect.Message)) {
@@ -689,11 +701,16 @@ func (v *mysqlVisitor) Enter(n ast.Node) (ast.Node, bool) {
 func (v *mysqlVisitor) Leave(n ast.Node) (ast.Node, bool) { return n, true }
 
 func stripCTEs(tables, cteNames map[string]bool) {
+	if len(cteNames) == 0 || len(tables) == 0 {
+		return
+	}
+	lowerCTEs := make(map[string]struct{}, len(cteNames))
 	for cte := range cteNames {
-		for tbl := range tables {
-			if strings.EqualFold(tbl, cte) {
-				delete(tables, tbl)
-			}
+		lowerCTEs[strings.ToLower(cte)] = struct{}{}
+	}
+	for tbl := range tables {
+		if _, isCTE := lowerCTEs[strings.ToLower(tbl)]; isCTE {
+			delete(tables, tbl)
 		}
 	}
 }

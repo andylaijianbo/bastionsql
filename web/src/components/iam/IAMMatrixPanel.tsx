@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Plus, Trash2 } from "lucide-react";
 import type { PermissionSpec, RoleRecord } from "../../api/client";
+import { useDialogTarget } from "../../hooks/useDialogTarget";
 import {
   ActionButton,
   ConfirmDialog,
@@ -33,8 +34,7 @@ export default function IAMMatrixPanel({ roles, permissions, onCreateRole, onDel
   const [rolePermissions, setRolePermissions] = useState<string[]>(starterPermissions);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const deleteDialog = useDialogTarget<string>();
 
   const openSheet = () => {
     setRoleId("");
@@ -131,7 +131,7 @@ export default function IAMMatrixPanel({ roles, permissions, onCreateRole, onDel
                   <div className="font-mono font-semibold text-[var(--text-primary)]">{role.id}</div>
                   <div className="truncate text-xs text-[var(--text-muted)]">{role.permissions.join(", ")}</div>
                 </div>
-                <ActionButton variant="danger" className="shrink-0" onClick={() => { setDeleteTarget(role.id); setDeleteOpen(true); }}>
+                <ActionButton variant="danger" className="shrink-0" onClick={() => deleteDialog.show(role.id)}>
                   <Trash2 className="h-3 w-3" />
                   {t("iam.deleteRoleBtn")}
                 </ActionButton>
@@ -212,14 +212,14 @@ export default function IAMMatrixPanel({ roles, permissions, onCreateRole, onDel
       </Sheet>
 
       <ConfirmDialog
-        open={deleteOpen}
-        onClose={() => setDeleteOpen(false)}
-        title={t("iam.deleteRoleTitle", { id: deleteTarget ?? "" })}
+        open={deleteDialog.open}
+        onClose={deleteDialog.close}
+        title={t("iam.deleteRoleTitle", { id: deleteDialog.target ?? "" })}
         body={t("iam.deleteRoleBody")}
         confirmLabel={t("iam.deleteRoleBtn")}
         variant="danger"
         onConfirm={async () => {
-          if (deleteTarget) await onDeleteRole(deleteTarget);
+          if (deleteDialog.target) await onDeleteRole(deleteDialog.target);
         }}
       />
     </div>

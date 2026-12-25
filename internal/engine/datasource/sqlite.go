@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/store"
@@ -154,9 +155,19 @@ func (r *Registry) getSQLiteEntry(dsID string, conn store.DatasourceConnection) 
 	var roOpened *sql.DB
 	if isFile {
 		_, _ = opened.Exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;`)
-		if ro, roErr := sql.Open("sqlite", buildSQLiteReadOnlyDSN(dsn)); roErr == nil {
+		roDSN := buildSQLiteReadOnlyDSN(dsn)
+		if u, uErr := url.Parse(roDSN); uErr == nil {
+			q := u.Query()
+			q.Set("mode", "ro")
+			q.Add("_pragma", "busy_timeout(5000)")
+			q.Add("_pragma", "query_only(1)")
+			u.RawQuery = q.Encode()
+			roDSN = u.String()
+		}
+		if ro, roErr := sql.Open("sqlite", roDSN); roErr == nil {
 			ro.SetMaxOpenConns(min(max(runtime.NumCPU(), 2), 8))
-			if _, pErr := ro.Exec(`PRAGMA busy_timeout = 5000; PRAGMA query_only = ON;`); pErr == nil {
+			ro.SetConnMaxLifetime(0)
+			if pErr := ro.Ping(); pErr == nil {
 				roOpened = ro
 			} else {
 				_ = ro.Close()
@@ -178,24 +189,20 @@ func (r *Registry) getSQLiteEntry(dsID string, conn store.DatasourceConnection) 
 	return entry, nil
 }
 
-func (r *Registry) getSQLiteDB(dsID string, conn store.DatasourceConnection) (*sql.DB, error) {
-	e, err := r.getSQLiteEntry(dsID, conn)
-	if err != nil {
-		return nil, err
-	}
-	return e.db, nil
-}
-
 func (r *Registry) execSQLiteReadOnly(ctx context.Context, dsID string, conn store.DatasourceConnection, cleanSQL string, driverArgs []any, maxRows int) (QueryResult, error) {
 	entry, err := r.getSQLiteEntry(dsID, conn)
 	if err != nil {
 		return QueryResult{}, err
 	}
+	timeoutMs := 0
+	if dl, ok := ctx.Deadline(); ok {
+		timeoutMs = max(int(time.Until(dl).Milliseconds()), 1)
+	}
 	boundedSQL := "SELECT * FROM (\n" + cleanSQL + "\n) AS bastion_bounded LIMIT ?"
 	if entry.roDB != nil {
 		rows, err := entry.roDB.QueryContext(ctx, boundedSQL, appendArg(driverArgs, maxRows+1)...)
 		if err != nil {
-			return QueryResult{}, wrapQueryErr(ctx, err, 0, "SQLite query failed")
+			return QueryResult{}, wrapQueryErr(ctx, err, timeoutMs, "SQLite query failed")
 		}
 		defer func() { _ = rows.Close() }()
 		return collectSQLRows(rows, maxRows, boundedSQL)

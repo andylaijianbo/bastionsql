@@ -40,6 +40,9 @@ func (s *Service) putDraft(ctx context.Context, actor *store.AccountRecord, via,
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := s.validateCapabilitySQL(ctx, capIR, false); err != nil {
+		return nil, nil, err
+	}
 	if err := s.checkEditLock(ctx, apiID, actor.ID); err != nil {
 		return nil, nil, err
 	}
@@ -92,16 +95,30 @@ func (s *Service) AcquireEditLock(ctx context.Context, actor *store.AccountRecor
 	return lock, nil
 }
 
+// ReleaseEditLock drops the caller's edit lock. A non-holder can only release
+// a lock when it is stale, or when the caller administers the API: silently
+// dropping someone else's live lock turns the lock into a no-op.
 func (s *Service) ReleaseEditLock(ctx context.Context, actor *store.AccountRecord, apiID string) error {
-	if !actor.IsActive() {
-		return berr.New(berr.CodeUnauthenticated, "Active authentication required")
+	if err := s.requireAny(ctx, actor, rbac.PermAPIEdit); err != nil {
+		return err
 	}
-	if err := s.store.ReleaseEditLock(ctx, apiID, actor.ID, s.HasPermission(ctx, actor, rbac.PermAPIActivate)); errors.Is(err, store.ErrEditLockHeld) {
-		return berr.New(berr.CodeLockHeld, "Cannot release an edit lock held by another author")
+	lock, err := s.store.GetEditLock(ctx, apiID)
+	if err != nil {
+		return err
+	}
+	if lock == nil {
+		return berr.New(berr.CodeNotFound, fmt.Sprintf("API %q has no active edit lock", apiID))
+	}
+	force := lock.HolderID != actor.ID && HasAnyRole(actor, rbac.RoleAPIAdmin)
+	if err := s.store.ReleaseEditLock(ctx, apiID, actor.ID, force); errors.Is(err, store.ErrEditLockHeld) {
+		return berr.New(berr.CodeLockHeld, fmt.Sprintf("API %q is locked by %s; ask the holder to release it", apiID, lock.HolderName), map[string]any{
+			"holderId": lock.HolderID, "holderName": lock.HolderName, "expiresAt": lock.ExpiresAt,
+		})
 	} else if err != nil {
 		return err
 	}
-	s.appendAudit(ctx, actor.ID, "api.lock_released", "api", apiID, "Edit lock released", nil)
+	details := map[string]any{"holderId": lock.HolderID, "holderName": lock.HolderName, "forced": force}
+	s.appendAudit(ctx, actor.ID, "api.lock_released", "api", apiID, "Edit lock released", details)
 	return nil
 }
 
@@ -117,6 +134,9 @@ func (s *Service) propose(ctx context.Context, actor *store.AccountRecord, via, 
 	def.API.ID = apiID
 	capIR, err := contract.CompileCapabilityIR(apiID, def)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.validateCapabilitySQL(ctx, capIR, true); err != nil {
 		return nil, nil, err
 	}
 	defBytes, err := json.Marshal(def)
@@ -212,7 +232,10 @@ func (s *Service) propose(ctx context.Context, actor *store.AccountRecord, via, 
 }
 
 func (s *Service) RunCandidateAcceptance(ctx context.Context, actor *store.AccountRecord, candID string) (*store.CandidateRecord, *AcceptanceReport, error) {
-	if err := s.requireAny(ctx, actor, rbac.PermAPIEdit); err != nil {
+	// Acceptance is a review step, not an edit: approvers and activators must be
+	// able to re-run the candidate's checks without holding api:edit. Proposers
+	// keep access for their own self-check.
+	if err := s.requireAny(ctx, actor, rbac.PermAPIEdit, rbac.PermAPIApprove, rbac.PermAPIActivate); err != nil {
 		return nil, nil, err
 	}
 	cand, err := s.getCandidateOrErr(ctx, candID)
@@ -255,6 +278,11 @@ func (s *Service) RunCandidateAcceptance(ctx context.Context, actor *store.Accou
 func (s *Service) checkFrozenCandidate(ctx context.Context, cand *store.CandidateRecord, risk *CandidateRiskBundle) (*AcceptanceReport, error) {
 	_, capIR, err := contract.CompileStored(cand.APIID, cand.DefinitionJSON)
 	if err != nil {
+		return nil, err
+	}
+	// Candidates proposed before the authoring-time firewall existed (or
+	// imported by another path) are re-checked before any acceptance run.
+	if err := s.validateCapabilitySQL(ctx, capIR, true); err != nil {
 		return nil, err
 	}
 	cases, err := parseAcceptanceCases(cand.AcceptanceCases)

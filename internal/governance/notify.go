@@ -90,25 +90,28 @@ func (n Notification) HasLine(label string) bool {
 	return false
 }
 
+var notificationTitles = map[string]string{
+	"candidate.proposed":       "Release candidate awaiting review",
+	"candidate.approved":       "Release candidate approved",
+	"candidate.rejected":       "Release candidate changes requested",
+	"candidate.activated":      "Release candidate activated",
+	"release.activated":        "Release activated",
+	"release.rolled_back":      "Release rolled back",
+	"access_request.pending":   "Access request awaiting review",
+	"access_request.created":   "Access request awaiting review",
+	"access_request.submitted": "Access request awaiting review",
+	"access_request.approved":  "Access request approved",
+	"access_request.rejected":  "Access request rejected",
+	"grant.expiring":           "Grant expires soon",
+	"write_ticket.pending":     "Write ticket awaiting approval",
+	"write_ticket.approved":    "Write ticket approved",
+	"rate_limit.triggered":     "Rate limit triggered",
+	"webhook.test":             "Webhook test delivery",
+	"usage.anomaly":            "Usage anomaly detected",
+}
+
 func notificationTitle(evType string) string {
-	titles := map[string]string{
-		"candidate.proposed":      "Release candidate awaiting review",
-		"candidate.approved":      "Release candidate approved",
-		"candidate.rejected":      "Release candidate changes requested",
-		"candidate.activated":     "Release candidate activated",
-		"release.activated":       "Release activated",
-		"release.rolled_back":     "Release rolled back",
-		"access_request.pending":  "Access request awaiting review",
-		"access_request.approved": "Access request approved",
-		"access_request.rejected": "Access request rejected",
-		"grant.expiring":          "Grant expires soon",
-		"write_ticket.pending":    "Write ticket awaiting approval",
-		"write_ticket.approved":   "Write ticket approved",
-		"rate_limit.triggered":    "Rate limit triggered",
-		"webhook.test":            "Webhook test delivery",
-		"usage.anomaly":           "Usage anomaly detected",
-	}
-	if title, ok := titles[evType]; ok {
+	if title, ok := notificationTitles[evType]; ok {
 		return title
 	}
 	return "BastionSQL event: " + evType

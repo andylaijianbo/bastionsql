@@ -3,6 +3,7 @@ package guardrails
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/bastionsql/bastionsql/internal/engine/ratelimit"
@@ -24,7 +25,7 @@ func NewLoopBreaker(pgPool *pgxpool.Pool, window time.Duration, threshold int) *
 		threshold = 5
 	}
 	return &LoopBreaker{
-		counter: ratelimit.NewWindowCounter(pgPool, `INSERT INTO loop_breaker_hits (hit_key, window_start, count) VALUES ($1, $2, 1) ON CONFLICT (hit_key, window_start) DO UPDATE SET count = loop_breaker_hits.count + 1 RETURNING count`),
+		counter: ratelimit.NewWindowCounter(pgPool, `INSERT INTO loop_breaker_hits (hit_key, window_start, count) VALUES ($1, $2, $3) ON CONFLICT (hit_key, window_start) DO UPDATE SET count = loop_breaker_hits.count + $3 RETURNING count`),
 		window:  window, threshold: threshold,
 	}
 }
@@ -34,7 +35,11 @@ func (lb *LoopBreaker) Check(ctx context.Context, consumerID, sessionID, apiID, 
 		return nil
 	}
 	count, err := lb.counter.Increment(ctx, fmt.Sprintf("%s|%s|%s|%s", consumerID, sessionID, apiID, paramHash), int64(lb.window.Seconds()))
-	if err != nil || count <= lb.threshold {
+	if err != nil {
+		slog.Warn("loop breaker counter failed", "error", err, "apiId", apiID, "consumerId", consumerID)
+		return nil
+	}
+	if count <= lb.threshold {
 		return nil
 	}
 	return berr.New(berr.CodeLoopDetected, fmt.Sprintf("Repetitive identical calls detected for session %q on API %q (%d calls in %s)", sessionID, apiID, count, lb.window),

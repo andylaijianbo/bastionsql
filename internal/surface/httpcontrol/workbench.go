@@ -84,10 +84,14 @@ func (h *Handler) mountWorkbench(api chi.Router) {
 			writeRes(w, r, nil, err)
 			return
 		}
-		previous, err := h.store.ConsumerUsage(r.Context(), prevStart, start, env)
-		if err != nil {
-			writeRes(w, r, nil, err)
-			return
+		isCSV := q.Get("format") == "csv"
+		var previous []store.ConsumerUsageRow
+		if !isCSV {
+			previous, err = h.store.ConsumerUsage(r.Context(), prevStart, start, env)
+			if err != nil {
+				writeRes(w, r, nil, err)
+				return
+			}
 		}
 		apps, err := h.store.ListConsumers(r.Context())
 		if err != nil {
@@ -103,7 +107,7 @@ func (h *Handler) mountWorkbench(api chi.Router) {
 			meta := names[it.ConsumerID]
 			out = append(out, usageItem{ConsumerUsageRow: it, ConsumerName: meta[0], Team: meta[1]})
 		}
-		if q.Get("format") == "csv" {
+		if isCSV {
 			writeUsageCSV(w, env, days, out)
 			return
 		}

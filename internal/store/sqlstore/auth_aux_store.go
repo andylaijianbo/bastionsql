@@ -17,7 +17,7 @@ func (s *Store) ListAuthorTokens(ctx context.Context, accountID string) ([]store
 		q += ` WHERE account_id = ?`
 		args = append(args, accountID)
 	}
-	return queryAll(ctx, s.db, s.q(q+` ORDER BY created_at DESC`), func(r rowScanner) (store.AuthorTokenRecord, error) {
+	return queryAll(ctx, s.ro(), s.q(q+` ORDER BY created_at DESC`), func(r rowScanner) (store.AuthorTokenRecord, error) {
 		var tok store.AuthorTokenRecord
 		var rev, exp, cAt flexTime
 		err := r.Scan(&tok.ID, &tok.AccountID, &tok.Name, &tok.Prefix, &rev, &exp, &cAt)
@@ -53,10 +53,10 @@ func (s *Store) RevokeBinding(ctx context.Context, id, actor string) error {
 	if _, err = tx.ExecContext(ctx, s.q("UPDATE access_bindings SET revoked_at=? WHERE id=?"), s.timeArg(time.Now()), id); err != nil {
 		return err
 	}
-	if err = s.auditChange(ctx, tx, actor, store.AuditBindingRevoked, "binding", id, "Access binding revoked", map[string]any{"apiId": b.APIID, "consumerId": b.ConsumerID, "environment": b.Environment}); err != nil {
+	if err = tx.queueAuditChange(actor, store.AuditBindingRevoked, "binding", id, "Access binding revoked", map[string]any{"apiId": b.APIID, "consumerId": b.ConsumerID, "environment": b.Environment}); err != nil {
 		return err
 	}
-	if err = tx.Commit(); err != nil {
+	if err = tx.commit(ctx); err != nil {
 		return err
 	}
 	s.bump(ctx, "binding.revoked", b.APIID, b.ConsumerID, b.Environment)
@@ -77,7 +77,7 @@ func (s *Store) UpsertRole(ctx context.Context, r store.RoleRecord) error {
 }
 
 func (s *Store) ListRoles(ctx context.Context) ([]store.RoleRecord, error) {
-	return queryAll(ctx, s.db, `SELECT id, name, description, `+s.textCast("permissions_json")+`, created_by, created_at, updated_at FROM custom_roles ORDER BY id ASC`, func(r rowScanner) (store.RoleRecord, error) {
+	return queryAll(ctx, s.ro(), `SELECT id, name, description, `+s.textCast("permissions_json")+`, created_by, created_at, updated_at FROM custom_roles ORDER BY id ASC`, func(r rowScanner) (store.RoleRecord, error) {
 		var rec store.RoleRecord
 		var permsStr string
 		var cAt, uAt flexTime

@@ -15,6 +15,39 @@ type ParamBinding struct {
 	Index int    `json:"index"`
 }
 
+// HasReturningClause reports whether sql contains a RETURNING keyword in code
+// segments (skipping comments, string literals, quoted identifiers, and
+// dollar-quoted strings). It is used to choose between QueryContext and
+// ExecContext without being fooled by the word "returning" inside strings or
+// comments.
+func HasReturningClause(sql, dialect string) bool {
+	norm := NormalizeDialect(dialect)
+	isPG, isMySQL, isSQLite := norm == "postgresql", norm == "mysql", norm == "sqlite"
+	isSQLServer, isOracle := norm == "sqlserver", norm == "oracle"
+	for i, n := 0, len(sql); i < n; {
+		if next, skipped, err := skipNonCode(sql, i, isPG, isMySQL, isSQLite, isSQLServer, isOracle); err != nil {
+			return false
+		} else if skipped {
+			i = next
+			continue
+		}
+		ch := sql[i]
+		if (ch == 'r' || ch == 'R') && i+9 <= n && strings.EqualFold(sql[i:i+9], "RETURNING") {
+			beforeOK := i == 0 || !isIdentPart(sql[i-1])
+			afterOK := i+9 == n || !isIdentPart(sql[i+9])
+			if beforeOK && afterOK {
+				return true
+			}
+		}
+		i++
+	}
+	return false
+}
+
+func isIdentPart(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '$'
+}
+
 // RewritePlaceholders converts :param placeholders in SQL code segments into dialect-native
 // positional placeholders ($1..$n for postgresql; ? for mysql and sqlite).
 func RewritePlaceholders(sql, dialect string) (string, []ParamBinding, error) {

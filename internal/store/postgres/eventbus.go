@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sync"
 	"time"
 
@@ -14,8 +13,6 @@ import (
 )
 
 const NotifyChannel = "bastion_changes"
-
-var validIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 
 type NotifyEventBus struct {
 	*sqlstore.EventHub
@@ -27,7 +24,7 @@ type NotifyEventBus struct {
 
 func NewNotifyEventBus(_ context.Context, pool *pgxpool.Pool, schema ...string) *NotifyEventBus {
 	chName := NotifyChannel
-	if len(schema) > 0 && validIdentRe.MatchString(schema[0]) {
+	if len(schema) > 0 && validSchemaRe.MatchString(schema[0]) {
 		if chName = NotifyChannel + "_" + schema[0]; len(chName) > 63 {
 			chName = chName[:63]
 		}
@@ -75,7 +72,11 @@ func (b *NotifyEventBus) listenLoop(ctx context.Context) {
 				b.Dispatch(ev)
 			}
 		}
-		_, _ = conn.Exec(context.Background(), fmt.Sprintf(`UNLISTEN "%s"`, b.channel))
+		if ctx.Err() == nil {
+			unlistenCtx, unlistenCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_, _ = conn.Exec(unlistenCtx, fmt.Sprintf(`UNLISTEN "%s"`, b.channel))
+			unlistenCancel()
+		}
 		conn.Release()
 	}
 }

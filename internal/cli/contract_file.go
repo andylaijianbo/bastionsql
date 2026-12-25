@@ -52,6 +52,10 @@ func loadAPIDefinitionFile(path string) (contract.APIDefinition, error) {
 }
 
 func lintDefinition(def contract.APIDefinition, dialect string) (*contract.CapabilityIR, sqlast.Analysis, error) {
+	return lintDefinitionWithAnalyzer(def, dialect, nil)
+}
+
+func lintDefinitionWithAnalyzer(def contract.APIDefinition, dialect string, az *sqlast.Analyzer) (*contract.CapabilityIR, sqlast.Analysis, error) {
 	var analysis sqlast.Analysis
 	ir, err := contract.CompileCapabilityIR(def.API.ID, def)
 	if err != nil {
@@ -60,9 +64,11 @@ func lintDefinition(def contract.APIDefinition, dialect string) (*contract.Capab
 	if ir.Kind == contract.KindHTTPUpstream || ir.Kind == contract.KindWorkflow {
 		return ir, analysis, nil
 	}
-	az, err := sqlast.NewAnalyzer(64, 2)
-	if err != nil {
-		return nil, analysis, err
+	if az == nil {
+		az, err = sqlast.NewAnalyzer(64, 2)
+		if err != nil {
+			return nil, analysis, err
+		}
 	}
 	if ir.Kind == contract.KindSQLWrite {
 		analysis, err = az.ValidateSingleWrite(def.SQL, dialect)
@@ -84,6 +90,11 @@ func (c *apiClient) saveDraft(ctx context.Context, doc contractDocument, keepLoc
 	if !keepLock {
 		defer func() {
 			_, unlockErr := c.do(context.WithoutCancel(ctx), http.MethodDelete, lock, nil, nil)
+			// An expired lock has nothing to release; the save itself stands.
+			var apiErr *apiError
+			if errors.As(unlockErr, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+				return
+			}
 			if unlockErr != nil {
 				err = errors.Join(err, fmt.Errorf("release lock for %s: %w", id, unlockErr))
 			}

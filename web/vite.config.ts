@@ -24,7 +24,7 @@ export default defineConfig({
           const pkg = id.replaceAll("\\", "/").split("node_modules/").pop() ?? "";
           if (pkg.startsWith("@codemirror/") || pkg.startsWith("@lezer/")) return "vendor-codemirror";
           if (pkg.startsWith("lucide-react")) return "vendor-icons";
-          if (pkg.startsWith("@radix-ui/") || pkg.startsWith("@floating-ui/") || pkg.startsWith("class-variance-authority") || pkg.startsWith("clsx") || pkg.startsWith("tailwind-merge") || pkg.startsWith("@radix-ui")) return "vendor-ui";
+          if (pkg.startsWith("@radix-ui/") || pkg.startsWith("@floating-ui/") || pkg.startsWith("class-variance-authority") || pkg.startsWith("clsx") || pkg.startsWith("tailwind-merge")) return "vendor-ui";
           if (pkg.startsWith("@tanstack/")) return "vendor-query";
           if (pkg.startsWith("i18next") || pkg.startsWith("react-i18next") || pkg.startsWith("html-parse-stringify")) return "vendor-i18n";
           if (pkg.startsWith("react-dom") || pkg.startsWith("scheduler") || pkg === "react" || pkg.startsWith("react/") || pkg.startsWith("react-is")) return "vendor-react";

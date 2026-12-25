@@ -31,7 +31,7 @@ func NewHandler(assets fs.FS) (http.Handler, error) {
 		}
 		cleanPath := path.Clean("/" + r.URL.Path)
 		if cleanPath != "/auth/device" {
-			for _, prefix := range []string{"/api", "/svc", "/auth", "/mcp", "/mcp-author", "/healthz", "/readyz", "/metrics"} {
+			for _, prefix := range []string{"/api", "/svc", "/auth", "/mcp", "/mcp-author", "/scim", "/oauth", "/.well-known", "/healthz", "/readyz", "/metrics"} {
 				if cleanPath == prefix || strings.HasPrefix(cleanPath, prefix+"/") {
 					http.NotFound(w, r)
 					return

@@ -18,7 +18,7 @@ import {
   inputCls,
   selectCls,
 } from "../ui";
-import { useDialogTarget } from "./useDialogTarget";
+import { useDialogTarget } from "../../hooks/useDialogTarget";
 
 type BindingPayload = Parameters<typeof api.upsertBinding>[0];
 

@@ -51,12 +51,8 @@ func (s *Service) ApproveCandidate(ctx context.Context, actor *store.AccountReco
 		return nil, err
 	}
 	cand.State = nextState
-	switch nextState {
-	case store.CandidateApproved:
-		s.publish(ctx, "candidate.approved", cand.APIID, cand.Environment, map[string]any{"candidateId": cand.ID, "decision": normDecision, "comment": comment})
-	case store.CandidateRejected:
-		s.publish(ctx, "candidate.rejected", cand.APIID, cand.Environment, map[string]any{"candidateId": cand.ID, "decision": normDecision, "comment": comment})
-	}
+	// Domain event (candidate.approved / candidate.rejected) is emitted once by
+	// sqlstore.ReviewCandidate after the approval transaction commits.
 	return cand, nil
 }
 

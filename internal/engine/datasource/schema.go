@@ -150,27 +150,39 @@ func (r *Registry) IntrospectSchema(ctx context.Context, dsID string) (SchemaRes
 		return SchemaResult{}, berr.Internal(berr.CodeExecutionFailed, fmt.Sprintf("%s schema introspection failed", outDialect), err)
 	}
 	defer func() { _ = rows.Close() }()
-	grouped, order := map[string]*SchemaTable{}, []string(nil)
-	for rows.Next() {
+	tables, err := collectSchemaTables(rows, func(rows *sql.Rows) (string, string, SchemaColumn, error) {
 		var schema, table, col, dtype string
 		var nullable, pk bool
-		if err := rows.Scan(&schema, &table, &col, &dtype, &nullable, &pk); err != nil {
-			return SchemaResult{}, err
+		err := rows.Scan(&schema, &table, &col, &dtype, &nullable, &pk)
+		return schema, table, SchemaColumn{Name: col, DataType: dtype, Nullable: nullable, PrimaryKey: pk}, err
+	})
+	if err != nil {
+		return SchemaResult{}, err
+	}
+	return SchemaResult{DatasourceID: dsID, Dialect: outDialect, Tables: tables}, nil
+}
+
+func collectSchemaTables(rows *sql.Rows, scanFn func(*sql.Rows) (schema, table string, col SchemaColumn, err error)) ([]SchemaTable, error) {
+	grouped, order := map[string]*SchemaTable{}, []string(nil)
+	for rows.Next() {
+		schema, table, col, err := scanFn(rows)
+		if err != nil {
+			return nil, err
 		}
 		key := schema + "." + table
 		if grouped[key] == nil {
 			grouped[key], order = &SchemaTable{Schema: schema, Name: table}, append(order, key)
 		}
-		grouped[key].Columns = append(grouped[key].Columns, SchemaColumn{Name: col, DataType: dtype, Nullable: nullable, PrimaryKey: pk})
+		grouped[key].Columns = append(grouped[key].Columns, col)
 	}
 	if err := rows.Err(); err != nil {
-		return SchemaResult{}, err
+		return nil, err
 	}
 	tables := make([]SchemaTable, len(order))
 	for i, k := range order {
 		tables[i] = *grouped[k]
 	}
-	return SchemaResult{DatasourceID: dsID, Dialect: outDialect, Tables: tables}, nil
+	return tables, nil
 }
 
 func (r *Registry) introspectSQLite(ctx context.Context, dsID string, conn store.DatasourceConnection) (SchemaResult, error) {
@@ -178,11 +190,16 @@ func (r *Registry) introspectSQLite(ctx context.Context, dsID string, conn store
 	if err != nil {
 		return SchemaResult{}, err
 	}
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
-	query := entry.db.QueryContext
-	if entry.roConn != nil {
-		query = entry.roConn.QueryContext
+	var query func(context.Context, string, ...any) (*sql.Rows, error)
+	if entry.roDB != nil {
+		query = entry.roDB.QueryContext
+	} else {
+		entry.mu.Lock()
+		defer entry.mu.Unlock()
+		query = entry.db.QueryContext
+		if entry.roConn != nil {
+			query = entry.roConn.QueryContext
+		}
 	}
 	tblRows, err := query(ctx, `SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name ASC`)
 	if err != nil {
@@ -235,27 +252,16 @@ func (r *Registry) introspectClickHouse(ctx context.Context, dsID string, ent ds
 		return SchemaResult{}, berr.Internal(berr.CodeExecutionFailed, "ClickHouse schema introspection failed", err)
 	}
 	defer func() { _ = rows.Close() }()
-	grouped, order := map[string]*SchemaTable{}, []string(nil)
-	for rows.Next() {
+	tables, err := collectSchemaTables(rows, func(rows *sql.Rows) (string, string, SchemaColumn, error) {
 		var schema, table, col, dtype string
 		var pkVal any
-		if err := rows.Scan(&schema, &table, &col, &dtype, &pkVal); err != nil {
-			return SchemaResult{}, err
-		}
-		key := schema + "." + table
-		if grouped[key] == nil {
-			grouped[key], order = &SchemaTable{Schema: schema, Name: table}, append(order, key)
-		}
-		grouped[key].Columns = append(grouped[key].Columns, SchemaColumn{
+		err := rows.Scan(&schema, &table, &col, &dtype, &pkVal)
+		return schema, table, SchemaColumn{
 			Name: col, DataType: dtype, Nullable: strings.Contains(strings.ToLower(dtype), "nullable("), PrimaryKey: truthy(pkVal),
-		})
-	}
-	if err := rows.Err(); err != nil {
+		}, err
+	})
+	if err != nil {
 		return SchemaResult{}, err
-	}
-	tables := make([]SchemaTable, len(order))
-	for i, k := range order {
-		tables[i] = *grouped[k]
 	}
 	return SchemaResult{DatasourceID: dsID, Dialect: "clickhouse", Tables: tables}, nil
 }
@@ -270,26 +276,15 @@ func (r *Registry) introspectTrino(ctx context.Context, dsID string, ent dsCache
 		return SchemaResult{}, berr.Internal(berr.CodeExecutionFailed, "Trino schema introspection failed", err)
 	}
 	defer func() { _ = rows.Close() }()
-	grouped, order := map[string]*SchemaTable{}, []string(nil)
-	for rows.Next() {
+	tables, err := collectSchemaTables(rows, func(rows *sql.Rows) (string, string, SchemaColumn, error) {
 		var schema, table, col, dtype, nullable string
-		if err := rows.Scan(&schema, &table, &col, &dtype, &nullable); err != nil {
-			return SchemaResult{}, err
-		}
-		key := schema + "." + table
-		if grouped[key] == nil {
-			grouped[key], order = &SchemaTable{Schema: schema, Name: table}, append(order, key)
-		}
-		grouped[key].Columns = append(grouped[key].Columns, SchemaColumn{
+		err := rows.Scan(&schema, &table, &col, &dtype, &nullable)
+		return schema, table, SchemaColumn{
 			Name: col, DataType: dtype, Nullable: strings.EqualFold(nullable, "YES"),
-		})
-	}
-	if err := rows.Err(); err != nil {
+		}, err
+	})
+	if err != nil {
 		return SchemaResult{}, err
-	}
-	tables := make([]SchemaTable, len(order))
-	for i, k := range order {
-		tables[i] = *grouped[k]
 	}
 	return SchemaResult{DatasourceID: dsID, Dialect: "trino", Tables: tables}, nil
 }
@@ -350,25 +345,14 @@ func (r *Registry) introspectSQLServer(ctx context.Context, dsID string, ent dsC
 		return SchemaResult{}, berr.Internal(berr.CodeExecutionFailed, "SQL Server schema introspection failed", err)
 	}
 	defer func() { _ = rows.Close() }()
-	grouped, order := map[string]*SchemaTable{}, []string(nil)
-	for rows.Next() {
+	tables, err := collectSchemaTables(rows, func(rows *sql.Rows) (string, string, SchemaColumn, error) {
 		var schema, table, col, dtype string
 		var nullable, pk int
-		if err := rows.Scan(&schema, &table, &col, &dtype, &nullable, &pk); err != nil {
-			return SchemaResult{}, err
-		}
-		key := schema + "." + table
-		if grouped[key] == nil {
-			grouped[key], order = &SchemaTable{Schema: schema, Name: table}, append(order, key)
-		}
-		grouped[key].Columns = append(grouped[key].Columns, SchemaColumn{Name: col, DataType: dtype, Nullable: nullable != 0, PrimaryKey: pk != 0})
-	}
-	if err := rows.Err(); err != nil {
+		err := rows.Scan(&schema, &table, &col, &dtype, &nullable, &pk)
+		return schema, table, SchemaColumn{Name: col, DataType: dtype, Nullable: nullable != 0, PrimaryKey: pk != 0}, err
+	})
+	if err != nil {
 		return SchemaResult{}, err
-	}
-	tables := make([]SchemaTable, len(order))
-	for i, k := range order {
-		tables[i] = *grouped[k]
 	}
 	return SchemaResult{DatasourceID: dsID, Dialect: "sqlserver", Tables: tables}, nil
 }
@@ -393,25 +377,14 @@ func (r *Registry) introspectOracle(ctx context.Context, dsID string, ent dsCach
 		return SchemaResult{}, berr.Internal(berr.CodeExecutionFailed, "Oracle schema introspection failed", err)
 	}
 	defer func() { _ = rows.Close() }()
-	grouped, order := map[string]*SchemaTable{}, []string(nil)
-	for rows.Next() {
+	tables, err := collectSchemaTables(rows, func(rows *sql.Rows) (string, string, SchemaColumn, error) {
 		var schema, table, col, dtype, nullable string
 		var pk int
-		if err := rows.Scan(&schema, &table, &col, &dtype, &nullable, &pk); err != nil {
-			return SchemaResult{}, err
-		}
-		key := schema + "." + table
-		if grouped[key] == nil {
-			grouped[key], order = &SchemaTable{Schema: schema, Name: table}, append(order, key)
-		}
-		grouped[key].Columns = append(grouped[key].Columns, SchemaColumn{Name: col, DataType: dtype, Nullable: strings.EqualFold(nullable, "Y"), PrimaryKey: pk != 0})
-	}
-	if err := rows.Err(); err != nil {
+		err := rows.Scan(&schema, &table, &col, &dtype, &nullable, &pk)
+		return schema, table, SchemaColumn{Name: col, DataType: dtype, Nullable: strings.EqualFold(nullable, "Y"), PrimaryKey: pk != 0}, err
+	})
+	if err != nil {
 		return SchemaResult{}, err
-	}
-	tables := make([]SchemaTable, len(order))
-	for i, k := range order {
-		tables[i] = *grouped[k]
 	}
 	return SchemaResult{DatasourceID: dsID, Dialect: "oracle", Tables: tables}, nil
 }

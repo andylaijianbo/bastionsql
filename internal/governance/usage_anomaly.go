@@ -73,11 +73,11 @@ func DetectUsageAnomalies(current, previous []store.ConsumerUsageRow) []UsageAno
 // NotifyUsageAnomalies evaluates the last 24 hours against the previous 24
 // hours and publishes one usage.anomaly event per consumer/rule/day.
 func (s *Service) NotifyUsageAnomalies(ctx context.Context, now time.Time) error {
-	cur, err := s.store.ConsumerUsage(ctx, now.Add(-24*time.Hour), now, "")
+	cur, err := s.store.ConsumerUsageSummary(ctx, now.Add(-24*time.Hour), now, "")
 	if err != nil {
 		return err
 	}
-	prev, err := s.store.ConsumerUsage(ctx, now.Add(-48*time.Hour), now.Add(-24*time.Hour), "")
+	prev, err := s.store.ConsumerUsageSummary(ctx, now.Add(-48*time.Hour), now.Add(-24*time.Hour), "")
 	if err != nil {
 		return err
 	}

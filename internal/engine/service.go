@@ -328,14 +328,14 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	if hasHint {
 		execCtx.Dialect, execCtx.DatasourceEnv = dialectHint, dsEnvHint
 	}
-	runExec := func() (ConsumeResponse, error) {
+	runExec := func(execRunCtx context.Context) (ConsumeResponse, error) {
 		var outcome executor.ExecutionOutcome
 		var err error
 		if ir.Kind == contract.KindWorkflow {
 			req.Environment = env
-			outcome, err = s.executeWorkflow(ctx, req, consumer, ir, coercedParams)
+			outcome, err = s.executeWorkflow(execRunCtx, req, consumer, ir, coercedParams)
 		} else {
-			outcome, err = s.executors.Execute(ctx, execCtx)
+			outcome, err = s.executors.Execute(execRunCtx, execCtx)
 		}
 		if err != nil {
 			return ConsumeResponse{}, err
@@ -362,7 +362,12 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		cKey := buildResponseCacheKey(req.APIID, env, rel.ReleaseNo, rel.DefinitionHash, paramHash, oboID, oboDept, oboReg, eff.ExplicitFields, binding.AllowedFields, effNames, req.RequestedFields, req.PageSize, req.MaxResponseBytes)
 		var hit bool
 		var ageSec int
-		resp, hit, ageSec, err = s.catalog.responses.DoContext(ctx, cKey, req.APIID, ttl, ir.Cache.MaxEntries, runExec)
+		execTimeout := time.Duration(contract.EffectiveTimeoutMs(ir.Limits.TimeoutMs)) * time.Millisecond
+		resp, hit, ageSec, err = s.catalog.responses.DoContext(ctx, cKey, req.APIID, ttl, ir.Cache.MaxEntries, func() (ConsumeResponse, error) {
+			dCtx, dCancel := context.WithTimeout(context.WithoutCancel(ctx), execTimeout+5*time.Second)
+			defer dCancel()
+			return runExec(dCtx)
+		})
 		if err != nil {
 			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeExecutionFailed), started, 0, nil, paramHash, traceID, req.AgentSessionID, 0)
 			return ConsumeResponse{}, err
@@ -376,7 +381,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 			resp.CacheStatus = "MISS"
 		}
 	} else {
-		resp, err = runExec()
+		resp, err = runExec(ctx)
 		if err != nil {
 			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeExecutionFailed), started, 0, nil, paramHash, traceID, req.AgentSessionID, 0)
 			return ConsumeResponse{}, err

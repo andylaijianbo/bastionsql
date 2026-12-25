@@ -24,8 +24,8 @@ export default function IAMView({ currentAccountId }: { currentAccountId: string
 
   const accountsQ = useQuery({ queryKey: queryKeys.accounts, queryFn: api.listAccounts, enabled: canManageIAM });
   const rolesQ = useQuery({ queryKey: queryKeys.roles, queryFn: api.listRoles });
-  const policyQ = useQuery({ queryKey: queryKeys.policy, queryFn: api.getPolicy });
-  const webhooksQ = useQuery({ queryKey: queryKeys.webhooks, queryFn: api.listWebhooks, enabled: canManageIAM });
+  const policyQ = useQuery({ queryKey: queryKeys.policy, queryFn: api.getPolicy, enabled: tab === "policy" });
+  const webhooksQ = useQuery({ queryKey: queryKeys.webhooks, queryFn: api.listWebhooks, enabled: canManageIAM && tab === "webhooks" });
 
   const accounts = accountsQ.data?.items || [];
   const rolesData = rolesQ.data;

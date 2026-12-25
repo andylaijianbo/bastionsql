@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { BookOpen, Download, FileJson2, Shield, Terminal } from "lucide-react";
 import type { APIExecutionMeta, PublishedAPIItem } from "../../api/client";
@@ -43,6 +43,7 @@ export default function CatalogDocumentation({
   onDocTabChange,
 }: CatalogDocumentationProps) {
   const { t } = useTranslation();
+  const openApiJson = useMemo(() => (openApiData ? JSON.stringify(openApiData, null, 2) : ""), [openApiData]);
 
   return (
     <>
@@ -261,13 +262,13 @@ export default function CatalogDocumentation({
                 {t("catalog.exportBrunoBtn")}
               </a>
               {openApiData && (
-                <CopyButton value={JSON.stringify(openApiData, null, 2)} />
+                <CopyButton value={openApiJson} />
               )}
             </div>
           }
         >
           <pre className="max-h-[420px] overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 font-mono text-xs text-[var(--accent-fg)]">
-            {openApiData ? JSON.stringify(openApiData, null, 2) : t(openApiFailed ? "common.loadFailed" : "common.loading")}
+            {openApiData ? openApiJson : t(openApiFailed ? "common.loadFailed" : "common.loading")}
           </pre>
         </Panel>
       )}

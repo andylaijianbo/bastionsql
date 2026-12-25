@@ -7,6 +7,7 @@ import { Plus } from "lucide-react";
 import { api, errorMessage, type ReleaseEnvironment } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
 import { dataPlaneBase } from "../api/releaseRequest";
+import { useFormatDate } from "../i18n/format";
 import EnvironmentSelect from "../components/EnvironmentSelect";
 import { consumerReadPermissions, usePermissions } from "../components/permissions";
 import BindingsPanel from "../components/consumers/BindingsPanel";
@@ -29,6 +30,7 @@ interface ConsumersViewProps {
 
 export default function ConsumersView({ initialApiId, env, onEnvChange, application, task, onTaskChange, onSelectApi, onDocs }: ConsumersViewProps) {
   const { t } = useTranslation();
+  const fmtDate = useFormatDate();
   const qc = useQueryClient();
 
   const { can, canAny } = usePermissions();
@@ -50,7 +52,7 @@ export default function ConsumersView({ initialApiId, env, onEnvChange, applicat
   const apis = apisQ.data?.items || [];
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [issued, setIssued] = useState<{ consumer: string; token: string } | null>(null);
+  const [issued, setIssued] = useState<{ consumer: string; token: string; expiresAt?: string } | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const [sandboxToken, setSandboxToken] = useState("");
@@ -82,7 +84,7 @@ export default function ConsumersView({ initialApiId, env, onEnvChange, applicat
     setNotice(null);
     try {
       const res = await api.issueCredential(consumerId, "workbench-key");
-      setIssued({ consumer: consumers.find((c) => c.id === consumerId)?.name || consumerId, token: res.token });
+      setIssued({ consumer: consumers.find((c) => c.id === consumerId)?.name || consumerId, token: res.token, expiresAt: res.expiresAt });
       await qc.invalidateQueries({ queryKey: queryKeys.consumers });
     } catch (err) {
       setNotice({ kind: "err", text: errorMessage(err) });
@@ -211,6 +213,11 @@ export default function ConsumersView({ initialApiId, env, onEnvChange, applicat
             <p className="text-sm text-[var(--warning-fg)]">{t("consumers.issuedSecretBanner")}</p>
             <div className="text-xs text-[var(--text-muted)]">{issued.consumer}</div>
             <code className="block break-all rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 font-mono text-xs text-[var(--text-primary)]">{issued.token}</code>
+            {issued.expiresAt && (
+              <div className="font-mono text-xs text-[var(--text-muted)]">
+                {t("consumersExt.keyExpires", { date: fmtDate(issued.expiresAt, "date") })}
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <CopyButton value={issued.token} />
               <ActionButton variant="primary" onClick={() => { setSandboxToken(issued.token); setIssued(null); chooseTask("sandbox"); }}>

@@ -68,10 +68,17 @@ func (s *Service) MyApplications(ctx context.Context, actor *store.AccountRecord
 			out[i].Requests = append(out[i].Requests, req)
 		}
 	}
-	for i := range out {
-		out[i].Notices, err = s.store.GrantNotices(ctx, out[i].ID, env)
-		if err != nil {
-			return nil, err
+	if len(out) > 0 {
+		cids := make([]string, len(out))
+		for i := range out {
+			cids[i] = out[i].ID
+		}
+		byConsumer, nErr := s.store.GrantNoticesByConsumers(ctx, cids, env)
+		if nErr != nil {
+			return nil, nErr
+		}
+		for i := range out {
+			out[i].Notices = byConsumer[out[i].ID]
 		}
 	}
 	return out, nil
@@ -111,7 +118,7 @@ func (s *Service) RequestRenewal(ctx context.Context, actor *store.AccountRecord
 		}
 		return nil, err
 	}
-	s.auditPublish(ctx, actor.ID, "access_request.submitted", "access_request", req.ID, "Access renewal requested", map[string]any{"bindingId": b.ID, "expiresAt": expires},
-		"access_request.submitted", apiID, env, map[string]any{"requestId": req.ID, "consumerId": c.ID})
+	// Domain event (access_request.created) is emitted once by sqlstore.CreateAccessRequest.
+	s.appendAudit(ctx, actor.ID, "access_request.submitted", "access_request", req.ID, "Access renewal requested", map[string]any{"bindingId": b.ID, "expiresAt": expires})
 	return s.store.GetAccessRequest(ctx, req.ID)
 }

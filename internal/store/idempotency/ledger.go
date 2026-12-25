@@ -46,6 +46,7 @@ type ClaimResult struct {
 
 type Ledger struct {
 	db      *sql.DB
+	closeDB bool
 	dialect sqldialect.Dialect
 	mu      sync.Mutex
 }
@@ -54,9 +55,17 @@ func NewPostgresLedger(pool *pgxpool.Pool) *Ledger {
 	if pool == nil {
 		return &Ledger{}
 	}
-	return &Ledger{db: stdlib.OpenDBFromPool(pool), dialect: sqldialect.PGDialect{}}
+	return &Ledger{db: stdlib.OpenDBFromPool(pool), closeDB: true, dialect: sqldialect.PGDialect{}}
 }
 func NewSQLiteLedger(db *sql.DB) *Ledger { return &Ledger{db: db, dialect: sqldialect.SQLiteDialect{}} }
+
+// Close releases the underlying *sql.DB wrapper when owned by the ledger.
+func (l *Ledger) Close() error {
+	if l != nil && l.closeDB && l.db != nil {
+		return l.db.Close()
+	}
+	return nil
+}
 
 func (l *Ledger) q(q string) string { return l.dialect.Rebind(q) }
 func (l *Ledger) jsonCast(ph string) string {

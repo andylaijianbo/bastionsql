@@ -20,10 +20,16 @@ type workflowValues struct {
 }
 
 func (v workflowValues) value(expr string, row map[string]any) (any, bool) {
-	ref := contract.ParseWorkflowRef(expr)
+	return v.evalRef(contract.ParseWorkflowRef(expr), nil, false, row)
+}
+
+func (v workflowValues) evalRef(ref contract.WorkflowRef, preConst any, hasConst bool, row map[string]any) (any, bool) {
 	var fields map[string]any
 	switch ref.Kind {
 	case contract.RefConst:
+		if hasConst {
+			return preConst, true
+		}
 		var value any
 		err := json.Unmarshal(ref.Const, &value)
 		return value, err == nil
@@ -107,12 +113,35 @@ func (s *ExecutionService) executeWorkflow(ctx context.Context, req ConsumeReque
 		truncated = true
 		rows = rows[:ir.Limits.MaxRows]
 	}
+	type compiledOutput struct {
+		field    string
+		ref      contract.WorkflowRef
+		hasConst bool
+		constVal any
+		constOK  bool
+	}
+	outputs := make([]compiledOutput, 0, len(w.Output))
+	for field, expr := range w.Output {
+		ref := contract.ParseWorkflowRef(expr)
+		co := compiledOutput{field: field, ref: ref}
+		if ref.Kind == contract.RefConst {
+			co.hasConst = true
+			co.constOK = json.Unmarshal(ref.Const, &co.constVal) == nil
+		}
+		outputs = append(outputs, co)
+	}
 	merged := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		out := map[string]any{}
-		for field, ref := range w.Output {
-			if val, ok := v.value(ref, row); ok {
-				out[field] = val
+		out := make(map[string]any, len(outputs))
+		for _, co := range outputs {
+			if co.hasConst {
+				if co.constOK {
+					out[co.field] = co.constVal
+				}
+				continue
+			}
+			if val, ok := v.evalRef(co.ref, nil, false, row); ok {
+				out[co.field] = val
 			}
 		}
 		merged = append(merged, out)

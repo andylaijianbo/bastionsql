@@ -12,12 +12,12 @@ import (
 
 	"github.com/bastionsql/bastionsql/internal/contract"
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
 )
 
 var (
 	whereWordRe      = regexp.MustCompile(`(?i)\bWHERE\b`)
 	whereTautologyRe = regexp.MustCompile(`(?i)\bWHERE\s+(1\s*=\s*1|TRUE)\s*(;|$)`)
-	returningWordRe  = regexp.MustCompile(`(?i)\bRETURNING\b`)
 )
 
 func supportsWrite(driver string) bool {
@@ -123,7 +123,7 @@ func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string
 	var outRows []map[string]any
 	var rowCount int
 	var truncated bool
-	if ent.driver != "mysql" && returningWordRe.MatchString(cleanSQL) {
+	if ent.driver != "mysql" && sqlast.HasReturningClause(cleanSQL, ent.dialect) {
 		rows, err := tx.QueryContext(qCtx, cleanSQL, driverArgs...)
 		if err != nil {
 			return QueryResult{}, wrapQueryErr(qCtx, err, timeoutMs, "Write query failed")

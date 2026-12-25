@@ -80,9 +80,9 @@ func (s *Service) SubmitAccessRequest(ctx context.Context, actor *store.AccountR
 	if err := s.store.CreateAccessRequest(ctx, req); err != nil {
 		return nil, err
 	}
-	s.auditPublish(ctx, actor.ID, "access_request.submitted", "access_request", req.ID, "Consumer access request submitted",
-		map[string]any{"consumerId": consumerID, "apiId": apiID, "environment": env, "requestedFields": cleanFields, "rateLimitPerMin": rateLimitPerMin},
-		"access_request.submitted", apiID, env, map[string]any{"requestId": req.ID, "consumerId": consumerID})
+	// Domain event (access_request.created) is emitted once by sqlstore.CreateAccessRequest.
+	s.appendAudit(ctx, actor.ID, "access_request.submitted", "access_request", req.ID, "Consumer access request submitted",
+		map[string]any{"consumerId": consumerID, "apiId": apiID, "environment": env, "requestedFields": cleanFields, "rateLimitPerMin": rateLimitPerMin})
 	return s.store.GetAccessRequest(ctx, req.ID)
 }
 

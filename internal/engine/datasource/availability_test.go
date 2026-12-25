@@ -13,7 +13,8 @@ type unavailableStore struct {
 	loads int
 }
 
-func (*unavailableStore) MutationSeq() uint64 { return 0 }
+func (*unavailableStore) MutationSeq() uint64           { return 0 }
+func (*unavailableStore) DatasourceMutationSeq() uint64 { return 0 }
 func (s *unavailableStore) GetDatasource(context.Context, string) (*store.DatasourceRecord, *store.DatasourceConnection, error) {
 	s.loads++
 	return &store.DatasourceRecord{Dialect: "sqlite", Status: "unavailable"}, &store.DatasourceConnection{RawPath: ":memory:"}, nil

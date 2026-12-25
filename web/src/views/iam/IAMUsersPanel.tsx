@@ -7,6 +7,8 @@ import { useTranslation } from "react-i18next";
 import { KeyRound, Plus, UserCheck, UserX } from "lucide-react";
 import { api, errorMessage, type AccountInfo } from "../../api/client";
 import { queryKeys } from "../../api/queryKeys";
+import { useFormatDate } from "../../i18n/format";
+import { useDialogTarget } from "../../hooks/useDialogTarget";
 import {
   ActionButton,
   Badge,
@@ -29,6 +31,7 @@ interface IAMUsersPanelProps {
 
 export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: IAMUsersPanelProps) {
   const { t } = useTranslation();
+  const fmtDate = useFormatDate();
   const qc = useQueryClient();
 
   // Account form, opened on demand from "Add user" or a row's "Edit".
@@ -45,9 +48,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // The target outlives the open flag so the dialog keeps its title while it closes.
-  const [disableTarget, setDisableTarget] = useState<AccountInfo | null>(null);
-  const [disableOpen, setDisableOpen] = useState(false);
+  const disableDialog = useDialogTarget<AccountInfo>();
 
   // Tokens sheet for one account.
   const [tokenAccount, setTokenAccount] = useState<AccountInfo | null>(null);
@@ -142,18 +143,13 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
     setTokensOpen(true);
   };
 
-  const openDisable = (acc: AccountInfo) => {
-    setDisableTarget(acc);
-    setDisableOpen(true);
-  };
-
   const handleIssueToken = async (e: FormEvent) => {
     e.preventDefault();
     if (!tokenAccount) return;
     setTokenError(null);
     setIssuing(true);
     try {
-      const res = await api.issueAuthorToken(tokenAccount.id, tokenLabel.trim() || "cli-token", 90);
+      const res = await api.issueAuthorToken(tokenAccount.id, tokenLabel.trim() || "cli-token", 7);
       setIssuedToken(res.token);
       await qc.invalidateQueries({ queryKey: queryKeys.authorTokens(tokenAccount.id) });
     } catch (err) {
@@ -242,7 +238,7 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
                           variant="secondary"
                           disabled={isSelf}
                           title={isSelf ? t("iam.selfDisableGuard") : undefined}
-                          onClick={() => openDisable(acc)}
+                          onClick={() => disableDialog.show(acc)}
                         >
                           <UserX className="h-3 w-3" />
                           {t("iam.disableBtn")}
@@ -362,31 +358,46 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
                 {t("iam.issueTokenBtn")}
               </ActionButton>
             </form>
+            <p className="-mt-2 text-xs text-[var(--text-muted)]">{t("iam.tokenTTLHint")}</p>
 
             <div className="space-y-2">
-              {tokens.map((tok) => (
-                <div
-                  key={tok.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-xs font-semibold text-[var(--text-primary)]">{tok.name}</span>
-                      <Badge tone={tok.revokedAt ? "danger" : "success"}>
-                        {tok.revokedAt ? t("iam.revokedBadge") : t("iam.activeBadge")}
-                      </Badge>
+              {tokens.map((tok) => {
+                const expired = !!tok.expiresAt && new Date(tok.expiresAt).getTime() <= Date.now();
+                const inactive = !!tok.revokedAt || expired;
+                return (
+                  <div
+                    key={tok.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-xs font-semibold text-[var(--text-primary)]">{tok.name}</span>
+                        <Badge tone={tok.revokedAt ? "danger" : expired ? "warning" : "success"}>
+                          {tok.revokedAt
+                            ? t("iam.revokedBadge")
+                            : expired
+                              ? t("iam.expiredBadge")
+                              : t("iam.activeBadge")}
+                        </Badge>
+                      </div>
+                      <div className="mt-0.5 font-mono text-xs text-[var(--text-muted)]">
+                        {tok.prefix}… | {tok.id}
+                        {tok.expiresAt && (
+                          <>
+                            {" | "}
+                            {t("iam.tokenExpires", { date: fmtDate(tok.expiresAt, "date") })}
+                          </>
+                        )}
+                      </div>
                     </div>
-                    <div className="mt-0.5 font-mono text-xs text-[var(--text-muted)]">
-                      {tok.prefix}… | {tok.id}
-                    </div>
+                    {!inactive && (
+                      <ActionButton variant="danger" className="shrink-0" onClick={() => handleRevokeToken(tok.id)}>
+                        {t("iam.revokeBtn")}
+                      </ActionButton>
+                    )}
                   </div>
-                  {!tok.revokedAt && (
-                    <ActionButton variant="danger" className="shrink-0" onClick={() => handleRevokeToken(tok.id)}>
-                      {t("iam.revokeBtn")}
-                    </ActionButton>
-                  )}
-                </div>
-              ))}
+                );
+              })}
               {!tokensQ.isLoading && tokens.length === 0 && (
                 <p className="py-3 text-center text-xs text-[var(--text-muted)]">{t("iam.noTokens")}</p>
               )}
@@ -396,14 +407,14 @@ export default function IAMUsersPanel({ accounts, currentAccountId, onNotice }: 
       </Sheet>
 
       <ConfirmDialog
-        open={disableOpen}
-        onClose={() => setDisableOpen(false)}
-        title={t("iam.disableTitle", { name: disableTarget?.name || disableTarget?.id || "" })}
+        open={disableDialog.open}
+        onClose={disableDialog.close}
+        title={t("iam.disableTitle", { name: disableDialog.target?.name || disableDialog.target?.id || "" })}
         body={t("iam.disableBody")}
         confirmLabel={t("iam.disableBtn")}
         variant="danger"
         onConfirm={async () => {
-          if (disableTarget) await handleToggleStatus(disableTarget);
+          if (disableDialog.target) await handleToggleStatus(disableDialog.target);
         }}
       />
     </>

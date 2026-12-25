@@ -2,9 +2,12 @@ package sqlstore
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,10 +24,16 @@ type Store struct {
 	dialect       sqldialect.Dialect
 	keyRing       *crypto.KeyRing
 	hmacKey       []byte
+	snapSignKey   []byte
 	bus           store.EventBus
 	closeDB       bool
 	mutSeq        atomic.Uint64
 	dataSeq       atomic.Uint64
+	catalogSeq    atomic.Uint64
+	accessSeq     atomic.Uint64
+	dsSeq         atomic.Uint64
+	webhookSeq    atomic.Uint64
+	roleSeq       atomic.Uint64
 	rebindMu      sync.RWMutex
 	rebindCache   map[string]string
 	auditMu       sync.Mutex
@@ -37,7 +46,10 @@ func New(db *sql.DB, dialect sqldialect.Dialect, keyRing *crypto.KeyRing, hmacKe
 	if bus == nil {
 		bus = NewEventHub()
 	}
-	return &Store{db: db, readDB: db, dialect: dialect, keyRing: keyRing, hmacKey: append([]byte(nil), hmacKey...), bus: bus, closeDB: closeDB}
+	hk := append([]byte(nil), hmacKey...)
+	mac := hmac.New(sha256.New, hk)
+	_, _ = mac.Write([]byte("snapshot-sign-v1"))
+	return &Store{db: db, readDB: db, dialect: dialect, keyRing: keyRing, hmacKey: hk, snapSignKey: mac.Sum(nil), bus: bus, closeDB: closeDB}
 }
 
 func (s *Store) SetReadDB(ro *sql.DB) {
@@ -57,6 +69,11 @@ func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 func (s *Store) EventBus() store.EventBus       { return s.bus }
 func (s *Store) MutationSeq() uint64            { return s.mutSeq.Load() }
 func (s *Store) DataMutationSeq() uint64        { return s.dataSeq.Load() }
+func (s *Store) CatalogMutationSeq() uint64     { return s.catalogSeq.Load() }
+func (s *Store) AccessMutationSeq() uint64      { return s.accessSeq.Load() }
+func (s *Store) DatasourceMutationSeq() uint64  { return s.dsSeq.Load() }
+func (s *Store) WebhookMutationSeq() uint64     { return s.webhookSeq.Load() }
+func (s *Store) RoleMutationSeq() uint64        { return s.roleSeq.Load() }
 func (s *Store) Close() error {
 	var errs []error
 	if s.bus != nil {
@@ -87,13 +104,37 @@ func (s *Store) bump(ctx context.Context, evType, apiID, consID, env string) {
 	s.bumpEvent(ctx, store.DomainEvent{Type: evType, APIID: apiID, ConsumerID: consID, Environment: env})
 }
 func (s *Store) bumpEvent(ctx context.Context, event store.DomainEvent) {
+	t := event.Type
 	s.mutSeq.Add(1)
-	if isDataPlaneEvent(event.Type) {
+	if isDataPlaneEvent(t) {
 		s.dataSeq.Add(1)
+	}
+	switch {
+	case strings.HasPrefix(t, "snapshot."):
+		s.catalogSeq.Add(1)
+		s.accessSeq.Add(1)
+		s.dsSeq.Add(1)
+		s.webhookSeq.Add(1)
+		s.roleSeq.Add(1)
+	case strings.HasPrefix(t, "datasource."):
+		s.dsSeq.Add(1)
+		s.catalogSeq.Add(1)
+	case strings.HasPrefix(t, "api."), strings.HasPrefix(t, "release."):
+		s.catalogSeq.Add(1)
+	case strings.HasPrefix(t, "consumer."), strings.HasPrefix(t, "credential."),
+		strings.HasPrefix(t, "binding."), strings.HasPrefix(t, "account."),
+		strings.HasPrefix(t, "author_token."):
+		s.accessSeq.Add(1)
+	case strings.HasPrefix(t, "webhook."):
+		s.webhookSeq.Add(1)
+	case strings.HasPrefix(t, "role."):
+		s.roleSeq.Add(1)
 	}
 	if s.bus != nil {
 		event.EmittedAt = time.Now().UTC()
-		_ = s.bus.Publish(ctx, event)
+		if err := s.bus.Publish(ctx, event); err != nil {
+			slog.Warn("domain event publish failed", "eventType", event.Type, "apiId", event.APIID, "error", err)
+		}
 	}
 }
 func (s *Store) execBump(ctx context.Context, evType, apiID, consID, env, q string, args ...any) error {
@@ -125,6 +166,12 @@ func (s *Store) q(query string) string {
 	}
 	s.rebindMu.Unlock()
 	return rebound
+}
+func (s *Store) qDynamic(query string) string {
+	if !s.dialect.IsPG() {
+		return query
+	}
+	return s.dialect.Rebind(query)
 }
 func (s *Store) jsonCast(ph string) string {
 	if s.dialect.IsPG() {

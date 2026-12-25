@@ -4,14 +4,22 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
 	"github.com/bastionsql/bastionsql/internal/store"
 )
 
-func (s *Store) LastBindingActivity(ctx context.Context, env string) (map[string]time.Time, error) {
-	rows, err := s.ro().QueryContext(ctx, s.q("SELECT binding_id,MAX(created_at) FROM invocations WHERE environment=? AND binding_id IS NOT NULL AND outcome='"+store.OutcomeAllow+"' AND "+sqlExcludeSmokeChannels+" GROUP BY binding_id"), env)
+func (s *Store) LastBindingActivity(ctx context.Context, env string, since time.Time) (map[string]time.Time, error) {
+	q := "SELECT binding_id,MAX(created_at) FROM invocations WHERE environment=? AND binding_id IS NOT NULL AND outcome='" + store.OutcomeAllow + "' AND " + sqlExcludeSmokeChannels
+	args := []any{env}
+	if !since.IsZero() {
+		q += " AND created_at>=?"
+		args = append(args, s.timeArg(since))
+	}
+	q += " GROUP BY binding_id"
+	rows, err := s.ro().QueryContext(ctx, s.q(q), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -72,6 +80,38 @@ func (s *Store) GrantNotices(ctx context.Context, consumerID, env string) ([]sto
 	}, consumerID, env)
 }
 
+func (s *Store) GrantNoticesByConsumers(ctx context.Context, consumerIDs []string, env string) (map[string][]store.GrantNotice, error) {
+	out := make(map[string][]store.GrantNotice, len(consumerIDs))
+	if len(consumerIDs) == 0 {
+		return out, nil
+	}
+	ph := make([]string, len(consumerIDs))
+	args := make([]any, 0, len(consumerIDs)+1)
+	args = append(args, env)
+	for i, id := range consumerIDs {
+		ph[i] = "?"
+		args = append(args, id)
+	}
+	q := "SELECT id,binding_id,consumer_id,api_id,environment,message,actor,created_at FROM grant_notices WHERE environment=? AND consumer_id IN (" + strings.Join(ph, ",") + ") ORDER BY created_at DESC"
+	rows, err := s.ro().QueryContext(ctx, s.qDynamic(q), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n store.GrantNotice
+		var at flexTime
+		if err := rows.Scan(&n.ID, &n.BindingID, &n.ConsumerID, &n.APIID, &n.Environment, &n.Message, &n.Actor, &at); err != nil {
+			return nil, err
+		}
+		n.CreatedAt = at.T
+		if len(out[n.ConsumerID]) < 100 {
+			out[n.ConsumerID] = append(out[n.ConsumerID], n)
+		}
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) SaveGrantReviews(ctx context.Context, reviews []store.GrantReview, notices []store.GrantNotice) error {
 	tx, err := s.beginAuditTx(ctx)
 	if err != nil {
@@ -102,25 +142,25 @@ func (s *Store) SaveGrantReviews(ctx context.Context, reviews []store.GrantRevie
 		if _, err := tx.ExecContext(ctx, s.q("INSERT INTO grant_reviews(id,binding_id,fingerprint,actor,decision,note,created_at) VALUES(?,?,?,?,?,?,?)"), r.ID, b.ID, r.Fingerprint, r.Actor, r.Decision, r.Note, now); err != nil {
 			return err
 		}
-		if err := s.auditChange(ctx, tx, r.Actor, store.AuditGrantReviewed, "grant_review", r.ID, "Grant review recorded", map[string]any{"bindingId": r.BindingID, "decision": r.Decision, "note": r.Note, "fingerprint": r.Fingerprint}); err != nil {
+		if err := tx.queueAuditChange(r.Actor, store.AuditGrantReviewed, "grant_review", r.ID, "Grant review recorded", map[string]any{"bindingId": r.BindingID, "decision": r.Decision, "note": r.Note, "fingerprint": r.Fingerprint}); err != nil {
 			return err
 		}
 		if r.Decision == store.GrantRevoke {
 			if _, err := tx.ExecContext(ctx, s.q("UPDATE access_bindings SET revoked_at=? WHERE id=?"), now, b.ID); err != nil {
 				return err
 			}
-			if err := s.auditChange(ctx, tx, r.Actor, store.AuditBindingRevoked, "binding", b.ID, "Access binding revoked", map[string]any{"reviewId": r.ID}); err != nil {
+			if err := tx.queueAuditChange(r.Actor, store.AuditBindingRevoked, "binding", b.ID, "Access binding revoked", map[string]any{"reviewId": r.ID}); err != nil {
 				return err
 			}
 			changed = append(changed, b)
 		}
 	}
 	for _, n := range notices {
-		if _, err := s.insertGrantNotice(ctx, tx, n); err != nil {
+		if _, err := s.insertGrantNotice(ctx, tx.rawTx(), n); err != nil {
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := tx.commit(ctx); err != nil {
 		return err
 	}
 	for _, b := range changed {

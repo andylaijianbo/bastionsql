@@ -1,4 +1,5 @@
 import { queries } from "../api/queries";
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ArrowRight } from "lucide-react";
@@ -37,12 +38,12 @@ export default function OverviewView({ accountId, onNavigate }: OverviewViewProp
   const candidates = candsQ.data?.items || [];
   const applications = appsQ.data?.items || [];
   const requests = applications.flatMap((app) => app.requests);
-  const drafts = (draftsQ.data?.items || []).filter(
+  const drafts = useMemo(() => (draftsQ.data?.items || []).filter(
     (a) =>
       a.draftUpdatedBy === accountId &&
       a.draftDefinition &&
       JSON.stringify(a.draftDefinition) !== JSON.stringify(a.definition)
-  );
+  ), [draftsQ.data?.items, accountId]);
   const pendingApprovals = candidates.filter((c) => c.state === "PROPOSED").length;
   const awaitingActivation = candidates.filter((c) => c.state === "APPROVED").length;
   const invocations = (invQ.data?.items || []).slice(0, 6);

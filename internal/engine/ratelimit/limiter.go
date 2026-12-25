@@ -8,6 +8,7 @@ import (
 	"time"
 
 	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/bastionsql/bastionsql/internal/kernel/hash"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -20,6 +21,7 @@ const (
 
 type windowBucket struct {
 	windowStart int64
+	expiresAt   int64
 	count       int
 }
 type counterShard struct {
@@ -43,11 +45,7 @@ func NewWindowCounter(pgPool *pgxpool.Pool, pgQuery string) *WindowCounter {
 }
 
 func counterShardIdx(key string) int {
-	var h uint32 = 2166136261
-	for i := 0; i < min(len(key), 64); i++ {
-		h = (h ^ uint32(key[i])) * 16777619
-	}
-	return int(h & (counterShards - 1))
+	return hash.ShardIndex(key, counterShards-1)
 }
 
 func (w *WindowCounter) Increment(ctx context.Context, key string, winSecs int64) (int, error) {
@@ -81,7 +79,9 @@ func (w *WindowCounter) Add(ctx context.Context, key string, winSecs int64, delt
 	if delta < 0 {
 		delta = 0
 	}
-	bucket := w.now().Unix() / max(winSecs, 1)
+	win := max(winSecs, 1)
+	nowUnix := w.now().Unix()
+	bucket := nowUnix / win
 	if w.pgPool != nil && w.pgQuery != "" {
 		var count int
 		return count, w.pgPool.QueryRow(ctx, w.pgQuery, key, bucket, delta).Scan(&count)
@@ -91,23 +91,38 @@ func (w *WindowCounter) Add(ctx context.Context, key string, winSecs int64, delt
 	defer sh.mu.Unlock()
 	b, ok := sh.buckets[key]
 	if !ok || b.windowStart != bucket {
-		b = windowBucket{windowStart: bucket, count: delta}
+		b = windowBucket{windowStart: bucket, expiresAt: (bucket + 1) * win, count: delta}
 	} else {
 		b.count += delta
 	}
 	sh.buckets[key] = b
 	if len(sh.buckets) > perShardBuckets {
 		for k, v := range sh.buckets {
-			if v.windowStart < bucket {
+			if v.expiresAt <= nowUnix {
 				delete(sh.buckets, k)
 			}
 		}
-		for k := range sh.buckets {
-			if len(sh.buckets) <= perShardBuckets/2 {
-				break
+		// If still full with unexpired keys, prefer evicting short-window
+		// buckets before active daily/monthly quotas.
+		if len(sh.buckets) > perShardBuckets {
+			shortCutoff := nowUnix + 120
+			for k, v := range sh.buckets {
+				if len(sh.buckets) <= perShardBuckets/2 {
+					break
+				}
+				if k != key && v.expiresAt <= shortCutoff {
+					delete(sh.buckets, k)
+				}
 			}
-			if k != key {
-				delete(sh.buckets, k)
+		}
+		if len(sh.buckets) > perShardBuckets {
+			for k := range sh.buckets {
+				if len(sh.buckets) <= perShardBuckets/2 {
+					break
+				}
+				if k != key {
+					delete(sh.buckets, k)
+				}
 			}
 		}
 	}
@@ -132,6 +147,9 @@ type Counter interface {
 }
 
 func (w *WindowCounter) Now() time.Time { return w.now() }
+
+// PGQuery returns the configured PostgreSQL upsert statement.
+func (w *WindowCounter) PGQuery() string { return w.pgQuery }
 
 type Limiter struct{ counter Counter }
 
@@ -199,14 +217,14 @@ func (l *Limiter) allowWindow(ctx context.Context, key string, limit int, winSec
 		retryAfter = 1
 	}
 	info := QuotaInfo{Limit: limit, Remaining: remaining, ResetUnix: resetUnix, Window: window, RetryAfterSec: retryAfter}
-	details := map[string]any{
-		"retry": true, "limit": limit, "remaining": 0, "resetUnix": resetUnix,
-		"window": window, "retryAfterSec": retryAfter,
-	}
-	if window == "minute" {
-		details["limitPerMin"] = limit
-	}
 	if count > limit {
+		details := map[string]any{
+			"retry": true, "limit": limit, "remaining": 0, "resetUnix": resetUnix,
+			"window": window, "retryAfterSec": retryAfter,
+		}
+		if window == "minute" {
+			details["limitPerMin"] = limit
+		}
 		return info, berr.New(berr.CodeRateLimited, fmt.Sprintf("Rate limit exceeded (%d/%d requests per %s)", count, limit, window), details).
 			WithRemediation("backoff", "Reduce request rate and retry when the "+window+" window resets.", true)
 	}

@@ -94,7 +94,7 @@ function baseHandler(overrides: HandlerOverrides = {}): FetchHandler {
         : jsonResponse(consumer);
     }
     if (method === "POST" && url === "/api/v1/consumers/reader/credentials") {
-      return jsonResponse({ credentialId: "cred-2", token: "bsql_c_secret_value", prefix: "bsql_c_se" });
+      return jsonResponse({ credentialId: "cred-2", token: "bsql_c_secret_value", prefix: "bsql_c_se", expiresAt: "2027-06-01T00:00:00Z", expiresInSeconds: 7776000 });
     }
     if (method === "POST" && url === "http://data.local/mcp?env=test") {
       return overrides.onMcpCall
@@ -191,6 +191,7 @@ describe("ConsumersView", () => {
     const dialog = await screen.findByRole("dialog", { name: "New key" });
     expect(await within(dialog).findByText("bsql_c_secret_value")).toBeInTheDocument();
     expect(within(dialog).getByText("Copy this key now. It won't be shown again.")).toBeInTheDocument();
+    expect(within(dialog).getByText(/expires .*2027/)).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole("button", { name: "Use in sandbox" }));
     expect(screen.getByDisplayValue("bsql_c_secret_value")).toHaveAttribute("type", "password");
@@ -206,6 +207,25 @@ describe("ConsumersView", () => {
         )
       ).toBe(true);
     });
+  });
+
+  it("marks an expired key and hides its revoke action", async () => {
+    const expiredConsumer: ConsumerItem = {
+      ...consumer,
+      credentials: [
+        { id: "cred-old", name: "old-key", prefix: "bsql_c_old", createdAt: "2025-01-01T00:00:00Z", expiresAt: "2025-02-01T00:00:00Z" },
+      ],
+    };
+    const base = baseHandler();
+    stubFetch((url, init) => {
+      if (requestMethod(init) === "GET" && url === "/api/v1/consumers") return jsonResponse({ items: [expiredConsumer] });
+      return base(url, init);
+    });
+    renderConsumers();
+    await screen.findAllByText("Orders Reader");
+    expect(screen.getByText("Expired")).toBeInTheDocument();
+    expect(screen.getByText(/expires .*2025/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Revoke key" })).not.toBeInTheDocument();
   });
 
   it("asks before disabling a consumer or revoking a key", async () => {

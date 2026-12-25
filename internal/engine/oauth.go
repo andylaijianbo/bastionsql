@@ -132,7 +132,7 @@ func (s *ExecutionService) AuthenticateConsumerWithScopes(ctx context.Context, r
 		if err != nil {
 			return nil, nil, err
 		}
-		cons, err := s.store.GetConsumer(ctx, grant.ConsumerID)
+		cons, err := s.catalog.getConsumerByIDCached(ctx, grant.ConsumerID)
 		if err != nil {
 			return nil, nil, berr.Internal(berr.CodeExecutionFailed, "Load OAuth consumer", err)
 		}
@@ -140,7 +140,7 @@ func (s *ExecutionService) AuthenticateConsumerWithScopes(ctx context.Context, r
 			return nil, nil, berr.New(berr.CodeUnauthenticated, "OAuth consumer is disabled or revoked")
 		}
 		if grant.ActorID != "" {
-			acc, err := s.store.GetAccount(ctx, grant.ActorID)
+			acc, err := s.catalog.getAccountCached(ctx, grant.ActorID)
 			if err != nil {
 				return nil, nil, berr.Internal(berr.CodeExecutionFailed, "Load OAuth actor account", err)
 			}
@@ -159,7 +159,7 @@ func (s *ExecutionService) AuthorizeConsumerWithScopes(ctx context.Context, raw,
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := allowlistCheck(clientIP, cons.AllowedCIDRs); err != nil {
+	if err := allowlist.Check(clientIP, cons.AllowedCIDRs); err != nil {
 		return cons, scopes, err
 	}
 	return cons, scopes, nil
@@ -226,8 +226,4 @@ func normalizeScopes(scopes []string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func allowlistCheck(ip string, cidrs []string) error {
-	return allowlist.Check(ip, cidrs)
 }

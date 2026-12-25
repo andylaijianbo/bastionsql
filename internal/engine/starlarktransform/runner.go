@@ -5,10 +5,12 @@ package starlarktransform
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -34,11 +36,49 @@ type Result struct {
 	Truncated bool
 }
 
-// Runner executes Starlark transform scripts without external IO.
-type Runner struct{}
+const maxCompiledPrograms = 128
 
-// NewRunner creates a stateless, zero-IO Starlark transform runner.
-func NewRunner() *Runner { return &Runner{} }
+// Runner executes Starlark transform scripts without external IO.
+type Runner struct {
+	progMu sync.RWMutex
+	progs  map[[32]byte]*starlark.Program
+}
+
+// NewRunner creates a stateless, zero-IO Starlark transform runner with a
+// bounded compiled-program cache.
+func NewRunner() *Runner {
+	return &Runner{progs: make(map[[32]byte]*starlark.Program, 16)}
+}
+
+func (r *Runner) compile(script string) (*starlark.Program, error) {
+	key := sha256.Sum256([]byte(script))
+	if r != nil {
+		r.progMu.RLock()
+		prog, ok := r.progs[key]
+		r.progMu.RUnlock()
+		if ok {
+			return prog, nil
+		}
+	}
+	_, prog, err := starlark.SourceProgramOptions(fileOptions, "<bastionsql-transform>", script, predeclaredNames)
+	if err != nil {
+		return nil, err
+	}
+	if r != nil {
+		r.progMu.Lock()
+		if r.progs == nil {
+			r.progs = make(map[[32]byte]*starlark.Program, 16)
+		}
+		if len(r.progs) >= maxCompiledPrograms {
+			clear(r.progs)
+		}
+		r.progs[key] = prog
+		r.progMu.Unlock()
+	}
+	return prog, nil
+}
+
+func predeclaredNames(name string) bool { return name == "json" }
 
 var fileOptions = &syntax.FileOptions{
 	Set:             true,
@@ -79,9 +119,16 @@ func (r *Runner) Transform(ctx context.Context, script string, payload any, time
 		Name:  "starlark-transform-prep",
 		Print: func(*starlark.Thread, string) {},
 	}
+	stopPrep := context.AfterFunc(runCtx, func() { prepThread.Cancel("timeout") })
 	argVal, err := decodeJSONToStarlark(prepThread, string(inputJSON))
+	stopPrep()
 	if err != nil {
-		return Result{}, berr.Internal(berr.CodeValidationFailed, "Decode starlark transform input", err)
+		return Result{}, classifyError(runCtx, ctx, timeout, maxSteps, false, err)
+	}
+
+	prog, err := r.compile(script)
+	if err != nil {
+		return Result{}, berr.Internal(berr.CodeExecutionFailed, "Starlark transform failed", err)
 	}
 
 	var stepLimitHit atomic.Bool
@@ -95,21 +142,13 @@ func (r *Runner) Transform(ctx context.Context, script string, payload any, time
 	}
 	thread.SetMaxExecutionSteps(uint64(maxSteps))
 
-	done := make(chan struct{})
-	go func() {
-		select {
-		case <-runCtx.Done():
-			prepThread.Cancel("timeout")
-			thread.Cancel("timeout")
-		case <-done:
-		}
-	}()
-	defer close(done)
+	stopRun := context.AfterFunc(runCtx, func() { thread.Cancel("timeout") })
+	defer stopRun()
 
 	predeclared := starlark.StringDict{
 		"json": sjson.Module,
 	}
-	globals, err := starlark.ExecFileOptions(fileOptions, thread, "<bastionsql-transform>", script, predeclared)
+	globals, err := prog.Init(thread, predeclared)
 	if err != nil {
 		return Result{}, classifyError(runCtx, ctx, timeout, maxSteps, stepLimitHit.Load(), err)
 	}
@@ -136,14 +175,9 @@ func (r *Runner) Transform(ctx context.Context, script string, payload any, time
 		Name:  "starlark-transform-encode",
 		Print: func(*starlark.Thread, string) {},
 	}
-	go func() {
-		select {
-		case <-runCtx.Done():
-			encThread.Cancel("timeout")
-		case <-done:
-		}
-	}()
+	stopEnc := context.AfterFunc(runCtx, func() { encThread.Cancel("timeout") })
 	encoded, err := encodeStarlarkToJSON(encThread, outVal)
+	stopEnc()
 	if err != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 			return Result{}, berr.New(berr.CodeTimeout, fmt.Sprintf("Starlark transform exceeded %s", timeout), map[string]any{"retry": false})

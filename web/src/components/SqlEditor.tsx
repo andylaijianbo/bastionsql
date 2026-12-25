@@ -77,6 +77,7 @@ export default function SqlEditor({
     theme: new Compartment(),
   });
 
+  const mountedRef = useRef(false);
   useEffect(() => {
     if (!hostRef.current) {
       return;
@@ -101,7 +102,9 @@ export default function SqlEditor({
     });
     const view = new EditorView({ state, parent: hostRef.current });
     viewRef.current = view;
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       view.destroy();
       viewRef.current = null;
     };
@@ -109,19 +112,19 @@ export default function SqlEditor({
 
   useEffect(() => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || !mountedRef.current) return;
     view.dispatch({ effects: compartmentsRef.current.dialect.reconfigure(buildSqlExtension(dialect)) });
   }, [dialect]);
 
   useEffect(() => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || !mountedRef.current) return;
     view.dispatch({ effects: compartmentsRef.current.readOnly.reconfigure(EditorState.readOnly.of(readOnly)) });
   }, [readOnly]);
 
   useEffect(() => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || !mountedRef.current) return;
     view.dispatch({ effects: compartmentsRef.current.theme.reconfigure(buildThemeExtension(height, theme)) });
   }, [height, theme]);
 

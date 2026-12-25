@@ -106,14 +106,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	matched, _ := h.store.GetAccount(r.Context(), username)
 	if matched == nil {
-		if list, err := h.store.ListAccounts(r.Context()); err == nil {
-			for i := range list {
-				if strings.EqualFold(list[i].Name, username) || strings.EqualFold(list[i].ID, username) {
-					matched, _ = h.store.GetAccount(r.Context(), list[i].ID)
-					break
-				}
-			}
-		}
+		matched, _ = h.store.GetAccountByNameFold(r.Context(), username)
 	}
 	if matched == nil {
 		_ = authn.VerifyPassword(authn.DummyHash, body.Password)

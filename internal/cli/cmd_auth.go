@@ -256,7 +256,14 @@ func newLoginCmd(opts *cliOpts) *cobra.Command {
 			if _, err := c.do(cmd.Context(), http.MethodPost, "/auth/device/start", nil, &start); err != nil {
 				return err
 			}
-			verifyURL := c.server + start.VerificationURI + "?code=" + url.QueryEscape(start.UserCode)
+			verifyURL := c.server + start.VerificationURI
+			if !strings.Contains(start.VerificationURI, "code=") {
+				sep := "?"
+				if strings.Contains(start.VerificationURI, "?") {
+					sep = "&"
+				}
+				verifyURL += sep + "code=" + url.QueryEscape(start.UserCode)
+			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Open %s in your browser and confirm code: %s\n", verifyURL, start.UserCode)
 			waitStep := pollInterval
 			if waitStep <= 0 {

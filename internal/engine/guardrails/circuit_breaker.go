@@ -17,9 +17,12 @@ const (
 	CircuitHalfOpen
 )
 
+const maxCircuitSlots = 4096
+
 type circuitSlot struct {
 	state         CircuitState
 	failures      int
+	lastFailure   time.Time
 	openedAt      time.Time
 	probeInFlight bool
 }
@@ -29,9 +32,12 @@ type CircuitBreaker struct {
 	threshold  int
 	openWindow time.Duration
 	now        func() time.Time
-	nonClosed  atomic.Int32
-	mu         sync.Mutex
-	slots      map[string]*circuitSlot
+	// nonClosed counts only CircuitOpen/CircuitHalfOpen targets so a single
+	// transient failure never disables the lock-free Allow fast path.
+	nonClosed atomic.Int32
+	hasSlots  atomic.Bool
+	mu        sync.Mutex
+	slots     map[string]*circuitSlot
 }
 
 func NewCircuitBreaker(threshold int, openWindow time.Duration) *CircuitBreaker {
@@ -88,14 +94,25 @@ func (cb *CircuitBreaker) ReleaseProbe(key string) {
 	cb.mu.Unlock()
 }
 
+func (cb *CircuitBreaker) recountLocked() {
+	open := int32(0)
+	for _, s := range cb.slots {
+		if s.state != CircuitClosed {
+			open++
+		}
+	}
+	cb.nonClosed.Store(open)
+	cb.hasSlots.Store(len(cb.slots) > 0)
+}
+
 func (cb *CircuitBreaker) RecordSuccess(key string) {
-	if cb == nil || key == "" || cb.nonClosed.Load() == 0 {
+	if cb == nil || key == "" || !cb.hasSlots.Load() {
 		return
 	}
 	cb.mu.Lock()
 	if _, ok := cb.slots[key]; ok {
 		delete(cb.slots, key)
-		cb.nonClosed.Store(int32(len(cb.slots)))
+		cb.recountLocked()
 	}
 	cb.mu.Unlock()
 }
@@ -107,16 +124,29 @@ func (cb *CircuitBreaker) RecordFailure(key string) {
 	now := cb.now()
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
+	if len(cb.slots) >= maxCircuitSlots {
+		cutoff := now.Add(-2 * cb.openWindow)
+		for k, slot := range cb.slots {
+			if slot.state == CircuitClosed && slot.lastFailure.Before(cutoff) {
+				delete(cb.slots, k)
+			}
+		}
+	}
 	s := cb.slots[key]
 	if s == nil {
+		if len(cb.slots) >= maxCircuitSlots {
+			cb.recountLocked()
+			return
+		}
 		s = &circuitSlot{}
 		cb.slots[key] = s
 	}
 	s.probeInFlight = false
+	s.lastFailure = now
 	if s.state == CircuitHalfOpen {
 		s.state = CircuitOpen
 		s.openedAt = now
-		cb.nonClosed.Store(int32(len(cb.slots)))
+		cb.recountLocked()
 		return
 	}
 	s.failures++
@@ -124,7 +154,7 @@ func (cb *CircuitBreaker) RecordFailure(key string) {
 		s.state = CircuitOpen
 		s.openedAt = now
 	}
-	cb.nonClosed.Store(int32(len(cb.slots)))
+	cb.recountLocked()
 }
 
 func (cb *CircuitBreaker) Reset(key string) {

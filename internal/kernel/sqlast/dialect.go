@@ -31,12 +31,6 @@ func NormalizeDialect(dialect string) string {
 	}
 }
 
-// IsMySQLWire reports whether dialect speaks the MySQL wire protocol and
-// shares MySQL identifier quoting and parser rules.
-func IsMySQLWire(dialect string) bool {
-	return NormalizeDialect(dialect) == "mysql"
-}
-
 // DerivedTableAlias formats a subquery table alias for the target SQL dialect.
 // Oracle forbids the AS keyword on derived-table aliases.
 func DerivedTableAlias(dialect, alias string) string {

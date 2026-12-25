@@ -39,6 +39,7 @@ interface AppSidebarProps {
 }
 
 function BrandHeader() {
+  const { t } = useTranslation();
   const { isMobile, setOpenMobile } = useSidebar();
   return (
     <SidebarMenu>
@@ -53,7 +54,7 @@ function BrandHeader() {
         </SidebarMenuButton>
         {isMobile && (
           <SidebarTrigger
-            label="Toggle Sidebar"
+            label={t("common.toggleSidebar")}
             className="absolute end-1 top-1.5 size-8 group-data-[collapsible=icon]:hidden"
           />
         )}
@@ -101,7 +102,8 @@ export default function AppSidebar({
                           to={tabPath(item.id)}
                           data-tab={item.id}
                           aria-current={active ? "page" : undefined}
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.preventDefault();
                             onNavigate(item.id);
                             if (isMobile) setOpenMobile(false);
                           }}

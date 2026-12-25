@@ -199,7 +199,7 @@ export function useDraftEditor({ activeId, env, apis, datasources, localDrafts }
       }));
       await Promise.all([
         qc.invalidateQueries({ queryKey: queryKeys.apis }),
-        qc.invalidateQueries({ queryKey: queryKeys.apiDetailAll }),
+        qc.invalidateQueries({ queryKey: queryKeys.apiDetailByAPI(id) }),
       ]);
       if (localDrafts.get(id) === definition) localDrafts.delete(id);
       refreshDraft((n) => n + 1);

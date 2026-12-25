@@ -64,7 +64,7 @@ func classifyPlane(path string) int {
 		return 2
 	case path == "/healthz" || path == "/readyz" || path == "/metrics":
 		return 3
-	case strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/auth/") || strings.HasPrefix(path, "/mcp-author"):
+	case strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/auth/") || strings.HasPrefix(path, "/mcp-author") || strings.HasPrefix(path, "/scim") || strings.HasPrefix(path, "/oauth") || strings.HasPrefix(path, "/.well-known"):
 		return 0
 	default:
 		return 4

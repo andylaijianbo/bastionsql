@@ -128,11 +128,15 @@ func TestOIDCCallbackRejectsUnknownState(t *testing.T) {
 }
 
 func TestOIDCRoleMapping(t *testing.T) {
-	roles := oidcRoles([]string{"bastion-admins", "reviewer", "unknown"}, map[string]string{"bastion-admins": "platform-admin"})
+	roles := oidcRoles([]string{"bastion-admins", "reviewer", "unknown"}, map[string]string{"bastion-admins": "platform-admin"}, nil)
 	if len(roles) != 2 || roles[0] != "platform-admin" || roles[1] != "reviewer" {
 		t.Fatalf("roles = %v", roles)
 	}
-	if got := oidcRoles(nil, nil); len(got) != 1 || got[0] != "viewer" {
+	validated := oidcRoles([]string{"bad-group", "custom-ops"}, map[string]string{"bad-group": "nonexistent"}, map[string]bool{"viewer": true, "custom-ops": true})
+	if len(validated) != 1 || validated[0] != "custom-ops" {
+		t.Fatalf("validated roles = %v", validated)
+	}
+	if got := oidcRoles(nil, nil, nil); len(got) != 1 || got[0] != "viewer" {
 		t.Fatalf("default roles = %v", got)
 	}
 	if got := claimStrings([]any{"a", "b"}); len(got) != 2 || got[1] != "b" {
