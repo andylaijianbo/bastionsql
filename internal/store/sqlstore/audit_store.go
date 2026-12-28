@@ -225,6 +225,13 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]audit.Event, 
 	}
 	return queryAll(ctx, s.ro(), q+` ORDER BY seq ASC`, scanAudit)
 }
+func (s *Store) ListAuditEventsBefore(ctx context.Context, beforeSeq int64, limit int) ([]audit.Event, error) {
+	if beforeSeq <= 0 {
+		return s.ListAuditEvents(ctx, limit)
+	}
+	q := `SELECT ` + s.auditCols() + ` FROM audit_events WHERE seq < ? ORDER BY seq DESC LIMIT ?`
+	return queryAll(ctx, s.ro(), s.q(q), scanAudit, beforeSeq, limit)
+}
 func (s *Store) VerifyAuditChain(ctx context.Context) error {
 	return s.verifyAuditFrom(ctx, 0, audit.GenesisHash)
 }

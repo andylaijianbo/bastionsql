@@ -280,7 +280,7 @@ func (h *Handler) Mount(r chi.Router) {
 			if err == nil && !h.canInspectDefinitions(r.Context(), actor) {
 				items = redactReleaseDefinitions(items)
 			}
-			writeRes(w, r, map[string]any{"items": items}, err)
+			writeList(w, r, items, err)
 		}))
 		api.Post("/apis/{id}/cache/purge", jsonPermEP(h, rbac.PermAPIEdit, "api:edit permission required to purge API cache", -1, func(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
 			apiID := chi.URLParam(r, "id")
@@ -318,7 +318,7 @@ func (h *Handler) Mount(r chi.Router) {
 			if err == nil && !h.canInspectDefinitions(r.Context(), actor) {
 				items = redactCandidateDefinitions(items)
 			}
-			writeRes(w, r, map[string]any{"items": items}, err)
+			writeList(w, r, items, err)
 		}))
 		api.Post("/candidates", jsonEP(h, nil, "", 0, func(r *http.Request, actor *store.AccountRecord, req struct {
 			APIID           string                      `json:"apiId"`
@@ -356,7 +356,7 @@ func (h *Handler) Mount(r chi.Router) {
 
 		api.Get("/my-apps", h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
 			items, err := h.gov.MyApplications(r.Context(), actor, r.URL.Query().Get("env"))
-			writeRes(w, r, map[string]any{"items": items}, err)
+			writeList(w, r, items, err)
 		}))
 		api.Post("/my-apps/{id}/renewals", jsonEP(h, nil, "", 0, func(r *http.Request, actor *store.AccountRecord, b struct {
 			APIID       string    `json:"apiId"`
@@ -373,7 +373,7 @@ func (h *Handler) Mount(r chi.Router) {
 		api.Get("/bindings", h.requireAnyPerm("Insufficient permissions to view access bindings", func(w http.ResponseWriter, r *http.Request) {
 			q := r.URL.Query()
 			items, err := h.store.ListBindings(r.Context(), store.BindingFilter{ConsumerID: q.Get("consumerId"), APIID: q.Get("apiId"), Environment: q.Get("environment")})
-			writeRes(w, r, map[string]any{"items": items}, err)
+			writeList(w, r, items, err)
 		}, rbac.PermConsumerManage, rbac.PermAPIApprove, rbac.PermAccessRequest, rbac.PermAPIEdit))
 		api.Post("/bindings", jsonPermEP(h, rbac.PermConsumerManage, "consumer:manage permission required to manage bindings", 0, h.upsertBinding))
 		api.Delete("/bindings/{id}", jsonPermEP(h, rbac.PermConsumerManage, "consumer:manage permission required to revoke bindings", -1, h.revokeBinding))
@@ -384,7 +384,7 @@ func (h *Handler) Mount(r chi.Router) {
 		api.Get("/catalog/field-scope", h.requireAnyPerm("api:read permission required", h.handleCatalogFieldScope, rbac.PermAPIRead))
 		api.Get("/access-requests", h.requireAnyPerm("Insufficient permissions to view access requests", func(w http.ResponseWriter, r *http.Request) {
 			items, err := h.store.ListAccessRequests(r.Context(), r.URL.Query().Get("state"))
-			writeRes(w, r, map[string]any{"items": items}, err)
+			writeList(w, r, items, err)
 		}, rbac.PermConsumerManage, rbac.PermAPIApprove, rbac.PermAccessRequest, rbac.PermAPIEdit))
 		api.Post("/access-requests", jsonEP(h, governance.CanRequestAccess, "Active account required to request access", 0, func(r *http.Request, a *store.AccountRecord, b struct {
 			ConsumerID      string   `json:"consumerId"`
@@ -405,7 +405,7 @@ func (h *Handler) Mount(r chi.Router) {
 		api.Get("/write-tickets", h.requireAnyPerm("Insufficient permissions to view write approval tickets", func(w http.ResponseWriter, r *http.Request) {
 			q := r.URL.Query()
 			items, err := h.store.ListWriteTickets(r.Context(), store.WriteTicketFilter{APIID: q.Get("apiId"), Environment: q.Get("environment"), State: q.Get("state")})
-			writeRes(w, r, map[string]any{"items": items}, err)
+			writeList(w, r, items, err)
 		}, rbac.PermAPIPropose, rbac.PermAPIApprove, rbac.PermAPIEdit))
 		api.Post("/write-tickets", jsonPermEP(h, rbac.PermAPIPropose, "api:propose permission required to request write approval", 0, h.requestWriteTicket))
 		api.Post("/write-tickets/{id}/approve", jsonPermEP(h, rbac.PermAPIApprove, "api:approve permission required to approve write tickets", 0, h.approveWriteTicket))
@@ -423,14 +423,14 @@ func (h *Handler) Mount(r chi.Router) {
 		api.Get("/policy", h.requireAnyPerm("api:approve or iam:manage permission required to view policy", h.handleGetPolicy, rbac.PermAPIApprove, rbac.PermIAMManage))
 		api.Get("/webhooks", jsonPermEP(h, rbac.PermIAMManage, "iam:manage permission required to view webhooks", -1, func(r *http.Request, _ *store.AccountRecord, _ struct{}) (any, error) {
 			items, err := h.store.ListWebhooks(r.Context())
-			return map[string]any{"items": items}, err
+			return listPayload(r, items, err)
 		}))
 		api.Post("/webhooks", jsonPermEP(h, rbac.PermIAMManage, "iam:manage permission required to manage webhooks", 0, h.upsertWebhook))
 		api.Delete("/webhooks/{id}", jsonPermEP(h, rbac.PermIAMManage, "iam:manage permission required to delete webhooks", -1, h.deleteWebhook))
 		api.Post("/webhooks/{id}/test", jsonPermEP(h, rbac.PermIAMManage, "iam:manage permission required to test webhooks", -1, h.testWebhook))
 		api.Get("/components", h.requireAnyPerm("api:read permission required", func(w http.ResponseWriter, r *http.Request) {
 			items, err := h.store.ListComponents(r.Context(), strings.TrimSpace(r.URL.Query().Get("kind")))
-			writeRes(w, r, map[string]any{"items": items}, err)
+			writeList(w, r, items, err)
 		}, rbac.PermAPIRead))
 		api.Post("/components", jsonPermEP(h, rbac.PermComponentManage, "component:manage permission required to manage API components", 0, h.upsertComponent))
 		api.Delete("/components/{id}", jsonPermEP(h, rbac.PermComponentManage, "component:manage permission required to delete API components", -1, h.deleteComponent))

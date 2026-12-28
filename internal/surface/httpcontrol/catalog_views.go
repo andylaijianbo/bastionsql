@@ -77,7 +77,7 @@ func (h *Handler) handleListAPIs(w http.ResponseWriter, r *http.Request, actor *
 			}
 			items = append(items, item)
 		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+		writeList(w, r, items, nil)
 		return
 	}
 	relByAPI := make(map[string]store.ReleaseRecord, len(releases))
@@ -111,7 +111,7 @@ func (h *Handler) handleListAPIs(w http.ResponseWriter, r *http.Request, actor *
 		}
 		items[i] = item
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeList(w, r, items, nil)
 }
 
 func (h *Handler) canInspectDefinitions(ctx context.Context, actor *store.AccountRecord) bool {

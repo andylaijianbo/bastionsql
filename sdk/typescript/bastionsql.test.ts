@@ -378,4 +378,24 @@ describe("BastionClient", () => {
     );
     assert.equal(recordedRequests.length, 3, "keyed POST is safe to retry");
   });
+
+  it("parses RFC 9457 problem details without the legacy error envelope", async () => {
+    handler = (_req, res) => {
+      sendJson(res, 404, {
+        type: "https://github.com/andylaijianbo/bastionsql/blob/main/docs/errors.md#bastion_not_found",
+        title: "Not Found", status: 404, detail: "API not found", code: "BASTION_NOT_FOUND", retryable: false, traceId: "tr-p",
+      });
+    };
+    const client = new BastionClient({ baseUrl, token: "bsql_c_test", maxRetries: 0 });
+    await assert.rejects(
+      () => client.invoke("missing"),
+      (err: unknown) => {
+        assert.ok(err instanceof BastionError);
+        assert.equal(err.code, "BASTION_NOT_FOUND");
+        assert.equal(err.message, "API not found");
+        assert.equal(err.traceId, "tr-p");
+        return true;
+      },
+    );
+  });
 });

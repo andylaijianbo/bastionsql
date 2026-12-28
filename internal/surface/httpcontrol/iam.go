@@ -29,7 +29,7 @@ func (h *Handler) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	for i := range list {
 		items[i] = accountDTO(&list[i])
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeList(w, r, items, nil)
 }
 
 func mapNotFoundErr(err error, msg string) error {
@@ -206,7 +206,7 @@ func (h *Handler) handleListAuthorTokens(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	items, err := h.store.ListAuthorTokens(r.Context(), targetID)
-	writeRes(w, r, map[string]any{"items": items}, err)
+	writeList(w, r, items, err)
 }
 
 const (

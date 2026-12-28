@@ -37,7 +37,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		if be.TraceID != "" {
 			w.Header().Set("X-Bastion-Trace-Id", be.TraceID)
 		}
-		WriteJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": be})
+		writeProblem(w, r, http.StatusRequestEntityTooLarge, be)
 		return
 	}
 	be, ok := berr.AsBastionError(err)
@@ -84,7 +84,56 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 			}
 		}
 	}
-	WriteJSON(w, be.HTTPStatus, map[string]any{"error": be})
+	writeProblem(w, r, be.HTTPStatus, be)
+}
+
+// ProblemTypeBase is the documentation page whose anchors identify each
+// BASTION_* error code; a problem "type" is ProblemTypeBase + "#" + lower(code).
+const ProblemTypeBase = "https://github.com/andylaijianbo/bastionsql/blob/main/docs/errors.md"
+
+// ProblemContentType is the RFC 9457 media type of every error response.
+const ProblemContentType = "application/problem+json"
+
+// Problem is an RFC 9457 problem details object. The standard members (type,
+// title, status, detail, instance) are followed by BastionSQL extension
+// members: the BASTION_* code, whether a retry can succeed, the suggested next
+// action, a remediation hint, the trace ID and structured details. Error
+// repeats the same fields in the pre-RFC 9457 {"error": {...}} envelope so
+// existing clients keep working.
+type Problem struct {
+	Type            string             `json:"type"`
+	Title           string             `json:"title"`
+	Status          int                `json:"status"`
+	Detail          string             `json:"detail,omitempty"`
+	Instance        string             `json:"instance,omitempty"`
+	Code            string             `json:"code"`
+	Retryable       bool               `json:"retryable"`
+	Action          string             `json:"action,omitempty"`
+	RemediationHint string             `json:"remediationHint,omitempty"`
+	TraceID         string             `json:"traceId,omitempty"`
+	Details         map[string]any     `json:"details,omitempty"`
+	Error           *berr.BastionError `json:"error"`
+}
+
+// NewProblem builds the RFC 9457 body for be with the given HTTP status.
+func NewProblem(r *http.Request, status int, be *berr.BastionError) Problem {
+	p := Problem{
+		Type:   ProblemTypeBase + "#" + strings.ToLower(be.Code),
+		Title:  http.StatusText(status),
+		Status: status, Detail: be.Message,
+		Code: be.Code, Retryable: be.Retryable, Action: be.Action, RemediationHint: be.RemediationHint,
+		TraceID: be.TraceID, Details: be.Details, Error: be,
+	}
+	if r != nil && r.URL != nil {
+		p.Instance = r.URL.Path
+	}
+	return p
+}
+
+func writeProblem(w http.ResponseWriter, r *http.Request, status int, be *berr.BastionError) {
+	w.Header().Set("Content-Type", ProblemContentType)
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(NewProblem(r, status, be))
 }
 
 func SecurityAndCORSMiddleware(corsOrigins string) func(http.Handler) http.Handler {

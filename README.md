@@ -217,6 +217,7 @@ Observed on Windows/amd64 (`Intel Core i5-6300HQ`, 4 cores, `CGO_ENABLED=0 go te
 - **Docker Compose**: [deploy/docker-compose.demo.yml](./deploy/docker-compose.demo.yml), [deploy/docker-compose.yml](./deploy/docker-compose.yml), [deploy/docker-compose.split.yml](./deploy/docker-compose.split.yml)
 - **Helm Chart**: [deploy/helm/bastionsql/](./deploy/helm/bastionsql/Chart.yaml)
 - **MCP & OBO Guide**: [docs/guides/mcp-and-obo-integration.md](./docs/guides/mcp-and-obo-integration.md)
+- **Error Code Reference (RFC 9457)**: [docs/errors.md](./docs/errors.md)
 - **Enterprise Integration Guide**: [docs/guides/enterprise-integration.md](./docs/guides/enterprise-integration.md) (OIDC, MCP OAuth 2.1, query filters, notifications, Vault/KMS, quotas, usage, SDKs)
 - **Consumer SDKs**: [sdk/README.md](./sdk/README.md)
 

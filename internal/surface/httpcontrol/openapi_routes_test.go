@@ -21,8 +21,10 @@ func TestControlRoutesMatchOpenAPISpec(t *testing.T) {
 	(&Handler{}).Mount(r)
 	var mounted []string
 	err := chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		// Every mounted route counts, including /oauth, /.well-known and
+		// /scim; an earlier /api- and /auth-only filter let those drift.
 		route = strings.TrimSuffix(route, "/")
-		if strings.HasPrefix(route, "/api/") || strings.HasPrefix(route, "/auth/") {
+		if !strings.HasSuffix(route, "/*") {
 			mounted = append(mounted, method+" "+route)
 		}
 		return nil
