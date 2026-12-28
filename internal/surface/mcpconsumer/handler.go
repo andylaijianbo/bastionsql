@@ -24,6 +24,7 @@ type Handler struct {
 	execSvc    *engine.ExecutionService
 	trustProxy bool
 	version    string
+	publicURL  string
 }
 
 func NewHandler(execSvc *engine.ExecutionService) *Handler {
@@ -31,12 +32,20 @@ func NewHandler(execSvc *engine.ExecutionService) *Handler {
 }
 func (h *Handler) SetTrustProxy(trust bool) { h.trustProxy = trust }
 
+// SetPublicURL sets the externally visible data-plane base URL, accepted as an
+// OAuth token audience in addition to the request origin.
+func (h *Handler) SetPublicURL(u string) { h.publicURL = u }
+
+func (h *Handler) audiences(r *http.Request) []string {
+	return httpx.ResourceAudiences(r, h.trustProxy, h.publicURL)
+}
+
 // SetVersion sets the build version reported in initialize's serverInfo.
 func (h *Handler) SetVersion(v string) { h.version = v }
 func (h *Handler) Mount(r chi.Router)  { r.Post("/mcp", h.handlePost); r.Get("/mcp", h.handleGet) }
 
 func (h *Handler) handleGet(w http.ResponseWriter, r *http.Request) {
-	_, _, err := h.execSvc.AuthorizeConsumerWithScopes(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy))
+	_, _, err := h.execSvc.AuthorizeConsumerForResource(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy), h.audiences(r))
 	if err != nil {
 		setMCPAuthChallenge(w, r, h.trustProxy, err)
 		mcptransport.WriteFailure(w, r, err)
@@ -119,7 +128,7 @@ func toConsumerContractDTO(c contract.EffectiveContract) consumerContractDTO {
 
 func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request) {
 	clientIP := httpx.ExtractClientIP(r, h.trustProxy)
-	cons, scopes, err := h.execSvc.AuthorizeConsumerWithScopes(r.Context(), httpx.ExtractBearerToken(r), clientIP)
+	cons, scopes, err := h.execSvc.AuthorizeConsumerForResource(r.Context(), httpx.ExtractBearerToken(r), clientIP, h.audiences(r))
 	if err != nil {
 		setMCPAuthChallenge(w, r, h.trustProxy, err)
 		mcptransport.WriteFailure(w, r, err)

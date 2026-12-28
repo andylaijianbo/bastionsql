@@ -63,6 +63,10 @@ var roSQLServerLockHints = map[string]bool{
 	"TABLOCKX": true,
 	"ROWLOCK":  true,
 	"PAGLOCK":  true,
+	// Shared locks held for the statement or transaction can block writers.
+	"TABLOCK":        true,
+	"SERIALIZABLE":   true,
+	"REPEATABLEREAD": true,
 }
 
 var roSQLServerReadHints = map[string]bool{
@@ -240,6 +244,16 @@ func (a *Analyzer) analyzeReadOnlyDialect(rawSQL, dialect string) Analysis {
 				}
 				// Continue scanning inside CTE bodies and main query.
 				_ = nextIdx
+			}
+		}
+
+		// Oracle uses '@' only for database links (table@remote), which would
+		// route the query to another database outside the governed datasource.
+		if dialect == "oracle" && tok.kind == roTokOp && tok.raw == "@" {
+			return Analysis{
+				DriverSQL: driverSQL,
+				Bindings:  bindings,
+				Error:     "Oracle database links (@dblink) are not permitted in consumer SQL",
 			}
 		}
 
@@ -707,6 +721,19 @@ func isBlockedDialectFunc(dialect string, parts []string, fullName string) bool 
 				return true
 			}
 		}
+	case "trino":
+		// Pass-through table functions (TABLE(catalog.system.query(query => '...')))
+		// send raw SQL to the connector, bypassing this analyzer entirely. Every
+		// connector-scoped "system" schema hosts procedures and table functions, so
+		// any qualified call through it is rejected; builtin aliases are rare.
+		if last == "query" || last == "raw_query" {
+			return true
+		}
+		for _, p := range parts[:len(parts)-1] {
+			if strings.EqualFold(p, "system") {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -718,18 +745,34 @@ func checkBlockedDialectTable(dialect, table string) string {
 	last := parts[len(parts)-1]
 	switch dialect {
 	case "sqlserver":
-		if (len(parts) >= 2 && roSQLServerSystemSchemas[first]) || (len(parts) >= 3 && parts[1] == "sys") {
+		// server.database.schema.object reaches a linked server, which is a
+		// different database with its own credentials and no analyzer.
+		if len(parts) >= 4 {
+			return fmt.Sprintf("SQL Server linked-server (four-part) names are not permitted in consumer SQL: %s", table)
+		}
+		if len(parts) >= 2 && roSQLServerSystemSchemas[first] {
 			return fmt.Sprintf("SQL Server system tables are not permitted in consumer SQL: %s", table)
+		}
+		for _, p := range parts[:len(parts)-1] {
+			if p == "sys" {
+				return fmt.Sprintf("SQL Server system tables are not permitted in consumer SQL: %s", table)
+			}
 		}
 	case "oracle":
 		if len(parts) >= 2 && (first == "sys" || first == "system") {
 			return fmt.Sprintf("Oracle system schemas are not permitted in consumer SQL: %s", table)
 		}
-		if strings.HasPrefix(last, "v$") || strings.HasPrefix(last, "gv$") || strings.HasPrefix(last, "dba_") || last == "all_users" {
+		if strings.HasPrefix(last, "v$") || strings.HasPrefix(last, "gv$") || strings.HasPrefix(last, "v_$") ||
+			strings.HasPrefix(last, "gv_$") || strings.HasPrefix(last, "x$") || strings.HasPrefix(last, "dba_") ||
+			strings.HasPrefix(last, "cdb_") || last == "all_users" {
 			return fmt.Sprintf("Oracle system/dictionary views are not permitted in consumer SQL: %s", table)
 		}
 	case "trino":
 		if lower == "system" || strings.HasPrefix(lower, "system.") {
+			return fmt.Sprintf("Trino system tables are not permitted in consumer SQL: %s", table)
+		}
+		// catalog.system.* is the connector-scoped system schema.
+		if len(parts) >= 3 && parts[1] == "system" {
 			return fmt.Sprintf("Trino system tables are not permitted in consumer SQL: %s", table)
 		}
 	}

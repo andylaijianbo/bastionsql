@@ -205,7 +205,7 @@ describe("BastionClient", () => {
     const okClient = new BastionClient({ baseUrl, token: "bsql_c_ok" });
     const doc = await okClient.getOpenAPI();
     assert.equal(doc.openapi, "3.1.0");
-    assert.equal(recordedRequests[0].url, "/api/v1/catalog/openapi?env=prod");
+    assert.equal(recordedRequests[0].url, "/svc/_openapi?env=prod");
     assert.equal(recordedRequests[0].headers.authorization, "Bearer bsql_c_ok");
 
     const deniedClient = new BastionClient({ baseUrl, token: "bsql_c_denied" });
@@ -228,7 +228,9 @@ describe("BastionClient", () => {
           code: "BASTION_FIELD_DENIED",
           message: "field ssn is denied",
           details: { field: "ssn" },
-          remediation: { action: "remove_field", hint: "drop ssn from fields", retryable: false },
+          retryable: false,
+          action: "remove_field",
+          remediationHint: "drop ssn from fields",
           traceId: "tr-err-1",
         },
       });
@@ -244,7 +246,10 @@ describe("BastionClient", () => {
         assert.equal(err.code, "BASTION_FIELD_DENIED");
         assert.equal(err.message, "field ssn is denied");
         assert.deepEqual(err.details, { field: "ssn" });
-        assert.equal(err.remediation?.action, "remove_field");
+        assert.equal(err.action, "remove_field");
+        assert.equal(err.remediationHint, "drop ssn from fields");
+        assert.equal(err.remediation.action, "remove_field");
+        assert.equal(err.remediation.hint, "drop ssn from fields");
         assert.equal(err.traceId, "tr-err-1");
         assert.equal(err.retryable, false);
         assert.equal(err.retryAfterSec, undefined);
@@ -331,5 +336,46 @@ describe("BastionClient", () => {
         return true;
       },
     );
+  });
+
+  it("treats 202 write-approval-required as an error, not an empty success", async () => {
+    handler = (_req, res) => {
+      sendJson(res, 202, {
+        error: {
+          code: "BASTION_WRITE_APPROVAL_REQUIRED",
+          message: "write needs an approval ticket",
+          retryable: false,
+          action: "request_approval",
+        },
+      });
+    };
+    const client = new BastionClient({ baseUrl, token: "bsql_c_test", maxRetries: 3 });
+    await assert.rejects(
+      () => client.request("POST", "inventory/restock", { body: { sku: "a" }, headers: { "Idempotency-Key": "k1" } }),
+      (err: unknown) => {
+        assert.ok(err instanceof BastionError);
+        assert.equal(err.status, 202);
+        assert.equal(err.code, "BASTION_WRITE_APPROVAL_REQUIRED");
+        assert.equal(err.action, "request_approval");
+        assert.equal(err.retryable, false);
+        return true;
+      },
+    );
+    assert.equal(recordedRequests.length, 1);
+  });
+
+  it("does not retry a write without an Idempotency-Key, but retries one with it", async () => {
+    handler = (_req, res) => {
+      sendJson(res, 503, { error: { code: "BASTION_DATASOURCE_UNAVAILABLE", message: "down" } }, { "Retry-After": "0" });
+    };
+    const client = new BastionClient({ baseUrl, token: "bsql_c_test", maxRetries: 2 });
+    await assert.rejects(() => client.request("POST", "inventory/restock", { body: { sku: "a" } }));
+    assert.equal(recordedRequests.length, 1, "unkeyed POST must not be retried");
+
+    recordedRequests = [];
+    await assert.rejects(() =>
+      client.request("POST", "inventory/restock", { body: { sku: "a" }, headers: { "Idempotency-Key": "k2" } }),
+    );
+    assert.equal(recordedRequests.length, 3, "keyed POST is safe to retry");
   });
 });

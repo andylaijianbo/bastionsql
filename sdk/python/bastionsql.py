@@ -1,17 +1,29 @@
 """BastionSQL consumer SDK for Python 3.8+ (standard library only).
 
-Handles bearer auth, BASTION_* error parsing, retries for 429/5xx with
-Retry-After, keyset pagination and X-RateLimit-* headers.
+Handles bearer auth, BASTION_* error parsing, retries for 429/502/503/504 and
+server-flagged retryable errors (Retry-After or jittered backoff), keyset
+pagination and X-RateLimit-* headers. Non-idempotent methods are retried only
+when the request carries an Idempotency-Key.
 """
 
 from __future__ import annotations
 
 import json
+import random
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, Iterator, List, Optional
+
+
+_RETRYABLE_STATUS = {429, 502, 503, 504}
+_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _backoff(attempt: int) -> float:
+    """Exponential backoff with full jitter, in seconds."""
+    return random.uniform(0, 0.25 * (2**attempt))
 
 
 class BastionError(Exception):
@@ -24,6 +36,7 @@ class BastionError(Exception):
         remediation: Optional[Dict[str, Any]] = None,
         trace_id: Optional[str] = None,
         retry_after: Optional[float] = None,
+        server_retryable: Optional[bool] = None,
     ) -> None:
         super().__init__(message)
         self.status = status
@@ -31,12 +44,18 @@ class BastionError(Exception):
         self.message = message
         self.details = details or {}
         self.remediation = remediation or {}
+        self.action = self.remediation.get("action")
+        self.remediation_hint = self.remediation.get("hint")
         self.trace_id = trace_id
         self.retry_after = retry_after
+        self.server_retryable = server_retryable
 
     @property
     def retryable(self) -> bool:
-        return self.status == 429 or self.status >= 500 or bool(self.remediation.get("retryable"))
+        """True for transient failures. A 202 approval-required result never is."""
+        if self.status == 202:
+            return False
+        return self.status in _RETRYABLE_STATUS or bool(self.server_retryable)
 
 
 def _number(value: Optional[str]) -> Optional[float]:
@@ -94,8 +113,9 @@ class BastionClient:
             if not cursor:
                 return
 
-    def get_openapi(self) -> Dict[str, Any]:
-        url = f"{self.base_url}/api/v1/catalog/openapi?env=prod"
+    def get_openapi(self, env: str = "prod") -> Dict[str, Any]:
+        """Fetch the Data Plane OpenAPI 3.1 description of APIs this consumer may call."""
+        url = f"{self.base_url}/svc/_openapi?" + urllib.parse.urlencode({"env": env})
         req = urllib.request.Request(url, headers={"Accept": "application/json", "Authorization": f"Bearer {self.token}"})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as res:
@@ -130,11 +150,16 @@ class BastionClient:
         if data is not None:
             request_headers["Content-Type"] = "application/json"
 
+        # Retrying a write without an idempotency key could apply it twice.
+        can_retry = method.upper() in _SAFE_METHODS or any(k.lower() == "idempotency-key" for k in request_headers)
         for attempt in range(self.max_retries + 1):
             req = urllib.request.Request(url, data=data, headers=request_headers, method=method.upper())
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as res:
                     raw = json.loads(res.read().decode("utf-8") or "{}")
+                    if res.status == 202 and isinstance(raw.get("error"), dict):
+                        # BASTION_WRITE_APPROVAL_REQUIRED: the write did not run.
+                        raise self._error_from_payload(202, raw["error"], res.headers, "Accepted")
                     return {
                         "data": raw.get("data", []),
                         "meta": raw.get("meta", {}),
@@ -147,30 +172,36 @@ class BastionClient:
                     }
             except urllib.error.HTTPError as err:
                 error = self._to_error(err)
-                if error.retryable and attempt < self.max_retries:
-                    time.sleep(error.retry_after if error.retry_after is not None else 0.25 * (2**attempt))
+                if can_retry and error.retryable and attempt < self.max_retries:
+                    time.sleep(error.retry_after if error.retry_after is not None else _backoff(attempt))
                     continue
                 raise error from None
             except urllib.error.URLError:
-                if attempt < self.max_retries:
-                    time.sleep(0.25 * (2**attempt))
+                if can_retry and attempt < self.max_retries:
+                    time.sleep(_backoff(attempt))
                     continue
                 raise
         raise RuntimeError("unreachable")
 
     def _to_error(self, err: urllib.error.HTTPError) -> BastionError:
-        retry_after = _number(err.headers.get("Retry-After")) if err.headers else None
         payload: Dict[str, Any] = {}
         try:
             payload = json.loads(err.read().decode("utf-8") or "{}").get("error") or {}
         except Exception:  # noqa: BLE001 - non-JSON error bodies fall back to HTTP status
             payload = {}
+        return self._error_from_payload(err.code, payload, err.headers, str(err.reason))
+
+    @staticmethod
+    def _error_from_payload(status: int, payload: Dict[str, Any], headers: Any, reason: str) -> BastionError:
+        # The server sends flat fields: retryable, action, remediationHint.
+        retry_after = _number(headers.get("Retry-After")) if headers else None
         return BastionError(
-            status=err.code,
-            code=payload.get("code") or f"HTTP_{err.code}",
-            message=payload.get("message") or str(err.reason),
+            status=status,
+            code=payload.get("code") or f"HTTP_{status}",
+            message=payload.get("message") or reason,
             details=payload.get("details"),
-            remediation=payload.get("remediation"),
+            remediation={"action": payload.get("action"), "hint": payload.get("remediationHint"), "retryable": payload.get("retryable")},
             trace_id=payload.get("traceId"),
             retry_after=retry_after,
+            server_retryable=payload.get("retryable"),
         )

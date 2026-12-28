@@ -123,6 +123,18 @@ func TestOAuthTokenActorBindingAndRevocation(t *testing.T) {
 	if _, _, err := svc.AuthenticateConsumerWithScopes(ctx, actorTok); err != nil {
 		t.Fatalf("expected active actor token to authenticate, got %v", err)
 	}
+
+	// RFC 8707: a token bound to one resource must not be replayable at another.
+	here := []string{"https://bastion.example.com", "https://bastion.example.com/mcp"}
+	if _, _, err := svc.AuthorizeConsumerForResource(ctx, actorTok, "", here); err != nil {
+		t.Fatalf("expected audience-matching token to authorize, got %v", err)
+	}
+	if _, _, err := svc.AuthorizeConsumerForResource(ctx, actorTok, "", []string{"https://other.example.com/mcp"}); err == nil {
+		t.Fatal("expected token bound to another resource to be rejected")
+	}
+	if _, _, err := svc.AuthorizeConsumerForResource(ctx, clientTok, "", []string{"https://other.example.com/mcp"}); err != nil {
+		t.Fatalf("audience-less token should stay valid for compatibility, got %v", err)
+	}
 	if err := st.RevokeAccountAccess(ctx, "alice", "admin", time.Now().UTC()); err != nil {
 		t.Fatalf("RevokeAccountAccess: %v", err)
 	}

@@ -321,6 +321,10 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		APIID: req.APIID, Environment: env, Kind: ir.Kind, Mode: text.FirstNonEmpty(req.Mode, "consume"), DataSourceID: ir.DataSource,
 		SQL: execSQL, Params: execParams, TimeoutMs: ir.Limits.TimeoutMs, MaxRows: maxRows,
 		IdempotencyKey: req.IdempotencyKey, ApprovalTicketID: req.ApprovalTicketID, Definition: &def,
+		ConsumerID: consumer.ID,
+	}
+	if obo != nil {
+		execCtx.ActorID = obo.AccountID
 	}
 	if smoke {
 		execCtx.Mode = "consume"

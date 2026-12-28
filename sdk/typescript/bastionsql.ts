@@ -1,24 +1,37 @@
 /**
  * BastionSQL consumer SDK for TypeScript / JavaScript runtimes with fetch.
  * Zero dependencies. Handles bearer auth, BASTION_* error parsing, retries for
- * 429/5xx (honouring Retry-After), keyset pagination and X-RateLimit-* headers.
+ * 429/502/503/504 and server-flagged retryable errors (honouring Retry-After,
+ * with jitter), keyset pagination and X-RateLimit-* headers. Non-idempotent
+ * methods are retried only when the request carries an Idempotency-Key.
  */
 
+/** Error body sent by the server inside `{"error": {...}}`. Fields are flat. */
 export interface BastionErrorPayload {
   code: string;
   message: string;
+  retryable?: boolean;
+  action?: string;
+  remediationHint?: string;
   details?: Record<string, unknown>;
-  remediation?: { action?: string; hint?: string; retryable?: boolean };
   traceId?: string;
 }
+
+const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export class BastionError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details: Record<string, unknown>;
-  readonly remediation?: BastionErrorPayload["remediation"];
+  /** Server-suggested next step, e.g. "request_approval". */
+  readonly action?: string;
+  readonly remediationHint?: string;
+  /** Compatibility view of action/remediationHint/retryable. */
+  readonly remediation: { action?: string; hint?: string; retryable?: boolean };
   readonly traceId?: string;
   readonly retryAfterSec?: number;
+  private readonly serverRetryable?: boolean;
 
   constructor(status: number, payload: BastionErrorPayload, retryAfterSec?: number) {
     super(payload.message || `BastionSQL request failed with HTTP ${status}`);
@@ -26,13 +39,18 @@ export class BastionError extends Error {
     this.status = status;
     this.code = payload.code || `HTTP_${status}`;
     this.details = payload.details || {};
-    this.remediation = payload.remediation;
+    this.action = payload.action;
+    this.remediationHint = payload.remediationHint;
+    this.serverRetryable = payload.retryable;
+    this.remediation = { action: payload.action, hint: payload.remediationHint, retryable: payload.retryable };
     this.traceId = payload.traceId;
     this.retryAfterSec = retryAfterSec;
   }
 
+  /** True for transient failures. A 202 approval-required result is never retryable. */
   get retryable() {
-    return this.status === 429 || this.status >= 500 || this.remediation?.retryable === true;
+    if (this.status === 202) return false;
+    return RETRYABLE_STATUS.has(this.status) || this.serverRetryable === true;
   }
 }
 
@@ -100,6 +118,11 @@ const API_PREFIX = "/svc";
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Exponential backoff with full jitter: random in [0, 250ms * 2^attempt]. */
+function backoffMs(attempt: number) {
+  return Math.random() * 250 * 2 ** attempt;
 }
 
 function parseNumber(value: string | null): number | undefined {
@@ -180,9 +203,9 @@ export class BastionClient {
     }
   }
 
-  /** Fetch the OpenAPI 3.1 description of the authorized catalog. */
-  async getOpenAPI(): Promise<OpenAPIDocument> {
-    const url = `${this.baseUrl}/api/v1/catalog/openapi?env=prod`;
+  /** Fetch the Data Plane OpenAPI 3.1 description of APIs this consumer may call. */
+  async getOpenAPI(env = "prod"): Promise<OpenAPIDocument> {
+    const url = `${this.baseUrl}${API_PREFIX}/_openapi?env=${encodeURIComponent(env)}`;
     const res = await this.fetchImpl(url, {
       headers: { Accept: "application/json", Authorization: `Bearer ${this.token}` },
     });
@@ -196,6 +219,8 @@ export class BastionClient {
   }
 
   private async requestJson<T>(method: string, url: string, headers: Record<string, string>, body?: string): Promise<InvokeResponse<T>> {
+    // Retrying a write without an idempotency key could apply it twice.
+    const canRetry = SAFE_METHODS.has(method) || Object.keys(headers).some((h) => h.toLowerCase() === "idempotency-key");
     for (let attempt = 0; ; attempt++) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
@@ -204,13 +229,15 @@ export class BastionClient {
         res = await this.fetchImpl(url, { method, headers, body, signal: controller.signal });
       } catch (err) {
         clearTimeout(timer);
-        if (attempt < this.maxRetries) {
-          await sleep(250 * 2 ** attempt);
+        if (canRetry && attempt < this.maxRetries) {
+          await sleep(backoffMs(attempt));
           continue;
         }
         throw err;
       }
       clearTimeout(timer);
+      // 202 carries BASTION_WRITE_APPROVAL_REQUIRED: the write did not run.
+      if (res.status === 202) throw await this.toError(res);
       if (res.ok) {
         const raw = (await res.json()) as { data?: T[]; meta?: InvokeResponse<T>["meta"] };
         return {
@@ -225,8 +252,8 @@ export class BastionClient {
         };
       }
       const error = await this.toError(res);
-      if (error.retryable && attempt < this.maxRetries) {
-        const waitMs = error.retryAfterSec != null ? error.retryAfterSec * 1000 : 250 * 2 ** attempt;
+      if (canRetry && error.retryable && attempt < this.maxRetries) {
+        const waitMs = error.retryAfterSec != null ? error.retryAfterSec * 1000 : backoffMs(attempt);
         await sleep(waitMs);
         continue;
       }

@@ -154,6 +154,21 @@ func TestSecurityReadOnlyDialectFirewalls(t *testing.T) {
 		{"trino system comma join", "trino", "SELECT * FROM (SELECT 1 AS x) t, system.runtime.nodes"},
 		{"trino pg_sleep", "trino", "SELECT pg_sleep(5) FROM orders"},
 
+		// Regression: bypasses found in the 2026-12 open-source readiness review.
+		{"sqlserver linked server sys", "sqlserver", "SELECT * FROM srv.mydb.sys.objects"},
+		{"sqlserver linked server user table", "sqlserver", "SELECT * FROM [srv].[mydb].[dbo].[orders]"},
+		{"sqlserver tablock hint", "sqlserver", "SELECT * FROM dbo.orders WITH (TABLOCK)"},
+		{"sqlserver serializable hint", "sqlserver", "SELECT * FROM dbo.orders WITH (SERIALIZABLE)"},
+		{"sqlserver repeatableread hint", "sqlserver", "SELECT * FROM dbo.orders o JOIN dbo.items i WITH (REPEATABLEREAD) ON o.id = i.oid"},
+		{"oracle dblink", "oracle", "SELECT * FROM orders@remote_db"},
+		{"oracle dblink in join", "oracle", "SELECT * FROM dual d JOIN app.orders@remote o ON 1 = 1"},
+		{"oracle v_$ view", "oracle", "SELECT * FROM SYS_ALIAS.V_$SESSION"},
+		{"oracle cdb view", "oracle", "SELECT * FROM CDB_USERS"},
+		{"oracle x$ table", "oracle", "SELECT * FROM X$KSPPI"},
+		{"trino passthrough query", "trino", "SELECT * FROM TABLE(postgresql.system.query(query => 'DELETE FROM orders'))"},
+		{"trino passthrough unqualified", "trino", "SELECT * FROM TABLE(query(query => 'SELECT 1'))"},
+		{"trino catalog system table", "trino", "SELECT * FROM hive.system.partitions"},
+
 		// Unbalanced quotes, comments, parens, brackets, and nested comment smuggling
 		{"sqlserver unterminated string", "sqlserver", "SELECT 'abc FROM dbo.orders"},
 		{"sqlserver unterminated bracket", "sqlserver", "SELECT * FROM [dbo].[Orders"},

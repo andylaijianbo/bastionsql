@@ -114,14 +114,21 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 			}},
 		}, nil
 	}
-	idemKey := strings.TrimSpace(execCtx.IdempotencyKey)
-	if idemKey == "" {
+	clientKey := strings.TrimSpace(execCtx.IdempotencyKey)
+	if clientKey == "" {
 		return ExecutionOutcome{}, berr.New(berr.CodeValidationFailed, "Idempotency-Key is required for sql-write execution", map[string]any{"field": "idempotencyKey"})
+	}
+	// Keys are namespaced per caller: two consumers (or two OBO users of one
+	// consumer) that pick the same key must never replay each other's result.
+	principal := execCtx.CallerPrincipal()
+	idemKey := clientKey
+	if principal != "" {
+		idemKey = principal + "\x1f" + clientKey
 	}
 	if e.ledger == nil {
 		return ExecutionOutcome{}, berr.New(berr.CodeDatasourceUnavailable, "Write idempotency ledger is not initialized")
 	}
-	fpBytes, err := hash.CanonicalJSON(map[string]any{"dsId": dsID, "apiId": execCtx.APIID, "env": env, "sql": analysis.DriverSQL, "params": execCtx.Params})
+	fpBytes, err := hash.CanonicalJSON(map[string]any{"dsId": dsID, "apiId": execCtx.APIID, "env": env, "principal": principal, "sql": analysis.DriverSQL, "params": execCtx.Params})
 	if err != nil {
 		return ExecutionOutcome{}, err
 	}
@@ -131,7 +138,7 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 	})
 	if err != nil {
 		if be, ok := berr.AsBastionError(err); ok && be.Code == berr.CodeIdempotencyUncertain {
-			e.recordAuditSafe(ctx, "write.idempotency.uncertain", execCtx.APIID, fmt.Sprintf("Blocked replay for uncertain key %s", idemKey))
+			e.recordAuditSafe(ctx, principal, "write.idempotency.uncertain", execCtx.APIID, fmt.Sprintf("Blocked replay for uncertain key %s", clientKey))
 		}
 		return ExecutionOutcome{}, err
 	}
@@ -139,14 +146,14 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 		var replayed ExecutionOutcome
 		if err := json.Unmarshal(claim.ResponseJSON, &replayed); err != nil {
 			slog.Warn("corrupt completed idempotency payload", "key", idemKey, "error", err)
-			return ExecutionOutcome{}, berr.Internal(berr.CodeIdempotencyUncertain, fmt.Sprintf("Corrupt completed idempotency payload for key %q", idemKey), err)
+			return ExecutionOutcome{}, berr.Internal(berr.CodeIdempotencyUncertain, fmt.Sprintf("Corrupt completed idempotency payload for key %q", clientKey), err)
 		}
 		if replayed.Metadata == nil {
 			replayed.Metadata = map[string]any{}
 		}
 		replayed.Metadata["replayed"] = true
 		replayed.Metadata["affectedRows"] = replayed.RowCount
-		e.recordAuditSafe(ctx, "write.idempotency.replayed", execCtx.APIID, fmt.Sprintf("Replayed completed write for key %s", idemKey))
+		e.recordAuditSafe(ctx, principal, "write.idempotency.replayed", execCtx.APIID, fmt.Sprintf("Replayed completed write for key %s", clientKey))
 		return replayed, nil
 	}
 	ticketID := strings.TrimSpace(execCtx.ApprovalTicketID)
@@ -199,7 +206,7 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 		_ = e.ledger.MarkUncertain(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeIdempotencyUncertain, e.leaseOwner)
 		return ExecutionOutcome{}, berr.Internal(berr.CodeExecutionFailed, "Persist completed write idempotency outcome", err)
 	}
-	e.recordAuditSafe(ctx, "write.executed", execCtx.APIID, fmt.Sprintf("Executed write for key %s (rows=%d)", idemKey, outcome.RowCount))
+	e.recordAuditSafe(ctx, principal, "write.executed", execCtx.APIID, fmt.Sprintf("Executed write for key %s (rows=%d)", clientKey, outcome.RowCount))
 	return outcome, nil
 }
 
@@ -261,11 +268,17 @@ func isUncertainWriteError(err error) bool {
 	return true
 }
 
-func (e *SQLWriteExecutor) recordAuditSafe(ctx context.Context, action, resourceID, summary string) {
+// recordAuditSafe attributes the event to the calling principal; the lease
+// owner (this instance) is only used for internal callers with no identity.
+func (e *SQLWriteExecutor) recordAuditSafe(ctx context.Context, principal, action, resourceID, summary string) {
 	if e.store == nil {
 		return
 	}
-	audit.Record(ctx, e.store, audit.Event{EventID: ids.New("evt_", 16), ActorID: e.leaseOwner, Action: action, ResourceType: "api", ResourceID: resourceID, Summary: summary})
+	actor := principal
+	if actor == "" {
+		actor = e.leaseOwner
+	}
+	audit.Record(ctx, e.store, audit.Event{EventID: ids.New("evt_", 16), ActorID: actor, Action: action, ResourceType: "api", ResourceID: resourceID, Summary: summary})
 }
 
 // DefaultStoreTicketVerifier is the single write-ticket policy for sql-write

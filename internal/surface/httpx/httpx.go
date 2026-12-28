@@ -289,6 +289,28 @@ func RequestScheme(r *http.Request, trustProxy bool) string {
 }
 
 // RequestOrigin returns "<scheme>://<host>" derived via RequestScheme.
+// ResourceAudiences lists the RFC 8707 resource identifiers a data-plane
+// request may legitimately carry in an OAuth token audience: the request
+// origin, its /mcp resource, and the same pair for each configured public base
+// URL (for deployments behind a different external hostname).
+//
+// The result is never nil: nil means "skip the check" to the engine, and a
+// data-plane request must always enforce it.
+func ResourceAudiences(r *http.Request, trustProxy bool, publicBases ...string) []string {
+	out := []string{}
+	add := func(base string) {
+		base = strings.TrimRight(strings.TrimSpace(base), "/")
+		if base != "" {
+			out = append(out, base, base+"/mcp")
+		}
+	}
+	add(RequestOrigin(r, trustProxy))
+	for _, b := range publicBases {
+		add(b)
+	}
+	return out
+}
+
 func RequestOrigin(r *http.Request, trustProxy bool) string {
 	if r == nil {
 		return ""

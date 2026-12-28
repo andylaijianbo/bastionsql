@@ -215,7 +215,7 @@ class BastionClientTest(unittest.TestCase):
         ok_client = BastionClient(self.server.base_url, "bsql_c_ok")
         doc = ok_client.get_openapi()
         self.assertEqual(doc["openapi"], "3.1.0")
-        self.assertEqual(self.server.requests[0]["path"], "/api/v1/catalog/openapi?env=prod")
+        self.assertEqual(self.server.requests[0]["path"], "/svc/_openapi?env=prod")
 
         denied_client = BastionClient(self.server.base_url, "bsql_c_denied")
         with self.assertRaises(BastionError) as ctx:
@@ -233,7 +233,9 @@ class BastionClientTest(unittest.TestCase):
                         "code": "BASTION_FIELD_DENIED",
                         "message": "field ssn is denied",
                         "details": {"field": "ssn"},
-                        "remediation": {"action": "remove_field", "retryable": False},
+                        "retryable": False,
+                        "action": "remove_field",
+                        "remediationHint": "drop ssn from fields",
                         "traceId": "tr-err-1",
                     }
                 },
@@ -250,7 +252,9 @@ class BastionClientTest(unittest.TestCase):
         self.assertEqual(err.code, "BASTION_FIELD_DENIED")
         self.assertEqual(err.message, "field ssn is denied")
         self.assertEqual(err.details, {"field": "ssn"})
-        self.assertEqual(err.remediation, {"action": "remove_field", "retryable": False})
+        self.assertEqual(err.action, "remove_field")
+        self.assertEqual(err.remediation_hint, "drop ssn from fields")
+        self.assertEqual(err.remediation, {"action": "remove_field", "hint": "drop ssn from fields", "retryable": False})
         self.assertEqual(err.trace_id, "tr-err-1")
         self.assertIsNone(err.retry_after)
         self.assertFalse(err.retryable)
@@ -274,7 +278,9 @@ class BastionClientTest(unittest.TestCase):
 
         self.assertEqual(attempts["count"], 3)
         self.assertEqual(res["data"], [{"ok": True}])
-        self.assertEqual(mock_sleep.call_args_list, [mock.call(1.5), mock.call(0.5)])
+        self.assertEqual(mock_sleep.call_args_list[0], mock.call(1.5))
+        jittered = mock_sleep.call_args_list[1].args[0]
+        self.assertTrue(0 <= jittered <= 0.5, jittered)
 
     def test_retry_exhaustion_raises_bastion_error(self) -> None:
         self.server.reset(
@@ -295,6 +301,37 @@ class BastionClientTest(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "BASTION_RATE_LIMITED")
         self.assertEqual(ctx.exception.retry_after, 0)
         self.assertTrue(ctx.exception.retryable)
+
+    def test_202_write_approval_required_raises(self) -> None:
+        self.server.reset(
+            lambda _r, _b: (
+                202,
+                {"error": {"code": "BASTION_WRITE_APPROVAL_REQUIRED", "message": "needs ticket", "retryable": False, "action": "request_approval"}},
+                {},
+            )
+        )
+        client = BastionClient(self.server.base_url, "bsql_c_test", max_retries=3)
+        with self.assertRaises(BastionError) as ctx:
+            client.request("POST", "inventory/restock", body={"sku": "a"}, headers={"Idempotency-Key": "k1"})
+        self.assertEqual(ctx.exception.status, 202)
+        self.assertEqual(ctx.exception.code, "BASTION_WRITE_APPROVAL_REQUIRED")
+        self.assertEqual(ctx.exception.action, "request_approval")
+        self.assertFalse(ctx.exception.retryable)
+        self.assertEqual(len(self.server.requests), 1)
+
+    def test_write_retried_only_with_idempotency_key(self) -> None:
+        self.server.reset(
+            lambda _r, _b: (503, {"error": {"code": "BASTION_DATASOURCE_UNAVAILABLE", "message": "down"}}, {"Retry-After": "0"})
+        )
+        client = BastionClient(self.server.base_url, "bsql_c_test", max_retries=2)
+        with mock.patch("bastionsql.time.sleep"):
+            with self.assertRaises(BastionError):
+                client.request("POST", "inventory/restock", body={"sku": "a"})
+            self.assertEqual(len(self.server.requests), 1, "unkeyed POST must not be retried")
+            self.server.requests.clear()
+            with self.assertRaises(BastionError):
+                client.request("POST", "inventory/restock", body={"sku": "a"}, headers={"Idempotency-Key": "k2"})
+            self.assertEqual(len(self.server.requests), 3, "keyed POST is safe to retry")
 
     def test_non_json_error_fallback(self) -> None:
         self.server.reset(lambda _r, _b: (400, b"plain text error", {"Content-Type": "text/plain"}))

@@ -553,6 +553,13 @@ func (h *Handler) validateOAuthResource(r *http.Request, raw string) (string, bo
 	if normRes == normBase || normRes == normBase+"/mcp" {
 		return normRes, true
 	}
+	// Split-plane deployments: clients request tokens for the Data Plane's
+	// resource, which lives on a different origin than this authorization server.
+	if h.sysInfo != nil {
+		if normDP, ok := normalizeOAuthResource(h.sysInfo.DataPlaneURL()); ok && (normRes == normDP || normRes == normDP+"/mcp") {
+			return normRes, true
+		}
+	}
 	return "", false
 }
 
@@ -613,7 +620,10 @@ func narrowScopes(raw string, allowed []string) ([]string, bool) {
 		allowedSet[scope] = true
 	}
 	for _, scope := range requested {
-		if scope == "*" {
+		// "api:*" is the value advertised in scopes_supported. Like "*", it
+		// expands to the consumer's current grants, so a token never carries
+		// a wildcard that would outlive a later binding revocation.
+		if scope == "*" || scope == "api:*" {
 			return allowed, true
 		}
 		if !allowedSet[scope] {
