@@ -189,6 +189,8 @@ type FieldDef struct {
 	Mask       string          `json:"mask,omitempty"`
 	Sensitive  bool            `json:"sensitive,omitempty"`
 	Exposure   string          `json:"exposure,omitempty"`
+	// Description is published in OpenAPI and MCP tool output schemas.
+	Description string `json:"description,omitempty"`
 }
 
 type CapabilityIR struct {

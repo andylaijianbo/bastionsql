@@ -20,7 +20,6 @@ async def run_checks() -> None:
         async with streamable_http_client(
             f"{base_url}/mcp?env=prod",
             http_client=c_http,
-            terminate_on_close=False,
         ) as (read_stream, write_stream):
             async with ClientSession(read_stream, write_stream) as session:
                 await session.initialize()
@@ -51,7 +50,6 @@ async def run_checks() -> None:
         async with streamable_http_client(
             f"{base_url}/mcp-author",
             http_client=a_http,
-            terminate_on_close=False,
         ) as (read_stream, write_stream):
             async with ClientSession(read_stream, write_stream) as session:
                 await session.initialize()

@@ -1,7 +1,6 @@
 package mcptransport
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 
@@ -111,23 +110,6 @@ func rpcCodeFor(code string, status int) int {
 		return RPCCodeInternalError
 	}
 	return RPCCodeServerError
-}
-
-// FailureResponse converts err into a JSON-RPC error response for req using
-// MapError. It is the in-body counterpart of WriteFailure for requests that
-// already returned HTTP 200: a 5xx is logged with the error and its wrapped
-// cause, which never reach the client, and the context's trace ID is attached
-// as error.data.traceId when the error does not carry one.
-func FailureResponse(ctx context.Context, req Request, err error) *Response {
-	status, rpcErr := MapError(err)
-	traceID := observability.FromContext(ctx).TraceID
-	if rpcErr.Data.TraceID == "" {
-		rpcErr.Data.TraceID = traceID
-	}
-	if status >= http.StatusInternalServerError {
-		logServerError(traceID, status, err, "rpc_method", req.Method)
-	}
-	return &Response{JSONRPC: "2.0", ID: req.ID, Error: rpcErr}
 }
 
 // logServerError records a 5xx-class failure, with its wrapped cause, in the

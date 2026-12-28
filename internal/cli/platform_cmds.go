@@ -171,6 +171,10 @@ func (c *apiClient) do(ctx context.Context, method, path string, reqBody, dst an
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// MCP Streamable HTTP requires clients to accept both response types.
+	if strings.HasPrefix(path, "/mcp") {
+		req.Header.Set("Accept", "application/json, text/event-stream")
+	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}

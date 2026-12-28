@@ -85,6 +85,9 @@ func doReq(t *testing.T, handler http.Handler, method, path, bearer string, cook
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if strings.HasPrefix(path, "/mcp") {
+		req.Header.Set("Accept", "application/json, text/event-stream")
+	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}

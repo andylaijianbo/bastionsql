@@ -16,7 +16,9 @@ class NoRedirect(HTTPRedirectHandler):
 
 def exchange(url, token, method="GET", body=None, headers=None):
     req = Request(url, method=method, headers={
-        "Authorization": "Bearer " + token, "Content-Type": "application/json", **(headers or {})
+        "Authorization": "Bearer " + token, "Content-Type": "application/json",
+        # MCP Streamable HTTP requires both; plain HTTP endpoints ignore it.
+        "Accept": "application/json, text/event-stream", **(headers or {})
     }, data=None if body is None else json.dumps(body).encode())
     try:
         response = build_opener(NoRedirect()).open(req, timeout=30)
