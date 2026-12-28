@@ -1,0 +1,25 @@
+{{- if .Values.autoscaling.enabled }}
+{{- /* The control plane holds edit locks and runs governance; only the stateless data plane autoscales in split mode. */}}
+{{- $role := ternary "data" "all" .Values.splitPlanes.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "bastionsql.roleName" (list . $role) }}
+  labels:
+    {{- include "bastionsql.labels" . | nindent 4 }}
+    bastionsql/role: {{ $role }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "bastionsql.roleName" (list . $role) }}
+  minReplicas: {{ .Values.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}

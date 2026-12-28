@@ -1,0 +1,45 @@
+{{- if .Values.ingress.enabled }}
+{{- /*
+In splitPlanes mode each path may set plane: data|control. Paths without it
+go to the data plane when they start with /svc or /mcp (but not /mcp-author),
+and to the control plane otherwise.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "bastionsql.fullname" . }}
+  labels:
+    {{- include "bastionsql.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          {{- $role := "all" }}
+          {{- if $.Values.splitPlanes.enabled }}
+          {{- $role = "control" }}
+          {{- if .plane }}{{ $role = .plane }}{{- else if and (or (hasPrefix "/svc" .path) (hasPrefix "/mcp" .path)) (not (hasPrefix "/mcp-author" .path)) }}{{ $role = "data" }}{{- end }}
+          {{- end }}
+          - path: {{ .path }}
+            pathType: {{ .pathType | default "Prefix" }}
+            backend:
+              service:
+                name: {{ include "bastionsql.roleName" (list $ $role) }}
+                port:
+                  name: http
+          {{- end }}
+    {{- end }}
+{{- end }}

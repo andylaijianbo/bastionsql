@@ -30,26 +30,29 @@ type Config struct {
 	AWSAccessKeyID, AWSSecretAccessKey, AWSSessionToken             string
 	AuditHMACKey, ParamHashKey, ApprovalPolicyFile, AdrDir          string
 	DataPlaneURL, ControlPlaneURL, OTLPEndpoint, CORSOrigins        string
-	PublicBaseURL                                                   string
-	SMTPAddr, SMTPUsername, SMTPPassword, SMTPFrom                  string
-	NotifyEmails, NotifyEvents                                      []string
-	TLSCertFile, TLSKeyFile                                         string
-	InvocationRetentionDays                                         int
-	AuditCheckpointFile                                             string
-	AuditCheckpointURL, AuditCheckpointToken                        string
-	RedisURL                                                        string
-	PythonBin                                                       string
-	PythonSidecarURL, PythonSidecarToken                            string
-	PythonTransformEnabled, PythonAllowLocal                        bool
-	OIDCJWKSURL, OIDCIssuer, OIDCAudience                           string
-	OIDCDeptClaim, OIDCRegionClaim                                  string
-	OIDCClientID, OIDCClientSecret                                  string
-	OIDCAuthURL, OIDCTokenURL, OIDCRedirectURL, OIDCScopes          string
-	OIDCGroupClaim, OIDCGroupRoleMap                                string
-	SCIMToken, SCIMGroupRoleMap                                     string
-	AllowedHosts                                                    []string
-	AllowPrivateIP, AllowSelfApproval, TrustProxy                   bool
-	AllowEphemeralKeys                                              bool
+	// OTLPHeaders are extra OTLP export headers in OTEL_EXPORTER_OTLP_HEADERS
+	// format (k=v,k2=v2), e.g. collector authentication.
+	OTLPHeaders                                            string
+	PublicBaseURL                                          string
+	SMTPAddr, SMTPUsername, SMTPPassword, SMTPFrom         string
+	NotifyEmails, NotifyEvents                             []string
+	TLSCertFile, TLSKeyFile                                string
+	InvocationRetentionDays                                int
+	AuditCheckpointFile                                    string
+	AuditCheckpointURL, AuditCheckpointToken               string
+	RedisURL                                               string
+	PythonBin                                              string
+	PythonSidecarURL, PythonSidecarToken                   string
+	PythonTransformEnabled, PythonAllowLocal               bool
+	OIDCJWKSURL, OIDCIssuer, OIDCAudience                  string
+	OIDCDeptClaim, OIDCRegionClaim                         string
+	OIDCClientID, OIDCClientSecret                         string
+	OIDCAuthURL, OIDCTokenURL, OIDCRedirectURL, OIDCScopes string
+	OIDCGroupClaim, OIDCGroupRoleMap                       string
+	SCIMToken, SCIMGroupRoleMap                            string
+	AllowedHosts                                           []string
+	AllowPrivateIP, AllowSelfApproval, TrustProxy          bool
+	AllowEphemeralKeys                                     bool
 
 	BootstrapAdminUsername, BootstrapAdminName, BootstrapAdminPassword string
 }
@@ -79,7 +82,7 @@ func LoadFromEnv() Config {
 		AWSSessionToken:          os.Getenv("BASTION_AWS_SESSION_TOKEN"),
 		AuditHMACKey:             firstEnv("BASTION_AUDIT_HMAC_KEY", os.Getenv("BASTION_SECRET_KEY")), ParamHashKey: os.Getenv("BASTION_PARAM_HASH_KEY"),
 		ApprovalPolicyFile: os.Getenv("BASTION_APPROVAL_POLICY_FILE"), AdrDir: os.Getenv("BASTION_ADR_DIR"),
-		DataPlaneURL: os.Getenv("BASTION_DATA_PLANE_URL"), ControlPlaneURL: os.Getenv("BASTION_CONTROL_PLANE_URL"), OTLPEndpoint: os.Getenv("BASTION_OTLP_ENDPOINT"),
+		DataPlaneURL: os.Getenv("BASTION_DATA_PLANE_URL"), ControlPlaneURL: os.Getenv("BASTION_CONTROL_PLANE_URL"), OTLPEndpoint: os.Getenv("BASTION_OTLP_ENDPOINT"), OTLPHeaders: text.FirstNonEmpty(os.Getenv("BASTION_OTLP_HEADERS"), os.Getenv("OTEL_EXPORTER_OTLP_HEADERS")),
 		PublicBaseURL:           os.Getenv("BASTION_PUBLIC_BASE_URL"),
 		SMTPAddr:                os.Getenv("BASTION_SMTP_ADDR"),
 		SMTPUsername:            os.Getenv("BASTION_SMTP_USERNAME"),

@@ -41,8 +41,39 @@ Split planes:
 ```bash
 helm install bastionsql ./deploy/helm/bastionsql -n bastionsql --create-namespace \
   --set splitPlanes.enabled=true \
-  --set env.dataPlaneUrl="http://bastionsql-data:4174"
+  --set env.dataPlaneUrl="https://data.bastion.example.com" \
+  --set env.controlPlaneUrl="https://bastion.example.com"
 ```
+
+Set `env.dataPlaneUrl` to the URL clients use: data-plane pods accept OAuth
+tokens whose RFC 8707 audience is that URL (or the request origin), and
+`env.controlPlaneUrl` is advertised as the OAuth authorization server.
+
+## Images
+
+Release tags publish `ghcr.io/andylaijianbo/bastionsql:<version>` for
+`linux/amd64` and `linux/arm64`, with a BuildKit SBOM and SLSA provenance.
+Verify an image before deploying:
+
+```bash
+gh attestation verify oci://ghcr.io/andylaijianbo/bastionsql:1.0.0 --repo andylaijianbo/bastionsql
+```
+
+## Optional resources
+
+| Value | Default | Renders |
+| --- | --- | --- |
+| `podDisruptionBudget.enabled` | `true` | One PodDisruptionBudget per Deployment (`maxUnavailable: 1`) |
+| `autoscaling.enabled` | `false` | HorizontalPodAutoscaler on CPU; scales the data plane only in split mode, and drops `replicas` from that Deployment |
+| `ingress.enabled` | `false` | Ingress. In split mode `/svc*` and `/mcp*` (not `/mcp-author`) go to the data plane, everything else to the control plane; set `plane: data\|control` on a path to override |
+| `serviceMonitor.enabled` | `false` | Prometheus Operator ServiceMonitor for `/metrics`, with a `role` label |
+| `networkPolicy.enabled` | `false` | NetworkPolicy allowing only the HTTP port; `ingressFrom` narrows the sources and a non-empty `egress` restricts outbound traffic |
+| `otlp.endpoint`, `otlp.headersSecretKey` | empty | `BASTION_OTLP_ENDPOINT` and `BASTION_OTLP_HEADERS` (from the Secret) |
+| `env.corsOrigins` | empty | `BASTION_CORS_ORIGINS`, also the browser origins trusted by `/mcp` |
+| `extraEnv`, `envFrom` | `[]` | Any other setting (OIDC, SCIM, KMS, SMTP) as EnvVar objects or Secret/ConfigMap references |
+
+`ci/all-features-values.yaml` enables everything at once and is rendered and
+schema-checked (kubeconform) in CI.
 
 ## TLS
 

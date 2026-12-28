@@ -229,7 +229,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
       - name: Run govulncheck
         run: govulncheck ./...
@@ -240,6 +240,34 @@ jobs:
           path: .
           format: spdx-json
           artifact-name: bastionsql-sbom.spdx.json
+
+  helm-chart:
+    name: Helm Chart Lint & Schema Validation
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: azure/setup-helm@v5
+
+      - name: Install kubeconform
+        run: |
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | sudo tar -xz -C /usr/local/bin kubeconform
+
+      # Lints and renders the chart with defaults and with every optional
+      # template enabled, then validates the output against Kubernetes schemas
+      # (ServiceMonitor uses the CRD catalog).
+      - name: Lint and validate rendered manifests
+        run: |
+          set -euo pipefail
+          chart=deploy/helm/bastionsql
+          for values in "" "-f $chart/ci/all-features-values.yaml"; do
+            helm lint --strict $chart $values
+            helm template ci $chart $values | kubeconform -strict -summary \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+          done
 
   container-distroless-smoke:
     name: Distroless Container Build & Healthcheck Smoke

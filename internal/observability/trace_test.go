@@ -2,6 +2,8 @@ package observability
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -72,5 +74,57 @@ func TestExporterLogsRejectedBatch(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "otlp span export rejected") {
 		t.Fatalf("missing rejection log: %q", logs.String())
+	}
+	if exp.FailedExports() != 1 {
+		t.Fatalf("FailedExports = %d, want 1", exp.FailedExports())
+	}
+}
+
+func TestExporterPayloadResourceHeadersAndPrecision(t *testing.T) {
+	var body []byte
+	var auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		body, _ = io.ReadAll(r.Body)
+	}))
+	defer srv.Close()
+
+	exp := NewExporter(srv.URL, ExporterOptions{ServiceVersion: "1.2.3", Role: "data", Headers: ParseHeaders("Authorization=Bearer%20abc, x-tenant = t1")})
+	defer func() { _ = exp.Close() }()
+	start := time.Unix(1700000000, 0)
+	exp.emitBatch([]SpanEvent{{TraceID: "t", SpanID: "s", Name: "GET /svc/x", StartTime: start, Duration: 250 * time.Microsecond, StatusCode: 503}})
+
+	if auth != "Bearer abc" {
+		t.Fatalf("Authorization header = %q, want URL-decoded value", auth)
+	}
+	var doc struct {
+		ResourceSpans []struct {
+			Resource struct {
+				Attributes []struct {
+					Key   string
+					Value map[string]any
+				}
+			}
+			ScopeSpans []struct {
+				Spans []map[string]any
+			}
+		}
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatalf("decode %s: %v", body, err)
+	}
+	attrs := map[string]any{}
+	for _, a := range doc.ResourceSpans[0].Resource.Attributes {
+		attrs[a.Key] = a.Value["stringValue"]
+	}
+	if attrs["service.name"] != "bastionsql" || attrs["service.version"] != "1.2.3" || attrs["bastion.role"] != "data" {
+		t.Fatalf("resource attributes = %v", attrs)
+	}
+	span := doc.ResourceSpans[0].ScopeSpans[0].Spans[0]
+	if span["startTimeUnixNano"] != "1700000000000000000" || span["endTimeUnixNano"] != "1700000000000250000" {
+		t.Fatalf("timestamps must be decimal strings with sub-millisecond precision: %v / %v", span["startTimeUnixNano"], span["endTimeUnixNano"])
+	}
+	if exp.FailedExports() != 0 {
+		t.Fatalf("FailedExports = %d after a successful export", exp.FailedExports())
 	}
 }

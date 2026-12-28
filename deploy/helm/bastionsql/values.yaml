@@ -29,7 +29,15 @@ env:
   allowPrivateIp: "false"
   trustProxy: "false"
   allowedHosts: ""
+  # Public data-plane base URL (e.g. https://data.example.com). Also accepted
+  # as the OAuth token audience on data-plane pods; set it whenever clients
+  # reach the data plane through a different hostname than the pod sees.
   dataPlaneUrl: ""
+  # Public control-plane base URL, advertised as the OAuth authorization
+  # server by data-plane pods (splitPlanes.enabled).
+  controlPlaneUrl: ""
+  # Browser origins allowed to call the API and /mcp cross-origin, comma-separated.
+  corsOrigins: ""
   invocationRetentionDays: "90"
   # Written daily when set; use a path on a writable volume, e.g. /data/audit-checkpoint.json.
   auditCheckpointFile: ""
@@ -64,3 +72,55 @@ resources:
   limits:
     cpu: 1000m
     memory: 512Mi
+
+# OpenTelemetry trace export (OTLP/HTTP JSON).
+otlp:
+  # e.g. http://otel-collector.observability:4318/v1/traces
+  endpoint: ""
+  # Key in env.existingSecret holding OTLP headers ("Authorization=Bearer%20...").
+  headersSecretKey: ""
+
+# Extra environment variables for every BastionSQL container (OIDC, SCIM, KMS,
+# SMTP, ...), as a list of Kubernetes EnvVar objects. Prefer valueFrom
+# secretKeyRef for credentials.
+extraEnv: []
+# Extra envFrom sources, e.g. [{secretRef: {name: bastionsql-oidc}}].
+envFrom: []
+
+# Keeps a minimum number of pods during voluntary disruptions (node drains,
+# upgrades). Applied per Deployment.
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+# HorizontalPodAutoscaler. In split-planes mode it scales the data plane only.
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # hosts: [{host: bastion.example.com, paths: [{path: /, pathType: Prefix}]}]
+  hosts: []
+  # tls: [{secretName: bastion-tls, hosts: [bastion.example.com]}]
+  tls: []
+
+# Prometheus Operator ServiceMonitor for /metrics.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  labels: {}
+
+# NetworkPolicy restricting ingress to the BastionSQL port. Egress to
+# datasources and the metadata store stays open unless egress rules are given.
+networkPolicy:
+  enabled: false
+  # Extra ingress "from" peers; empty allows the port from any pod/namespace.
+  ingressFrom: []
+  # When non-empty, egress is restricted to these rules (remember DNS and the
+  # metadata store).
+  egress: []

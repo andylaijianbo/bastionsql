@@ -29,7 +29,8 @@ builds:
       - amd64
       - arm64
     ldflags:
-      - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}}
+      # CommitDate (not Date) keeps rebuilds of the same tag byte-identical.
+      - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.CommitDate}}
 
 archives:
   - id: default
@@ -48,6 +49,14 @@ archives:
 
 checksum:
   name_template: checksums.txt
+
+# One SPDX SBOM per archive (syft), published next to it on the release.
+sboms:
+  - id: archive
+    artifacts: archive
+    documents:
+      - "{{ .ArtifactName }}.spdx.sbom.json"
+    args: ["$artifact", "--output", "spdx-json=$document"]
 
 changelog:
   sort: asc

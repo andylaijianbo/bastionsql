@@ -35,16 +35,26 @@ groups:
         annotations:
           summary: "BastionSQL is serving traffic but no 2xx responses"
 
+      # The histogram is labelled by plane (control, data_http, data_mcp, ops,
+      # webui) and excludes long-lived SSE streams.
       - alert: BastionSQLRequestLatencyHigh
         expr: |
           histogram_quantile(0.95,
-            sum(rate(bastionsql_http_request_duration_seconds_bucket[5m])) by (le)
+            sum(rate(bastionsql_http_request_duration_seconds_bucket{plane=~"data_http|data_mcp"}[5m])) by (le, plane)
           ) > 2
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "BastionSQL p95 request latency is above 2s"
+          summary: "BastionSQL {{ $labels.plane }} p95 latency is above 2s"
+
+      - alert: BastionSQLTraceExportFailing
+        expr: increase(bastionsql_otlp_export_failures_total[10m]) > 0 or increase(bastionsql_otlp_spans_dropped_total[10m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "BastionSQL on {{ $labels.instance }} is losing trace spans (OTLP export failing or queue full)"
 
       - alert: BastionSQLInvocationsDropped
         expr: increase(bastionsql_invocations_dropped_total[10m]) > 0

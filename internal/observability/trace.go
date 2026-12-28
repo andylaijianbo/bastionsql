@@ -7,12 +7,15 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/andylaijianbo/bastionsql/internal/kernel/ids"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -28,16 +31,30 @@ type SpanEvent struct {
 	ParentSpanID string         `json:"parentSpanId,omitempty"`
 	Name         string         `json:"name"`
 	StartTime    time.Time      `json:"startTime"`
-	DurationMs   int64          `json:"durationMs"`
+	Duration     time.Duration  `json:"duration"`
 	StatusCode   int            `json:"statusCode"`
 	Attributes   map[string]any `json:"attributes,omitempty"`
+}
+
+// ExporterOptions configures the OTLP/HTTP JSON span exporter.
+type ExporterOptions struct {
+	// ServiceVersion and Role are reported as the service.version and
+	// bastion.role resource attributes; service.name is always "bastionsql".
+	ServiceVersion, Role string
+	// Headers are sent with every export request, typically an
+	// Authorization header for a hosted collector. Parse them with
+	// ParseHeaders from BASTION_OTLP_HEADERS / OTEL_EXPORTER_OTLP_HEADERS.
+	Headers map[string]string
 }
 
 type Exporter struct {
 	endpoint string
 	client   *http.Client
+	headers  map[string]string
+	resource []map[string]any
 	ch       chan SpanEvent
 	dropped  atomic.Uint64
+	failed   atomic.Uint64
 	stopCh   chan struct{}
 	closed   atomic.Bool
 	stopOnce sync.Once
@@ -51,8 +68,53 @@ func (e *Exporter) DroppedSpans() uint64 {
 	return e.dropped.Load()
 }
 
-func NewExporter(endpoint string) *Exporter {
-	e := &Exporter{endpoint: strings.TrimSpace(endpoint), client: &http.Client{Timeout: 2 * time.Second}, ch: make(chan SpanEvent, 256), stopCh: make(chan struct{})}
+// FailedExports counts export requests that failed to send or were rejected
+// by the collector. Each failed request loses one batch of spans.
+func (e *Exporter) FailedExports() uint64 {
+	if e == nil {
+		return 0
+	}
+	return e.failed.Load()
+}
+
+// ParseHeaders parses the OTEL_EXPORTER_OTLP_HEADERS format: comma-separated
+// key=value pairs whose values may be URL-encoded.
+func ParseHeaders(raw string) map[string]string {
+	out := map[string]string{}
+	for _, pair := range text.SplitCSV(raw) {
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok || strings.TrimSpace(k) == "" {
+			continue
+		}
+		if dec, err := url.QueryUnescape(strings.TrimSpace(v)); err == nil {
+			v = dec
+		}
+		out[strings.TrimSpace(k)] = v
+	}
+	return out
+}
+
+// resourceAttributes is the OTLP resource of every exported span.
+func resourceAttributes(o ExporterOptions) []map[string]any {
+	attr := func(k, v string) map[string]any {
+		return map[string]any{"key": k, "value": map[string]any{"stringValue": v}}
+	}
+	out := []map[string]any{attr("service.name", "bastionsql")}
+	if o.ServiceVersion != "" {
+		out = append(out, attr("service.version", o.ServiceVersion))
+	}
+	if o.Role != "" {
+		out = append(out, attr("bastion.role", o.Role))
+	}
+	return out
+}
+
+func NewExporter(endpoint string, opts ...ExporterOptions) *Exporter {
+	var o ExporterOptions
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	e := &Exporter{endpoint: strings.TrimSpace(endpoint), client: &http.Client{Timeout: 2 * time.Second}, headers: o.Headers, resource: resourceAttributes(o), ch: make(chan SpanEvent, 256), stopCh: make(chan struct{})}
 	if e.endpoint != "" {
 		e.wg.Add(1)
 		go e.loop()
@@ -94,12 +156,14 @@ func (e *Exporter) emitBatchContext(ctx context.Context, batch []SpanEvent) {
 		if span.StatusCode >= 500 {
 			statusCode = 2 // STATUS_CODE_ERROR
 		}
+		// OTLP/JSON encodes 64-bit integers as decimal strings.
 		item := map[string]any{
 			"traceId":           span.TraceID,
 			"spanId":            span.SpanID,
 			"name":              span.Name,
-			"startTimeUnixNano": span.StartTime.UnixNano(),
-			"endTimeUnixNano":   span.StartTime.Add(time.Duration(span.DurationMs) * time.Millisecond).UnixNano(),
+			"kind":              2, // SPAN_KIND_SERVER
+			"startTimeUnixNano": strconv.FormatInt(span.StartTime.UnixNano(), 10),
+			"endTimeUnixNano":   strconv.FormatInt(span.StartTime.Add(span.Duration).UnixNano(), 10),
 			"status":            map[string]any{"code": statusCode},
 		}
 		if span.ParentSpanID != "" {
@@ -117,7 +181,14 @@ func (e *Exporter) emitBatchContext(ctx context.Context, batch []SpanEvent) {
 		}
 		spans[i] = item
 	}
-	payload, err := json.Marshal(map[string]any{"resourceSpans": []map[string]any{{"scopeSpans": []map[string]any{{"spans": spans}}}}})
+	resource := e.resource
+	if resource == nil {
+		resource = resourceAttributes(ExporterOptions{})
+	}
+	payload, err := json.Marshal(map[string]any{"resourceSpans": []map[string]any{{
+		"resource":   map[string]any{"attributes": resource},
+		"scopeSpans": []map[string]any{{"scope": map[string]any{"name": "github.com/andylaijianbo/bastionsql"}, "spans": spans}},
+	}}})
 	if err != nil {
 		slog.Warn("otlp span export failed", "stage", "marshal", "error", err)
 		return
@@ -130,14 +201,19 @@ func (e *Exporter) emitBatchContext(ctx context.Context, batch []SpanEvent) {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for k, v := range e.headers {
+		req.Header.Set(k, v)
+	}
 	resp, err := e.client.Do(req)
 	if err != nil {
+		e.failed.Add(1)
 		slog.Warn("otlp span export failed", "stage", "send", "error", err)
 		return
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		e.failed.Add(1)
 		slog.Warn("otlp span export rejected", "stage", "response", "status", resp.StatusCode)
 	}
 }
@@ -278,7 +354,7 @@ func Middleware(exp *Exporter) func(http.Handler) http.Handler {
 						spanName = pat
 					}
 				}
-				exp.Emit(SpanEvent{TraceID: tc.TraceID, SpanID: tc.SpanID, ParentSpanID: tc.ParentSpanID, Name: r.Method + " " + spanName, StartTime: start, DurationMs: time.Since(start).Milliseconds(), StatusCode: rec.Status()})
+				exp.Emit(SpanEvent{TraceID: tc.TraceID, SpanID: tc.SpanID, ParentSpanID: tc.ParentSpanID, Name: r.Method + " " + spanName, StartTime: start, Duration: time.Since(start), StatusCode: rec.Status()})
 			}
 		})
 	}

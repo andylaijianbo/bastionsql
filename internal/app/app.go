@@ -214,7 +214,9 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	}
 	a.emailNotify = governance.NewEmailNotifier(st, emailCfg)
 	if cfg.OTLPEndpoint != "" {
-		a.otlp = observability.NewExporter(cfg.OTLPEndpoint)
+		a.otlp = observability.NewExporter(cfg.OTLPEndpoint, observability.ExporterOptions{
+			ServiceVersion: assets.Version, Role: cfg.Role, Headers: observability.ParseHeaders(cfg.OTLPHeaders),
+		})
 	}
 	a.startInvocationRetention(ctx, cfg.InvocationRetentionDays)
 	a.startAuditCheckpoint(ctx, cfg.AuditCheckpointFile, cfg.AuditCheckpointURL, cfg.AuditCheckpointToken)
@@ -238,6 +240,9 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	r := chi.NewRouter()
 	r.Use(httpx.SecurityAndCORSMiddleware(cfg.CORSOrigins), observability.Middleware(a.otlp), httpx.AccessLogMiddleware, a.Metrics.Middleware, httpx.GzipMiddleware)
 	info := ops.ReadinessInfo{Version: assets.Version, Mode: cfg.Mode, Role: cfg.Role, Dialect: st.Dialect(), WasmWarmupMs: a.wasmWarmupMs, Policy: pol, Store: migStatus, Ping: st.Ping, InvocationWriteStats: execSvc.InvocationWriteStats, DroppedInvocations: execSvc.DroppedInvocations, DroppedWebhookEvents: whDisp.DroppedEvents}
+	if a.otlp != nil {
+		info.SpanExport = func() (uint64, uint64) { return a.otlp.DroppedSpans(), a.otlp.FailedExports() }
+	}
 	if pgPool != nil {
 		info.PGPoolWait = func() (int64, time.Duration) {
 			stats := pgPool.Stat()

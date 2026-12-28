@@ -1,0 +1,18 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- range $role := splitList " " (include "bastionsql.roles" .) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "bastionsql.roleName" (list $ $role) }}
+  labels:
+    {{- include "bastionsql.labels" $ | nindent 4 }}
+    bastionsql/role: {{ $role }}
+spec:
+  maxUnavailable: {{ $.Values.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      bastionsql/role: {{ $role }}
+{{- end }}
+{{- end }}
