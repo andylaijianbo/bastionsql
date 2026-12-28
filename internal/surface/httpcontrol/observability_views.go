@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
 	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
 	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store/audit"
 	"github.com/andylaijianbo/bastionsql/internal/surface/httpx"
 )
 
@@ -19,22 +21,61 @@ func (h *Handler) handleListInvocations(w http.ResponseWriter, r *http.Request) 
 		writeRes(w, r, nil, err)
 		return
 	}
-	limit := 100
-	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 500 {
-		limit = n
-	}
-	items, err := h.store.ListInvocationsByTrace(r.Context(), r.URL.Query().Get("traceId"), r.URL.Query().Get("apiId"), limit)
-	if items == nil && err == nil {
-		items = []store.InvocationRecord{}
-	}
-	writeRes(w, r, map[string]any{"items": items}, err)
-}
-
-func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
-	items, err := h.store.ListAuditEvents(r.Context(), 200)
+	page, err := parsePage(r)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
+	}
+	if page.limit == 0 {
+		page.limit = 100 // invocations are always paged; the default page is 100.
+	}
+	// Fetch one row past the page so pageItems can tell whether more follow.
+	items, err := h.store.ListInvocationsByTrace(r.Context(), r.URL.Query().Get("traceId"), r.URL.Query().Get("apiId"), page.offset+page.limit+1)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	out, next := pageItems(items, page)
+	if out == nil {
+		out = []store.InvocationRecord{}
+	}
+	resp := map[string]any{"items": out}
+	if next != "" {
+		resp["nextCursor"] = next
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+// handleListAudit lists audit events newest first. ?limit=1..500 (default
+// 200) sets the page size and ?cursor=<nextCursor> continues with older
+// events; the cursor is the sequence number boundary, so pages are stable.
+func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := 200
+	if raw := q.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > maxPageLimit {
+			httpx.WriteError(w, r, berr.New(berr.CodeValidationFailed, fmt.Sprintf("limit must be an integer between 1 and %d", maxPageLimit), map[string]any{"field": "limit"}))
+			return
+		}
+		limit = n
+	}
+	var before int64
+	if raw := q.Get("cursor"); raw != "" {
+		seq, ok := decodeSeqCursor(raw)
+		if !ok {
+			httpx.WriteError(w, r, berr.New(berr.CodeValidationFailed, "cursor is invalid; pass nextCursor from the previous page unchanged", map[string]any{"field": "cursor"}))
+			return
+		}
+		before = seq
+	}
+	items, err := h.store.ListAuditEventsBefore(r.Context(), before, limit)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if items == nil {
+		items = []audit.Event{}
 	}
 	var verifyErr error
 	forceFull := r.URL.Query().Get("full") == "true"
@@ -57,6 +98,9 @@ func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	if verifyErr != nil {
 		resp["verifyError"] = verifyErr.Error()
+	}
+	if len(items) == limit && items[len(items)-1].Seq > 1 {
+		resp["nextCursor"] = encodeSeqCursor(items[len(items)-1].Seq)
 	}
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }

@@ -22,7 +22,7 @@ func (h *Handler) handleListDatasources(w http.ResponseWriter, r *http.Request) 
 	for i, d := range list {
 		items[i] = map[string]any{"id": d.ID, "name": d.Name, "dialect": d.Dialect, "kind": d.Dialect, "environment": d.Environment, "status": d.Status, "ownerTeam": d.OwnerTeam, "hasSecret": true, "createdAt": d.CreatedAt, "updatedAt": d.UpdatedAt}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeList(w, r, items, nil)
 }
 
 func (h *Handler) upsertDatasource(r *http.Request, actor *store.AccountRecord, req struct{ ID, Name, Dialect, Kind, Environment, ConnectionString, DSN, BaseURL, Path, OwnerTeam string }) (any, error) {

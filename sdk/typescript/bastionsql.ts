@@ -265,8 +265,14 @@ export class BastionClient {
     const retryAfter = parseNumber(res.headers.get("Retry-After"));
     let payload: BastionErrorPayload = { code: `HTTP_${res.status}`, message: res.statusText };
     try {
-      const body = (await res.json()) as { error?: BastionErrorPayload };
-      if (body?.error) payload = body.error;
+      // RFC 9457 problem details: BASTION_* members are top-level, and the
+      // deprecated {"error": {...}} envelope repeats them.
+      const body = (await res.json()) as Partial<BastionErrorPayload> & { detail?: string; error?: BastionErrorPayload };
+      if (body?.code) {
+        payload = { ...body, code: body.code, message: body.detail ?? body.error?.message ?? res.statusText };
+      } else if (body?.error) {
+        payload = body.error;
+      }
     } catch {
       // Non-JSON error body; keep the HTTP-level fallback.
     }

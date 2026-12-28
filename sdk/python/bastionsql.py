@@ -186,9 +186,18 @@ class BastionClient:
     def _to_error(self, err: urllib.error.HTTPError) -> BastionError:
         payload: Dict[str, Any] = {}
         try:
-            payload = json.loads(err.read().decode("utf-8") or "{}").get("error") or {}
+            body = json.loads(err.read().decode("utf-8") or "{}")
         except Exception:  # noqa: BLE001 - non-JSON error bodies fall back to HTTP status
-            payload = {}
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        # RFC 9457 problem details: BASTION_* members are top-level, and the
+        # deprecated {"error": {...}} envelope repeats them.
+        legacy = body.get("error") if isinstance(body.get("error"), dict) else {}
+        if body.get("code"):
+            payload = dict(body, message=body.get("detail") or legacy.get("message"))
+        else:
+            payload = legacy
         return self._error_from_payload(err.code, payload, err.headers, str(err.reason))
 
     @staticmethod

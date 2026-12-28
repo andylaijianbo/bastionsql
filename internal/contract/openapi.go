@@ -43,9 +43,34 @@ func BuildConsumerOpenAPI(serverURL string, contracts []EffectiveContract) ([]by
 		"paths":   paths,
 		"components": map[string]any{
 			"securitySchemes": map[string]any{"bearerAuth": map[string]any{"type": "http", "scheme": "bearer"}},
+			"schemas":         map[string]any{"Problem": problemSchema},
+			"responses": map[string]any{"Problem": map[string]any{
+				"description": "Error as RFC 9457 problem details; type links to the BASTION_* code in docs/errors.md.",
+				"content":     map[string]any{"application/problem+json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/Problem"}}},
+			}},
 		},
 		"security": []map[string]any{{"bearerAuth": []string{}}},
 	})
+}
+
+// problemSchema is the RFC 9457 error body written by httpx.WriteError.
+var problemSchema = map[string]any{
+	"type":     "object",
+	"required": []string{"type", "title", "status", "code", "retryable"},
+	"properties": map[string]any{
+		"type":            map[string]any{"type": "string", "format": "uri"},
+		"title":           map[string]any{"type": "string"},
+		"status":          map[string]any{"type": "integer"},
+		"detail":          map[string]any{"type": "string"},
+		"instance":        map[string]any{"type": "string"},
+		"code":            map[string]any{"type": "string", "description": "BASTION_* error code."},
+		"retryable":       map[string]any{"type": "boolean"},
+		"action":          map[string]any{"type": "string"},
+		"remediationHint": map[string]any{"type": "string"},
+		"traceId":         map[string]any{"type": "string"},
+		"details":         map[string]any{"type": "object"},
+		"error":           map[string]any{"type": "object", "description": "Deprecated pre-RFC 9457 envelope with the same fields."},
+	},
 }
 
 func ValidateOpenAPI31(docBytes []byte) error {
@@ -139,6 +164,7 @@ func buildOperationSpec(c EffectiveContract) map[string]any {
 	op := map[string]any{
 		"operationId": opID, "summary": ir.Name, "description": ir.Desc,
 		"responses": map[string]any{
+			"default": map[string]any{"$ref": "#/components/responses/Problem"},
 			"200": map[string]any{
 				"description": "Governed execution response",
 				"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
@@ -153,6 +179,12 @@ func buildOperationSpec(c EffectiveContract) map[string]any {
 	}
 	if len(oapiParams) > 0 {
 		op["parameters"] = oapiParams
+	}
+	if ir.Kind == KindSQLWrite {
+		op["responses"].(map[string]any)["202"] = map[string]any{
+			"description": "BASTION_WRITE_APPROVAL_REQUIRED: the write did not run; retry with an approval ticket (X-Approval-Ticket) and the same Idempotency-Key.",
+			"content":     map[string]any{"application/problem+json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/Problem"}}},
+		}
 	}
 	if ir.Deprecated {
 		op["deprecated"] = true

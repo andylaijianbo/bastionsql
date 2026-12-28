@@ -333,6 +333,22 @@ class BastionClientTest(unittest.TestCase):
                 client.request("POST", "inventory/restock", body={"sku": "a"}, headers={"Idempotency-Key": "k2"})
             self.assertEqual(len(self.server.requests), 3, "keyed POST is safe to retry")
 
+    def test_rfc9457_problem_without_legacy_envelope(self) -> None:
+        self.server.reset(
+            lambda _r, _b: (
+                404,
+                {"type": "https://example/docs/errors.md#bastion_not_found", "title": "Not Found", "status": 404,
+                 "detail": "API not found", "code": "BASTION_NOT_FOUND", "retryable": False, "traceId": "tr-p"},
+                {},
+            )
+        )
+        client = BastionClient(self.server.base_url, "bsql_c_test", max_retries=0)
+        with self.assertRaises(BastionError) as ctx:
+            client.invoke("missing")
+        self.assertEqual(ctx.exception.code, "BASTION_NOT_FOUND")
+        self.assertEqual(ctx.exception.message, "API not found")
+        self.assertEqual(ctx.exception.trace_id, "tr-p")
+
     def test_non_json_error_fallback(self) -> None:
         self.server.reset(lambda _r, _b: (400, b"plain text error", {"Content-Type": "text/plain"}))
         client = BastionClient(self.server.base_url, "bsql_c_test", max_retries=0)

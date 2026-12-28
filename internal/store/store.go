@@ -641,6 +641,9 @@ type AuditStore interface {
 	VerifyBundle(ctx context.Context, payload []byte, signature string) error
 	AppendAudit(ctx context.Context, ev audit.Event) (audit.Event, error)
 	ListAuditEvents(ctx context.Context, limit int) ([]audit.Event, error)
+	// ListAuditEventsBefore returns up to limit events with seq < beforeSeq,
+	// newest first. beforeSeq <= 0 starts from the newest event.
+	ListAuditEventsBefore(ctx context.Context, beforeSeq int64, limit int) ([]audit.Event, error)
 	ListResourceAudit(ctx context.Context, kind, resourceID, action string, limit int) ([]audit.Event, error)
 	GetAuditEvent(ctx context.Context, seq int64) (*audit.Event, error)
 	VerifyAuditChain(ctx context.Context) error

@@ -220,6 +220,7 @@ bastionsql audit verify
 - **Docker Compose 编排**：[deploy/docker-compose.demo.yml](./deploy/docker-compose.demo.yml)、[deploy/docker-compose.yml](./deploy/docker-compose.yml)、[deploy/docker-compose.split.yml](./deploy/docker-compose.split.yml)
 - **Helm Chart**：[deploy/helm/bastionsql/](./deploy/helm/bastionsql/Chart.yaml)
 - **MCP 与 OBO 集成指南**：[docs/guides/mcp-and-obo-integration.md](./docs/guides/mcp-and-obo-integration.md)
+- **错误码参考（RFC 9457）**：[docs/errors.md](./docs/errors.md)
 - **企业集成指南**：[docs/guides/enterprise-integration.md](./docs/guides/enterprise-integration.md)（OIDC、MCP OAuth 2.1、查询过滤、通知、Vault/KMS、配额、用量、SDK）
 - **消费方 SDK**：[sdk/README.md](./sdk/README.md)
 

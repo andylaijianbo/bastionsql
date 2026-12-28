@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- HTTP errors are RFC 9457 problem details (`application/problem+json`) with
+  `type` linking to the new [error code reference](docs/errors.md), `title`,
+  `status`, `detail`, `instance` and the BASTION_* `code`, `retryable`,
+  `action`, `remediationHint`, `traceId` and `details` as extension members.
+  The previous `{"error": {...}}` envelope is still included and is now
+  deprecated. Both SDKs read the RFC 9457 members first. The data-plane
+  OpenAPI documents the error response, and `202` approval-required on writes.
+- Control Plane lists accept `limit` (1-500) and `cursor` and return
+  `nextCursor` while more items follow. Without `limit` they return every
+  item as before. `/api/v1/audit` pages by sequence number (default 200) and
+  can now reach events older than the newest 200; `/api/v1/invocations`
+  rejects an out-of-range `limit` instead of ignoring it.
+- `api/openapi/control-v1.yaml` documents the OAuth (`/oauth/*`,
+  `/.well-known/*`) and SCIM (`/scim/v2/*`) routes, a default problem response
+  on every operation, and pagination on list operations. The route/spec
+  consistency test now covers every mounted route instead of only `/api` and
+  `/auth`.
 - MCP: `/mcp` and `/mcp-author` now run on the official MCP Go SDK
   (`modelcontextprotocol/go-sdk` v1.9.1) instead of a hand-written JSON-RPC
   layer. The transport is stateless Streamable HTTP: no `Mcp-Session-Id`,

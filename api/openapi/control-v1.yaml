@@ -22,6 +22,10 @@ tags:
   - name: Consumers
   - name: Accounts
   - name: Observability
+  - name: OAuth
+    description: OAuth 2.1 authorization server for MCP clients (RFC 8414, RFC 7591, RFC 9728, RFC 8707).
+  - name: SCIM
+    description: SCIM 2.0 directory sync (RFC 7643/7644). Requires BASTION_SCIM_TOKEN; responses use application/scim+json.
 components:
   securitySchemes:
     sessionCookie:
@@ -32,11 +36,97 @@ components:
       type: http
       scheme: bearer
       description: Authoring bearer token (`bsql_a_*`)
+    scimBearer:
+      type: http
+      scheme: bearer
+      description: SCIM directory sync token (BASTION_SCIM_TOKEN).
     csrfToken:
       type: apiKey
       in: header
       name: X-Bastion-CSRF
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: Page size. Without limit the full list is returned (no nextCursor).
+      schema: { type: integer, minimum: 1, maximum: 500 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque nextCursor from the previous page; pass it unchanged.
+      schema: { type: string }
+  responses:
+    OAuthError:
+      description: OAuth 2.0 error response (RFC 6749 section 5.2).
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: { type: string, examples: [invalid_request, invalid_grant, invalid_target] }
+              error_description: { type: string }
+    SCIMError:
+      description: SCIM error (RFC 7644 section 3.12).
+      content:
+        application/scim+json:
+          schema:
+            type: object
+            properties:
+              schemas: { type: array, items: { type: string } }
+              status: { type: string }
+              scimType: { type: string }
+              detail: { type: string }
+    Problem:
+      description: >
+        Error as RFC 9457 problem details. `type` links to the BASTION_* code in
+        docs/errors.md; `error` repeats the fields in the previous envelope.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
   schemas:
+    ProtectedResourceMetadata:
+      type: object
+      required: [resource, authorization_servers]
+      properties:
+        resource: { type: string, description: The /mcp resource identifier. }
+        authorization_servers: { type: array, items: { type: string } }
+        scopes_supported: { type: array, items: { type: string } }
+        bearer_methods_supported: { type: array, items: { type: string } }
+    ListPage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { type: object } }
+        nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
+    Problem:
+      type: object
+      description: RFC 9457 problem details with BastionSQL extension members.
+      required: [type, title, status, code, retryable, error]
+      properties:
+        type: { type: string, format: uri, description: 'docs/errors.md anchor of the BASTION_* code.' }
+        title: { type: string, description: HTTP status text. }
+        status: { type: integer }
+        detail: { type: string, description: Client-safe message. }
+        instance: { type: string, description: Request path. }
+        code: { type: string, description: 'BASTION_* error code.', examples: [BASTION_FORBIDDEN] }
+        retryable: { type: boolean, description: Whether retrying the same request can succeed. }
+        action: { type: string, description: Suggested next step, for example request_approval. }
+        remediationHint: { type: string }
+        traceId: { type: string, description: Also returned in X-Bastion-Trace-Id. }
+        details: { type: object, additionalProperties: true }
+        error:
+          type: object
+          description: Deprecated envelope kept for clients written before RFC 9457 support.
+          properties:
+            code: { type: string }
+            message: { type: string }
+            retryable: { type: boolean }
+            action: { type: string }
+            remediationHint: { type: string }
+            traceId: { type: string }
+            details: { type: object, additionalProperties: true }
     Workflow:
       type: object
       required: [steps, output]
@@ -769,6 +859,8 @@ paths:
             schema:
               $ref: '#/components/schemas/LoginRequest'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Authenticated session
           content:
@@ -780,6 +872,8 @@ paths:
       tags: [Auth]
       summary: End current control plane session
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Logged out
           content:
@@ -795,6 +889,8 @@ paths:
       security: []
       summary: Inspect current control plane session
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Current session state
           content:
@@ -807,6 +903,8 @@ paths:
       security: []
       summary: Report whether browser OIDC login is configured
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: OIDC login availability
           content:
@@ -823,6 +921,8 @@ paths:
       security: []
       summary: Start OIDC authorization-code login with PKCE
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '302':
           description: Redirect to the identity provider
         '404':
@@ -837,6 +937,8 @@ paths:
         - { name: state, in: query, schema: { type: string } }
         - { name: error, in: query, schema: { type: string } }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '302':
           description: Redirect to the workbench or login page with an error
   /auth/device/start:
@@ -845,6 +947,8 @@ paths:
       security: []
       summary: Start CLI/MCP device-code flow
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Device authorization code issued
           content:
@@ -862,6 +966,8 @@ paths:
             schema:
               $ref: '#/components/schemas/DeviceApproveRequest'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Approved
           content:
@@ -883,6 +989,8 @@ paths:
             schema:
               $ref: '#/components/schemas/DeviceTokenRequest'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Token or pending status
           content:
@@ -901,6 +1009,8 @@ paths:
       tags: [System]
       summary: Get runtime system, policy, and store status
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: System info
           content:
@@ -911,7 +1021,12 @@ paths:
     get:
       tags: [Datasources]
       summary: List datasources (redacted secrets)
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Datasources list
           content:
@@ -919,6 +1034,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
                   items:
                     type: array
                     items:
@@ -933,6 +1049,8 @@ paths:
             schema:
               $ref: '#/components/schemas/CreateDatasourceRequest'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Saved datasource
           content:
@@ -950,6 +1068,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Test result
           content:
@@ -974,6 +1094,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Introspected schema
           content:
@@ -997,7 +1119,11 @@ paths:
           in: query
           schema: { type: string, enum: [catalog] }
           description: With published=true, include the callable contract, visible field permissions, and owner for each active release. Excludes implementation and draft definitions for every role.
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: APIs list
           content:
@@ -1005,6 +1131,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
                   items:
                     type: array
                     items:
@@ -1019,6 +1146,8 @@ paths:
             schema:
               $ref: '#/components/schemas/UpsertAPIRequest'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Saved API record and compiled capability
           content:
@@ -1034,7 +1163,12 @@ paths:
       tags: [Candidates]
       summary: List production release batches and each candidate's review and acceptance state
       description: Requires api:propose, api:approve or api:activate.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Batches ordered by creation time.
           content:
@@ -1043,6 +1177,7 @@ paths:
                 type: object
                 required: [items]
                 properties:
+                  nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
                   items: { type: array, items: { $ref: '#/components/schemas/ReleaseBatch' } }
     post:
       tags: [Candidates]
@@ -1075,6 +1210,8 @@ paths:
                         properties:
                           apiId: { type: string }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Saved batch with per-candidate acceptance results.
           content:
@@ -1090,6 +1227,8 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Activated batch.
           content:
@@ -1107,7 +1246,11 @@ paths:
         - { name: table, in: query, required: true, schema: { type: string } }
         - { name: schema, in: query, schema: { type: string } }
         - { name: column, in: query, schema: { type: string } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Downstream dependencies and confidence of each match.
           content:
@@ -1116,6 +1259,7 @@ paths:
                 type: object
                 required: [items]
                 properties:
+                  nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
                   items: { type: array, items: { $ref: '#/components/schemas/DownstreamAPI' } }
   /api/v1/grant-reviews:
     get:
@@ -1124,7 +1268,11 @@ paths:
       description: Requires consumer:manage or api:approve. Flags identify grants expiring within 30 days, grants without a successful call for at least 30 days and grants covering sensitive or masked fields.
       parameters:
         - { name: env, in: query, schema: { type: string, enum: [dev, test, prod], default: prod } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Grant snapshots and the last recorded review, when available.
           content:
@@ -1133,6 +1281,7 @@ paths:
                 type: object
                 required: [items]
                 properties:
+                  nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
                   items:
                     type: array
                     items:
@@ -1179,6 +1328,8 @@ paths:
                 properties:
                   note: { type: string, minLength: 1 }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Number of grants reviewed.
           content:
@@ -1201,6 +1352,8 @@ paths:
         - { name: apiId, in: query, schema: { type: string } }
         - { name: consumerId, in: query, schema: { type: string } }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Daily and whole-period counts and latency, plus denial counts grouped by error code.
           content:
@@ -1222,6 +1375,8 @@ paths:
         - { name: days, in: query, schema: { type: integer, enum: [7, 30], default: 7 } }
         - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Consumer usage rows (JSON) or the CSV export.
           content:
@@ -1276,6 +1431,8 @@ paths:
             schema:
               $ref: '#/components/schemas/PromotionInput'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Frozen production candidate with source provenance, impact summary, and acceptance results.
           content:
@@ -1338,6 +1495,8 @@ paths:
                 dryRun: { type: boolean }
                 oboUserId: { type: string, description: Delegated account ID for the acceptance runner. }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Case saved.
           content:
@@ -1358,6 +1517,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: API detail
           content:
@@ -1384,6 +1545,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Acquired edit lock
           content:
@@ -1406,6 +1569,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Lock released
           content:
@@ -1432,6 +1597,8 @@ paths:
             schema:
               $ref: '#/components/schemas/DebugRunRequest'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Debug execution output
           content:
@@ -1449,7 +1616,11 @@ paths:
           required: true
           schema:
             type: string
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Release list
           content:
@@ -1457,6 +1628,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
                   items:
                     type: array
                     items:
@@ -1482,6 +1654,8 @@ paths:
                 targetVersion:
                   type: integer
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Rolled back active release
           content:
@@ -1492,7 +1666,12 @@ paths:
     get:
       tags: [Candidates]
       summary: List release candidates
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Candidates list
           content:
@@ -1500,6 +1679,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
                   items:
                     type: array
                     items:
@@ -1514,6 +1694,8 @@ paths:
             schema:
               $ref: '#/components/schemas/ProposeCandidateRequest'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Proposed candidate
           content:
@@ -1533,6 +1715,8 @@ paths:
           required: true
           schema: { type: string }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Compatibility and permission changes, current bindings, and consumers with recorded calls in the last 30 days
           content:
@@ -1575,6 +1759,8 @@ paths:
                 httpTraceId: { type: string }
                 mcpTraceId: { type: string }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Stored application smoke evidence
           content:
@@ -1592,6 +1778,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Acceptance report
           content:
@@ -1617,6 +1805,8 @@ paths:
             schema:
               $ref: '#/components/schemas/ApprovalDecisionRequest'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Approved candidate
           content:
@@ -1639,6 +1829,8 @@ paths:
             schema:
               $ref: '#/components/schemas/ApprovalDecisionRequest'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Rejected candidate
           content:
@@ -1656,6 +1848,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Activated release
           content:
@@ -1666,7 +1860,12 @@ paths:
     get:
       tags: [Consumers]
       summary: List registered consumers and bindings
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Consumers list
           content:
@@ -1674,6 +1873,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
                   items:
                     type: array
                     items:
@@ -1688,6 +1888,8 @@ paths:
             schema:
               $ref: '#/components/schemas/CreateConsumerRequest'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Consumer record
           content:
@@ -1710,6 +1912,8 @@ paths:
             schema:
               $ref: '#/components/schemas/IssueCredentialRequest'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Issued credential (secret returned once)
           content:
@@ -1720,7 +1924,12 @@ paths:
     get:
       tags: [Consumers]
       summary: List access bindings
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Access bindings
           content:
@@ -1728,6 +1937,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
                   items:
                     type: array
                     items:
@@ -1742,6 +1952,8 @@ paths:
             schema:
               $ref: '#/components/schemas/UpsertBindingRequest'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Saved binding
           content:
@@ -1752,7 +1964,12 @@ paths:
     get:
       tags: [Accounts]
       summary: List control plane accounts (admin)
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Account list
           content:
@@ -1760,6 +1977,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
                   items:
                     type: array
                     items:
@@ -1790,6 +2008,8 @@ paths:
                 status: { type: string, enum: [active, disabled], default: active }
                 password: { type: string, writeOnly: true }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Saved account
           content:
@@ -1809,7 +2029,11 @@ paths:
             Filters are not exclusive: pending means not yet approved, whether or
             not it has expired; expired means past its expiry and not consumed.
           schema: { type: string, enum: [pending, approved, consumed, expired] }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Ticket list
           content:
@@ -1817,6 +2041,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
                   items:
                     type: array
                     items:
@@ -1840,6 +2065,8 @@ paths:
                   type: integer
                   description: Ticket lifetime; default 24 hours, clamped to 5 minutes – 7 days.
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Pending ticket
           content:
@@ -1862,6 +2089,8 @@ paths:
                   type: integer
                   description: New lifetime from approval; same default and limits as the request.
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Approved ticket
           content:
@@ -1875,6 +2104,8 @@ paths:
       parameters:
         - { in: path, name: id, required: true, schema: { type: string } }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Revoked ticket
   /api/v1/invocations:
@@ -1892,7 +2123,10 @@ paths:
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Invocation list
           content:
@@ -1900,6 +2134,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
                   items:
                     type: array
                     items:
@@ -1914,7 +2149,11 @@ paths:
           in: query
           description: Verify the entire chain and reconcile governance evidence. By default the chain check may use a previous verification checkpoint.
           schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Audit events and chain integrity status
           content:
@@ -1923,6 +2162,7 @@ paths:
                 type: object
                 required: [verified, verifiedAt, count, items]
                 properties:
+                  nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
                   verified:
                     type: boolean
                   verifiedAt: { type: string, format: date-time }
@@ -1949,6 +2189,8 @@ paths:
       tags: [Observability]
       summary: Subscribe to control/data plane change events via SSE
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: text/event-stream feed
           content:
@@ -1960,6 +2202,8 @@ paths:
       tags: [System]
       summary: Export portable control-plane bundle JSON
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Exported snapshot bundle
           content:
@@ -1979,6 +2223,8 @@ paths:
               type: object
               additionalProperties: true
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Import summary
           content:
@@ -1997,6 +2243,8 @@ paths:
       tags: [Auth]
       summary: Get current authenticated account identity and effective permissions
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Account payload
           content:
@@ -2017,6 +2265,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Purge count
   /api/v1/consumers/{id}/status:
@@ -2030,6 +2280,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Updated consumer
   /api/v1/credentials/{id}:
@@ -2043,6 +2295,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Revoked credential
   /api/v1/bindings/{id}:
@@ -2056,6 +2310,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Revoked binding
   /api/v1/my-apps:
@@ -2065,7 +2321,11 @@ paths:
       description: Team members see their team's applications. Accounts with consumer:manage can see all applications.
       parameters:
         - { name: env, in: query, required: true, schema: { type: string, enum: [dev, test, prod] } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Applications with their unrevoked bindings and pending requests.
           content:
@@ -2074,6 +2334,7 @@ paths:
                 type: object
                 required: [items]
                 properties:
+                  nextCursor: { type: string, description: Cursor of the next page; absent on the last page. }
                   items:
                     type: array
                     items:
@@ -2109,6 +2370,8 @@ paths:
                 environment: { type: string, enum: [dev, test, prod] }
                 expiresAt: { type: string, format: date-time, description: Future expiry later than the grant's current expiry. }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Pending access request for the existing grant.
           content:
@@ -2130,6 +2393,8 @@ paths:
         - { name: env, in: query, required: true, schema: { type: string, enum: [dev, test, prod] } }
         - { name: version, in: query, schema: { type: integer, minimum: 1 } }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Version numbers, or the public contract when version is supplied.
           content:
@@ -2160,6 +2425,8 @@ paths:
         - { name: scenario, in: query, required: true, schema: { type: string, enum: [normal, empty, quota] } }
         - { name: version, in: query, description: Defaults to the active release., schema: { type: integer, minimum: 1 } }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Synthetic rows for the normal or empty scenario, with meta.mock set to true.
           headers:
@@ -2197,6 +2464,8 @@ paths:
           explode: true
           schema: { type: array, items: { type: string } }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Effective field names, types, permissions, explicitFields flag, and releaseNo.
         '404':
@@ -2219,6 +2488,8 @@ paths:
           description: Published version of the API. Supply apiId and env together with version.
           schema: { type: integer, minimum: 1 }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: OpenAPI 3.1 JSON document
   /api/v1/catalog/export:
@@ -2240,6 +2511,8 @@ paths:
           in: query
           schema: { type: integer, minimum: 1 }
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Postman collection JSON or Bruno collection zip archive
           content:
@@ -2256,13 +2529,23 @@ paths:
           name: state
           schema:
             type: string
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Access request list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPage'
     post:
       tags: [Consumers]
       summary: Submit a consumer access request for human approval
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Created access request
   /api/v1/access-requests/{id}/approve:
@@ -2276,6 +2559,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Approved access request and created binding
   /api/v1/access-requests/{id}/reject:
@@ -2289,6 +2574,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Rejected access request
   /api/v1/accounts/{id}/status:
@@ -2302,6 +2589,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Updated account
   /api/v1/iam/accounts/{id}/revoke-sessions:
@@ -2315,6 +2604,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Revocation confirmation
           content:
@@ -2339,9 +2630,17 @@ paths:
           required: true
           schema:
             type: string
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Token list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPage'
     post:
       tags: [Accounts]
       summary: Issue a personal CLI author token (bsql_a_*)
@@ -2352,6 +2651,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Newly issued token
   /api/v1/author-tokens/{id}:
@@ -2365,6 +2666,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Revoked token
   /api/v1/roles:
@@ -2372,12 +2675,16 @@ paths:
       tags: [Accounts]
       summary: List built-in and custom RBAC roles and effective permission matrix
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Role catalog
     post:
       tags: [Accounts]
       summary: Create or update a custom RBAC role (requires iam:manage)
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Saved custom role
   /api/v1/roles/{id}:
@@ -2391,6 +2698,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Deleted role
   /api/v1/policy:
@@ -2398,19 +2707,32 @@ paths:
       tags: [System]
       summary: Inspect active ADR-0031 governance approval policy and rules
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Policy metadata and rules
   /api/v1/webhooks:
     get:
       tags: [System]
       summary: List outbound governance webhooks (requires iam:manage)
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Webhook list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPage'
     post:
       tags: [System]
       summary: Create or update an outbound governance webhook (requires iam:manage)
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Saved webhook
   /api/v1/webhooks/{id}:
@@ -2424,6 +2746,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Deleted webhook
   /api/v1/webhooks/{id}/test:
@@ -2437,6 +2761,8 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Test delivery result
   /api/v1/components:
@@ -2448,13 +2774,23 @@ paths:
           name: kind
           schema:
             type: string
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Component list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPage'
     post:
       tags: [APIs]
       summary: Create or update a reusable API component (requires component:manage)
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Saved component
   /api/v1/components/{id}:
@@ -2468,5 +2804,403 @@ paths:
           schema:
             type: string
       responses:
+        default:
+          $ref: '#/components/responses/Problem'
         '200':
           description: Deleted component
+  /.well-known/oauth-protected-resource:
+    get:
+      tags: [OAuth]
+      security: []
+      summary: OAuth protected resource metadata for /mcp (RFC 9728)
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Protected resource metadata
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProtectedResourceMetadata' }
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      tags: [OAuth]
+      security: []
+      summary: OAuth protected resource metadata for /mcp (path-suffixed form, RFC 9728)
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Protected resource metadata
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProtectedResourceMetadata' }
+  /.well-known/oauth-authorization-server:
+    get:
+      tags: [OAuth]
+      security: []
+      summary: OAuth authorization server metadata (RFC 8414)
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Authorization server metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [issuer, authorization_endpoint, token_endpoint]
+                properties:
+                  issuer: { type: string }
+                  authorization_endpoint: { type: string }
+                  token_endpoint: { type: string }
+                  registration_endpoint: { type: string }
+                  response_types_supported: { type: array, items: { type: string } }
+                  grant_types_supported: { type: array, items: { type: string } }
+                  code_challenge_methods_supported: { type: array, items: { type: string } }
+                  token_endpoint_auth_methods_supported: { type: array, items: { type: string } }
+  /oauth/register:
+    post:
+      tags: [OAuth]
+      security: []
+      summary: Dynamic client registration (RFC 7591)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [redirect_uris]
+              properties:
+                client_name: { type: string }
+                redirect_uris: { type: array, items: { type: string } }
+                token_endpoint_auth_method: { type: string, enum: [none, client_secret_basic, client_secret_post] }
+      responses:
+        default:
+          $ref: '#/components/responses/OAuthError'
+        '201':
+          description: Registered client
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  client_id: { type: string }
+                  client_secret: { type: string }
+                  client_id_issued_at: { type: integer }
+                  redirect_uris: { type: array, items: { type: string } }
+                  token_endpoint_auth_method: { type: string }
+  /oauth/authorize:
+    get:
+      tags: [OAuth]
+      summary: Start an authorization code + PKCE request and show the consent page
+      description: Requires a signed-in Control Plane session; the page asks the user to approve the client for a consumer.
+      parameters:
+        - { name: response_type, in: query, required: true, schema: { type: string, enum: [code] } }
+        - { name: client_id, in: query, required: true, schema: { type: string } }
+        - { name: redirect_uri, in: query, required: true, schema: { type: string } }
+        - { name: code_challenge, in: query, required: true, schema: { type: string } }
+        - { name: code_challenge_method, in: query, required: true, schema: { type: string, enum: [S256] } }
+        - { name: state, in: query, schema: { type: string } }
+        - { name: scope, in: query, description: 'Space-separated scopes; api:* expands to the consumer grants.', schema: { type: string } }
+        - { name: resource, in: query, description: RFC 8707 resource indicator (the /mcp URL)., schema: { type: string } }
+        - { name: consumer_id, in: query, schema: { type: string } }
+      responses:
+        default:
+          $ref: '#/components/responses/OAuthError'
+        '200':
+          description: Consent page
+          content:
+            text/html:
+              schema: { type: string }
+    post:
+      tags: [OAuth]
+      summary: Approve or deny a pending authorization request
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                consent: { type: string }
+                decision: { type: string, enum: [approve, deny] }
+      responses:
+        default:
+          $ref: '#/components/responses/OAuthError'
+        '302':
+          description: Redirect to the client redirect_uri with code and state, or error.
+  /oauth/token:
+    post:
+      tags: [OAuth]
+      security: []
+      summary: Exchange an authorization code or client credentials for an access token
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type: { type: string, enum: [authorization_code, client_credentials] }
+                code: { type: string }
+                redirect_uri: { type: string }
+                code_verifier: { type: string }
+                client_id: { type: string }
+                client_secret: { type: string }
+                scope: { type: string }
+                resource: { type: string, description: RFC 8707 resource indicator. }
+      responses:
+        default:
+          $ref: '#/components/responses/OAuthError'
+        '200':
+          description: Access token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, expires_in]
+                properties:
+                  access_token: { type: string, description: 'bsql_o_* token' }
+                  token_type: { type: string, enum: [Bearer] }
+                  expires_in: { type: integer }
+                  scope: { type: string }
+  /scim/v2/Users:
+    get:
+      tags: [SCIM]
+      security:
+        - scimBearer: []
+      summary: List SCIM users
+      parameters:
+        - { name: filter, in: query, schema: { type: string }, description: 'SCIM filter, e.g. userName eq "alice"' }
+        - { name: startIndex, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: count, in: query, schema: { type: integer, minimum: 0 } }
+      responses:
+        default:
+          $ref: '#/components/responses/SCIMError'
+        '200':
+          description: SCIM resource
+          content:
+            application/scim+json:
+              schema: { type: object }
+    post:
+      tags: [SCIM]
+      security:
+        - scimBearer: []
+      summary: Create a SCIM user
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object }
+      responses:
+        default:
+          $ref: '#/components/responses/SCIMError'
+        '201':
+          description: SCIM resource
+          content:
+            application/scim+json:
+              schema: { type: object }
+  /scim/v2/Users/{id}:
+    get:
+      tags: [SCIM]
+      security:
+        - scimBearer: []
+      summary: Get a SCIM user
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        default:
+          $ref: '#/components/responses/SCIMError'
+        '200':
+          description: SCIM resource
+          content:
+            application/scim+json:
+              schema: { type: object }
+    put:
+      tags: [SCIM]
+      security:
+        - scimBearer: []
+      summary: Replace a SCIM user
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object }
+      responses:
+        default:
+          $ref: '#/components/responses/SCIMError'
+        '200':
+          description: SCIM resource
+          content:
+            application/scim+json:
+              schema: { type: object }
+    patch:
+      tags: [SCIM]
+      security:
+        - scimBearer: []
+      summary: Patch a SCIM user
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object }
+      responses:
+        default:
+          $ref: '#/components/responses/SCIMError'
+        '200':
+          description: SCIM resource
+          content:
+            application/scim+json:
+              schema: { type: object }
+    delete:
+      tags: [SCIM]
+      security:
+        - scimBearer: []
+      summary: Delete a SCIM user
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        default:
+          $ref: '#/components/responses/SCIMError'
+        '204':
+          description: Deleted
+  /scim/v2/Groups:
+    get:
+      tags: [SCIM]
+      security:
+        - scimBearer: []
+      summary: List SCIM groups
+      parameters:
+        - { name: filter, in: query, schema: { type: string }, description: 'SCIM filter, e.g. userName eq "alice"' }
+        - { name: startIndex, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: count, in: query, schema: { type: integer, minimum: 0 } }
+      responses:
+        default:
+          $ref: '#/components/responses/SCIMError'
+        '200':
+          description: SCIM resource
+          content:
+            application/scim+json:
+              schema: { type: object }
+    post:
+      tags: [SCIM]
+      security:
+        - scimBearer: []
+      summary: Create a SCIM group
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object }
+      responses:
+        default:
+          $ref: '#/components/responses/SCIMError'
+        '201':
+          description: SCIM resource
+          content:
+            application/scim+json:
+              schema: { type: object }
+  /scim/v2/Groups/{id}:
+    get:
+      tags: [SCIM]
+      security:
+        - scimBearer: []
+      summary: Get a SCIM group
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        default:
+          $ref: '#/components/responses/SCIMError'
+        '200':
+          description: SCIM resource
+          content:
+            application/scim+json:
+              schema: { type: object }
+    put:
+      tags: [SCIM]
+      security:
+        - scimBearer: []
+      summary: Replace a SCIM group
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object }
+      responses:
+        default:
+          $ref: '#/components/responses/SCIMError'
+        '200':
+          description: SCIM resource
+          content:
+            application/scim+json:
+              schema: { type: object }
+    patch:
+      tags: [SCIM]
+      security:
+        - scimBearer: []
+      summary: Patch a SCIM group
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema: { type: object }
+      responses:
+        default:
+          $ref: '#/components/responses/SCIMError'
+        '200':
+          description: SCIM resource
+          content:
+            application/scim+json:
+              schema: { type: object }
+    delete:
+      tags: [SCIM]
+      security:
+        - scimBearer: []
+      summary: Delete a SCIM group
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        default:
+          $ref: '#/components/responses/SCIMError'
+        '204':
+          description: Deleted
+  /scim/v2/ServiceProviderConfig:
+    get:
+      tags: [SCIM]
+      security:
+        - scimBearer: []
+      summary: SCIM service provider configuration
+      responses:
+        default:
+          $ref: '#/components/responses/SCIMError'
+        '200':
+          description: SCIM resource
+          content:
+            application/scim+json:
+              schema: { type: object }
+  /scim/v2/Schemas:
+    get:
+      tags: [SCIM]
+      security:
+        - scimBearer: []
+      summary: SCIM schemas
+      responses:
+        default:
+          $ref: '#/components/responses/SCIMError'
+        '200':
+          description: SCIM resource
+          content:
+            application/scim+json:
+              schema: { type: object }

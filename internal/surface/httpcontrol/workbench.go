@@ -20,7 +20,7 @@ import (
 func (h *Handler) mountWorkbench(api chi.Router) {
 	api.Get("/release-batches", h.requireAnyPerm("Release author or reviewer permission required", func(w http.ResponseWriter, r *http.Request) {
 		items, err := h.gov.ReleaseBatches(r.Context(), "")
-		writeRes(w, r, map[string]any{"items": items}, err)
+		writeList(w, r, items, err)
 	}, rbac.PermAPIPropose, rbac.PermAPIApprove, rbac.PermAPIActivate))
 	api.Post("/release-batches", jsonPermEP(h, rbac.PermAPIPropose, "api:propose permission required", 0, func(r *http.Request, a *store.AccountRecord, b governance.BatchPromotionRequest) (any, error) {
 		return h.gov.CreateBatch(r.Context(), a, b)
@@ -31,11 +31,11 @@ func (h *Handler) mountWorkbench(api chi.Router) {
 	api.Get("/datasources/{id}/downstream", h.requireAnyPerm("Schema inspection permission required", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		items, err := h.gov.DownstreamAPIs(r.Context(), chi.URLParam(r, "id"), q.Get("schema"), q.Get("table"), q.Get("column"))
-		writeRes(w, r, map[string]any{"items": items}, err)
+		writeList(w, r, items, err)
 	}, rbac.PermDatasourceManage, rbac.PermAPIEdit, rbac.PermAPIApprove))
 	api.Get("/grant-reviews", h.requireAnyPerm("Grant review permission required", func(w http.ResponseWriter, r *http.Request) {
 		items, err := h.gov.GrantAssessments(r.Context(), environment.Default(r.URL.Query().Get("env")))
-		writeRes(w, r, map[string]any{"items": items}, err)
+		writeList(w, r, items, err)
 	}, rbac.PermConsumerManage, rbac.PermAPIApprove))
 	api.Post("/grant-reviews", jsonPermEP(h, rbac.PermConsumerManage, "consumer:manage permission required", 0, func(r *http.Request, a *store.AccountRecord, b governance.GrantReviewRequest) (any, error) {
 		err := h.gov.ReviewGrants(r.Context(), a, b)

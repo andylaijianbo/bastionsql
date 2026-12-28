@@ -507,8 +507,8 @@ func (a *App) Close() error {
 }
 
 func roleDisabled404(msg string) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		httpx.WriteJSON(w, http.StatusNotFound, map[string]any{"error": map[string]string{"code": berr.CodeNotFound, "message": msg}})
+	return func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteError(w, r, berr.New(berr.CodeNotFound, msg))
 	}
 }
 

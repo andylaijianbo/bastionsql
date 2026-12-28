@@ -36,7 +36,7 @@ func (h *Handler) handleListConsumers(w http.ResponseWriter, r *http.Request) {
 	for i, c := range list {
 		items[i] = map[string]any{"id": c.ID, "name": c.Name, "kind": c.Kind, "team": c.Team, "allowedCidrs": c.AllowedCIDRs, "status": c.Status, "credentials": credsByCons[c.ID], "createdAt": c.CreatedAt}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeList(w, r, items, nil)
 }
 
 func (h *Handler) upsertConsumer(r *http.Request, _ *store.AccountRecord, body struct {
