@@ -96,6 +96,7 @@ function InvocationForm({ release, dataPlaneBase, token, obo, application }: {
       if (channel === "mcp") {
         method = "POST";
         url = `${dataPlaneBase}/mcp?env=${release.environment}`;
+        headers.Accept = "application/json, text/event-stream";
         body = JSON.stringify(mcpInvokeCall({ apiId: release.id, params: values, expectedRelease, expectedConsumer: application,
           ...(dryRun ? { mode: "dry-run" } : {}),
           ...(sqlWrite && idemKey ? { idempotencyKey: idemKey } : {}),

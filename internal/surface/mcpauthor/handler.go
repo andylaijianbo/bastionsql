@@ -19,6 +19,8 @@ import (
 	"github.com/andylaijianbo/bastionsql/internal/surface/httpx"
 	"github.com/andylaijianbo/bastionsql/internal/surface/mcptransport"
 	"github.com/go-chi/chi/v5"
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 var forbiddenLifecycleToolPattern = regexp.MustCompile(`(?i)(approve|reject|activate|rollback|publish|delete_release)`)
@@ -39,11 +41,65 @@ func NewHandler(st store.Store, gov *governance.Service, execSvc *engine.Executi
 	return &Handler{store: st, gov: gov, execSvc: execSvc, dsRegistry: dsRegistry}
 }
 
-// SetVersion sets the build version reported in initialize's serverInfo.
+// SetVersion sets the build version reported in serverInfo.
 func (h *Handler) SetVersion(v string) { h.version = v }
+
+// Mount serves /mcp-author: author-token authentication, then the official
+// MCP SDK over the stateless Streamable HTTP transport.
 func (h *Handler) Mount(r chi.Router) {
-	r.Post("/mcp-author", h.handlePost)
-	r.Get("/mcp-author", h.handleGet)
+	sdk := mcptransport.NewHTTPHandler(h.serverFor, nil)
+	r.Handle("/mcp-author", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		actor, err := h.authenticateAuthor(req)
+		if err != nil {
+			mcptransport.WriteFailure(w, req, err)
+			return
+		}
+		sdk.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), actorCtxKey{}, actor)))
+	}))
+}
+
+type actorCtxKey struct{}
+
+const authorInstructions = "BastionSQL authoring tools let an agent draft, debug and propose SQL API changes on behalf of " +
+	"its author account. They never approve, activate or roll back releases; a human reviewer does that in the " +
+	"Control Plane. Typical flow: list_datasources, introspect_schema, save_draft, debug_run, propose_candidate, run_acceptance."
+
+func (h *Handler) serverFor(r *http.Request) *mcp.Server {
+	reqCtx := r.Context()
+	actor, _ := reqCtx.Value(actorCtxKey{}).(*store.AccountRecord)
+	if actor == nil {
+		return nil
+	}
+	srv := mcptransport.NewServer("bastionsql-authoring-mcp", h.version, authorInstructions, false)
+	registered := map[string]bool{}
+	for _, t := range safeAuthoringTools() {
+		name := t.Name
+		registered[name] = true
+		srv.AddTool(t, mcptransport.ToolHandler(reqCtx, false, func(ctx context.Context, args map[string]any) map[string]any {
+			return h.callTool(ctx, actor, name, args)
+		}))
+	}
+	// Calls to anything else (in particular approve/activate/rollback) are
+	// answered with an in-band BASTION_FORBIDDEN result, not a bare
+	// "unknown tool" protocol error, so the agent learns why.
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/call" {
+				if p, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && !registered[p.Name] {
+					return mcptransport.CallToolResult(mcptransport.ToolError(reqCtx, forbiddenToolError(p.Name), false)), nil
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
+	return srv
+}
+
+func forbiddenToolError(name string) error {
+	if forbiddenLifecycleToolPattern.MatchString(name) {
+		return berr.New(berr.CodeForbidden, fmt.Sprintf("Tool %q performs release approval, activation, or rollback and is permanently forbidden on /mcp-author (Human-in-the-Loop ADR-0030)", name))
+	}
+	return berr.New(berr.CodeForbidden, fmt.Sprintf("Unknown or restricted tool %q on /mcp-author", name))
 }
 
 func (h *Handler) authenticateAuthor(r *http.Request) (*store.AccountRecord, error) {
@@ -68,55 +124,6 @@ func (h *Handler) authenticateAuthor(r *http.Request) (*store.AccountRecord, err
 		return nil, berr.New(berr.CodeForbidden, "Author account is inactive")
 	}
 	return acc, nil
-}
-
-func (h *Handler) handleGet(w http.ResponseWriter, r *http.Request) {
-	if _, err := h.authenticateAuthor(r); err != nil {
-		mcptransport.WriteFailure(w, r, err)
-		return
-	}
-	mcptransport.WriteSSEStub(w, "bastion-mcp-author-stream")
-}
-
-func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request) {
-	actor, err := h.authenticateAuthor(r)
-	if err != nil {
-		mcptransport.WriteFailure(w, r, err)
-		return
-	}
-	req, ok := mcptransport.ReadRequest(w, r)
-	if !ok {
-		return
-	}
-	mcptransport.WriteResponse(w, r, h.handleRPC(r.Context(), actor, req))
-}
-
-func (h *Handler) handleRPC(ctx context.Context, actor *store.AccountRecord, req mcptransport.Request) *mcptransport.Response {
-	switch req.Method {
-	case "notifications/initialized":
-		return nil
-	case "initialize":
-		pv, _ := req.Params["protocolVersion"].(string)
-		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{
-			"protocolVersion": mcptransport.NegotiateVersion(pv), "serverInfo": mcptransport.ServerInfo("bastionsql-authoring-mcp", h.version), "capabilities": map[string]any{"tools": map[string]any{"listChanged": false}},
-		}}
-	case "ping":
-		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}
-	case "tools/list":
-		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"tools": safeAuthoringTools()}}
-	case "tools/call":
-		name, _ := req.Params["name"].(string)
-		if forbiddenLifecycleToolPattern.MatchString(name) {
-			return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: mcptransport.ToolError(ctx, berr.New(berr.CodeForbidden, fmt.Sprintf("Tool %q performs release approval, activation, or rollback and is permanently forbidden on /mcp-author (Human-in-the-Loop ADR-0030)", name)), false)}
-		}
-		args, _ := req.Params["arguments"].(map[string]any)
-		if args == nil {
-			args = map[string]any{}
-		}
-		return &mcptransport.Response{JSONRPC: "2.0", ID: req.ID, Result: h.callTool(ctx, actor, name, args)}
-	default:
-		return mcptransport.ErrorResponse(req.ID, -32601, fmt.Sprintf("Method %q not found on /mcp-author", req.Method))
-	}
 }
 
 func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, toolName string, args map[string]any) map[string]any {
@@ -210,21 +217,43 @@ func decodeDefinition(raw any) (contract.APIDefinition, error) {
 	return def, nil
 }
 
-func safeAuthoringTools() []map[string]any {
-	tool := func(name, desc string, req []string, props map[string]any) map[string]any {
+// definitionSchema is the JSON Schema of contract.APIDefinition, so agents
+// see the real field names and types instead of a bare object.
+var definitionSchema = func() any {
+	sch, err := jsonschema.For[contract.APIDefinition](nil)
+	if err != nil {
+		return map[string]any{"type": "object", "description": "BastionSQL API definition (api, sql, params, fields)."}
+	}
+	sch.Description = "BastionSQL API definition: api metadata, sql, params and response fields."
+	return sch
+}()
+
+func safeAuthoringTools() []*mcp.Tool {
+	tool := func(name, title, desc string, req []string, props map[string]any, ann *mcp.ToolAnnotations) *mcp.Tool {
 		s := map[string]any{"type": "object", "properties": props}
 		if len(req) > 0 {
 			s["required"] = req
 		}
-		return map[string]any{"name": name, "description": desc, "inputSchema": s}
+		ann.Title = title
+		return &mcp.Tool{Name: name, Title: title, Description: desc, InputSchema: s, Annotations: ann}
 	}
-	str, obj := map[string]any{"type": "string"}, map[string]any{"type": "object"}
-	return []map[string]any{
-		tool("bastion_author_list_datasources", "List registered datasources (redacted; never exposes credentials).", nil, map[string]any{}),
-		tool("bastion_author_introspect_schema", "Introspect tables and columns of a registered datasource.", []string{"datasourceId"}, map[string]any{"datasourceId": str}),
-		tool("bastion_author_save_draft", "Validate, compile, and save an API draft definition without changing active releases.", []string{"apiId", "definition"}, map[string]any{"apiId": str, "definition": obj}),
-		tool("bastion_author_debug_run", "Run a read-only sandboxed debug query against an active release or draft definition.", []string{"apiId"}, map[string]any{"apiId": str, "env": str, "params": obj, "definition": obj}),
-		tool("bastion_author_propose_candidate", "Propose a release candidate for human review (evaluates ADR-0031 impact & runs acceptance). Cannot approve or activate.", []string{"apiId", "definition"}, map[string]any{"apiId": str, "env": str, "definition": obj}),
-		tool("bastion_author_run_acceptance", "Execute dual HTTP + MCP acceptance checks against a candidate.", []string{"candidateId"}, map[string]any{"candidateId": str}),
+	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+	params := map[string]any{"type": "object", "description": "Sample parameter values for the debug run."}
+	apiID := str("API identifier, e.g. \"commerce-orders\".")
+	env := str("Target environment; defaults to dev.")
+	closed := mcptransport.BoolPtr(false)
+	readOnly := func() *mcp.ToolAnnotations {
+		return &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: closed}
+	}
+	writes := func(idempotent bool) *mcp.ToolAnnotations {
+		return &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: closed, IdempotentHint: idempotent, OpenWorldHint: closed}
+	}
+	return []*mcp.Tool{
+		tool("bastion_author_list_datasources", "List datasources", "List registered datasources with id, dialect, environment and status. Credentials are never returned.", nil, map[string]any{}, readOnly()),
+		tool("bastion_author_introspect_schema", "Introspect schema", "List tables and columns of one registered datasource, to write SQL against real names.", []string{"datasourceId"}, map[string]any{"datasourceId": str("id from bastion_author_list_datasources.")}, readOnly()),
+		tool("bastion_author_save_draft", "Save draft", "Validate, compile and save an API draft. Active releases are not changed. Saving the same definition again is a no-op update.", []string{"apiId", "definition"}, map[string]any{"apiId": apiID, "definition": definitionSchema}, writes(true)),
+		tool("bastion_author_debug_run", "Debug run", "Run a read-only, sandboxed debug query against the active release or a draft definition and return sample rows and timing.", []string{"apiId"}, map[string]any{"apiId": apiID, "env": env, "params": params, "definition": definitionSchema}, readOnly()),
+		tool("bastion_author_propose_candidate", "Propose candidate", "Propose a release candidate for human review. Runs impact analysis and acceptance checks. It cannot approve or activate; a reviewer does that in the Control Plane.", []string{"apiId", "definition"}, map[string]any{"apiId": apiID, "env": env, "definition": definitionSchema}, writes(false)),
+		tool("bastion_author_run_acceptance", "Run acceptance", "Run the dual HTTP + MCP acceptance checks against a candidate and return the report.", []string{"candidateId"}, map[string]any{"candidateId": str("Candidate id returned by bastion_author_propose_candidate.")}, writes(true)),
 	}
 }

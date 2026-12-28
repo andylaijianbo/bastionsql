@@ -71,6 +71,7 @@ func BenchmarkDataPlaneHTTPInvoke(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		req := httptest.NewRequest(http.MethodGet, "/svc/commerce/orders?env=prod&status=paid", nil)
 		req.Header.Set("Authorization", "Bearer "+demo.DemoConsumerAIToken)
+		req.Header.Set("Accept", "application/json, text/event-stream")
 		rr := httptest.NewRecorder()
 		rt.Router.ServeHTTP(rr, req)
 		if rr.Code != http.StatusOK {
@@ -88,6 +89,7 @@ func BenchmarkDataPlaneOpenAPI(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		req := httptest.NewRequest(http.MethodGet, "/svc/_openapi?env=prod", nil)
 		req.Header.Set("Authorization", "Bearer "+demo.DemoConsumerAIToken)
+		req.Header.Set("Accept", "application/json, text/event-stream")
 		rr := httptest.NewRecorder()
 		rt.Router.ServeHTTP(rr, req)
 		if rr.Code != http.StatusOK {
@@ -120,6 +122,7 @@ func BenchmarkMCPConsumerToolCall(b *testing.B) {
 		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(bodyBytes))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+demo.DemoConsumerAIToken)
+		req.Header.Set("Accept", "application/json, text/event-stream")
 		rr := httptest.NewRecorder()
 		rt.Router.ServeHTTP(rr, req)
 		if rr.Code != http.StatusOK {
@@ -176,6 +179,7 @@ func BenchmarkDataPlaneHTTPInvokeParallel(b *testing.B) {
 				n++
 				req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/svc/commerce/orders?env=prod&status=paid&limit=%d", (n%10)+1), nil)
 				req.Header.Set("Authorization", "Bearer "+demo.DemoConsumerAIToken)
+				req.Header.Set("Accept", "application/json, text/event-stream")
 				rr := httptest.NewRecorder()
 				rt.Router.ServeHTTP(rr, req)
 				if rr.Code != http.StatusOK {
@@ -202,6 +206,7 @@ func BenchmarkDataPlaneHTTPInvokeParallel(b *testing.B) {
 			for pb.Next() {
 				req := httptest.NewRequest(http.MethodGet, "/svc/commerce/orders?env=prod&status=paid", nil)
 				req.Header.Set("Authorization", "Bearer "+demo.DemoConsumerAIToken)
+				req.Header.Set("Accept", "application/json, text/event-stream")
 				rr := httptest.NewRecorder()
 				rt.Router.ServeHTTP(rr, req)
 				if rr.Code != http.StatusOK {
@@ -228,6 +233,7 @@ func BenchmarkDataPlaneHTTPInvokeParallel(b *testing.B) {
 			for pb.Next() {
 				req := httptest.NewRequest(http.MethodGet, "/svc/commerce/orders?env=prod&status=paid", nil)
 				req.Header.Set("Authorization", "Bearer "+demo.DemoConsumerAIToken)
+				req.Header.Set("Accept", "application/json, text/event-stream")
 				req.Header.Set("If-None-Match", etag)
 				rr := httptest.NewRecorder()
 				rt.Router.ServeHTTP(rr, req)
@@ -262,6 +268,7 @@ func BenchmarkMCPConsumerDirectModeParallel(b *testing.B) {
 			req := httptest.NewRequest(http.MethodPost, "/mcp?mode=direct", bytes.NewReader(bodyBytes))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+demo.DemoConsumerAIToken)
+			req.Header.Set("Accept", "application/json, text/event-stream")
 			rr := httptest.NewRecorder()
 			rt.Router.ServeHTTP(rr, req)
 			if rr.Code != http.StatusOK {

@@ -24,6 +24,7 @@ import (
 	"github.com/andylaijianbo/bastionsql/internal/store/sqlite"
 	"github.com/andylaijianbo/bastionsql/internal/surface/mcptransport"
 	"github.com/go-chi/chi/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestMCPAuthorToolAllowlistAndForbiddenLifecycle(t *testing.T) {
@@ -67,28 +68,32 @@ func TestMCPAuthorToolAllowlistAndForbiddenLifecycle(t *testing.T) {
 		t.Fatalf("consumer token error code/data.code = %d/%q, want -32001/%s", errCode, dataCode, berr.CodeForbidden)
 	}
 
-	// tools/list returns exactly the 6 safe authoring tools
-	rec = callRPC(tok, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("tools/list status = %d", rec.Code)
+	// tools/list returns exactly the 6 safe authoring tools, each annotated.
+	session := connectAuthor(t, r, tok)
+	list, err := session.ListTools(ctx, &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatalf("tools/list: %v", err)
 	}
-	var listResp struct {
-		Result struct {
-			Tools []struct {
-				Name string `json:"name"`
-			} `json:"tools"`
-		} `json:"result"`
+	if len(list.Tools) != 6 {
+		t.Fatalf("expected 6 authoring tools, got %d (%+v)", len(list.Tools), list.Tools)
 	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
-	if len(listResp.Result.Tools) != 6 {
-		t.Fatalf("expected 6 authoring tools, got %d (%+v)", len(listResp.Result.Tools), listResp.Result.Tools)
+	for _, tool := range list.Tools {
+		if tool.Annotations == nil || tool.Description == "" {
+			t.Fatalf("tool %s must carry a description and annotations", tool.Name)
+		}
+		if tool.Name == "bastion_author_save_draft" {
+			b, _ := json.Marshal(tool.InputSchema)
+			if !strings.Contains(string(b), `"sql"`) || !strings.Contains(string(b), `"params"`) {
+				t.Fatalf("save_draft definition schema must describe APIDefinition fields: %s", b)
+			}
+		}
 	}
 
-	// Forbidden lifecycle tool calls must return BASTION_FORBIDDEN
+	// Forbidden lifecycle tool calls must return an in-band BASTION_FORBIDDEN
 	for _, forbidden := range []string{"approve_candidate", "activate_candidate", "rollback_release"} {
-		rec = callRPC(tok, map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": map[string]any{"name": forbidden, "arguments": map[string]any{}}})
-		if !strings.Contains(rec.Body.String(), "BASTION_FORBIDDEN") {
-			t.Fatalf("expected BASTION_FORBIDDEN for %q, got %s", forbidden, rec.Body.String())
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: forbidden, Arguments: map[string]any{}})
+		if err != nil || !res.IsError || !strings.Contains(resultText(res), "BASTION_FORBIDDEN") {
+			t.Fatalf("expected BASTION_FORBIDDEN for %q, got err=%v result=%+v", forbidden, err, res)
 		}
 	}
 
@@ -96,12 +101,46 @@ func TestMCPAuthorToolAllowlistAndForbiddenLifecycle(t *testing.T) {
 	_ = st.UpsertAccount(ctx, store.AccountRecord{ID: "viewer-1", Name: "Viewer", Kind: "human", Roles: []string{rbac.RoleViewer}, Status: "active"})
 	vTok := "bsql_a_mcpviewer_test_01"
 	_ = st.CreateAuthorToken(ctx, store.AuthorTokenRecord{ID: "atok_v1", AccountID: "viewer-1", Name: "cli", Prefix: vTok[:12], TokenHash: hash.SHA256Hex([]byte(vTok))})
+	viewer := connectAuthor(t, r, vTok)
 	for _, tool := range []string{"bastion_author_debug_run", "bastion_author_introspect_schema"} {
-		rec = callRPC(vTok, map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": map[string]any{"datasourceId": "demo"}}})
-		if !strings.Contains(rec.Body.String(), "BASTION_FORBIDDEN") {
-			t.Fatalf("expected BASTION_FORBIDDEN for viewer calling %q, got %s", tool, rec.Body.String())
+		res, err := viewer.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"apiId": "x", "datasourceId": "demo"}})
+		if err != nil || !res.IsError || !strings.Contains(resultText(res), "BASTION_FORBIDDEN") {
+			t.Fatalf("expected BASTION_FORBIDDEN for viewer calling %q, got err=%v result=%+v", tool, err, res)
 		}
 	}
+}
+
+func resultText(res *mcp.CallToolResult) string {
+	var b strings.Builder
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			b.WriteString(tc.Text)
+		}
+	}
+	return b.String()
+}
+
+func connectAuthor(t *testing.T, router http.Handler, bearer string) *mcp.ClientSession {
+	t.Helper()
+	srv := httptest.NewServer(router)
+	t.Cleanup(srv.Close)
+	client := mcp.NewClient(&mcp.Implementation{Name: "bastionsql-test", Version: "test"}, nil)
+	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
+		Endpoint: srv.URL + "/mcp-author", HTTPClient: &http.Client{Transport: bearerTransport{token: bearer}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("connect MCP client: %v", err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+type bearerTransport struct{ token string }
+
+func (b bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+b.token)
+	return http.DefaultTransport.RoundTrip(req)
 }
 
 // failingDatasourceStore makes datasource listing fail with a raw store error,
@@ -134,27 +173,21 @@ func TestMCPAuthorToolErrorHidesStoreError(t *testing.T) {
 	gov := governance.NewService(failStore, &policy.Policy{Version: "1", ADR: "0030", Hash: "p1"}, governance.Options{})
 	h := NewHandler(failStore, gov, nil, nil)
 	actor := &store.AccountRecord{ID: "author-1", Name: "Author", Kind: "human", Roles: []string{rbac.RoleAuthor}, Status: store.StatusActive}
-	resp := h.handleRPC(ctx, actor, mcptransport.Request{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: map[string]any{"name": "bastion_author_list_datasources", "arguments": map[string]any{}}})
+	res := mcptransport.CallToolResult(h.callTool(ctx, actor, "bastion_author_list_datasources", map[string]any{}))
 
-	body, err := json.Marshal(resp)
+	body, err := json.Marshal(res)
 	if err != nil {
-		t.Fatalf("marshal response: %v", err)
+		t.Fatalf("marshal result: %v", err)
 	}
 	for _, leaked := range []string{rawErrText, "database is locked", "author-store-detail"} {
 		if strings.Contains(string(body), leaked) {
 			t.Fatalf("tools/call leaked %q into the tool result: %s", leaked, body)
 		}
 	}
-	result, ok := resp.Result.(map[string]any)
-	if !ok || result["isError"] != true {
+	if !res.IsError {
 		t.Fatalf("expected an isError tool result, got %s", body)
 	}
-	content, _ := result["content"].([]map[string]any)
-	if len(content) == 0 {
-		t.Fatalf("expected content in the tool result, got %s", body)
-	}
-	text, _ := content[0]["text"].(string)
-	if !strings.Contains(text, "BASTION_EXECUTION_FAILED") || !strings.Contains(text, "Internal server error") {
+	if text := resultText(res); !strings.Contains(text, "BASTION_EXECUTION_FAILED") || !strings.Contains(text, "Internal server error") {
 		t.Fatalf("expected the generic internal error, got %q", text)
 	}
 	if !strings.Contains(logs.String(), rawErrText) {

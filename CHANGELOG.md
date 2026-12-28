@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- MCP: `/mcp` and `/mcp-author` now run on the official MCP Go SDK
+  (`modelcontextprotocol/go-sdk` v1.9.1) instead of a hand-written JSON-RPC
+  layer. The transport is stateless Streamable HTTP: no `Mcp-Session-Id`,
+  `GET`/`DELETE` return `405`, and `listChanged` is advertised as `false`
+  (it was advertised as `true` with no stream behind it). Clients must send
+  `Accept: application/json, text/event-stream`; the CLI, Workbench sandbox,
+  acceptance script and load test do. Cross-origin browser requests are
+  rejected unless listed in `BASTION_CORS_ORIGINS`; `tools/list` and
+  `resources/list` are paginated.
+- MCP tools carry titles, model-oriented descriptions, `outputSchema` and
+  `readOnlyHint`/`destructiveHint`/`idempotentHint` annotations. Direct-mode
+  tools publish parameter descriptions, examples and constraints, the reserved
+  `fields`/`mode`/`cursor`/`idempotencyKey`/`approvalTicketId` arguments, and an
+  output schema of the consumer's effective fields; a declared parameter no
+  longer loses to a reserved argument of the same name. Authoring tools
+  publish the full `APIDefinition` JSON Schema for `definition`. Tool errors
+  return `structuredContent.error` with code, retryable flag and remediation.
+- API definitions accept `description` on `params[]` and `fields[]`.
+- MCP resources use `bastion://contracts/{env}/{apiId}` (also a resource
+  template); `bastionsql://contracts/...` URIs still resolve.
 - Breaking (Go importers): the module path is now
   `github.com/andylaijianbo/bastionsql`, matching the repository, so
   `go install github.com/andylaijianbo/bastionsql/cmd/bastionsql@latest` and Go

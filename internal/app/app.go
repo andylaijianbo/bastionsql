@@ -27,6 +27,7 @@ import (
 	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
 	"github.com/andylaijianbo/bastionsql/internal/kernel/ids"
 	"github.com/andylaijianbo/bastionsql/internal/kernel/sqlast"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
 	"github.com/andylaijianbo/bastionsql/internal/observability"
 	"github.com/andylaijianbo/bastionsql/internal/store"
 	"github.com/andylaijianbo/bastionsql/internal/store/audit"
@@ -229,6 +230,7 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		return nil, err
 	}
 	mcpHandler.SetPublicURL(cfg.DataPlaneURL)
+	mcpHandler.SetTrustedOrigins(text.SplitCSV(cfg.CORSOrigins))
 	httpHandler := httpconsumer.NewHandler(execSvc, dpBaseURL)
 	httpHandler.SetTrustProxy(cfg.TrustProxy)
 	govSvc.SetAcceptanceRunner(&inProcessAcceptanceRunner{execSvc: execSvc, mcpConsumer: mcpHandler})

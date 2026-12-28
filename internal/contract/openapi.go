@@ -79,7 +79,7 @@ func buildOperationSpec(c EffectiveContract) map[string]any {
 				src = "query"
 			}
 		}
-		schema := paramJSONSchema(p)
+		schema := ParamJSONSchema(p)
 		if src == "body" && allowsBody {
 			bodyProps[p.Name] = schema
 			if p.Required {
@@ -106,7 +106,7 @@ func buildOperationSpec(c EffectiveContract) map[string]any {
 	}
 	if ir.Query != nil {
 		for _, f := range ir.Query.Filters {
-			schema := paramJSONSchema(params.ParamDef{Name: f.Name, Type: f.Type, Enum: f.Enum})
+			schema := ParamJSONSchema(params.ParamDef{Name: f.Name, Type: f.Type, Enum: f.Enum})
 			schema["description"] = "Filter operators: " + strings.Join(f.Operators, ", ") + ". Pass field_op=value (for example " + f.Name + "_gte=100) or prefix the value as op:value; a bare value defaults to eq. Use in:a,b for a list and between:a,b for a range."
 			oapiParams = append(oapiParams, oapiParam(f.Name, "query", false, schema))
 		}
@@ -130,7 +130,7 @@ func buildOperationSpec(c EffectiveContract) map[string]any {
 
 	rowProps := make(map[string]any, len(c.EffectiveFields))
 	for _, f := range c.EffectiveFields {
-		rowProps[f.Name] = fieldJSONSchema(f)
+		rowProps[f.Name] = FieldJSONSchema(f)
 	}
 	opID := ir.ToolName
 	if c.Environment != "" && c.Environment != "prod" {
@@ -173,7 +173,10 @@ func buildOperationSpec(c EffectiveContract) map[string]any {
 	return op
 }
 
-func paramJSONSchema(p params.ParamDef) map[string]any {
+// ParamJSONSchema is the JSON Schema of one API parameter. OpenAPI and MCP
+// tool input schemas both use it, so the two surfaces always agree with each
+// other and with params.CoerceAndValidate.
+func ParamJSONSchema(p params.ParamDef) map[string]any {
 	t, format := "string", ""
 	switch strings.ToUpper(strings.TrimSpace(p.Type)) {
 	case "INTEGER":
@@ -213,10 +216,26 @@ func paramJSONSchema(p params.ParamDef) map[string]any {
 	if p.Default != nil {
 		out["default"] = p.Default
 	}
+	if p.Description != "" {
+		out["description"] = p.Description
+	}
+	if p.Example != "" {
+		out["examples"] = []string{p.Example}
+	}
 	return out
 }
 
-func fieldJSONSchema(f FieldDef) map[string]any {
+// FieldJSONSchema is the JSON Schema of one response field, shared by
+// OpenAPI and MCP tool output schemas.
+func FieldJSONSchema(f FieldDef) map[string]any {
+	out := fieldTypeSchema(f)
+	if f.Description != "" {
+		out["description"] = f.Description
+	}
+	return out
+}
+
+func fieldTypeSchema(f FieldDef) map[string]any {
 	if f.Permission == FieldMasked || f.Mask != "" {
 		return map[string]any{"type": []string{"string", "null"}}
 	}

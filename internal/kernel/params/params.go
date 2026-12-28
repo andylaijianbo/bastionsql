@@ -26,17 +26,20 @@ var (
 )
 
 type ParamDef struct {
-	Name      string   `json:"name"`
-	Type      string   `json:"type"`
-	Source    string   `json:"source"`
-	Required  bool     `json:"required"`
-	Default   any      `json:"default,omitempty"`
-	Example   string   `json:"example,omitempty"`
-	Pattern   string   `json:"pattern,omitempty"`
-	Enum      []string `json:"enum,omitempty"`
-	Min       *float64 `json:"min,omitempty"`
-	Max       *float64 `json:"max,omitempty"`
-	MaxLength *int     `json:"maxLength,omitempty"`
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Source   string `json:"source"`
+	Required bool   `json:"required"`
+	// Description tells API consumers and agents what the parameter means. It
+	// is published in OpenAPI and MCP tool input schemas.
+	Description string   `json:"description,omitempty"`
+	Default     any      `json:"default,omitempty"`
+	Example     string   `json:"example,omitempty"`
+	Pattern     string   `json:"pattern,omitempty"`
+	Enum        []string `json:"enum,omitempty"`
+	Min         *float64 `json:"min,omitempty"`
+	Max         *float64 `json:"max,omitempty"`
+	MaxLength   *int     `json:"maxLength,omitempty"`
 }
 
 func getCompiledRegex(pattern string) (*regexp.Regexp, error) {
