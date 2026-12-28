@@ -166,6 +166,23 @@ override file.
 
 ---
 
+### Datasource accounts
+
+Give every datasource its own database account with only the privileges its APIs need. The SQL firewall is one layer; the database account is the one that cannot be bypassed.
+
+- **Read-only APIs:** grant `SELECT` on the schemas or views the APIs use and nothing else.
+
+| Dialect | Statement check | Runtime read-only guard |
+| --- | --- | --- |
+| PostgreSQL, MySQL | Full SQL parser | Read-only transaction |
+| SQLite | Full SQL parser | Read-only connection |
+| StarRocks/Doris, ClickHouse | Full SQL parser | None: these engines lack read-only transactions |
+| Trino | Hand-written analyzer | Read-only transaction |
+| SQL Server, Oracle | Hand-written analyzer | None |
+
+For every dialect without a runtime guard, and for the hand-written analyzers, a read-only account is required, not optional: no DML grants (for example no `db_datawriter`), no linked-server or database-link access, no `EXECUTE` on procedures, and for Trino a catalog with only the tables the APIs need.
+- **Write APIs:** use a separate datasource and account limited to the target tables and operations.
+
 ## 4. Backup, Restore, Audit & Key Rotation
 
 - **Consistent Online SQLite Backup** (uses `VACUUM INTO` safely while WAL writes are active):

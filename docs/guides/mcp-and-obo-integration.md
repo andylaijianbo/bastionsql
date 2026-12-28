@@ -60,6 +60,27 @@ Both endpoints are served by the official [MCP Go SDK](https://github.com/modelc
 }
 ```
 
+### Clients that only launch local (stdio) servers
+
+`bastionsql mcp-stdio` bridges stdin/stdout to the remote endpoint. Each JSON-RPC message becomes one `POST`; diagnostics go to stderr.
+
+```json
+{
+  "mcpServers": {
+    "bastionsql-data": {
+      "command": "bastionsql",
+      "args": ["mcp-stdio", "--env", "prod"],
+      "env": {
+        "BASTION_DATA_SERVER": "https://data.bastion.example.com",
+        "BASTION_CONSUMER_TOKEN": "bsql_c_..."
+      }
+    }
+  }
+}
+```
+
+Use `--author` with `BASTION_SERVER` and `BASTION_TOKEN` (`bsql_a_*`) to bridge `/mcp-author`, and `--delegated-token` (or `BASTION_DELEGATED_TOKEN`) for on-behalf-of APIs. OAuth tokens (`bsql_o_*`) work in place of `bsql_c_*`.
+
 ---
 
 ## 2. Official Node.js SDK (`@modelcontextprotocol/sdk`)

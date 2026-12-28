@@ -1,5 +1,0 @@
-- name: month
-  type: TEXT
-  source: Query
-  example: "2026-05"
-  required: true

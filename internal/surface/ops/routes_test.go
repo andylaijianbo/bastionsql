@@ -85,3 +85,33 @@ func TestOpsMetricsHistogramsReadyzVersionAndCORS(t *testing.T) {
 		t.Fatalf("SSE streams must not be counted in the latency histogram:\n%s", body)
 	}
 }
+
+func TestLLMsTxtListsOnlyThisRolesEntryPoints(t *testing.T) {
+	for _, tc := range []struct {
+		role       string
+		want, deny []string
+	}{
+		{"all", []string{"(/mcp)", "(/svc/_openapi)", "(/mcp-author)"}, nil},
+		{"data", []string{"(/mcp)", "(/svc/_openapi)"}, []string{"/mcp-author"}},
+		{"control", []string{"(/mcp-author)"}, []string{"(/mcp)", "/svc/_openapi"}},
+	} {
+		r := chi.NewRouter()
+		ops.Mount(r, ops.ReadinessInfo{Role: tc.role})
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/llms.txt", nil))
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.HasPrefix(body, "# BastionSQL\n\n> ") || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/markdown") {
+			t.Fatalf("%s: status=%d type=%q body=%q", tc.role, rec.Code, rec.Header().Get("Content-Type"), body)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s: llms.txt missing %s", tc.role, w)
+			}
+		}
+		for _, d := range tc.deny {
+			if strings.Contains(body, d) {
+				t.Errorf("%s: llms.txt must not advertise %s", tc.role, d)
+			}
+		}
+	}
+}
