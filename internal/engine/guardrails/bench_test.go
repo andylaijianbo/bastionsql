@@ -3,7 +3,7 @@ package guardrails
 import (
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
 )
 
 func BenchmarkApplyFieldGuardrails50Rows(b *testing.B) {

@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/text"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
 )
 
 const (

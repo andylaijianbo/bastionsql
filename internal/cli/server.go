@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/app"
-	"github.com/bastionsql/bastionsql/internal/config"
+	"github.com/andylaijianbo/bastionsql/internal/app"
+	"github.com/andylaijianbo/bastionsql/internal/config"
 	"github.com/spf13/cobra"
 )
 

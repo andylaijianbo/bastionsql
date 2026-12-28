@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/ids"
-	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
-	"github.com/bastionsql/bastionsql/internal/kernel/text"
-	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/store/audit"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/ids"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
+	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store/audit"
 	"github.com/go-chi/chi/v5"
 )
 

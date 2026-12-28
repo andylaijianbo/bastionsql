@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 // TestLifecycleStatesUseStoreConstants keeps persisted candidate, review and

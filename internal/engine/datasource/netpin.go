@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/store"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 type Resolver interface {

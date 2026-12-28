@@ -8,11 +8,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/governance/policy"
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
-	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/governance/policy"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/sqlast"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 const (

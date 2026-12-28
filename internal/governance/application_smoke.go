@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
-	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/store/audit"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store/audit"
 )
 
 const applicationSmokeAction = "release.application_smoke"

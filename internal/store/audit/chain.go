@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/hash"
 )
 
 const (

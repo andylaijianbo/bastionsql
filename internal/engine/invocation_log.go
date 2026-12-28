@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/ids"
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/ids"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 // Invocation log pipeline: requests enqueue records without blocking, one

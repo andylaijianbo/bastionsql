@@ -15,15 +15,15 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
-	"github.com/bastionsql/bastionsql/internal/engine/datasource"
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/hash"
-	"github.com/bastionsql/bastionsql/internal/kernel/ids"
-	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
-	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/store/audit"
-	"github.com/bastionsql/bastionsql/internal/store/idempotency"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
+	"github.com/andylaijianbo/bastionsql/internal/engine/datasource"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/hash"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/ids"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/sqlast"
+	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store/audit"
+	"github.com/andylaijianbo/bastionsql/internal/store/idempotency"
 )
 
 // WriteTicketVerifier validates and consumes an approval ticket, returning the

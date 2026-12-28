@@ -3,8 +3,8 @@ package authn
 import (
 	"strings"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/hash"
-	"github.com/bastionsql/bastionsql/internal/kernel/ids"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/hash"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/ids"
 )
 
 // Bearer token prefixes. The prefix tells a surface which store to resolve a

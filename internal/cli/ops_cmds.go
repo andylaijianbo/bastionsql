@@ -9,12 +9,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/bastionsql/bastionsql/internal/app"
-	"github.com/bastionsql/bastionsql/internal/config"
-	"github.com/bastionsql/bastionsql/internal/governance/bundle"
-	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/store/audit"
-	"github.com/bastionsql/bastionsql/internal/store/crypto"
+	"github.com/andylaijianbo/bastionsql/internal/app"
+	"github.com/andylaijianbo/bastionsql/internal/config"
+	"github.com/andylaijianbo/bastionsql/internal/governance/bundle"
+	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store/audit"
+	"github.com/andylaijianbo/bastionsql/internal/store/crypto"
 	"github.com/spf13/cobra"
 	_ "modernc.org/sqlite"
 )

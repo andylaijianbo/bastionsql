@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
-	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/surface/httpx"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/surface/httpx"
 )
 
 func (h *Handler) handleListInvocations(w http.ResponseWriter, r *http.Request) {

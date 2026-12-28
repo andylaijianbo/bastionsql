@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
-	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
+	"github.com/andylaijianbo/bastionsql/internal/engine/guardrails"
 )
 
 func testQueryConfig() *contract.QueryConfig {

@@ -8,10 +8,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/bastionsql/bastionsql/internal/governance"
-	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
-	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/store/audit"
+	"github.com/andylaijianbo/bastionsql/internal/governance"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store/audit"
 )
 
 // scimRoleEvalCtx caches valid roles, group-to-role config, and batch-loaded

@@ -14,7 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/text"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )

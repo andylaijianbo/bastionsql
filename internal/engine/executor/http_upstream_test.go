@@ -9,10 +9,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
-	"github.com/bastionsql/bastionsql/internal/engine/datasource"
-	"github.com/bastionsql/bastionsql/internal/engine/executor"
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
+	"github.com/andylaijianbo/bastionsql/internal/engine/datasource"
+	"github.com/andylaijianbo/bastionsql/internal/engine/executor"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
 )
 
 func TestHTTPUpstreamWritePreview(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/hash"
 )
 
 const respCacheShards = 16

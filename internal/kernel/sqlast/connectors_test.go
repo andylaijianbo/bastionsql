@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/sqlast"
 )
 
 func TestConnectorDialectNormalization(t *testing.T) {

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/authn"
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/authn"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 // TestTokenPrefixesUseAuthnConstants keeps credential and ticket prefixes in

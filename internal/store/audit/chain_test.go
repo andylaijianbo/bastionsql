@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/store/audit"
+	"github.com/andylaijianbo/bastionsql/internal/store/audit"
 )
 
 func TestAuditChainVerifyAndTamperDetection(t *testing.T) {

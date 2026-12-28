@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/bastionsql/bastionsql/internal/app"
+	"github.com/andylaijianbo/bastionsql/internal/app"
 	"github.com/spf13/cobra"
 )
 

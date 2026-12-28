@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Breaking (Go importers): the module path is now
+  `github.com/andylaijianbo/bastionsql`, matching the repository, so
+  `go install github.com/andylaijianbo/bastionsql/cmd/bastionsql@latest` and Go
+  Report Card resolve. The Helm chart's default image is
+  `ghcr.io/andylaijianbo/bastionsql`.
 - Security: the read-only SQL analyzer for SQL Server, Oracle and Trino now
   rejects linked-server four-part names, `sys` at any qualifier position, the
   `TABLOCK`/`SERIALIZABLE`/`REPEATABLEREAD` hints, Oracle `@dblink` and

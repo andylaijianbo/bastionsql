@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/store/audit"
-	"github.com/bastionsql/bastionsql/internal/store/crypto"
-	"github.com/bastionsql/bastionsql/internal/store/migrations"
-	"github.com/bastionsql/bastionsql/internal/store/postgres"
+	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store/audit"
+	"github.com/andylaijianbo/bastionsql/internal/store/crypto"
+	"github.com/andylaijianbo/bastionsql/internal/store/migrations"
+	"github.com/andylaijianbo/bastionsql/internal/store/postgres"
 )
 
 func randomSchema(prefix string) string {

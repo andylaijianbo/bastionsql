@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/config"
-	"github.com/bastionsql/bastionsql/internal/store/crypto"
+	"github.com/andylaijianbo/bastionsql/internal/config"
+	"github.com/andylaijianbo/bastionsql/internal/store/crypto"
 )
 
 func TestPrepareKeysResolvesVaultAndDerivesSubkeys(t *testing.T) {

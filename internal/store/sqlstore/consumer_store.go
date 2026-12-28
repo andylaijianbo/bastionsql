@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 func (s *Store) UpsertConsumer(ctx context.Context, c store.ConsumerRecord) error {

@@ -4,12 +4,12 @@ import (
 	"context"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/config"
-	"github.com/bastionsql/bastionsql/internal/kernel/authn"
-	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
-	"github.com/bastionsql/bastionsql/internal/store/crypto"
-	"github.com/bastionsql/bastionsql/internal/store/migrations"
-	"github.com/bastionsql/bastionsql/internal/store/sqlite"
+	"github.com/andylaijianbo/bastionsql/internal/config"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/authn"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/internal/store/crypto"
+	"github.com/andylaijianbo/bastionsql/internal/store/migrations"
+	"github.com/andylaijianbo/bastionsql/internal/store/sqlite"
 )
 
 func newBootstrapTestStore(t *testing.T, name string) *sqlite.Store {

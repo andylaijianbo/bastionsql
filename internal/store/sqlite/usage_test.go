@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 func TestConsumerUsageAggregatesTraffic(t *testing.T) {

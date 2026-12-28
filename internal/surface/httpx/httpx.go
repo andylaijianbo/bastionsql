@@ -11,9 +11,9 @@ import (
 	"strings"
 	"sync"
 
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/text"
-	"github.com/bastionsql/bastionsql/internal/observability"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
+	"github.com/andylaijianbo/bastionsql/internal/observability"
 )
 
 const DefaultMaxJSONBytes int64 = 2 * 1024 * 1024

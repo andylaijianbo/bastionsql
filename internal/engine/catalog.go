@@ -9,10 +9,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
-	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
-	"github.com/bastionsql/bastionsql/internal/kernel/environment"
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
+	"github.com/andylaijianbo/bastionsql/internal/engine/guardrails"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/environment"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 const (

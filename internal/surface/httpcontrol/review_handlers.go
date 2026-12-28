@@ -5,10 +5,10 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/bastionsql/bastionsql/internal/governance"
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/surface/httpx"
+	"github.com/andylaijianbo/bastionsql/internal/governance"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
 )
 

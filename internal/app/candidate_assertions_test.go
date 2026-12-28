@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/config"
-	"github.com/bastionsql/bastionsql/internal/contract"
-	"github.com/bastionsql/bastionsql/internal/governance"
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/config"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
+	"github.com/andylaijianbo/bastionsql/internal/governance"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
 )
 
 func TestCandidateBusinessAssertions(t *testing.T) {

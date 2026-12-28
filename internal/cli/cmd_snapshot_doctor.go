@@ -10,7 +10,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/text"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
 	"github.com/spf13/cobra"
 )
 

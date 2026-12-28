@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
 )
 
 // NormalizeDialect canonicalizes SQL dialect names to the parser family used

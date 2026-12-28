@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
-	"github.com/bastionsql/bastionsql/internal/engine/pythonsandbox"
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
+	"github.com/andylaijianbo/bastionsql/internal/engine/pythonsandbox"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
 )
 
 // PythonRunner is implemented by pythonsandbox.Runner and by test doubles.

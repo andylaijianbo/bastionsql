@@ -1,5 +1,5 @@
 image:
-  repository: ghcr.io/bastionsql/bastionsql
+  repository: ghcr.io/andylaijianbo/bastionsql
   tag: "1.0.0"
   pullPolicy: IfNotPresent
 

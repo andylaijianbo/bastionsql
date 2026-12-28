@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
-	"github.com/bastionsql/bastionsql/internal/kernel/params"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/params"
 )
 
 func TestCapabilityIRAndConsumerScopedOpenAPI31(t *testing.T) {

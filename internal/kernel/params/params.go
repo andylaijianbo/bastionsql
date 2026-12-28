@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
 )
 
 const MaxPatternLength = 256

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 func TestWebhookFormatForURL(t *testing.T) {

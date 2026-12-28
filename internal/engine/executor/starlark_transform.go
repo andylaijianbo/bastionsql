@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
-	"github.com/bastionsql/bastionsql/internal/engine/starlarktransform"
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
+	"github.com/andylaijianbo/bastionsql/internal/engine/starlarktransform"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
 )
 
 // StarlarkRunner is implemented by starlarktransform.Runner and by test doubles.

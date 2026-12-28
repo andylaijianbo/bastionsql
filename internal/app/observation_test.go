@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/app"
-	"github.com/bastionsql/bastionsql/internal/config"
-	"github.com/bastionsql/bastionsql/internal/demo"
-	"github.com/bastionsql/bastionsql/internal/engine"
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/app"
+	"github.com/andylaijianbo/bastionsql/internal/config"
+	"github.com/andylaijianbo/bastionsql/internal/demo"
+	"github.com/andylaijianbo/bastionsql/internal/engine"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 type intermittentInvocationStore struct {

@@ -16,8 +16,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/environment"
-	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/environment"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
 	"gopkg.in/yaml.v3"
 )
 

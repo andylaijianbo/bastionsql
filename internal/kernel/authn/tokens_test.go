@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/hash"
 )
 
 func TestMintedTokens(t *testing.T) {

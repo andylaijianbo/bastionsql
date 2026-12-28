@@ -7,7 +7,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/bastionsql/bastionsql/internal/surface/webui"
+	"github.com/andylaijianbo/bastionsql/internal/surface/webui"
 )
 
 func TestWebUIHandlerRoutingAnd404(t *testing.T) {

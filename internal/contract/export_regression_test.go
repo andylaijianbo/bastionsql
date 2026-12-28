@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/params"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/params"
 )
 
 func TestBuildPostmanCollectionPlacesPostBodyParamsInBody(t *testing.T) {
