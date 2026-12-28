@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
-	"github.com/bastionsql/bastionsql/internal/engine/datasource"
-	"github.com/bastionsql/bastionsql/internal/kernel/environment"
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
+	"github.com/andylaijianbo/bastionsql/internal/engine/datasource"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/environment"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/sqlast"
 )
 
 type ExecutionContext struct {

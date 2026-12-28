@@ -6,9 +6,9 @@ import (
 	"net"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/app"
-	"github.com/bastionsql/bastionsql/internal/config"
-	"github.com/bastionsql/bastionsql/internal/demo"
+	"github.com/andylaijianbo/bastionsql/internal/app"
+	"github.com/andylaijianbo/bastionsql/internal/config"
+	"github.com/andylaijianbo/bastionsql/internal/demo"
 	"github.com/spf13/cobra"
 )
 

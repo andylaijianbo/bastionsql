@@ -3,7 +3,7 @@ package httpcontrol
 import (
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/engine/datasource"
+	"github.com/andylaijianbo/bastionsql/internal/engine/datasource"
 )
 
 func TestWebhookOriginDropsSecretsFromAuditText(t *testing.T) {

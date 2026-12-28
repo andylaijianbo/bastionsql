@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/params"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/params"
 )
 
 func exportBasePath(c EffectiveContract) string {

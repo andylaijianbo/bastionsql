@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 type AcceptanceChannelRunner interface {

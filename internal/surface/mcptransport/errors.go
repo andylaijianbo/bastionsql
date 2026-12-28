@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"net/http"
 
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/observability"
-	"github.com/bastionsql/bastionsql/internal/surface/httpx"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/observability"
+	"github.com/andylaijianbo/bastionsql/internal/surface/httpx"
 )
 
 // JSON-RPC error codes used by MapError. /mcp and /mcp-author share this one

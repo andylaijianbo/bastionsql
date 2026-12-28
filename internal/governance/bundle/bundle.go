@@ -9,15 +9,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
-	"github.com/bastionsql/bastionsql/internal/governance"
-	"github.com/bastionsql/bastionsql/internal/kernel/allowlist"
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/hash"
-	"github.com/bastionsql/bastionsql/internal/kernel/ids"
-	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
-	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/store/audit"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
+	"github.com/andylaijianbo/bastionsql/internal/governance"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/allowlist"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/hash"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/ids"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store/audit"
 )
 
 var roleSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,62}$`)

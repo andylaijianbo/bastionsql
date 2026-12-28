@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 func (s *Store) UpsertAccount(ctx context.Context, acc store.AccountRecord) error {

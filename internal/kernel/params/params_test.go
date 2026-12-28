@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/params"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/params"
 )
 
 func TestValidateDefinitionsAndCoerce(t *testing.T) {

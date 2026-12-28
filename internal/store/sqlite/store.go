@@ -11,10 +11,10 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/store/crypto"
-	"github.com/bastionsql/bastionsql/internal/store/sqldialect"
-	"github.com/bastionsql/bastionsql/internal/store/sqlstore"
+	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store/crypto"
+	"github.com/andylaijianbo/bastionsql/internal/store/sqldialect"
+	"github.com/andylaijianbo/bastionsql/internal/store/sqlstore"
 	_ "modernc.org/sqlite"
 )
 

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 // ConsumerUsage aggregates invocation traffic per consumer for a reporting

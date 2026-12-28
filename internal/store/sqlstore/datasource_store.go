@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/environment"
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/environment"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 func (s *Store) UpsertDatasource(ctx context.Context, rec store.DatasourceRecord, conn store.DatasourceConnection) error {

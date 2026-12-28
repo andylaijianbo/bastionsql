@@ -3,7 +3,7 @@ package params_test
 import (
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/params"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/params"
 )
 
 func BenchmarkCoerceAndValidateRegex(b *testing.B) {

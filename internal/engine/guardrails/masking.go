@@ -7,8 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
 )
 
 type maskKind uint8

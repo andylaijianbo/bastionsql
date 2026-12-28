@@ -11,7 +11,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
 )
 
 type timeoutError struct{}

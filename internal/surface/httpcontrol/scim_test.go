@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/engine"
-	"github.com/bastionsql/bastionsql/internal/kernel/authn"
-	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
-	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/store/sqlite"
+	"github.com/andylaijianbo/bastionsql/internal/engine"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/authn"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store/sqlite"
 	"github.com/go-chi/chi/v5"
 )
 

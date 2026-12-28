@@ -4,9 +4,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	configassets "github.com/bastionsql/bastionsql/config"
-	adrassets "github.com/bastionsql/bastionsql/docs/adr"
-	"github.com/bastionsql/bastionsql/internal/governance/policy"
+	configassets "github.com/andylaijianbo/bastionsql/config"
+	adrassets "github.com/andylaijianbo/bastionsql/docs/adr"
+	"github.com/andylaijianbo/bastionsql/internal/governance/policy"
 )
 
 func TestEmbeddedPolicyLoadsWithADR0031(t *testing.T) {

@@ -3,7 +3,7 @@ package hash_test
 import (
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/hash"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/hash"
 )
 
 func BenchmarkCanonicalJSON(b *testing.B) {

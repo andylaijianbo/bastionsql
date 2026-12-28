@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 func TestOAuthClientsCapEvictionAndExpiry(t *testing.T) {

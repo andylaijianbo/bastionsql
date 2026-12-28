@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/store/migrations"
-	"github.com/bastionsql/bastionsql/internal/store/sqldialect"
-	"github.com/bastionsql/bastionsql/internal/store/sqlite"
-	"github.com/bastionsql/bastionsql/internal/store/sqlstore"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/store/migrations"
+	"github.com/andylaijianbo/bastionsql/internal/store/sqldialect"
+	"github.com/andylaijianbo/bastionsql/internal/store/sqlite"
+	"github.com/andylaijianbo/bastionsql/internal/store/sqlstore"
 )
 
 func TestSQLiteIdempotencyStateMachine(t *testing.T) {

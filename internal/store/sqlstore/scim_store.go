@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
-	"github.com/bastionsql/bastionsql/internal/store"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 func (s *Store) GetAccountByExternalID(ctx context.Context, externalID string) (*store.AccountRecord, error) {

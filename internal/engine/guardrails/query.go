@@ -5,11 +5,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/params"
-	"github.com/bastionsql/bastionsql/internal/kernel/sqlast"
-	"github.com/bastionsql/bastionsql/internal/kernel/text"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/params"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/sqlast"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
 )
 
 var sqlFilterOpMap = map[string]string{

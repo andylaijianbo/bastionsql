@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
 )
 
 // TestNoRawPermissionLiterals requires production code to reference

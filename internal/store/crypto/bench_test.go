@@ -3,7 +3,7 @@ package crypto_test
 import (
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/store/crypto"
+	"github.com/andylaijianbo/bastionsql/internal/store/crypto"
 )
 
 func BenchmarkKeyRingEncryptDecrypt(b *testing.B) {

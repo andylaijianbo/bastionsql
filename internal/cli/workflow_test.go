@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
 )
 
 func TestDiffIncludesLifecycleAndExecutorChanges(t *testing.T) {

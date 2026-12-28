@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/contract"
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/contract"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 func TestResponseCacheLowOverrideDoesNotEvictOtherAPIs(t *testing.T) {

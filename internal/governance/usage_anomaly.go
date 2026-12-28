@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 // UsageAnomaly is one rule hit on a consumer's traffic compared with the

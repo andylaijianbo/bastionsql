@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/bastionsql/bastionsql/internal/surface/httpx"
+	"github.com/andylaijianbo/bastionsql/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
 )
 

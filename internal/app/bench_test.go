@@ -10,13 +10,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bastionsql/bastionsql/internal/app"
-	bconfig "github.com/bastionsql/bastionsql/internal/config"
-	"github.com/bastionsql/bastionsql/internal/demo"
-	"github.com/bastionsql/bastionsql/internal/engine/guardrails"
-	"github.com/bastionsql/bastionsql/internal/engine/ratelimit"
-	"github.com/bastionsql/bastionsql/internal/store"
-	"github.com/bastionsql/bastionsql/internal/store/audit"
+	"github.com/andylaijianbo/bastionsql/internal/app"
+	bconfig "github.com/andylaijianbo/bastionsql/internal/config"
+	"github.com/andylaijianbo/bastionsql/internal/demo"
+	"github.com/andylaijianbo/bastionsql/internal/engine/guardrails"
+	"github.com/andylaijianbo/bastionsql/internal/engine/ratelimit"
+	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/store/audit"
 )
 
 func setupBenchApp(b *testing.B) (*app.App, func()) {

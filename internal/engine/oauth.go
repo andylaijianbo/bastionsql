@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bastionsql/bastionsql/internal/kernel/allowlist"
-	"github.com/bastionsql/bastionsql/internal/kernel/authn"
-	berr "github.com/bastionsql/bastionsql/internal/kernel/errors"
-	"github.com/bastionsql/bastionsql/internal/kernel/ids"
-	"github.com/bastionsql/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/allowlist"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/authn"
+	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/internal/kernel/ids"
+	"github.com/andylaijianbo/bastionsql/internal/store"
 )
 
 // OAuthGrant is the signed payload carried by a short-lived OAuth access
