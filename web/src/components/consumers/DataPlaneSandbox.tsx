@@ -123,12 +123,13 @@ function InvocationForm({ release, dataPlaneBase, token, obo, application }: {
       const result = record(envelope.result);
       const tool = channel === "mcp";
       const error = record(envelope.error);
-      const remediation = record(result.remediation);
+      // MCP tool failures carry the structured BASTION_* error in structuredContent.error.
+      const remediation = record(record(result.structuredContent).error);
       const validResponse = tool ? !!envelope.result && envelope.jsonrpc === "2.0" : parsed !== undefined || method === "HEAD" || response.status === 204;
       const ok = response.ok && validResponse && !envelope.error && !(tool && result.isError);
       const payload = tool ? record(result.structuredContent) : envelope;
       const meta = record(payload.meta);
-      const trace = result.traceId || error.traceId || meta.traceId || traceIdFromResponse(response);
+      const trace = remediation.traceId || error.traceId || meta.traceId || traceIdFromResponse(response);
       const errorCode = remediation.code || error.code;
       const hint = errorCode === "BASTION_OBO_REQUIRED" ? t("sandbox.oboHint")
         : remediation.remediationHint || error.remediationHint || error.message || (!validResponse ? t("sandbox.invalidResponse") : undefined);
