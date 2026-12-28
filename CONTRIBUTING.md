@@ -43,7 +43,7 @@ database, then sign in with the one-time bootstrap administrator.
 
 ## 3. Coding & Security Conventions
 
-- **Zero External CGO Dependencies**: Keep `CGO_ENABLED=0` building cleanly with binary size `<= 48 MB` and `go.mod` / `go.sum` strictly minimal.
+- **Zero External CGO Dependencies**: Keep `CGO_ENABLED=0` building cleanly. The stripped `linux/amd64` binary is about 67 MiB and CI fails above 72 MiB (`.github/workflows/ci.yml`); keep `go.mod` / `go.sum` strictly minimal.
 - **Plane & Credential Separation**: Never allow consumer credentials (`bsql_c_*`) on Control Plane endpoints, and never expose `approve`, `activate`, or `rollback` on `/mcp-author`.
 - **Fail-Closed Auth & SSRF**: New control-plane routes must declare explicit RBAC permissions; all outbound connections (datasources, HTTP upstreams, webhooks, OIDC JWKS) must dial through `NetGuard`.
 - **Bilingual Frontend Parity (`web/src/`)**: Keep EN translations free of CJK characters, avoid middle-dot (`·`) separators, ensure zero sourcemaps in `web/dist`, and keep initial entry JS chunk `< 300 kB`.

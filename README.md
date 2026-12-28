@@ -113,7 +113,7 @@ curl -s "http://127.0.0.1:4174/svc/commerce/orders?env=prod&status=paid" \
 
 ## Core Capabilities
 
-- **True Single Binary (`~65 MB`)**: Zero-CGO binary embedding React 19 UI (zero sourcemaps), SQL migrations, `config/approval-policy.yaml`, and ADR-0031 via `//go:embed`.
+- **True Single Binary (`~67 MiB`, CI limit 72 MiB)**: Zero-CGO binary embedding React 19 UI (zero sourcemaps), SQL migrations, `config/approval-policy.yaml`, and ADR-0031 via `//go:embed`.
 - **SQL AST Firewall**: `:param` lexical scanner + bounded `wasilibs/go-pgquery` WASM pool + `tidb/pkg/parser` MySQL parser + ClickHouse grammar parser + 1024-entry LRU cache. Rejects multi-statements, locking clauses (`FOR UPDATE`), `SELECT ... INTO`, data-modifying CTEs, and side-effect functions (`pg_sleep`, `LOAD_FILE`). ClickHouse consumer SQL also rejects the `system` database, table functions (except bounded `numbers`/`zeros`/`ones`), `SETTINGS`, and `FORMAT`; Trino rejects `system.*` tables. Writes are supported for PostgreSQL, MySQL/MariaDB/TiDB, and SQLite; StarRocks, Doris, ClickHouse, and Trino are read-only.
 - **Dual-Plane Credential Isolation**:
   - Control Plane (`/api/v1/*`, `/mcp-author`) accepts human sessions + CSRF or `bsql_a_*` tokens, strictly rejecting `bsql_c_*`.
@@ -135,7 +135,7 @@ curl -s "http://127.0.0.1:4174/svc/commerce/orders?env=prod&status=paid" \
 | **SQL-to-API + MCP Dual Plane** | Single `CapabilityIR` compiles HTTP + OpenAPI 3.1 + MCP | HTTP proxying only | GraphQL / REST only | Raw SQL execution |
 | **SQL AST Firewall (Zero CGO)** | Built-in PG WASM + MySQL parser (`~235 ns` cached) | N/A | Schema introspection only | Often unguarded LLM SQL |
 | **SoD & Human Approval Policy** | Native ADR-0031 risk engine + edit locks + access queue | External CI/CD plugins | None / external | None |
-| **Footprint** | Single static binary (`~65 MB`), embedded SQLite | LuaJIT/Nginx + etcd/PG + plugins | Haskell/Rust + PG required | Node/Python runtime |
+| **Footprint** | Single static binary (`~67 MiB`), embedded SQLite | LuaJIT/Nginx + etcd/PG + plugins | Haskell/Rust + PG required | Node/Python runtime |
 
 **Deliberate Trade-Offs (What BastionSQL Excludes on Purpose):**
 - **No arbitrary L4/L7 proxy routing or WAF plugin runtime**: BastionSQL focuses strictly on governed database capabilities, parameterized HTTP upstreams, and AI agent MCP tools; put Envoy/Nginx in front for edge WAF/SSL termination if desired.
@@ -167,6 +167,7 @@ bastionsql review ls|acceptance|impact|approve|reject|activate|approve-access|re
 bastionsql discover [--env prod]
 bastionsql describe <api-id>
 bastionsql call <api-id>
+bastionsql mcp-stdio [--env prod] [--author]
 bastionsql trace get <trace-id>
 bastionsql user ls|create|enable|disable
 bastionsql user token ls|issue|revoke
@@ -218,6 +219,8 @@ Observed on Windows/amd64 (`Intel Core i5-6300HQ`, 4 cores, `CGO_ENABLED=0 go te
 - **Helm Chart**: [deploy/helm/bastionsql/](./deploy/helm/bastionsql/Chart.yaml)
 - **MCP & OBO Guide**: [docs/guides/mcp-and-obo-integration.md](./docs/guides/mcp-and-obo-integration.md)
 - **Error Code Reference (RFC 9457)**: [docs/errors.md](./docs/errors.md)
+- **Agent index**: [llms.txt](./llms.txt); a running instance also serves `/llms.txt` for its own endpoints
+- **Governance, versioning & roadmap**: [GOVERNANCE.md](./GOVERNANCE.md), [MAINTAINERS.md](./MAINTAINERS.md), [ROADMAP.md](./ROADMAP.md)
 - **Enterprise Integration Guide**: [docs/guides/enterprise-integration.md](./docs/guides/enterprise-integration.md) (OIDC, MCP OAuth 2.1, query filters, notifications, Vault/KMS, quotas, usage, SDKs)
 - **Consumer SDKs**: [sdk/README.md](./sdk/README.md)
 

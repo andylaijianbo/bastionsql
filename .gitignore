@@ -39,3 +39,6 @@ Thumbs.db
 
 # Go build backups on Windows
 *.exe~
+
+# Agent tooling lockfiles
+skills-lock.json

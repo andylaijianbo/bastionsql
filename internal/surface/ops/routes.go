@@ -71,7 +71,7 @@ func classifyPlane(path string) int {
 		return 1
 	case path == "/mcp" || strings.HasPrefix(path, "/mcp/"):
 		return 2
-	case path == "/healthz" || path == "/readyz" || path == "/metrics":
+	case path == "/healthz" || path == "/readyz" || path == "/metrics" || path == "/llms.txt":
 		return 3
 	case strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/auth/") || strings.HasPrefix(path, "/mcp-author") || strings.HasPrefix(path, "/scim") || strings.HasPrefix(path, "/oauth") || strings.HasPrefix(path, "/.well-known"):
 		return 0
@@ -157,6 +157,11 @@ func Mount(r chi.Router, info ReadinessInfo, metrics ...*Metrics) {
 			"store":  info.Store,
 		})
 	})
+	r.Get("/llms.txt", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		_, _ = w.Write([]byte(llmsTxt(text.FirstNonEmpty(info.Role, "all"))))
+	})
 	r.Get("/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -228,4 +233,32 @@ func Mount(r chi.Router, info ReadinessInfo, metrics ...*Metrics) {
 		fmt.Fprintf(&b, "# TYPE bastionsql_process_heap_alloc_bytes gauge\nbastionsql_process_heap_alloc_bytes %d\n", heapBytes)
 		_, _ = w.Write([]byte(b.String()))
 	})
+}
+
+// llmsTxt is the /llms.txt index (https://llmstxt.org) for this instance. It
+// lists only the entry points this role serves and never catalog contents,
+// which require a credential.
+func llmsTxt(role string) string {
+	data := role == "all" || role == "data"
+	control := role == "all" || role == "control"
+	var b strings.Builder
+	b.WriteString("# BastionSQL\n\n> Governed SQL-to-API and MCP gateway. Reviewed SQL capabilities are exposed as versioned HTTP APIs and MCP tools with field masking, row-level on-behalf-of isolation, write approval, idempotency and a tamper-evident audit chain. Every call needs a bearer credential; discovery returns only what that credential is granted.\n\n")
+	if data {
+		b.WriteString("## Consume governed APIs\n\n")
+		b.WriteString("- [Consumer MCP endpoint](/mcp): Streamable HTTP, stateless. Tools bastion_discover_apis, bastion_describe_api, bastion_invoke_api; add ?mode=direct for one tool per API and ?env=<environment> to pick an environment. Send Accept: application/json, text/event-stream.\n")
+		b.WriteString("- [OpenAPI 3.1 of granted APIs](/svc/_openapi): generated per credential.\n")
+		b.WriteString("- [Catalog of granted APIs](/svc/_catalog)\n")
+		b.WriteString("- [OAuth protected resource metadata](/.well-known/oauth-protected-resource/mcp): RFC 9728; points at the authorization server for MCP clients.\n\n")
+	}
+	if control {
+		b.WriteString("## Author and govern APIs\n\n")
+		b.WriteString("- [Authoring MCP endpoint](/mcp-author): six tools to list datasources, introspect schemas, save drafts, debug, propose candidates and run acceptance. It never approves or activates; a human reviewer does.\n")
+		b.WriteString("- [OAuth authorization server metadata](/.well-known/oauth-authorization-server): RFC 8414.\n\n")
+	}
+	b.WriteString("## Reference\n\n")
+	b.WriteString("- [Error codes](https://github.com/andylaijianbo/bastionsql/blob/main/docs/errors.md): RFC 9457 problem details; branch on code, honour retryable and Retry-After.\n")
+	b.WriteString("- [MCP and on-behalf-of guide](https://github.com/andylaijianbo/bastionsql/blob/main/docs/guides/mcp-and-obo-integration.md)\n")
+	b.WriteString("- [Control Plane OpenAPI](https://github.com/andylaijianbo/bastionsql/blob/main/api/openapi/control-v1.yaml)\n")
+	b.WriteString("- [Source and docs](https://github.com/andylaijianbo/bastionsql)\n")
+	return b.String()
 }

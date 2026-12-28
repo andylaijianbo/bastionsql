@@ -43,6 +43,7 @@ func NewRootCmd(assets app.Assets) *cobra.Command {
 	)
 	addPlatformCmds(root, &opts, assets)
 	addConsumerCommands(root, &opts)
+	addMCPStdioCommand(root, &opts)
 
 	return root
 }

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `bastionsql mcp-stdio` bridges MCP clients that only launch local stdio
+  servers to a remote `/mcp` (or `/mcp-author` with `--author`), including
+  OAuth and delegated-user tokens.
+- Every instance serves `/llms.txt` listing the entry points of its role;
+  the repository has a matching `llms.txt`.
+- Project governance: [GOVERNANCE.md](GOVERNANCE.md) (decisions, SemVer
+  scope, deprecation policy and the current deprecations),
+  [MAINTAINERS.md](MAINTAINERS.md) and [ROADMAP.md](ROADMAP.md).
+- Docs: SQL Server, Oracle and Trino are documented as using a hand-written
+  analyzer, with a per-dialect table of runtime read-only guards and the
+  read-only datasource account requirement; binary size figures match the
+  real build (about 67 MiB, CI limit 72 MiB).
+- Removed internal review drafts (`docs/review/`), the agent tool lockfile
+  and the unused `apis/` sample directory from the repository.
 - Releases: archives ship with per-archive SPDX SBOMs and SLSA build
   provenance (`gh attestation verify`); `main.date` is the commit date so
   rebuilds of a tag are byte-identical; reachable vulnerabilities

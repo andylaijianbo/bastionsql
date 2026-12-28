@@ -1,9 +1,0 @@
-- name: sku
-  type: TEXT
-  permission: Allowed
-- name: qty
-  type: INTEGER
-  permission: Allowed
-- name: updated_at
-  type: TIMESTAMP
-  permission: Allowed
