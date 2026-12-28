@@ -793,6 +793,9 @@ func TestOAuthScopeNarrowingAndRedirectValidation(t *testing.T) {
 	if scopes, ok := narrowScopes("api:orders:prod", allowed); !ok || len(scopes) != 1 {
 		t.Fatalf("narrowed scopes = %v ok=%v", scopes, ok)
 	}
+	if scopes, ok := narrowScopes("api:*", allowed); !ok || len(scopes) != len(allowed) {
+		t.Fatalf("narrowScopes(api:*) = (%v, %v), want all granted scopes", scopes, ok)
+	}
 	if _, ok := narrowScopes("api:payments:prod", allowed); ok {
 		t.Fatal("expected unknown scope to be rejected")
 	}

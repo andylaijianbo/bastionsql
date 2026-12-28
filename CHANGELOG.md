@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Security: the read-only SQL analyzer for SQL Server, Oracle and Trino now
+  rejects linked-server four-part names, `sys` at any qualifier position, the
+  `TABLOCK`/`SERIALIZABLE`/`REPEATABLEREAD` hints, Oracle `@dblink` and
+  `V_$`/`GV_$`/`X$`/`CDB_` views, Trino pass-through table functions
+  (`system.query`, `query`, `raw_query`) and `catalog.system.*` relations.
+- Security: OAuth tokens bound to an RFC 8707 resource are now only accepted by
+  the resource server they were issued for (request origin, its `/mcp`
+  resource, or `BASTION_DATA_PLANE_URL`). Tokens issued without a resource keep
+  working. The authorization server accepts the Data Plane URL as a `resource`
+  in split-plane deployments, and the advertised `api:*` scope now expands to
+  the consumer's current grants instead of being rejected.
+- Security: sql-write `Idempotency-Key`s are scoped to the calling consumer and
+  OBO account, so callers that pick the same key no longer replay each other's
+  results; write audit events record that caller instead of the instance lease
+  owner. Keys still in flight across an upgrade are not matched by the new
+  namespace; retries of those writes execute once more.
+- SDKs (TypeScript, Python): `getOpenAPI`/`get_openapi` read `/svc/_openapi`,
+  errors read the server's flat `retryable`/`action`/`remediationHint` fields,
+  a 202 `BASTION_WRITE_APPROVAL_REQUIRED` raises instead of returning empty
+  data, retries use jittered backoff on 429/502/503/504 or server-flagged
+  errors, and non-GET requests are retried only with an `Idempotency-Key`.
 - Dependencies are refreshed: i18next 27 with react-i18next 18, lucide-react
   1.x, libopenapi 0.46, jsdom 31.3, Playwright 1.66 and the GitHub Actions
   toolchain at v7. Dependabot now groups minor and patch updates per ecosystem

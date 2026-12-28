@@ -40,7 +40,7 @@ func (h *Handler) Mount(r chi.Router) {
 // Discovery and OpenAPI must project current grants on every request.
 // Routes and bindings are cached independently of the request origin.
 func (h *Handler) discover(r *http.Request, env string) (string, []contract.EffectiveContract, []string, error) {
-	cons, scopes, err := h.execSvc.AuthorizeConsumerWithScopes(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy))
+	cons, scopes, err := h.execSvc.AuthorizeConsumerForResource(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy), httpx.ResourceAudiences(r, h.trustProxy, h.serverURL))
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -101,7 +101,7 @@ func (h *Handler) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 	token, subPath := httpx.ExtractBearerToken(r), text.FirstNonEmpty(strings.TrimPrefix(r.URL.Path, "/svc"), "/")
 	clientIP := httpx.ExtractClientIP(r, h.trustProxy)
-	cons, scopes, err := h.execSvc.AuthorizeConsumerWithScopes(r.Context(), token, clientIP)
+	cons, scopes, err := h.execSvc.AuthorizeConsumerForResource(r.Context(), token, clientIP, httpx.ResourceAudiences(r, h.trustProxy, h.serverURL))
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return

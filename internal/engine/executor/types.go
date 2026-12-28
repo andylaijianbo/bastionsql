@@ -18,6 +18,19 @@ type ExecutionContext struct {
 	Params                                                                                                map[string]any
 	TimeoutMs, MaxRows                                                                                    int
 	Definition                                                                                            *contract.APIDefinition
+	// ConsumerID and ActorID identify the caller (API consumer and, for
+	// on-behalf-of calls, the end-user account). Write idempotency keys and
+	// audit events are scoped to them.
+	ConsumerID, ActorID string
+}
+
+// CallerPrincipal is the identity a write is attributed to: the consumer,
+// qualified by the OBO account when present. Empty for internal callers.
+func (c ExecutionContext) CallerPrincipal() string {
+	if c.ActorID == "" {
+		return c.ConsumerID
+	}
+	return c.ConsumerID + "/" + c.ActorID
 }
 
 type ExecutionOutcome struct {

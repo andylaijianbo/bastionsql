@@ -125,12 +125,37 @@ func normalizeOAuthAudience(raw string) string {
 	return strings.TrimRight(strings.TrimSpace(raw), "/")
 }
 
+// audienceAccepted reports whether a token audience is acceptable at this
+// resource server. Tokens minted without an RFC 8707 resource carry no
+// audience and remain valid everywhere for backward compatibility; a token
+// bound to a resource is only accepted where that resource is served. A nil
+// accepted list skips the check (internal callers with no request context).
+func audienceAccepted(aud string, accepted []string) bool {
+	aud = normalizeOAuthAudience(aud)
+	if aud == "" || accepted == nil {
+		return true
+	}
+	for _, a := range accepted {
+		if strings.EqualFold(normalizeOAuthAudience(a), aud) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *ExecutionService) AuthenticateConsumerWithScopes(ctx context.Context, raw string) (*store.ConsumerRecord, []string, error) {
+	return s.authenticateConsumer(ctx, raw, nil)
+}
+
+func (s *ExecutionService) authenticateConsumer(ctx context.Context, raw string, audiences []string) (*store.ConsumerRecord, []string, error) {
 	tok := strings.TrimSpace(raw)
 	if authn.IsOAuthToken(tok) {
 		grant, err := s.VerifyOAuthToken(tok)
 		if err != nil {
 			return nil, nil, err
+		}
+		if !audienceAccepted(grant.Audience, audiences) {
+			return nil, nil, berr.New(berr.CodeUnauthenticated, "OAuth token audience does not match this resource server")
 		}
 		cons, err := s.catalog.getConsumerByIDCached(ctx, grant.ConsumerID)
 		if err != nil {
@@ -155,7 +180,14 @@ func (s *ExecutionService) AuthenticateConsumerWithScopes(ctx context.Context, r
 }
 
 func (s *ExecutionService) AuthorizeConsumerWithScopes(ctx context.Context, raw, clientIP string) (*store.ConsumerRecord, []string, error) {
-	cons, scopes, err := s.AuthenticateConsumerWithScopes(ctx, raw)
+	return s.AuthorizeConsumerForResource(ctx, raw, clientIP, nil)
+}
+
+// AuthorizeConsumerForResource authenticates a consumer credential, enforces
+// the RFC 8707 audience of OAuth tokens against the resource identifiers this
+// server answers to, and checks the consumer's IP allowlist.
+func (s *ExecutionService) AuthorizeConsumerForResource(ctx context.Context, raw, clientIP string, audiences []string) (*store.ConsumerRecord, []string, error) {
+	cons, scopes, err := s.authenticateConsumer(ctx, raw, audiences)
 	if err != nil {
 		return nil, nil, err
 	}

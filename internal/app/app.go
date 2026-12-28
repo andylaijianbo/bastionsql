@@ -228,6 +228,7 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		_ = a.Close()
 		return nil, err
 	}
+	mcpHandler.SetPublicURL(cfg.DataPlaneURL)
 	httpHandler := httpconsumer.NewHandler(execSvc, dpBaseURL)
 	httpHandler.SetTrustProxy(cfg.TrustProxy)
 	govSvc.SetAcceptanceRunner(&inProcessAcceptanceRunner{execSvc: execSvc, mcpConsumer: mcpHandler})
