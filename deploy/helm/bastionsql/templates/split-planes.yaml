@@ -28,78 +28,11 @@ spec:
           ports:
             - name: http
               containerPort: 4174
+          {{- include "bastionsql.envFrom" . | nindent 10 }}
           env:
-            - name: BASTION_STORE_DIALECT
-              value: {{ .Values.env.storeDialect | quote }}
-            - name: BASTION_ALLOW_PRIVATE_IP
-              value: {{ .Values.env.allowPrivateIp | quote }}
-            - name: BASTION_TRUST_PROXY
-              value: {{ .Values.env.trustProxy | quote }}
-            {{- if .Values.env.allowedHosts }}
-            - name: BASTION_ALLOWED_HOSTS
-              value: {{ .Values.env.allowedHosts | quote }}
-            {{- end }}
-            - name: BASTION_INVOCATION_RETENTION_DAYS
-              value: {{ .Values.env.invocationRetentionDays | default "90" | quote }}
-            {{- if .Values.env.auditCheckpointFile }}
-            - name: BASTION_AUDIT_CHECKPOINT_FILE
-              value: {{ .Values.env.auditCheckpointFile | quote }}
-            {{- end }}
-            {{- if .Values.env.auditCheckpointUrl }}
-            - name: BASTION_AUDIT_CHECKPOINT_URL
-              value: {{ .Values.env.auditCheckpointUrl | quote }}
-            {{- end }}
-            {{- if .Values.env.auditCheckpointTokenSecretKey }}
-            - name: BASTION_AUDIT_CHECKPOINT_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.env.existingSecret }}
-                  key: {{ .Values.env.auditCheckpointTokenSecretKey }}
-            {{- else if .Values.env.auditCheckpointToken }}
-            - name: BASTION_AUDIT_CHECKPOINT_TOKEN
-              value: {{ .Values.env.auditCheckpointToken | quote }}
-            {{- end }}
-            {{- if .Values.env.redisSecretKey }}
-            - name: BASTION_REDIS_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.env.existingSecret }}
-                  key: {{ .Values.env.redisSecretKey }}
-            {{- else if .Values.env.redisUrl }}
-            - name: BASTION_REDIS_URL
-              value: {{ .Values.env.redisUrl | quote }}
-            {{- end }}
-            {{- if eq (toString .Values.env.pythonTransformEnabled) "true" }}
-            - name: BASTION_PYTHON_TRANSFORM_ENABLED
-              value: "true"
-            {{- end }}
-            {{- if .Values.env.pythonBin }}
-            - name: BASTION_PYTHON_BIN
-              value: {{ .Values.env.pythonBin | quote }}
-            {{- end }}
             - name: BASTION_DATA_PLANE_URL
               value: {{ .Values.env.dataPlaneUrl | quote }}
-            - name: BASTION_PG_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.env.existingSecret }}
-                  key: pg-url
-            - name: BASTION_MASTER_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.env.existingSecret }}
-                  key: master-key
-            - name: BASTION_AUDIT_HMAC_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.env.existingSecret }}
-                  key: audit-hmac-key
-            {{- if .Values.tls.enabled }}
-            - name: BASTION_TLS_CERT_FILE
-              value: {{ printf "%s/%s" .Values.tls.mountPath .Values.tls.certKey | quote }}
-            - name: BASTION_TLS_KEY_FILE
-              value: {{ printf "%s/%s" .Values.tls.mountPath .Values.tls.keyKey | quote }}
-            {{- end }}
+            {{- include "bastionsql.env" . | nindent 12 }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
@@ -135,7 +68,9 @@ kind: Deployment
 metadata:
   name: {{ include "bastionsql.fullname" . }}-data
 spec:
+  {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.splitPlanes.dataReplicas }}
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name }}
@@ -159,76 +94,19 @@ spec:
           ports:
             - name: http
               containerPort: 4174
+          {{- include "bastionsql.envFrom" . | nindent 10 }}
           env:
-            - name: BASTION_STORE_DIALECT
-              value: {{ .Values.env.storeDialect | quote }}
-            - name: BASTION_ALLOW_PRIVATE_IP
-              value: {{ .Values.env.allowPrivateIp | quote }}
-            - name: BASTION_TRUST_PROXY
-              value: {{ .Values.env.trustProxy | quote }}
-            {{- if .Values.env.allowedHosts }}
-            - name: BASTION_ALLOWED_HOSTS
-              value: {{ .Values.env.allowedHosts | quote }}
+            # Data-plane nodes serve OAuth discovery pointing at the control plane
+            # and accept OAuth tokens whose RFC 8707 audience is the public data URL.
+            {{- if .Values.env.controlPlaneUrl }}
+            - name: BASTION_CONTROL_PLANE_URL
+              value: {{ .Values.env.controlPlaneUrl | quote }}
             {{- end }}
-            - name: BASTION_INVOCATION_RETENTION_DAYS
-              value: {{ .Values.env.invocationRetentionDays | default "90" | quote }}
-            {{- if .Values.env.auditCheckpointFile }}
-            - name: BASTION_AUDIT_CHECKPOINT_FILE
-              value: {{ .Values.env.auditCheckpointFile | quote }}
+            {{- if .Values.env.dataPlaneUrl }}
+            - name: BASTION_DATA_PLANE_URL
+              value: {{ .Values.env.dataPlaneUrl | quote }}
             {{- end }}
-            {{- if .Values.env.auditCheckpointUrl }}
-            - name: BASTION_AUDIT_CHECKPOINT_URL
-              value: {{ .Values.env.auditCheckpointUrl | quote }}
-            {{- end }}
-            {{- if .Values.env.auditCheckpointTokenSecretKey }}
-            - name: BASTION_AUDIT_CHECKPOINT_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.env.existingSecret }}
-                  key: {{ .Values.env.auditCheckpointTokenSecretKey }}
-            {{- else if .Values.env.auditCheckpointToken }}
-            - name: BASTION_AUDIT_CHECKPOINT_TOKEN
-              value: {{ .Values.env.auditCheckpointToken | quote }}
-            {{- end }}
-            {{- if .Values.env.redisSecretKey }}
-            - name: BASTION_REDIS_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.env.existingSecret }}
-                  key: {{ .Values.env.redisSecretKey }}
-            {{- else if .Values.env.redisUrl }}
-            - name: BASTION_REDIS_URL
-              value: {{ .Values.env.redisUrl | quote }}
-            {{- end }}
-            {{- if eq (toString .Values.env.pythonTransformEnabled) "true" }}
-            - name: BASTION_PYTHON_TRANSFORM_ENABLED
-              value: "true"
-            {{- end }}
-            {{- if .Values.env.pythonBin }}
-            - name: BASTION_PYTHON_BIN
-              value: {{ .Values.env.pythonBin | quote }}
-            {{- end }}
-            - name: BASTION_PG_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.env.existingSecret }}
-                  key: pg-url
-            - name: BASTION_MASTER_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.env.existingSecret }}
-                  key: master-key
-            - name: BASTION_AUDIT_HMAC_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.env.existingSecret }}
-                  key: audit-hmac-key
-            {{- if .Values.tls.enabled }}
-            - name: BASTION_TLS_CERT_FILE
-              value: {{ printf "%s/%s" .Values.tls.mountPath .Values.tls.certKey | quote }}
-            - name: BASTION_TLS_KEY_FILE
-              value: {{ printf "%s/%s" .Values.tls.mountPath .Values.tls.keyKey | quote }}
-            {{- end }}
+            {{- include "bastionsql.env" . | nindent 12 }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp

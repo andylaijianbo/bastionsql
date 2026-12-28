@@ -19,6 +19,7 @@ func TestOpsMetricsHistogramsReadyzVersionAndCORS(t *testing.T) {
 	r.Use(httpx.SecurityAndCORSMiddleware("https://app.example.com"), m.Middleware)
 	ops.Mount(r, ops.ReadinessInfo{
 		DroppedWebhookEvents: func() uint64 { return 3 },
+		SpanExport:           func() (uint64, uint64) { return 4, 2 },
 		Version:              "1.2.3-test",
 		Mode:                 "server",
 		Role:                 "all",
@@ -27,6 +28,10 @@ func TestOpsMetricsHistogramsReadyzVersionAndCORS(t *testing.T) {
 		Store:                store.MigrationStatus{Dialect: "sqlite", MigrationsApplied: 6, LatestVersion: "0006_platform_iam_components"},
 	}, m)
 	r.Get("/svc/demo", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	r.Get("/api/v1/events", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 	})
 
@@ -45,7 +50,7 @@ func TestOpsMetricsHistogramsReadyzVersionAndCORS(t *testing.T) {
 	}
 
 	// 2. Hit /svc/demo and /readyz
-	for _, path := range []string{"/svc/demo", "/readyz"} {
+	for _, path := range []string{"/svc/demo", "/readyz", "/api/v1/events"} {
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusOK {
@@ -63,8 +68,11 @@ func TestOpsMetricsHistogramsReadyzVersionAndCORS(t *testing.T) {
 	for _, want := range []string{
 		`bastionsql_up{role="all",mode="server",version="1.2.3-test"} 1`,
 		`bastionsql_http_requests_by_plane_total{plane="data_http",status_class="2xx"}`,
-		`bastionsql_http_request_duration_seconds_bucket{le="+Inf"}`,
-		`bastionsql_http_request_duration_seconds_count`,
+		`bastionsql_http_request_duration_seconds_bucket{plane="data_http",le="+Inf"} 1`,
+		`bastionsql_http_request_duration_seconds_count{plane="data_http"} 1`,
+		`bastionsql_http_stream_requests_total 1`,
+		`bastionsql_otlp_spans_dropped_total 4`,
+		`bastionsql_otlp_export_failures_total 2`,
 		`bastionsql_webhook_events_dropped_total 3`,
 		`bastionsql_go_goroutines`,
 		`bastionsql_process_heap_alloc_bytes`,
@@ -72,5 +80,8 @@ func TestOpsMetricsHistogramsReadyzVersionAndCORS(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("metrics missing %q:\n%s", want, body)
 		}
+	}
+	if strings.Contains(body, `_bucket{plane="control"`) {
+		t.Fatalf("SSE streams must not be counted in the latency histogram:\n%s", body)
 	}
 }

@@ -84,6 +84,7 @@ Required in every mode unless local development explicitly sets `BASTION_ALLOW_E
 | `BASTION_NOTIFY_EMAILS` | Comma-separated email recipients for event notifications |
 | `BASTION_NOTIFY_EVENTS` | Comma-separated event patterns for email notifications (default `candidate.*,access_request.*,grant.expiring,write_ticket.*,rate_limit.*`) |
 | `BASTION_OTLP_ENDPOINT` | OTLP/HTTP endpoint for trace spans |
+| `BASTION_OTLP_HEADERS` | Extra OTLP export headers, `key=value` pairs separated by commas with URL-encoded values (for example `Authorization=Bearer%20<token>`). Falls back to `OTEL_EXPORTER_OTLP_HEADERS`. Keep it in a Secret. |
 | `BASTION_CORS_ORIGINS` | Comma-separated allowed CORS origins for the Control Plane |
 | `BASTION_TLS_CERT_FILE` / `BASTION_TLS_KEY_FILE` | Serve HTTPS directly with a TLS 1.2 minimum |
 

@@ -29,6 +29,9 @@ type ReadinessInfo struct {
 	DroppedInvocations           func() uint64
 	InvocationWriteStats         func() (failed, recovered, lost uint64)
 	PGPoolWait                   func() (int64, time.Duration)
+	// SpanExport reports OTLP spans dropped on a full queue and export
+	// requests that failed; nil when OTLP is not configured.
+	SpanExport func() (dropped, failedExports uint64)
 }
 
 var (
@@ -49,11 +52,17 @@ type Metrics struct {
 	ErrorRequests     atomic.Uint64
 	_pad1             [56]byte
 	planeStatus       [5][4]paddedCounter
-	bucketCounts      [12]paddedCounter
-	durationMicrosSum atomic.Uint64
-	_pad2             [56]byte
-	durationCount     atomic.Uint64
-	_pad3             [56]byte
+	bucketCounts      [5][12]paddedCounter
+	durationMicrosSum [5]paddedCounter
+	durationCount     [5]paddedCounter
+	streamRequests    paddedCounter
+}
+
+// isStream reports whether a response is a long-lived stream (SSE). Its
+// duration is the connection lifetime, not request latency, so it is kept
+// out of the latency histogram.
+func isStream(w http.ResponseWriter) bool {
+	return strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream")
 }
 
 func classifyPlane(path string) int {
@@ -94,21 +103,23 @@ func (m *Metrics) Middleware(next http.Handler) http.Handler {
 		if sw.Status() >= 400 {
 			m.ErrorRequests.Add(1)
 		}
-		m.planeStatus[classifyPlane(r.URL.Path)][classifyStatus(sw.Status())].v.Add(1)
+		plane := classifyPlane(r.URL.Path)
+		m.planeStatus[plane][classifyStatus(sw.Status())].v.Add(1)
+		if isStream(w) {
+			m.streamRequests.v.Add(1)
+			return
+		}
 		secs := dur.Seconds()
-		placed := false
+		bucket := len(histBounds)
 		for i, b := range histBounds {
 			if secs <= b {
-				m.bucketCounts[i].v.Add(1)
-				placed = true
+				bucket = i
 				break
 			}
 		}
-		if !placed {
-			m.bucketCounts[len(histBounds)].v.Add(1)
-		}
-		m.durationMicrosSum.Add(uint64(dur.Microseconds()))
-		m.durationCount.Add(1)
+		m.bucketCounts[plane][bucket].v.Add(1)
+		m.durationMicrosSum[plane].v.Add(uint64(dur.Microseconds()))
+		m.durationCount[plane].v.Add(1)
 	})
 }
 
@@ -168,16 +179,27 @@ func Mount(r chi.Router, info ReadinessInfo, metrics ...*Metrics) {
 			}
 		}
 
-		b.WriteString("# TYPE bastionsql_http_request_duration_seconds histogram\n")
-		var cum uint64
-		for i, lbl := range histLabels {
-			cum += m.bucketCounts[i].v.Load()
-			fmt.Fprintf(&b, "bastionsql_http_request_duration_seconds_bucket{le=%q} %d\n", lbl, cum)
+		b.WriteString("# HELP bastionsql_http_request_duration_seconds Request latency by plane, excluding long-lived SSE streams.\n# TYPE bastionsql_http_request_duration_seconds histogram\n")
+		for pi, pn := range planeNames {
+			if m.durationCount[pi].v.Load() == 0 {
+				continue
+			}
+			var cum uint64
+			for i, lbl := range histLabels {
+				cum += m.bucketCounts[pi][i].v.Load()
+				fmt.Fprintf(&b, "bastionsql_http_request_duration_seconds_bucket{plane=%q,le=%q} %d\n", pn, lbl, cum)
+			}
+			cum += m.bucketCounts[pi][len(histBounds)].v.Load()
+			fmt.Fprintf(&b, "bastionsql_http_request_duration_seconds_bucket{plane=%q,le=\"+Inf\"} %d\n", pn, cum)
+			fmt.Fprintf(&b, "bastionsql_http_request_duration_seconds_sum{plane=%q} %.6f\n", pn, float64(m.durationMicrosSum[pi].v.Load())/1_000_000.0)
+			fmt.Fprintf(&b, "bastionsql_http_request_duration_seconds_count{plane=%q} %d\n", pn, m.durationCount[pi].v.Load())
 		}
-		cum += m.bucketCounts[len(histBounds)].v.Load()
-		fmt.Fprintf(&b, "bastionsql_http_request_duration_seconds_bucket{le=\"+Inf\"} %d\n", cum)
-		fmt.Fprintf(&b, "bastionsql_http_request_duration_seconds_sum %.6f\n", float64(m.durationMicrosSum.Load())/1_000_000.0)
-		fmt.Fprintf(&b, "bastionsql_http_request_duration_seconds_count %d\n", m.durationCount.Load())
+		fmt.Fprintf(&b, "# HELP bastionsql_http_stream_requests_total Long-lived SSE responses, excluded from the latency histogram.\n# TYPE bastionsql_http_stream_requests_total counter\nbastionsql_http_stream_requests_total %d\n", m.streamRequests.v.Load())
+		if info.SpanExport != nil {
+			dropped, failed := info.SpanExport()
+			fmt.Fprintf(&b, "# HELP bastionsql_otlp_spans_dropped_total Spans dropped because the OTLP export queue was full.\n# TYPE bastionsql_otlp_spans_dropped_total counter\nbastionsql_otlp_spans_dropped_total %d\n", dropped)
+			fmt.Fprintf(&b, "# HELP bastionsql_otlp_export_failures_total OTLP export requests that failed or were rejected; each loses one batch.\n# TYPE bastionsql_otlp_export_failures_total counter\nbastionsql_otlp_export_failures_total %d\n", failed)
+		}
 
 		var dropped uint64
 		if info.DroppedWebhookEvents != nil {

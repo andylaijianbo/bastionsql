@@ -1,0 +1,18 @@
+# Every optional template enabled; rendered and schema-checked in CI.
+splitPlanes: {enabled: true}
+autoscaling: {enabled: true}
+serviceMonitor: {enabled: true}
+networkPolicy:
+  enabled: true
+  ingressFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]
+ingress:
+  enabled: true
+  className: nginx
+  hosts:
+    - host: bastion.example.com
+      paths: [{path: /}, {path: /svc}, {path: /mcp}, {path: /mcp-author}, {path: /special, plane: data}]
+  tls: [{secretName: bastion-tls, hosts: [bastion.example.com]}]
+otlp: {endpoint: http://otel:4318/v1/traces, headersSecretKey: otlp-headers}
+env: {corsOrigins: "https://app.example.com", controlPlaneUrl: https://ctl.example.com, dataPlaneUrl: https://data.example.com}
+extraEnv: [{name: BASTION_OIDC_ISSUER, value: https://idp.example.com}]
+envFrom: [{secretRef: {name: bastionsql-oidc}}]

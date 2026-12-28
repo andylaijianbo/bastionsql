@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Releases: archives ship with per-archive SPDX SBOMs and SLSA build
+  provenance (`gh attestation verify`); `main.date` is the commit date so
+  rebuilds of a tag are byte-identical; reachable vulnerabilities
+  (govulncheck) block a release. Tags also publish a multi-arch
+  (`linux/amd64`, `linux/arm64`) image to `ghcr.io/andylaijianbo/bastionsql`
+  with BuildKit SBOM and provenance. Dockerfile base images are pinned by
+  digest and kept current by Dependabot.
+- Observability: OTLP exports carry `service.name`, `service.version` and
+  `bastion.role` resource attributes, `SPAN_KIND_SERVER`, and nanosecond
+  timestamps as decimal strings (sub-millisecond spans no longer show as 0);
+  `BASTION_OTLP_HEADERS` (or `OTEL_EXPORTER_OTLP_HEADERS`) adds collector
+  auth headers. `/metrics` labels the latency histogram by `plane`, excludes
+  SSE streams from it (counted in `bastionsql_http_stream_requests_total`),
+  and adds `bastionsql_otlp_spans_dropped_total` and
+  `bastionsql_otlp_export_failures_total`. Queries that sum the histogram
+  `by (le)` keep working.
+- Helm chart 1.1.0: PodDisruptionBudget (on by default), optional HPA,
+  Ingress (split-plane aware), ServiceMonitor and NetworkPolicy; `otlp.*`,
+  `env.corsOrigins`, `env.controlPlaneUrl`, `extraEnv` and `envFrom`.
+  Data-plane pods now get `BASTION_DATA_PLANE_URL` and
+  `BASTION_CONTROL_PLANE_URL`. The shared container environment is one
+  template helper instead of three copies. CI lints the chart and validates
+  rendered manifests with kubeconform.
 - HTTP errors are RFC 9457 problem details (`application/problem+json`) with
   `type` linking to the new [error code reference](docs/errors.md), `title`,
   `status`, `detail`, `instance` and the BASTION_* `code`, `retryable`,
