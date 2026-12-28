@@ -405,8 +405,9 @@ try {
 
   await page.goto(baseURL + "/consumers?api=regional-orders&env=prod");
   const failure = await clickForResponse("Run over MCP", "POST", "/mcp");
-  const failedTool = (await failure.json()).result;
-  assert(failure.status() === 200 && failedTool.isError && failedTool.traceId, "MCP tool failure must have a trace and a successful transport");
+  const failedResult = (await failure.json()).result;
+  const failedTool = failedResult.structuredContent?.error ?? {};
+  assert(failure.status() === 200 && failedResult.isError && failedTool.traceId && failedTool.code === "BASTION_OBO_REQUIRED", "MCP tool failure must have a trace and a successful transport");
   await page.getByText("Call failed", {exact:true}).waitFor();
   await page.getByText("Provide a delegated user token, then run the call again.", {exact:true}).waitFor();
   await page.getByRole("link", {name:"View trace", exact: true}).click();
