@@ -31,3 +31,11 @@ func SplitCSV(s string) []string {
 	}
 	return out
 }
+
+var toolNameReplacer = strings.NewReplacer("-", "_", ".", "_", "/", "_", " ", "_")
+
+// MCPToolName returns the MCP tool name derived from an API ID. Shared between
+// the contract compiler and release activation checks so both agree on names.
+func MCPToolName(apiID string) string {
+	return toolNameReplacer.Replace(strings.TrimSpace(apiID))
+}

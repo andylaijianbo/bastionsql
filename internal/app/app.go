@@ -358,6 +358,9 @@ func (a *App) startInvocationRetention(parent context.Context, days int) {
 			if err := a.Store.PurgeExpiredAuthState(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
 				slog.Warn("Purge expired auth state", "error", err)
 			}
+			if _, err := a.Store.PruneExpiredCounterWindows(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
+				slog.Warn("Prune expired counter windows", "error", err)
+			}
 			select {
 			case <-ctx.Done():
 				return

@@ -20,9 +20,7 @@ This roadmap lists known gaps and planned work. It is a statement of direction, 
 
 **Runtime correctness and scale**
 - Renew SQL-write idempotency leases while a write is still running and measure lease deadlines against the database server clock rather than the app host clock (clock skew between replicas can otherwise expire a live lease).
-- Reject colliding MCP tool names at publish time: `foo-bar` and `foo_bar` both normalize to `foo_bar` today, so one API silently overwrites the other's `byToolNameEnv` entry and `tools/list` can list the same tool name twice.
 - Enforce (or tie-break with a primary key) a unique order-by column for keyset pagination: `OrderBy` columns are not checked for uniqueness today, so rows sharing a sort key can be skipped or repeated across pages.
-- Store `win_secs` or `expires_at` on `rate_limit_windows` and `loop_breaker_hits` rows and delete expired rows in the periodic prune job so those tables do not grow without bound on PostgreSQL.
 - Run migrations, admin bootstrap and background maintenance workers only on control-plane replicas (`role=data` should not migrate the metadata schema on startup).
 - Move MCP resource URIs to a URL-escaped form so `apiId` values containing `/`, `%`, `#` or `?` round-trip unambiguously (2.0, alongside the existing `bastionsql://` -> `bastion://` migration).
 

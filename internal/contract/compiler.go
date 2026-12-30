@@ -56,8 +56,6 @@ func DecodeStored(apiID string, raw []byte) (APIDefinition, error) {
 	return def, nil
 }
 
-var toolNameReplacer = strings.NewReplacer("-", "_", ".", "_", "/", "_", " ", "_")
-
 func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error) {
 	id := strings.TrimSpace(apiID)
 	if id == "" {
@@ -226,7 +224,7 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 		}
 	}
 	return &CapabilityIR{
-		APIID: id, ToolName: toolNameReplacer.Replace(id),
+		APIID: id, ToolName: text.MCPToolName(id),
 		Name: def.API.Name, Desc: def.API.Description, Kind: kind, SideEffect: sideEffect,
 		Method: method, Path: path, Toolset: def.API.Toolset, DataSource: def.API.DataSource,
 		BusinessDomain: strings.TrimSpace(def.API.BusinessDomain),

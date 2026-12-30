@@ -23,8 +23,8 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	if st1.MigrationsApplied < 14 {
 		t.Fatalf("expected >= 14 applied migrations, got %d", st1.MigrationsApplied)
 	}
-	if st1.LatestVersion != "0020_perf_indexes" {
-		t.Fatalf("expected latest version 0020_perf_indexes, got %q", st1.LatestVersion)
+	if st1.LatestVersion != "0021_counter_window_expiry" {
+		t.Fatalf("expected latest version 0021_counter_window_expiry, got %q", st1.LatestVersion)
 	}
 
 	st2, err := sqlite.Migrate(ctx, db, migrations.FS)
@@ -60,6 +60,8 @@ func TestMigrateIsIdempotent(t *testing.T) {
 		{"write_tickets", "idx_write_tickets_api_env"},
 		{"webhook_deliveries", "idx_webhook_deliveries_updated"},
 		{"rate_limit_windows", "idx_rate_limit_windows_start"},
+		{"rate_limit_windows", "idx_rate_limit_windows_expires"},
+		{"loop_breaker_hits", "idx_loop_breaker_hits_expires"},
 		{"loop_breaker_hits", "idx_loop_breaker_hits_start"},
 	} {
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name=? AND name=?`, want.tbl, want.idx).Scan(&count); err != nil || count != 1 {
