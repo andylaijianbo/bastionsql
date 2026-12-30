@@ -121,3 +121,58 @@ jobs:
         if: always()
         run: |
           docker rm -f bastion-it-sqlserver bastion-it-oracle bastion-it-trino bastion-it-localstack >/dev/null 2>&1 || true
+
+  benchmarks-linux-pg16:
+    name: Benchmarks (Linux, PostgreSQL 16, multi-replica)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: bench
+          POSTGRES_PASSWORD: bench
+          POSTGRES_DB: bench
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bench -d bench"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Build bastionsql
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p bench-bin
+          go build -o bench-bin/bastionsql ./cmd/bastionsql
+
+      - name: Run benchmark (1 and 3 replicas)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go run ./tests/load/bench \
+            --bin ./bench-bin/bastionsql \
+            --pg-dsn "postgres://bench:bench@127.0.0.1:5432/bench?sslmode=disable" \
+            --out-dir bench-results \
+            --commit "$GITHUB_SHA" \
+            --runner "${RUNNER_NAME} (${RUNNER_OS}/${RUNNER_ARCH})"
+
+      - name: Publish summary
+        if: always()
+        run: |
+          if [ -f bench-results/benchmarks.md ]; then cat bench-results/benchmarks.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-results
+          path: bench-results/
+          if-no-files-found: ignore
