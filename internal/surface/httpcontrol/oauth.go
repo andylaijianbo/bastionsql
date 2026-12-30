@@ -486,7 +486,7 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "Requested scope is not granted to this consumer")
 			return
 		}
-		h.issueOAuthResponse(w, consumer.ID, clientID, "", scopes, resource)
+		h.issueOAuthTokenResponse(r.Context(), w, consumer.ID, clientID, "", scopes, resource, false)
 	case "authorization_code":
 		if h.store == nil {
 			writeOAuthError(w, http.StatusInternalServerError, "server_error", "OAuth store unavailable")
@@ -553,10 +553,6 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type", "Supported grants are client_credentials, authorization_code and refresh_token")
 	}
-}
-
-func (h *Handler) issueOAuthResponse(w http.ResponseWriter, consumerID, clientID, actorID string, scopes []string, audience string) {
-	h.issueOAuthTokenResponse(context.Background(), w, consumerID, clientID, actorID, scopes, audience, false)
 }
 
 const oauthRefreshTokenTTL = 30 * 24 * time.Hour
@@ -638,8 +634,8 @@ func (h *Handler) handleOAuthRefreshGrant(w http.ResponseWriter, r *http.Request
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not load refresh token")
 		return
 	}
-	// Reuse of an already-rotated token indicates theft/credential leakage:kill the lineage.
-	if rec != nil && rec.UsedAt != nil {
+	// Reuse of an already-rotated token by its owning client indicates leakage: revoke the lineage.
+	if rec != nil && rec.UsedAt != nil && rec.ClientID == clientID {
 		if rerr := h.store.RevokeOAuthRefreshFamily(ctx, rec.FamilyID, now); rerr != nil {
 			writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not revoke refresh token family")
 			return
@@ -693,11 +689,11 @@ func (h *Handler) handleOAuthRefreshGrant(w http.ResponseWriter, r *http.Request
 	}
 	currentSet := make(map[string]bool, len(current))
 	for _, sc := range current {
-		currentSet[sc] = true
+		currentSet[strings.ToLower(sc)] = true
 	}
 	base := make([]string, 0, len(rec.Scopes))
 	for _, sc := range rec.Scopes {
-		if currentSet[sc] {
+		if currentSet[strings.ToLower(sc)] {
 			base = append(base, sc)
 		}
 	}

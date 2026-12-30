@@ -301,6 +301,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cap, and Unix CPU/memory/file-size rlimits; the feature is opt-in.
 
 ### Added
+- OAuth refresh tokens and RFC 7009 token revocation: `authorization_code` and
+  `refresh_token` grants issue hashed-at-rest `bsql_r_` refresh tokens (30-day
+  TTL, persisted in `oauth_refresh_tokens` via migration `0022`). Every refresh
+  rotates both access and refresh tokens in one rotation family; presenting an
+  already-rotated token under its owning client revokes the entire family.
+  Failed validation (`invalid_target`, `invalid_scope`, revoked consumer or
+  account) never burns the refresh token, and account revocation
+  (`tokens_revoked_before`) blocks tokens issued before it. `client_credentials`
+  grants never issue refresh tokens. `POST /oauth/revoke` revokes refresh-token
+  families and deny-lists access tokens by `jti` (`revoked_oauth_access_tokens`)
+  until `exp` — resource servers reject revoked access tokens immediately.
+  Both tables are cleaned by `PurgeExpiredAuthState`. Authorization-server
+  metadata advertises `grant_types_supported: [..., "refresh_token"]`,
+  `revocation_endpoint` and `revocation_endpoint_auth_methods_supported`.
 - Write approval tickets are issued, listed, approved, revoked, and consumed
   through the control plane and the `bastionsql ticket` CLI.
 - Structured risk reasons (`{code, params, text}`) rendered through the

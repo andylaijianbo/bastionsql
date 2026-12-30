@@ -7,7 +7,6 @@ This roadmap lists known gaps and planned work. It is a statement of direction, 
 **Security**
 - Run SQL Server and Oracle reads in a read-only session or transaction where the driver allows it. Today these dialects, StarRocks/Doris and ClickHouse rely on the statement check and on a read-only datasource account (see [docs/ops/deployment.md](docs/ops/deployment.md#datasource-accounts)).
 - Differential and fuzz testing of the SQL Server, Oracle and Trino analyzers against real engines. These dialects use a hand-written analyzer instead of a full parser.
-- OAuth: refresh tokens and token revocation (RFC 7009).
 
 **Agent experience**
 - MCP prompts for common workflows (explore a catalog, draft an API from a table).
