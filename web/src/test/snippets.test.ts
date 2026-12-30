@@ -26,11 +26,11 @@ describe("invokeSnippets", () => {
     expect(snippets.python).not.toContain("${os.environ");
   });
 
-  it("reads RFC 9457 top-level error members with the legacy envelope as fallback", () => {
-    expect(snippets.ts).toContain("problem.code ? problem : problem.error ?? {}");
-    expect(snippets.ts).toContain("problem.detail ?? error.message");
+  it("reads RFC 9457 top-level error members without the removed legacy envelope", () => {
+    expect(snippets.ts).toContain("problem.code, problem.detail ?? problem.title, problem.remediationHint");
+    expect(snippets.ts).not.toContain("problem.error");
     expect(snippets.ts).not.toContain("const { error } = await res.json()");
-    expect(snippets.python).toContain('body if body.get("code") else body.get("error") or {}');
-    expect(snippets.python).toContain('body.get("detail") or error.get("message")');
+    expect(snippets.python).toContain('body.get("code"), body.get("detail") or body.get("title"), body.get("remediationHint")');
+    expect(snippets.python).not.toContain('body.get("error")');
   });
 });

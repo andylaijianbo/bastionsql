@@ -44,7 +44,8 @@ func TestOAuthClientCredentialsRejectsOAuthAccessTokenAsSecret(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateConsumerCredential: %v", err)
 	}
-	req2 := httptest.NewRequest(http.MethodPost, "http://bastion.example.com/oauth/token", strings.NewReader(form.Encode()))
+	posForm := url.Values{"grant_type": {"client_credentials"}, "resource": {"http://bastion.example.com/mcp"}}
+	req2 := httptest.NewRequest(http.MethodPost, "http://bastion.example.com/oauth/token", strings.NewReader(posForm.Encode()))
 	req2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req2.SetBasicAuth(f.consumerID, cred.Raw)
 	rec2 := httptest.NewRecorder()

@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed (2.0 breaking changes)
+- Removed the pre-RFC 9457 `{"error": {...}}` envelope from HTTP error bodies
+  (`httpx.Problem`). Clients must read top-level `code` and `detail` from
+  `application/problem+json` bodies. OAuth RFC 6749 errors, SCIM errors and
+  JSON-RPC/MCP error structures are unchanged.
+- Removed `BastionError.remediation` from both the Python and TypeScript SDKs;
+  use `action`, `remediation_hint` (Python) / `remediationHint` (TypeScript) and
+  `retryable`. Python `BastionError` now takes `action=` / `remediation_hint=`
+  keyword arguments instead of `remediation=`. SDK package versions move to 2.0.0.
+- Removed legacy `bastionsql://contracts/...` MCP resource URIs; `apiId` in
+  `bastion://contracts/{env}/{apiId}` is now URL path-escaped.
+- OAuth endpoints now require an RFC 8707 `resource` on `/oauth/authorize` and
+  `client_credentials` token grants (and on code exchanges lacking an
+  authorization-time `resource`), and data-plane `/svc/*` and `/mcp` reject
+  OAuth access tokens without an audience. Audience validation uses the
+  configured `BASTION_DATA_PLANE_URL` origin when set rather than the request
+  `Host` header. OAuth issuer URLs use configured `BASTION_CONTROL_PLANE_URL`
+  or `BASTION_PUBLIC_BASE_URL` when set.
+- See [docs/guides/migrating-to-2.0.md](docs/guides/migrating-to-2.0.md) for a
+  step-by-step upgrade guide. Per `GOVERNANCE.md` policy 3, pre-release deprecations
+  announced as `Unreleased` (never shipped in a tagged 1.x release) are removed in 2.0.
+
 ### Changed (2.0)
 - `role=data` no longer runs schema migrations, bootstrap administrator
   creation or background control-plane workers (webhook delivery, email

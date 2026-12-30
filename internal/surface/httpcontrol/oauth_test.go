@@ -680,6 +680,7 @@ func TestThreePlaneAccountRevocationViaEndpoints(t *testing.T) {
 			"code_challenge_method": {"S256"},
 			"consumer_id":           {f.consumerID},
 			"scope":                 {"api:orders:prod"},
+			"resource":              {"http://bastion.example.com/mcp"},
 		}.Encode()
 		getReq := httptest.NewRequest(http.MethodGet, authURL, nil)
 		getReq.AddCookie(f.sessBob)
@@ -715,7 +716,7 @@ func TestThreePlaneAccountRevocationViaEndpoints(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		ccForm := url.Values{"grant_type": {"client_credentials"}, "scope": {"api:orders:prod"}}
+		ccForm := url.Values{"grant_type": {"client_credentials"}, "scope": {"api:orders:prod"}, "resource": {"http://bastion.example.com/mcp"}}
 		ccReq := httptest.NewRequest(http.MethodPost, "http://bastion.example.com/oauth/token", strings.NewReader(ccForm.Encode()))
 		ccReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		ccReq.SetBasicAuth(f.consumerID, cred.Raw)
@@ -826,6 +827,7 @@ func TestOAuthFailedPKCEOrResourceDoesNotBurnCode(t *testing.T) {
 		"code_challenge_method": {"S256"},
 		"consumer_id":           {f.consumerID},
 		"scope":                 {"api:orders:prod"},
+		"resource":              {"http://bastion.example.com/mcp"},
 	}.Encode()
 	exchange := func(code, v, resource string) *httptest.ResponseRecorder {
 		form := url.Values{

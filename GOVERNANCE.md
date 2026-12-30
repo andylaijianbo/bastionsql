@@ -39,10 +39,12 @@ MCP protocol versions follow the official MCP SDK; BastionSQL supports every pro
 3. A deprecated item keeps working for at least one minor release and at least 90 days, and is removed only in the next major version.
 4. Security fixes may shorten this when keeping the old behavior would leave users exposed. The CHANGELOG then says so explicitly.
 
-Currently deprecated:
+Currently deprecated: none.
 
-| Item | Deprecated in | Replacement | Earliest removal |
-| --- | --- | --- | --- |
-| `{"error": {...}}` envelope inside error bodies, and the matching `BastionError.remediation` attribute in the Python SDK (a re-grouping of top-level `action`/`remediationHint`/`retryable`) | Unreleased | RFC 9457 top-level members (`code`, `detail`, `action`, `remediationHint`, `retryable`) | 2.0 |
-| `bastionsql://contracts/{env}/{apiId}` MCP resource URIs | Unreleased | `bastion://contracts/{env}/{apiId}` | 2.0 |
-| OAuth access tokens issued without an RFC 8707 `resource` | Unreleased | Request tokens with `resource` set to the `/mcp` URL | 2.0 |
+Items deprecated for 2.0 and now removed in 2.0.0:
+- The `{"error": {...}}` envelope inside HTTP error bodies (read RFC 9457 top-level `code` and `detail` instead).
+- The `remediation` compatibility property on Python `BastionError` and TypeScript `BastionError` (use `action`, `remediation_hint` / `remediationHint`, `retryable`).
+- `bastionsql://contracts/{env}/{apiId}` MCP resource URIs (use `bastion://contracts/{env}/{apiId}` with a URL-escaped `apiId`).
+- OAuth access tokens without an RFC 8707 audience (resource servers reject audience-less tokens and `resource` is required on `/oauth/authorize` and token grants).
+
+Deprecation timing note: the deprecations above were announced during pre-release 2.0 development (`Unreleased` in CHANGELOG) before any `v1.x` release tag had been published. Because no tagged 1.x release was distributed, 2.0 removes them without a separate 1.x minor cycle, recorded here explicitly under policy rule 3.

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -149,9 +150,6 @@ func (h *Handler) newServer(direct bool) *mcp.Server {
 	srv.AddResource(catalogSummaryResource, read)
 	srv.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: contractURIPrefix + "{env}/{apiId}", Name: "api-contract", Title: "API contract",
 		Description: "Parameter contract, effective response fields and limits of one authorized API.", MIMEType: "application/json"}, read)
-	// Accept the pre-1.0 URI scheme so existing clients keep resolving.
-	srv.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: legacyContractURIPrefix + "{env}/{apiId}", Name: "api-contract-legacy", Title: "API contract (legacy URI)",
-		Description: "Deprecated alias of " + contractURIPrefix + "{env}/{apiId}.", MIMEType: "application/json"}, read)
 	srv.AddReceivingMiddleware(h.listMiddleware(direct))
 	return srv
 }
@@ -306,10 +304,34 @@ var catalogSummaryResource = &mcp.Resource{URI: catalogSummaryURI, Name: "catalo
 	Description: "Authorized APIs, parameters, and effective fields for this consumer.", MIMEType: "application/json"}
 
 const (
-	catalogSummaryURI       = "bastion://catalog/summary"
-	contractURIPrefix       = "bastion://contracts/"
-	legacyContractURIPrefix = "bastionsql://contracts/"
+	catalogSummaryURI = "bastion://catalog/summary"
+	contractURIPrefix = "bastion://contracts/"
 )
+
+// contractResourceURI builds the canonical MCP resource URI for one contract.
+// apiId is path-segment escaped so IDs containing '/', '%', '#', '?' or spaces
+// round-trip without colliding with URI structure.
+func contractResourceURI(env, apiID string) string {
+	return contractURIPrefix + url.PathEscape(env) + "/" + url.PathEscape(apiID)
+}
+
+// parseContractResourceURI decodes a bastion://contracts/{env}/{apiId} URI.
+func parseContractResourceURI(uri string) (env, apiID string, ok bool) {
+	rest, found := strings.CutPrefix(uri, contractURIPrefix)
+	if !found {
+		return "", "", false
+	}
+	envRaw, apiRaw, split := strings.Cut(rest, "/")
+	if !split || envRaw == "" || apiRaw == "" {
+		return "", "", false
+	}
+	env, err1 := url.PathUnescape(envRaw)
+	apiID, err2 := url.PathUnescape(apiRaw)
+	if err1 != nil || err2 != nil || env == "" || apiID == "" || strings.Contains(env, "/") {
+		return "", "", false
+	}
+	return env, apiID, true
+}
 
 type clientIPCtxKey struct{}
 type consumerScopesCtxKey struct{}
@@ -566,7 +588,7 @@ func (h *Handler) listResources(ctx context.Context, consumerID, env string) ([]
 	out := make([]*mcp.Resource, 0, len(contracts)+1)
 	out = append(out, catalogSummaryResource)
 	for _, c := range contracts {
-		out = append(out, &mcp.Resource{URI: contractURIPrefix + c.Environment + "/" + c.IR.APIID, Name: c.IR.APIID, Title: c.IR.Name, Description: c.IR.Desc, MIMEType: "application/json"})
+		out = append(out, &mcp.Resource{URI: contractResourceURI(c.Environment, c.IR.APIID), Name: c.IR.APIID, Title: c.IR.Name, Description: c.IR.Desc, MIMEType: "application/json"})
 	}
 	return out, nil
 }
@@ -585,17 +607,12 @@ func (h *Handler) readResource(ctx context.Context, consumerID, env, uri string)
 		b, _ := json.MarshalIndent(map[string]any{"consumerId": consumerID, "environment": env, "apis": dtos}, "", "  ")
 		return string(b), nil
 	}
-	rest, ok := strings.CutPrefix(uri, contractURIPrefix)
-	if !ok {
-		rest, ok = strings.CutPrefix(uri, legacyContractURIPrefix)
-	}
-	if ok {
-		parts := strings.SplitN(rest, "/", 2)
-		if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
-			rt, err := h.execSvc.Catalog().GetByAPIEnv(ctx, parts[1], parts[0])
-			if err != nil {
-				return "", err
-			}
+	if env, apiID, ok := parseContractResourceURI(uri); ok {
+		rt, err := h.execSvc.Catalog().GetByAPIEnv(ctx, apiID, env)
+		if err != nil {
+			return "", err
+		}
+		if rt != nil {
 			if c, visible := h.execSvc.Catalog().VisibleContract(ctx, consumerID, rt); visible {
 				filtered := filterContractsByScopes([]contract.EffectiveContract{c}, consumerScopesFromContext(ctx))
 				if len(filtered) > 0 {
@@ -603,8 +620,8 @@ func (h *Handler) readResource(ctx context.Context, consumerID, env, uri string)
 					return string(b), nil
 				}
 			}
-			return "", berr.New(berr.CodeNotFound, fmt.Sprintf("Resource %q not found or forbidden", uri))
 		}
+		return "", berr.New(berr.CodeNotFound, fmt.Sprintf("Resource %q not found or forbidden", uri))
 	}
 	return "", berr.New(berr.CodeNotFound, fmt.Sprintf("Resource %q not found or forbidden", uri))
 }

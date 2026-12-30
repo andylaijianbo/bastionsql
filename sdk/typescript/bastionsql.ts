@@ -6,7 +6,7 @@
  * methods are retried only when the request carries an Idempotency-Key.
  */
 
-/** Error body sent by the server inside `{"error": {...}}`. Fields are flat. */
+/** RFC 9457 problem details fields for BastionSQL errors (`message` = `detail`). */
 export interface BastionErrorPayload {
   code: string;
   message: string;
@@ -27,8 +27,6 @@ export class BastionError extends Error {
   /** Server-suggested next step, e.g. "request_approval". */
   readonly action?: string;
   readonly remediationHint?: string;
-  /** Compatibility view of action/remediationHint/retryable. */
-  readonly remediation: { action?: string; hint?: string; retryable?: boolean };
   readonly traceId?: string;
   readonly retryAfterSec?: number;
   private readonly serverRetryable?: boolean;
@@ -42,7 +40,6 @@ export class BastionError extends Error {
     this.action = payload.action;
     this.remediationHint = payload.remediationHint;
     this.serverRetryable = payload.retryable;
-    this.remediation = { action: payload.action, hint: payload.remediationHint, retryable: payload.retryable };
     this.traceId = payload.traceId;
     this.retryAfterSec = retryAfterSec;
   }
@@ -256,13 +253,13 @@ export class BastionClient {
     const retryAfter = parseNumber(res.headers.get("Retry-After"));
     let payload: BastionErrorPayload = { code: `HTTP_${res.status}`, message: res.statusText };
     try {
-      // RFC 9457 problem details: BASTION_* members are top-level, and the
-      // deprecated {"error": {...}} envelope repeats them.
-      const body = (await res.json()) as Partial<BastionErrorPayload> & { detail?: string; error?: BastionErrorPayload };
+      // RFC 9457 problem details carry code/detail at the top level (2.0 removed
+      // the {"error": {...}} envelope). OAuth endpoints return string `error`.
+      const body = (await res.json()) as Partial<BastionErrorPayload> & { detail?: string; title?: string; error?: unknown; error_description?: string };
       if (body?.code) {
-        payload = { ...body, code: body.code, message: body.detail ?? body.error?.message ?? res.statusText };
-      } else if (body?.error) {
-        payload = body.error;
+        payload = { ...body, code: body.code, message: body.detail ?? body.message ?? body.title ?? res.statusText };
+      } else if (typeof body?.error === "string") {
+        payload = { code: body.error, message: body.error_description || body.error };
       }
     } catch {
       // Non-JSON error body; keep the HTTP-level fallback.

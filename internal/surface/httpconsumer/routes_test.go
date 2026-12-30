@@ -298,12 +298,13 @@ func TestConsumerParamValidationFailureIsRecordedInInvocationLog(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for missing required param, got %d: %s", rec.Code, rec.Body.String())
 	}
-	var body struct {
-		Error struct{ Code string } `json:"error"`
-	}
+	var body map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
-	if body.Error.Code != "BASTION_VALIDATION_FAILED" {
-		t.Fatalf("expected BASTION_VALIDATION_FAILED, got %q", body.Error.Code)
+	if body["code"] != "BASTION_VALIDATION_FAILED" {
+		t.Fatalf("expected BASTION_VALIDATION_FAILED, got %v (%v)", body["code"], body)
+	}
+	if _, hasLegacy := body["error"]; hasLegacy {
+		t.Fatalf("2.0 problem details must not include legacy error envelope: %v", body)
 	}
 	if got := rec.Header().Get("X-Bastion-Trace-Id"); got != traceID {
 		t.Fatalf("expected X-Bastion-Trace-Id %q, got %q", traceID, got)
@@ -339,19 +340,17 @@ func TestConsumerWrongMethodReturns405WithAllowHeader(t *testing.T) {
 			t.Fatalf("%s: expected Allow \"GET, HEAD\", got %q", method, allow)
 		}
 		var body struct {
-			Error struct {
-				Code    string `json:"code"`
-				Details struct {
-					AllowedMethods []string `json:"allowedMethods"`
-				} `json:"details"`
-			} `json:"error"`
+			Code    string `json:"code"`
+			Details struct {
+				AllowedMethods []string `json:"allowedMethods"`
+			} `json:"details"`
 		}
 		_ = json.Unmarshal(rec.Body.Bytes(), &body)
-		if body.Error.Code != "BASTION_METHOD_NOT_ALLOWED" {
-			t.Fatalf("%s: expected BASTION_METHOD_NOT_ALLOWED, got %q", method, body.Error.Code)
+		if body.Code != "BASTION_METHOD_NOT_ALLOWED" {
+			t.Fatalf("%s: expected BASTION_METHOD_NOT_ALLOWED, got %q", method, body.Code)
 		}
-		if len(body.Error.Details.AllowedMethods) != 2 || body.Error.Details.AllowedMethods[0] != "GET" || body.Error.Details.AllowedMethods[1] != "HEAD" {
-			t.Fatalf("%s: unexpected allowedMethods: %+v", method, body.Error.Details.AllowedMethods)
+		if len(body.Details.AllowedMethods) != 2 || body.Details.AllowedMethods[0] != "GET" || body.Details.AllowedMethods[1] != "HEAD" {
+			t.Fatalf("%s: unexpected allowedMethods: %+v", method, body.Details.AllowedMethods)
 		}
 	}
 

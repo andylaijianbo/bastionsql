@@ -53,7 +53,7 @@ before(async () => {
 
 beforeEach(() => {
   recordedRequests = [];
-  handler = (_req, res) => sendJson(res, 404, { error: { code: "BASTION_NOT_FOUND", message: "unhandled" } });
+  handler = (_req, res) => sendJson(res, 404, { code: "BASTION_NOT_FOUND", detail: "unhandled" });
 });
 
 after(async () => {
@@ -194,11 +194,9 @@ describe("BastionClient", () => {
         return;
       }
       sendJson(res, 403, {
-        error: {
-          code: "BASTION_FORBIDDEN",
-          message: "insufficient scope",
-          traceId: "tr-oa",
-        },
+        code: "BASTION_FORBIDDEN",
+        detail: "insufficient scope",
+        traceId: "tr-oa",
       });
     };
 
@@ -224,15 +222,13 @@ describe("BastionClient", () => {
   it("parses BASTION_* error payloads without retrying non-retryable 4xx errors", async () => {
     handler = (_req, res) => {
       sendJson(res, 403, {
-        error: {
-          code: "BASTION_FIELD_DENIED",
-          message: "field ssn is denied",
-          details: { field: "ssn" },
-          retryable: false,
-          action: "remove_field",
-          remediationHint: "drop ssn from fields",
-          traceId: "tr-err-1",
-        },
+        code: "BASTION_FIELD_DENIED",
+        detail: "field ssn is denied",
+        details: { field: "ssn" },
+        retryable: false,
+        action: "remove_field",
+        remediationHint: "drop ssn from fields",
+        traceId: "tr-err-1",
       });
     };
 
@@ -248,8 +244,7 @@ describe("BastionClient", () => {
         assert.deepEqual(err.details, { field: "ssn" });
         assert.equal(err.action, "remove_field");
         assert.equal(err.remediationHint, "drop ssn from fields");
-        assert.equal(err.remediation.action, "remove_field");
-        assert.equal(err.remediation.hint, "drop ssn from fields");
+        assert.equal("remediation" in err, false);
         assert.equal(err.traceId, "tr-err-1");
         assert.equal(err.retryable, false);
         assert.equal(err.retryAfterSec, undefined);
@@ -267,7 +262,7 @@ describe("BastionClient", () => {
         sendJson(
           res,
           429,
-          { error: { code: "BASTION_RATE_LIMITED", message: "too many requests" } },
+          { code: "BASTION_RATE_LIMITED", detail: "too many requests" },
           { "Retry-After": "0.05" },
         );
         return;
@@ -276,7 +271,7 @@ describe("BastionClient", () => {
         sendJson(
           res,
           503,
-          { error: { code: "BASTION_UPSTREAM_ERROR", message: "temporary outage" } },
+          { code: "BASTION_UPSTREAM_ERROR", detail: "temporary outage" },
           { "Retry-After": "0" },
         );
         return;
@@ -300,7 +295,7 @@ describe("BastionClient", () => {
       sendJson(
         res,
         429,
-        { error: { code: "BASTION_RATE_LIMITED", message: "quota hit" } },
+        { code: "BASTION_RATE_LIMITED", detail: "quota hit" },
         { "Retry-After": "0" },
       );
     };
@@ -341,12 +336,10 @@ describe("BastionClient", () => {
   it("treats 202 write-approval-required as an error, not an empty success", async () => {
     handler = (_req, res) => {
       sendJson(res, 202, {
-        error: {
-          code: "BASTION_WRITE_APPROVAL_REQUIRED",
-          message: "write needs an approval ticket",
-          retryable: false,
-          action: "request_approval",
-        },
+        code: "BASTION_WRITE_APPROVAL_REQUIRED",
+        detail: "write needs an approval ticket",
+        retryable: false,
+        action: "request_approval",
       });
     };
     const client = new BastionClient({ baseUrl, token: "bsql_c_test", maxRetries: 3 });
@@ -366,7 +359,7 @@ describe("BastionClient", () => {
 
   it("does not retry a write without an Idempotency-Key, but retries one with it", async () => {
     handler = (_req, res) => {
-      sendJson(res, 503, { error: { code: "BASTION_DATASOURCE_UNAVAILABLE", message: "down" } }, { "Retry-After": "0" });
+      sendJson(res, 503, { code: "BASTION_DATASOURCE_UNAVAILABLE", detail: "down" }, { "Retry-After": "0" });
     };
     const client = new BastionClient({ baseUrl, token: "bsql_c_test", maxRetries: 2 });
     await assert.rejects(() => client.request("POST", "inventory/restock", { body: { sku: "a" } }));

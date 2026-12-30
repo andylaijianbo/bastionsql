@@ -116,18 +116,6 @@ components:
         remediationHint: { type: string }
         traceId: { type: string, description: Also returned in X-Bastion-Trace-Id. }
         details: { type: object, additionalProperties: true }
-        error:
-          type: object
-          deprecated: true
-          description: Deprecated envelope kept for clients written before RFC 9457 support.
-          properties:
-            code: { type: string }
-            message: { type: string }
-            retryable: { type: boolean }
-            action: { type: string }
-            remediationHint: { type: string }
-            traceId: { type: string }
-            details: { type: object, additionalProperties: true }
     Workflow:
       type: object
       required: [steps, output]

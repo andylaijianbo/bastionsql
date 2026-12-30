@@ -70,7 +70,7 @@ class _MockServer:
         _req: http.server.BaseHTTPRequestHandler,
         _body: bytes,
     ) -> Tuple[int, Any, Dict[str, str]]:
-        return 404, {"error": {"code": "BASTION_NOT_FOUND", "message": "unhandled"}}, {}
+        return 404, {"code": "BASTION_NOT_FOUND", "detail": "unhandled"}, {}
 
     def reset(self, handler: Optional[HandlerFn] = None) -> None:
         self.requests = []
@@ -209,7 +209,7 @@ class BastionClientTest(unittest.TestCase):
         def handler(req: http.server.BaseHTTPRequestHandler, _body: bytes) -> Tuple[int, Any, Dict[str, str]]:
             if req.headers.get("Authorization") == "Bearer bsql_c_ok":
                 return 200, {"openapi": "3.1.0", "info": {"title": "BastionSQL Catalog"}, "paths": {}}, {}
-            return 403, {"error": {"code": "BASTION_FORBIDDEN", "message": "insufficient scope", "traceId": "tr-oa"}}, {}
+            return 403, {"code": "BASTION_FORBIDDEN", "detail": "insufficient scope", "traceId": "tr-oa"}, {}
 
         self.server.reset(handler)
         ok_client = BastionClient(self.server.base_url, "bsql_c_ok")
@@ -229,15 +229,13 @@ class BastionClientTest(unittest.TestCase):
             return (
                 403,
                 {
-                    "error": {
-                        "code": "BASTION_FIELD_DENIED",
-                        "message": "field ssn is denied",
-                        "details": {"field": "ssn"},
-                        "retryable": False,
-                        "action": "remove_field",
-                        "remediationHint": "drop ssn from fields",
-                        "traceId": "tr-err-1",
-                    }
+                    "code": "BASTION_FIELD_DENIED",
+                    "detail": "field ssn is denied",
+                    "details": {"field": "ssn"},
+                    "retryable": False,
+                    "action": "remove_field",
+                    "remediationHint": "drop ssn from fields",
+                    "traceId": "tr-err-1",
                 },
                 {},
             )
@@ -254,7 +252,7 @@ class BastionClientTest(unittest.TestCase):
         self.assertEqual(err.details, {"field": "ssn"})
         self.assertEqual(err.action, "remove_field")
         self.assertEqual(err.remediation_hint, "drop ssn from fields")
-        self.assertEqual(err.remediation, {"action": "remove_field", "hint": "drop ssn from fields", "retryable": False})
+        self.assertFalse(hasattr(err, "remediation"))
         self.assertEqual(err.trace_id, "tr-err-1")
         self.assertIsNone(err.retry_after)
         self.assertFalse(err.retryable)
@@ -266,9 +264,9 @@ class BastionClientTest(unittest.TestCase):
         def handler(_req: http.server.BaseHTTPRequestHandler, _body: bytes) -> Tuple[int, Any, Dict[str, str]]:
             attempts["count"] += 1
             if attempts["count"] == 1:
-                return 429, {"error": {"code": "BASTION_RATE_LIMITED", "message": "slow down"}}, {"Retry-After": "1.5"}
+                return 429, {"code": "BASTION_RATE_LIMITED", "detail": "slow down"}, {"Retry-After": "1.5"}
             if attempts["count"] == 2:
-                return 503, {"error": {"code": "BASTION_UPSTREAM_ERROR", "message": "unavailable"}}, {}
+                return 503, {"code": "BASTION_UPSTREAM_ERROR", "detail": "unavailable"}, {}
             return 200, {"data": [{"ok": True}], "meta": {"rowCount": 1}}, {}
 
         self.server.reset(handler)
@@ -286,7 +284,7 @@ class BastionClientTest(unittest.TestCase):
         self.server.reset(
             lambda _r, _b: (
                 429,
-                {"error": {"code": "BASTION_RATE_LIMITED", "message": "quota hit"}},
+                {"code": "BASTION_RATE_LIMITED", "detail": "quota hit"},
                 {"Retry-After": "0"},
             )
         )
@@ -306,7 +304,7 @@ class BastionClientTest(unittest.TestCase):
         self.server.reset(
             lambda _r, _b: (
                 202,
-                {"error": {"code": "BASTION_WRITE_APPROVAL_REQUIRED", "message": "needs ticket", "retryable": False, "action": "request_approval"}},
+                {"code": "BASTION_WRITE_APPROVAL_REQUIRED", "detail": "needs ticket", "retryable": False, "action": "request_approval"},
                 {},
             )
         )
@@ -321,7 +319,7 @@ class BastionClientTest(unittest.TestCase):
 
     def test_write_retried_only_with_idempotency_key(self) -> None:
         self.server.reset(
-            lambda _r, _b: (503, {"error": {"code": "BASTION_DATASOURCE_UNAVAILABLE", "message": "down"}}, {"Retry-After": "0"})
+            lambda _r, _b: (503, {"code": "BASTION_DATASOURCE_UNAVAILABLE", "detail": "down"}, {"Retry-After": "0"})
         )
         client = BastionClient(self.server.base_url, "bsql_c_test", max_retries=2)
         with mock.patch("bastionsql.time.sleep"):
@@ -405,3 +403,17 @@ class BastionClientTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_legacy_error_envelope_not_parsed_and_oauth_string_parsed(self) -> None:
+        self.server.reset(lambda _r, _b: (403, {"error": {"code": "BASTION_FORBIDDEN", "message": "legacy"}}, {}))
+        client = BastionClient(self.server.base_url, "bsql_c_test", max_retries=0)
+        with self.assertRaises(BastionError) as ctx:
+            client.invoke("orders")
+        self.assertEqual(ctx.exception.code, "HTTP_403")
+        self.assertFalse(hasattr(ctx.exception, "remediation"))
+
+        self.server.reset(lambda _r, _b: (400, {"error": "invalid_grant", "error_description": "code expired"}, {}))
+        with self.assertRaises(BastionError) as ctx2:
+            client.request("POST", "token", body={"grant_type": "authorization_code"})
+        self.assertEqual(ctx2.exception.code, "invalid_grant")
+        self.assertEqual(ctx2.exception.message, "code expired")

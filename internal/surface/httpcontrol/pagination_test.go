@@ -108,12 +108,12 @@ func TestControlListsPaginateAndRejectBadParams(t *testing.T) {
 		var prob struct {
 			Type, Title, Code, Instance string
 			Status                      int
-			Error                       struct{ Code string }
+			Error                       any `json:"error"`
 		}
 		if err := json.Unmarshal(raw, &prob); err != nil {
 			t.Fatal(err)
 		}
-		if prob.Status != 400 || prob.Title != "Bad Request" || prob.Code != "BASTION_VALIDATION_FAILED" || prob.Error.Code != prob.Code ||
+		if prob.Status != 400 || prob.Title != "Bad Request" || prob.Code != "BASTION_VALIDATION_FAILED" || prob.Error != nil ||
 			prob.Type != "https://github.com/andylaijianbo/bastionsql/blob/main/docs/errors.md#bastion_validation_failed" || prob.Instance != "/api/v1/consumers" {
 			t.Fatalf("%s: unexpected problem body %s", bad, raw)
 		}

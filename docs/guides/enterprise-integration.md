@@ -89,6 +89,10 @@ data-plane-only nodes for the two `/.well-known` documents):
   consumer's active bindings.
 - `POST /oauth/token` — `authorization_code` or `client_credentials`
   (`client_id` is the consumer ID, `client_secret` is a consumer credential).
+  Since 2.0, OAuth requests and token grants must include an RFC 8707 `resource`
+  matching this server (or `BASTION_DATA_PLANE_URL`) or its `/mcp` endpoint.
+  Every issued `bsql_o_` token carries an audience (`aud`); data-plane `/mcp` and
+  `/svc/*` reject audience-less tokens and tokens bound to another origin.
 
 An unauthenticated `/mcp` request returns `401` with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.

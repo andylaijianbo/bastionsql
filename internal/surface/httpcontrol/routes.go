@@ -48,18 +48,19 @@ type datasourceAdmin interface {
 }
 
 type Handler struct {
-	store        store.Store
-	gov          *governance.Service
-	execSvc      *engine.ExecutionService
-	dsRegistry   datasourceAdmin
-	sysInfo      SystemInfoProvider
-	webhookDisp  *governance.WebhookDispatcher
-	loginLimiter *ratelimit.Limiter
-	trustProxy   bool
-	oidc         *oidcLoginState
-	scim         *scimState
-	closeOnce    sync.Once
-	closeCh      chan struct{}
+	store             store.Store
+	gov               *governance.Service
+	execSvc           *engine.ExecutionService
+	dsRegistry        datasourceAdmin
+	sysInfo           SystemInfoProvider
+	webhookDisp       *governance.WebhookDispatcher
+	loginLimiter      *ratelimit.Limiter
+	trustProxy        bool
+	oauthBaseOverride string
+	oidc              *oidcLoginState
+	scim              *scimState
+	closeOnce         sync.Once
+	closeCh           chan struct{}
 }
 
 func (h *Handler) flushInvocations(r *http.Request) error {
@@ -73,6 +74,12 @@ func (h *Handler) flushInvocations(r *http.Request) error {
 
 func (h *Handler) SetWebhookDispatcher(d *governance.WebhookDispatcher) { h.webhookDisp = d }
 func (h *Handler) SetTrustProxy(trust bool)                             { h.trustProxy = trust }
+
+// SetOAuthBaseURL sets the configured issuer origin (BASTION_CONTROL_PLANE_URL
+// or BASTION_PUBLIC_BASE_URL) used for OAuth issuer and resource URLs.
+func (h *Handler) SetOAuthBaseURL(u string) {
+	h.oauthBaseOverride = strings.TrimRight(strings.TrimSpace(u), "/")
+}
 func (h *Handler) Close() {
 	if h == nil || h.closeCh == nil {
 		return

@@ -132,8 +132,11 @@ func TestOAuthTokenActorBindingAndRevocation(t *testing.T) {
 	if _, _, err := svc.AuthorizeConsumerForResource(ctx, actorTok, "", []string{"https://other.example.com/mcp"}); err == nil {
 		t.Fatal("expected token bound to another resource to be rejected")
 	}
-	if _, _, err := svc.AuthorizeConsumerForResource(ctx, clientTok, "", []string{"https://other.example.com/mcp"}); err != nil {
-		t.Fatalf("audience-less token should stay valid for compatibility, got %v", err)
+	if _, _, err := svc.AuthorizeConsumerForResource(ctx, clientTok, "", []string{"https://other.example.com/mcp"}); err == nil {
+		t.Fatal("2.0: audience-less token must be rejected by resource servers")
+	}
+	if _, _, err := svc.AuthorizeConsumerForResource(ctx, clientTok, "", []string{"https://bastion.example.com/mcp"}); err == nil {
+		t.Fatal("2.0: audience-less token must be rejected even for its issuer origin")
 	}
 	if err := st.RevokeAccountAccess(ctx, "alice", "admin", time.Now().UTC()); err != nil {
 		t.Fatalf("RevokeAccountAccess: %v", err)

@@ -160,7 +160,7 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	resource, ok := h.validateOAuthResource(r, q.Get("resource"))
 	if !ok {
-		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "resource must match this server or its /mcp endpoint")
+		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "resource is required and must match this server or its /mcp endpoint")
 		return
 	}
 	acc, _, bErr := h.resolveAuth(r)
@@ -473,7 +473,7 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 		}
 		resource, ok := h.validateOAuthResource(r, r.Form.Get("resource"))
 		if !ok {
-			writeOAuthError(w, http.StatusBadRequest, "invalid_target", "resource must match this server or its /mcp endpoint")
+			writeOAuthError(w, http.StatusBadRequest, "invalid_target", "resource is required and must match this server or its /mcp endpoint")
 			return
 		}
 		allowed, err := h.execSvc.ConsumerScopes(r.Context(), consumer.ID)
@@ -533,6 +533,10 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 			}
 			resource = normRes
 		}
+		if resource == "" {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_target", "resource is required (RFC 8707)")
+			return
+		}
 		// Re-read with a conditional DELETE so concurrent redemptions yield one winner.
 		entry, err = h.store.ConsumeOAuthCode(r.Context(), codeHash, clientID, redirectURI, time.Now().UTC())
 		if err != nil {
@@ -575,7 +579,7 @@ func (h *Handler) oauthClient(ctx context.Context, id string) (*store.OAuthClien
 func (h *Handler) validateOAuthResource(r *http.Request, raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", true
+		return "", false
 	}
 	normRes, ok := normalizeOAuthResource(raw)
 	if !ok {
@@ -608,6 +612,9 @@ func normalizeOAuthResource(raw string) (string, bool) {
 }
 
 func (h *Handler) oauthBaseURL(r *http.Request) string {
+	if h.oauthBaseOverride != "" {
+		return h.oauthBaseOverride
+	}
 	return httpx.RequestOrigin(r, h.trustProxy)
 }
 

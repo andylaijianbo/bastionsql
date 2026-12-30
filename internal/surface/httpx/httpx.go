@@ -97,22 +97,20 @@ const ProblemContentType = "application/problem+json"
 // Problem is an RFC 9457 problem details object. The standard members (type,
 // title, status, detail, instance) are followed by BastionSQL extension
 // members: the BASTION_* code, whether a retry can succeed, the suggested next
-// action, a remediation hint, the trace ID and structured details. Error
-// repeats the same fields in the pre-RFC 9457 {"error": {...}} envelope so
-// existing clients keep working.
+// action, a remediation hint, the trace ID and structured details. BastionSQL
+// 2.0 removed the legacy {"error": {...}} envelope from HTTP error bodies.
 type Problem struct {
-	Type            string             `json:"type"`
-	Title           string             `json:"title"`
-	Status          int                `json:"status"`
-	Detail          string             `json:"detail,omitempty"`
-	Instance        string             `json:"instance,omitempty"`
-	Code            string             `json:"code"`
-	Retryable       bool               `json:"retryable"`
-	Action          string             `json:"action,omitempty"`
-	RemediationHint string             `json:"remediationHint,omitempty"`
-	TraceID         string             `json:"traceId,omitempty"`
-	Details         map[string]any     `json:"details,omitempty"`
-	Error           *berr.BastionError `json:"error"`
+	Type            string         `json:"type"`
+	Title           string         `json:"title"`
+	Status          int            `json:"status"`
+	Detail          string         `json:"detail,omitempty"`
+	Instance        string         `json:"instance,omitempty"`
+	Code            string         `json:"code"`
+	Retryable       bool           `json:"retryable"`
+	Action          string         `json:"action,omitempty"`
+	RemediationHint string         `json:"remediationHint,omitempty"`
+	TraceID         string         `json:"traceId,omitempty"`
+	Details         map[string]any `json:"details,omitempty"`
 }
 
 // NewProblem builds the RFC 9457 body for be with the given HTTP status.
@@ -122,7 +120,7 @@ func NewProblem(r *http.Request, status int, be *berr.BastionError) Problem {
 		Title:  http.StatusText(status),
 		Status: status, Detail: be.Message,
 		Code: be.Code, Retryable: be.Retryable, Action: be.Action, RemediationHint: be.RemediationHint,
-		TraceID: be.TraceID, Details: be.Details, Error: be,
+		TraceID: be.TraceID, Details: be.Details,
 	}
 	if r != nil && r.URL != nil {
 		p.Instance = r.URL.Path
@@ -345,6 +343,11 @@ func RequestScheme(r *http.Request, trustProxy bool) string {
 //
 // The result is never nil: nil means "skip the check" to the engine, and a
 // data-plane request must always enforce it.
+// ResourceAudiences lists audiences accepted at this data-plane resource server.
+// When a configured public base URL (BASTION_DATA_PLANE_URL) is supplied, only
+// that origin (and its /mcp endpoint) is accepted so a forged Host header cannot
+// pass audience validation. With no configured base it falls back to the
+// request origin for single-origin local setups.
 func ResourceAudiences(r *http.Request, trustProxy bool, publicBases ...string) []string {
 	out := []string{}
 	add := func(base string) {
@@ -353,10 +356,13 @@ func ResourceAudiences(r *http.Request, trustProxy bool, publicBases ...string) 
 			out = append(out, base, base+"/mcp")
 		}
 	}
-	add(RequestOrigin(r, trustProxy))
 	for _, b := range publicBases {
 		add(b)
 	}
+	if len(out) > 0 {
+		return out
+	}
+	add(RequestOrigin(r, trustProxy))
 	return out
 }
 

@@ -126,14 +126,17 @@ func normalizeOAuthAudience(raw string) string {
 }
 
 // audienceAccepted reports whether a token audience is acceptable at this
-// resource server. Tokens minted without an RFC 8707 resource carry no
-// audience and remain valid everywhere for backward compatibility; a token
-// bound to a resource is only accepted where that resource is served. A nil
-// accepted list skips the check (internal callers with no request context).
+// resource server. Since 2.0 every OAuth token must carry an RFC 8707 audience:
+// audience-less tokens are rejected whenever an accepted list is supplied
+// (resource-server requests). A nil accepted list skips the check (internal
+// non-resource-server callers).
 func audienceAccepted(aud string, accepted []string) bool {
-	aud = normalizeOAuthAudience(aud)
-	if aud == "" || accepted == nil {
+	if accepted == nil {
 		return true
+	}
+	aud = normalizeOAuthAudience(aud)
+	if aud == "" {
+		return false
 	}
 	for _, a := range accepted {
 		if strings.EqualFold(normalizeOAuthAudience(a), aud) {
