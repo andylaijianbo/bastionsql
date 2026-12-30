@@ -63,3 +63,56 @@ Command used for the table above:
 ```bash
 CGO_ENABLED=0 go test -run '^$' -bench 'BenchmarkMCPConsumerToolCall$|BenchmarkMCPConsumerDirectModeParallel$|BenchmarkDataPlaneHTTPInvoke$|BenchmarkVisibleContracts10kRoutes5Bindings|BenchmarkApplyFieldGuardrails50RowsUnmasked' -benchmem -benchtime=1s ./internal/app/ ./internal/engine/ ./internal/engine/guardrails/
 ```
+
+---
+
+## Linux, PostgreSQL 16 and Multi-Replica Data Plane (GitHub Actions)
+
+The sections above run in-process on SQLite. This section runs real `bastionsql server` processes on Linux, with PostgreSQL 16 as both the metadata store and the business datasource, and compares one replica with three replicas that share the same metadata schema. The harness is `tests/load/bench` and runs as the `benchmarks-linux-pg16` job of `.github/workflows/integration-nightly.yml` (see [tests/load/README.md](../tests/load/README.md)).
+
+**Environment** (GitHub-hosted `ubuntu-latest`, run [52779532186](https://github.com/andylaijianbo/bastionsql/actions/runs/52779532186), commit `9088bcd`):
+
+| Item | Value |
+|---|---|
+| OS / kernel | Ubuntu 26.04.1 LTS (amd64), Linux 7.0.0-1024-azure |
+| CPU / memory | AMD EPYC 9V74 80-Core Processor, 4 logical CPUs, 15,983 MB |
+| Go | go1.27.5, `CGO_ENABLED=0` |
+| PostgreSQL | 16.16 (`postgres:16-alpine` service container, `max_connections=100`, `shared_buffers=128MB`) |
+| Build | `go build ./cmd/bastionsql` with no version flags (reports `dev`) |
+
+**Topology and workload**
+
+- Metadata store: PostgreSQL 16, one schema per topology (`bench_r1`, `bench_r3`), reset before each topology. Business datasource: the same PostgreSQL 16 server, table `bench_orders` (2,000 seeded rows, index on `(status, id)`), registered as a `postgresql` datasource.
+- Replica 1 runs `role=all` and provisions through the Control Plane HTTP API (datasource, API, candidate, acceptance, approval, activation, consumer, credential, binding). Replicas 2 and 3 run `role=data` and start after activation. The harness calls every replica directly before measuring to confirm each serves both channels.
+- API: `GET /bench/orders`, SQL `SELECT id, order_no, status, region, amount_cents FROM bench_orders WHERE status = :status AND id > :afterId ORDER BY id LIMIT 50`, `maxRows` 50, no response cache, so every request runs its SQL on PostgreSQL. Each request sets `status=paid` and a different `afterId` (a request counter modulo 1,800, so values repeat after 1,800 requests). With the seeded data, every `afterId` in that range has at least 50 matching `paid` rows, so each call fills the 50-row page.
+- Binding rate limit: 100,000,000 requests per minute, so no case is rate limited.
+- Channels: HTTP `GET /svc/bench/orders?env=prod&status=paid&afterId=N` and MCP `POST /mcp?env=prod` with `tools/call` `bastion_invoke_api`. Both use a static consumer credential (`bsql_c_*`). MCP is stateless, so requests need no session affinity.
+- Load: 16 concurrent keep-alive workers, 3 s unmeasured warm-up, then a 12 s measured window per case. Client requests go through a round-robin reverse proxy inside the harness, in front of all topologies (also with one replica), so the proxy cost is the same everywhere. Latencies are client-side, per request, from the proxy listener.
+- A request counts as an error on a transport failure, a non-2xx status, an empty result, or an MCP `isError` result.
+
+**Results** (run 52779532186)
+
+| Replicas | Channel | Requests | Errors | Throughput (req/s) | Mean (ms) | p50 (ms) | p95 (ms) | p99 (ms) | Max (ms) | Requests per replica |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | HTTP `/svc` invoke | 14,989 | 0 | 1,247.6 | 12.81 | 7.60 | 25.74 | 84.97 | 1,053.89 | 14,989 |
+| 1 | MCP `/mcp` `tools/call` | 19,027 | 0 | 1,585.0 | 10.06 | 8.36 | 21.51 | 34.42 | 205.46 | 19,027 |
+| 3 | HTTP `/svc` invoke | 21,286 | 0 | 1,772.8 | 9.02 | 7.63 | 16.17 | 28.19 | 339.23 | 7,096 / 7,095 / 7,095 |
+| 3 | MCP `/mcp` `tools/call` | 16,153 | 0 | 1,345.1 | 11.85 | 8.98 | 22.92 | 66.50 | 237.40 | 5,384 / 5,385 / 5,384 |
+
+**How to read these numbers**
+
+- The client, the load balancer, three `bastionsql` processes and PostgreSQL share one 4-vCPU runner. The three-replica rows therefore show that replicas serve the same published catalog from the shared PostgreSQL store, accept the same credential, and behave correctly without session stickiness (0 errors, even request split). They do not show scale-out speedup, because the replicas compete for the same CPUs.
+- Results move between runs on shared runners. An earlier run of the same harness at commit `da8ea0f` (run [52778823082](https://github.com/andylaijianbo/bastionsql/actions/runs/52778823082)) measured 1 replica at 909.8 req/s (HTTP) and 1,350.5 req/s (MCP), and 3 replicas at 1,101.5 req/s (HTTP) and 1,311.4 req/s (MCP). That run also recorded one transport error among 15,747 requests in the three-replica MCP case; the harness did not keep the error text, so the cause is unknown (it did not recur in run 52779532186, which has 0 errors across 71,455 requests). Treat differences of 20-40% between cases as noise, and compare replica counts only through repeated runs.
+- The tail latencies (p99 and max) include warm connection-pool growth and neighbor noise on the shared runner.
+
+**Reproduce**
+
+```bash
+CGO_ENABLED=0 go build -o bench-bin/bastionsql ./cmd/bastionsql
+CGO_ENABLED=0 go run ./tests/load/bench \
+  --bin ./bench-bin/bastionsql \
+  --pg-dsn "postgres://bench:bench@127.0.0.1:5432/bench?sslmode=disable" \
+  --out-dir bench-results --replicas 1,3 --concurrency 16 --warmup 3s --duration 12s
+```
+
+To run it on GitHub, dispatch `integration-nightly.yml` on the branch to test and open the `benchmarks-linux-pg16` job summary or its `bench-results` artifact (`results.json`, `benchmarks.md`).
