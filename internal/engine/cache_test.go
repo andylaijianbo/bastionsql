@@ -226,6 +226,11 @@ func TestResponseInvalidationScope(t *testing.T) {
 		{"release.activated", "orders", 1},
 		{"datasource.updated", "", 0},
 		{"account.updated", "", 2},
+		{"rate_limit.triggered", "orders", 2},
+		{"candidate.proposed", "orders", 2},
+		{"grant.expiring", "orders", 2},
+		{"usage.anomaly", "", 2},
+		{"eventbus.overflow", "", 0},
 		{"unknown", "", 0},
 	} {
 		for _, id := range []string{"orders", "users"} {

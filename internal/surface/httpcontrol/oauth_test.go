@@ -452,7 +452,7 @@ func TestOAuthPublicClientAndResourceValidation(t *testing.T) {
 		"response_type":         {"code"},
 		"client_id":             {pubID},
 		"redirect_uri":          {redirectURI},
-		"code_challenge":        {pkcePair("v")},
+		"code_challenge":        {pkcePair("0123456789abcdefghijklmnopqrstuvwxyz-ABCDEFG")},
 		"code_challenge_method": {"S256"},
 		"consumer_id":           {f.consumerID},
 		"resource":              {"http://evil.example.com/mcp"},
@@ -466,7 +466,7 @@ func TestOAuthPublicClientAndResourceValidation(t *testing.T) {
 	}
 
 	// Valid public PKCE flow with base resource succeeds without client_secret.
-	verifier := "public-pkce-verifier-0123456789"
+	verifier := "public-pkce-verifier-0123456789abcdef-0123456789abcdef"
 	goodAuthURL := "http://bastion.example.com/oauth/authorize?" + url.Values{
 		"response_type":         {"code"},
 		"client_id":             {pubID},
@@ -584,7 +584,7 @@ func TestOAuthCrossInstanceFlowAndHashedPersistence(t *testing.T) {
 	}
 
 	// Instance A: Consent + Authorize
-	verifier := "cross-instance-pkce-verifier-0123456789"
+	verifier := "cross-instance-pkce-verifier-0123456789abcdefgh"
 	authURL := "http://bastion.example.com/oauth/authorize?" + url.Values{
 		"response_type":         {"code"},
 		"client_id":             {clientID},
@@ -671,7 +671,7 @@ func TestThreePlaneAccountRevocationViaEndpoints(t *testing.T) {
 		// Mint authorization_code OAuth token bound to Bob.
 		redirectURI := "https://claude.ai/api/mcp/auth_callback"
 		clientID, clientSecret := f.registerClient(t, "RevokeTest", redirectURI, "client_secret_basic")
-		verifier := "revoke-pkce-verifier-0123456789abcdefgh"
+		verifier := "revoke-pkce-verifier-0123456789abcdefgh-012345"
 		authURL := "http://bastion.example.com/oauth/authorize?" + url.Values{
 			"response_type":         {"code"},
 			"client_id":             {clientID},
@@ -808,5 +808,98 @@ func TestOAuthScopeNarrowingAndRedirectValidation(t *testing.T) {
 		if validOAuthRedirectURI(raw) {
 			t.Fatalf("expected redirect URI to be rejected: %s", raw)
 		}
+	}
+}
+
+func TestOAuthFailedPKCEOrResourceDoesNotBurnCode(t *testing.T) {
+	f := newOAuthTestFixture(t)
+	redirectURI := "https://claude.ai/api/mcp/auth_callback"
+	clientID, clientSecret := f.registerClient(t, "PKCE retry client", redirectURI, "client_secret_basic")
+	verifier := "0123456789abcdefghijklmnopqrstuvwxyz-ABCDEFGHIJ"
+	badVerifier := "9876543210zyxwvutsrqponmlkjihgfedcba-ABCDEFGHIJ"
+
+	authURL := "http://bastion.example.com/oauth/authorize?" + url.Values{
+		"response_type":         {"code"},
+		"client_id":             {clientID},
+		"redirect_uri":          {redirectURI},
+		"code_challenge":        {pkcePair(verifier)},
+		"code_challenge_method": {"S256"},
+		"consumer_id":           {f.consumerID},
+		"scope":                 {"api:orders:prod"},
+	}.Encode()
+	exchange := func(code, v, resource string) *httptest.ResponseRecorder {
+		form := url.Values{
+			"grant_type":    {"authorization_code"},
+			"code":          {code},
+			"redirect_uri":  {redirectURI},
+			"code_verifier": {v},
+			"client_id":     {clientID},
+		}
+		if resource != "" {
+			form.Set("resource", resource)
+		}
+		req := httptest.NewRequest(http.MethodPost, "http://bastion.example.com/oauth/token", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.SetBasicAuth(clientID, clientSecret)
+		rec := httptest.NewRecorder()
+		f.router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Short verifier rejected at /oauth/token and code stays valid.
+	getRec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, authURL, nil)
+	req.AddCookie(f.sessAlice)
+	f.router.ServeHTTP(getRec, req)
+	approveForm := url.Values{"consent_token": {extractConsentToken(t, getRec.Body.String())}, "decision": {"approve"}}
+	approveReq := httptest.NewRequest(http.MethodPost, "http://bastion.example.com/oauth/authorize", strings.NewReader(approveForm.Encode()))
+	approveReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	approveReq.AddCookie(f.sessAlice)
+	approveRec := httptest.NewRecorder()
+	f.router.ServeHTTP(approveRec, approveReq)
+	code := approveRec.Header().Get("Location")
+	u, _ := url.Parse(code)
+	code = u.Query().Get("code")
+	if rec := exchange(code, badVerifier, ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("wrong verifier status=%d, want 400", rec.Code)
+	}
+	if rec := exchange(code, verifier[:30], ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("short verifier status=%d, want 400", rec.Code)
+	}
+	if rec := exchange(code, verifier, "http://evil.example.com/mcp"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("wrong resource status=%d, want 400", rec.Code)
+	}
+	if rec := exchange(code, verifier, ""); rec.Code != http.StatusOK {
+		t.Fatalf("valid retry after failed PKCE/resource checks failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	// Second redemption with the same code must fail (single-use preserved).
+	if rec := exchange(code, verifier, ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("replayed code status=%d, want 400", rec.Code)
+	}
+
+	// Short code_verifier / non-ASCII verifier rejected at exchange.
+	if rec := exchange("nonexistent", "abc def", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid verifier status=%d, want 400", rec.Code)
+	}
+}
+
+func TestOAuthAuthorizeRejectsShortCodeChallenge(t *testing.T) {
+	f := newOAuthTestFixture(t)
+	redirectURI := "https://claude.ai/api/mcp/auth_callback"
+	clientID, _ := f.registerClient(t, "Short challenge client", redirectURI, "client_secret_basic")
+	u := "http://bastion.example.com/oauth/authorize?" + url.Values{
+		"response_type":         {"code"},
+		"client_id":             {clientID},
+		"redirect_uri":          {redirectURI},
+		"code_challenge":        {"tooshort"},
+		"code_challenge_method": {"S256"},
+		"consumer_id":           {f.consumerID},
+	}.Encode()
+	req := httptest.NewRequest(http.MethodGet, u, nil)
+	req.AddCookie(f.sessAlice)
+	rec := httptest.NewRecorder()
+	f.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("short code_challenge status=%d, want 400", rec.Code)
 	}
 }

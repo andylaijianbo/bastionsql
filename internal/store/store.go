@@ -621,7 +621,8 @@ type AuthStateStore interface {
 	PutOAuthClient(ctx context.Context, rec OAuthClientRecord, maxClients int) error
 	GetOAuthClient(ctx context.Context, clientID string, now time.Time) (*OAuthClientRecord, error)
 	PutOAuthCode(ctx context.Context, rec OAuthCodeRecord) error
-	ConsumeOAuthCode(ctx context.Context, codeHash string, now time.Time) (*OAuthCodeRecord, error)
+	GetOAuthCode(ctx context.Context, codeHash string, now time.Time) (*OAuthCodeRecord, error)
+	ConsumeOAuthCode(ctx context.Context, codeHash, clientID, redirectURI string, now time.Time) (*OAuthCodeRecord, error)
 	PutOAuthConsent(ctx context.Context, rec OAuthConsentRecord) error
 	ConsumeOAuthConsent(ctx context.Context, tokenHash, accountID string, now time.Time) (*OAuthConsentRecord, error)
 	PutOIDCState(ctx context.Context, rec OIDCStateRecord) error

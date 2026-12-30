@@ -324,6 +324,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request context is canceled.
 
 ### Fixed
+- OAuth `authorization_code` exchange verifies client binding, PKCE verifier
+  (43-128 unreserved characters per RFC 7636, S256 challenges of 43 chars) and
+  RFC 8707 `resource` before consuming the code, and consumes it with a
+  conditional delete so concurrent redemptions yield one winner. Previously a
+  wrong verifier or resource burned the legitimate authorization code.
+- Null filters (`col_isnull=false` / `col_notnull=0`) no longer emit `IS NULL` /
+  `IS NOT NULL` for falsy values.
+- Workflow `when.equals` compares numbers exactly, so `int64` values above 2^53
+  differing by 1 no longer compare equal through float64 rounding.
+- Keyset cursors no longer disappear when a sort column's case differs from the
+  declared field name (`cursorColumnsSafe` matches case-insensitively in both
+  branches), which previously returned `Truncated: true` with an empty
+  `nextCursor`.
+- `rate_limit.*`, `candidate.*`, `grant.expiring` and `usage.anomaly` domain
+  events no longer fall into the catalog's default handler and clear the entire
+  response cache and snapshot on every node.
+
+### Fixed
 - Candidate reviews on PostgreSQL lock the candidate row (`FOR UPDATE`) and use
   a conditional state transition, preventing concurrent votes from overwriting
   a decided review state.

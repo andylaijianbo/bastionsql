@@ -1,6 +1,7 @@
 package guardrails
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -82,7 +83,13 @@ func buildFilterPredicates(f contract.FilterField, idx int, request map[string]a
 			continue
 		}
 		if op == "isnull" || op == "notnull" {
-			out = append(out, col+" "+sqlNullCheck(op))
+			enabled, err := nullCheckEnabled(raw)
+			if err != nil {
+				return nil, filterErr(f.Name+"_"+op, err.Error())
+			}
+			if enabled {
+				out = append(out, col+" "+sqlNullCheck(op))
+			}
 			continue
 		}
 		values, err := splitValues(raw, op)
@@ -180,6 +187,31 @@ func bindFilterValue(f contract.FilterField, name, raw string, outParams map[str
 		return nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Query filter placeholder %q conflicts with a bound parameter", name))
 	}
 	return coerceFilterValue(f, raw)
+}
+
+// nullCheckEnabled treats ?col_isnull=false / =0 as "do not apply this filter"
+// instead of silently turning a false flag into IS NULL.
+func nullCheckEnabled(raw any) (bool, error) {
+	switch v := raw.(type) {
+	case bool:
+		return v, nil
+	case string:
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "true", "1":
+			return true, nil
+		case "false", "0":
+			return false, nil
+		}
+	case float64:
+		return v != 0, nil
+	case int:
+		return v != 0, nil
+	case int64:
+		return v != 0, nil
+	case json.Number:
+		return v.String() != "0", nil
+	}
+	return true, nil
 }
 
 func sqlNullCheck(op string) string {

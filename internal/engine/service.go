@@ -688,10 +688,10 @@ func cursorColumnsSafe(pg *contract.PaginationConfig, eff contract.EffectiveCont
 	}
 	allowed := make(map[string]contract.FieldDef, len(eff.EffectiveFields))
 	for _, f := range eff.EffectiveFields {
-		allowed[f.Name] = f
+		allowed[strings.ToLower(f.Name)] = f
 	}
 	for _, ob := range pg.OrderBy {
-		if f, ok := allowed[ob.Column]; !ok || strings.EqualFold(string(f.Permission), string(contract.FieldMasked)) || strings.TrimSpace(f.Mask) != "" {
+		if f, ok := allowed[strings.ToLower(ob.Column)]; !ok || strings.EqualFold(string(f.Permission), string(contract.FieldMasked)) || strings.TrimSpace(f.Mask) != "" {
 			return false
 		}
 	}

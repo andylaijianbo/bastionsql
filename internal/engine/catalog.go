@@ -171,7 +171,8 @@ func (c *CompiledCatalog) accessSeq() uint64 { return c.store.AccessMutationSeq(
 func (c *CompiledCatalog) handleEvent(ev store.DomainEvent) {
 	t := ev.Type
 	switch {
-	case strings.HasPrefix(t, "webhook."), strings.HasPrefix(t, "access_request."), strings.HasPrefix(t, "component."), strings.HasPrefix(t, "role."), strings.HasPrefix(t, "write_ticket."):
+	case strings.HasPrefix(t, "webhook."), strings.HasPrefix(t, "access_request."), strings.HasPrefix(t, "component."), strings.HasPrefix(t, "role."), strings.HasPrefix(t, "write_ticket."),
+		strings.HasPrefix(t, "rate_limit."), strings.HasPrefix(t, "candidate."), t == "grant.expiring", t == "usage.anomaly":
 		return
 	case strings.HasPrefix(t, "account."), strings.HasPrefix(t, "author_token."):
 		c.oboCache.clear()

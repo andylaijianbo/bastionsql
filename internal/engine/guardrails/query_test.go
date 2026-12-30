@@ -200,3 +200,29 @@ func TestApplyDeclaredQueryWithoutRequestIsNoOp(t *testing.T) {
 		t.Fatalf("unexpected params: %#v", params)
 	}
 }
+
+func TestNullFilterFalsyValueSkipsPredicate(t *testing.T) {
+	cfg := testQueryConfig()
+	for _, tc := range []struct {
+		name    string
+		req     map[string]any
+		wantSQL string
+		absent  string
+	}{
+		{"suffix false", map[string]any{"closed_isnull": "false"}, "WHERE", "closed_at"},
+		{"suffix numeric 0", map[string]any{"closed_notnull": 0}, "WHERE", "closed_at"},
+		{"suffix true", map[string]any{"closed_isnull": "true"}, `"closed_at" IS NULL`, ""},
+	} {
+		sql, _, err := guardrails.ApplyDeclaredQuery("SELECT * FROM orders", "postgresql", cfg, tc.req, map[string]any{})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if tc.absent != "" {
+			if strings.Contains(sql, tc.absent) {
+				t.Fatalf("%s: false null flag must not filter on %s: %s", tc.name, tc.absent, sql)
+			}
+		} else if !strings.Contains(sql, tc.wantSQL) {
+			t.Fatalf("%s: sql=%s want %s", tc.name, sql, tc.wantSQL)
+		}
+	}
+}

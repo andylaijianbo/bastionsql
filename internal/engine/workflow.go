@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"reflect"
 	"time"
 
@@ -55,6 +56,25 @@ type workflowStepStatus struct {
 	Truncated bool   `json:"truncated,omitempty"`
 }
 
+func decodeJSONValue(raw []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	err := dec.Decode(&v)
+	return v, err
+}
+
+func jsonValueEqual(a, b any) bool {
+	na, aIsNum := a.(json.Number)
+	nb, bIsNum := b.(json.Number)
+	if aIsNum && bIsNum {
+		ra, okA := new(big.Rat).SetString(na.String())
+		rb, okB := new(big.Rat).SetString(nb.String())
+		return okA && okB && ra.Cmp(rb) == 0
+	}
+	return reflect.DeepEqual(a, b)
+}
+
 func (s *ExecutionService) executeWorkflow(ctx context.Context, req ConsumeRequest, consumer *store.ConsumerRecord, ir *contract.CapabilityIR, inputs map[string]any) (executor.ExecutionOutcome, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(ir.Limits.TimeoutMs)*time.Millisecond)
 	defer cancel()
@@ -68,15 +88,16 @@ func (s *ExecutionService) executeWorkflow(ctx context.Context, req ConsumeReque
 		}
 		if step.When != nil {
 			actual, ok := v.value(step.When.Ref, nil)
-			var expected any
-			_ = json.Unmarshal(step.When.Equals, &expected)
+			// Compare numbers as exact rationals so int64 values above 2^53 are not
+			// rounded to the same float64 by the JSON decoder.
+			expected, expErr := decodeJSONValue(step.When.Equals)
 			// JSON numbers can arrive as either an integer or a float from a driver.
 			raw, err := json.Marshal(actual)
 			var comparable any
 			if err == nil {
-				_ = json.Unmarshal(raw, &comparable)
+				comparable, err = decodeJSONValue(raw)
 			}
-			if !ok || !reflect.DeepEqual(comparable, expected) {
+			if !ok || expErr != nil || err != nil || !jsonValueEqual(comparable, expected) {
 				states = append(states, workflowStepStatus{ID: step.ID, State: "skipped"})
 				continue
 			}
