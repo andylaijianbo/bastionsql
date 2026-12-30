@@ -17,12 +17,12 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-func (h *Handler) mountWorkbench(api chi.Router) {
+func (h *Handler) mountWorkbench(api chi.Router, mk success) {
 	api.Get("/release-batches", h.requireAnyPerm("Release author or reviewer permission required", func(w http.ResponseWriter, r *http.Request) {
 		items, err := h.gov.ReleaseBatches(r.Context(), "")
 		writeList(w, r, items, err)
 	}, rbac.PermAPIPropose, rbac.PermAPIApprove, rbac.PermAPIActivate))
-	api.Post("/release-batches", jsonPermEP(h, rbac.PermAPIPropose, "api:propose permission required", 0, func(r *http.Request, a *store.AccountRecord, b governance.BatchPromotionRequest) (any, error) {
+	api.Post("/release-batches", jsonPermEPAs(h, mk, rbac.PermAPIPropose, "api:propose permission required", 0, func(r *http.Request, a *store.AccountRecord, b governance.BatchPromotionRequest) (any, error) {
 		return h.gov.CreateBatch(r.Context(), a, b)
 	}))
 	api.Post("/release-batches/{id}/activate", jsonPermEP(h, rbac.PermAPIActivate, "api:activate permission required", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {

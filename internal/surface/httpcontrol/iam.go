@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -272,6 +273,27 @@ func (h *Handler) revokeAuthorToken(r *http.Request, actor *store.AccountRecord,
 		if !isMine {
 			return nil, berr.New(berr.CodeForbidden, "Cannot revoke another user's author token")
 		}
+	}
+	if err := h.store.RevokeAuthorToken(r.Context(), id, actor.ID); err != nil {
+		return nil, mapNotFoundErr(err, "Author token not found")
+	}
+	return map[string]any{"revoked": true, "id": id}, nil
+}
+
+// revokeAccountToken is the /api/v2 token revocation. Unlike v1's
+// DELETE /author-tokens/{id}, the token must belong to the account in the path,
+// so a token id from another account is reported as not found and is not revoked.
+func (h *Handler) revokeAccountToken(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
+	accountID, id := chi.URLParam(r, "id"), chi.URLParam(r, "tokenId")
+	if actor.ID != accountID && (h.gov == nil || !h.gov.HasPermission(r.Context(), actor, rbac.PermIAMManage)) {
+		return nil, berr.New(berr.CodeForbidden, "Cannot revoke another user's author token")
+	}
+	owned, err := h.store.ListAuthorTokens(r.Context(), accountID)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(owned, func(t store.AuthorTokenRecord) bool { return t.ID == id }) {
+		return nil, berr.New(berr.CodeNotFound, "Author token not found")
 	}
 	if err := h.store.RevokeAuthorToken(r.Context(), id, actor.ID); err != nil {
 		return nil, mapNotFoundErr(err, "Author token not found")

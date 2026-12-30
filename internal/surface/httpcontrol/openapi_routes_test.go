@@ -12,36 +12,18 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// TestControlRoutesMatchOpenAPISpec keeps api/openapi/control-v1.yaml, the
-// published control-plane contract, equal to the routes the handler mounts.
-// A route added without documenting it, or a documented route that no longer
-// exists, fails here.
-func TestControlRoutesMatchOpenAPISpec(t *testing.T) {
-	r := chi.NewRouter()
-	(&Handler{}).Mount(r)
-	var mounted []string
-	err := chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		// Every mounted route counts, including /oauth, /.well-known and
-		// /scim; an earlier /api- and /auth-only filter let those drift.
-		route = strings.TrimSuffix(route, "/")
-		if !strings.HasSuffix(route, "/*") {
-			mounted = append(mounted, method+" "+route)
-		}
-		return nil
-	})
+// documentedOps lists "METHOD /path" for every operation in an OpenAPI file.
+func documentedOps(t *testing.T, file string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "api", "openapi", file))
 	if err != nil {
-		t.Fatalf("walk routes: %v", err)
-	}
-
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "api", "openapi", "control-v1.yaml"))
-	if err != nil {
-		t.Fatalf("read control-v1.yaml: %v", err)
+		t.Fatalf("read %s: %v", file, err)
 	}
 	var spec struct {
 		Paths map[string]map[string]any `yaml:"paths"`
 	}
 	if err := yaml.Unmarshal(raw, &spec); err != nil {
-		t.Fatalf("parse control-v1.yaml: %v", err)
+		t.Fatalf("parse %s: %v", file, err)
 	}
 	var documented []string
 	for path, ops := range spec.Paths {
@@ -52,15 +34,47 @@ func TestControlRoutesMatchOpenAPISpec(t *testing.T) {
 			}
 		}
 	}
+	return documented
+}
 
-	for _, op := range mounted {
-		if !slices.Contains(documented, op) {
-			t.Errorf("%s is served but missing from api/openapi/control-v1.yaml", op)
+// TestControlRoutesMatchOpenAPISpec keeps the published control-plane
+// contracts equal to the routes the handler mounts: /api/v2 routes against
+// api/openapi/control-v2.yaml, every other route (/api/v1, /auth, /oauth,
+// /scim, /.well-known) against control-v1.yaml. A route added without
+// documenting it, or a documented route that no longer exists, fails here.
+func TestControlRoutesMatchOpenAPISpec(t *testing.T) {
+	r := chi.NewRouter()
+	(&Handler{}).Mount(r)
+	mounted := map[string][]string{"control-v1.yaml": nil, "control-v2.yaml": nil}
+	err := chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		// Every mounted route counts, including /oauth, /.well-known and
+		// /scim; an earlier /api- and /auth-only filter let those drift.
+		route = strings.TrimSuffix(route, "/")
+		if strings.HasSuffix(route, "/*") {
+			return nil
 		}
+		file := "control-v1.yaml"
+		if strings.HasPrefix(route, "/api/v2/") {
+			file = "control-v2.yaml"
+		}
+		mounted[file] = append(mounted[file], method+" "+route)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk routes: %v", err)
 	}
-	for _, op := range documented {
-		if !slices.Contains(mounted, op) {
-			t.Errorf("%s is documented in api/openapi/control-v1.yaml but not served", op)
+
+	for file, ops := range mounted {
+		documented := documentedOps(t, file)
+		for _, op := range ops {
+			if !slices.Contains(documented, op) {
+				t.Errorf("%s is served but missing from api/openapi/%s", op, file)
+			}
+		}
+		for _, op := range documented {
+			if !slices.Contains(ops, op) {
+				t.Errorf("%s is documented in api/openapi/%s but not served", op, file)
+			}
 		}
 	}
 }
