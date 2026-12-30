@@ -6,11 +6,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/engine/datasource"
-	"github.com/andylaijianbo/bastionsql/internal/store"
-	"github.com/andylaijianbo/bastionsql/internal/store/crypto"
-	"github.com/andylaijianbo/bastionsql/internal/store/migrations"
-	"github.com/andylaijianbo/bastionsql/internal/store/sqlite"
+	"github.com/andylaijianbo/bastionsql/v2/internal/engine/datasource"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/crypto"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/migrations"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/sqlite"
 )
 
 func TestRegistryBlocksMetadataDBAndConcurrentSQLiteReadWrite(t *testing.T) {

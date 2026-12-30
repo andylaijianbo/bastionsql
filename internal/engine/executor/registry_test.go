@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/contract"
-	"github.com/andylaijianbo/bastionsql/internal/engine/executor"
+	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
+	"github.com/andylaijianbo/bastionsql/v2/internal/engine/executor"
 )
 
 type taggedReader string

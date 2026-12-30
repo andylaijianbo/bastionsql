@@ -5,9 +5,9 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/andylaijianbo/bastionsql/internal/contract"
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/rbac"
 )
 
 func (s *Service) evaluateImpact(env string, base, cand *contract.APIDefinition) (CandidateRiskBundle, error) {

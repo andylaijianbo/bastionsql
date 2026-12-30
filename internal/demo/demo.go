@@ -8,14 +8,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/contract"
-	"github.com/andylaijianbo/bastionsql/internal/governance"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/authn"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/hash"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/ids"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/params"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
+	"github.com/andylaijianbo/bastionsql/v2/internal/governance"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/authn"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/hash"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/ids"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/params"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 	_ "modernc.org/sqlite"
 )
 

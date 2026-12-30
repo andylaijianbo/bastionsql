@@ -1,12 +1,12 @@
 package main
 
 import (
-	configassets "github.com/andylaijianbo/bastionsql/config"
-	adrassets "github.com/andylaijianbo/bastionsql/docs/adr"
-	"github.com/andylaijianbo/bastionsql/internal/app"
-	"github.com/andylaijianbo/bastionsql/internal/cli"
-	"github.com/andylaijianbo/bastionsql/internal/store/migrations"
-	"github.com/andylaijianbo/bastionsql/web"
+	configassets "github.com/andylaijianbo/bastionsql/v2/config"
+	adrassets "github.com/andylaijianbo/bastionsql/v2/docs/adr"
+	"github.com/andylaijianbo/bastionsql/v2/internal/app"
+	"github.com/andylaijianbo/bastionsql/v2/internal/cli"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/migrations"
+	"github.com/andylaijianbo/bastionsql/v2/web"
 )
 
 var (

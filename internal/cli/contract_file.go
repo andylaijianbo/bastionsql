@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/andylaijianbo/bastionsql/internal/contract"
-	"github.com/andylaijianbo/bastionsql/internal/governance"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/sqlast"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
+	"github.com/andylaijianbo/bastionsql/v2/internal/governance"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/sqlast"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 // A contract can be a flat definition or a document with a definition key.

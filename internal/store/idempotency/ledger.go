@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/store"
-	"github.com/andylaijianbo/bastionsql/internal/store/sqldialect"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/sqldialect"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 )

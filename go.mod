@@ -1,4 +1,4 @@
-module github.com/andylaijianbo/bastionsql
+module github.com/andylaijianbo/bastionsql/v2
 
 go 1.27.5
 

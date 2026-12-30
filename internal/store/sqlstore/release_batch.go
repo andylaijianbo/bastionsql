@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 func (s *Store) CreateReleaseBatch(ctx context.Context, b store.ReleaseBatch, items []store.CandidateRecord) error {

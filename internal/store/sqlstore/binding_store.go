@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/kernel/environment"
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/ids"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/environment"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/ids"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 func (s *Store) UpsertBinding(ctx context.Context, b store.AccessBindingRecord) error {

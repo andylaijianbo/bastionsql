@@ -8,10 +8,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/andylaijianbo/bastionsql/internal/cli/mcpstdio"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/authn"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/environment"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
+	"github.com/andylaijianbo/bastionsql/v2/internal/cli/mcpstdio"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/authn"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/environment"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/text"
 )
 
 // addMCPStdioCommand registers `bastionsql mcp-stdio`, which lets MCP clients

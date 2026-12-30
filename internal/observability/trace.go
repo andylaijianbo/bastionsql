@@ -14,8 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/kernel/ids"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/ids"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/text"
 	"github.com/go-chi/chi/v5"
 )
 

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
 )
 
 func TestWriteErrorLogsServerErrorsWithCause(t *testing.T) {

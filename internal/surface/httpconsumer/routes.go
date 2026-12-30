@@ -9,13 +9,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/andylaijianbo/bastionsql/internal/contract"
-	"github.com/andylaijianbo/bastionsql/internal/engine"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/environment"
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
-	"github.com/andylaijianbo/bastionsql/internal/store"
-	"github.com/andylaijianbo/bastionsql/internal/surface/httpx"
+	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
+	"github.com/andylaijianbo/bastionsql/v2/internal/engine"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/environment"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/text"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
 )
 

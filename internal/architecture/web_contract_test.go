@@ -13,9 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/contract"
-	"github.com/andylaijianbo/bastionsql/internal/governance"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/environment"
+	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
+	"github.com/andylaijianbo/bastionsql/v2/internal/governance"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/environment"
 )
 
 // webConstList reads `export const <name> = [...] as const` from the web

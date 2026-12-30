@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/kernel/environment"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/environment"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 // Invocation traffic filters. Authoring calls (Studio workflow debug and

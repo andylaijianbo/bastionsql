@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"text/tabwriter"
 
-	"github.com/andylaijianbo/bastionsql/internal/governance"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/governance"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 	"github.com/spf13/cobra"
 )
 

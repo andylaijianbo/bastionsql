@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/app"
-	"github.com/andylaijianbo/bastionsql/internal/config"
-	"github.com/andylaijianbo/bastionsql/internal/store/crypto"
-	"github.com/andylaijianbo/bastionsql/internal/store/migrations"
+	"github.com/andylaijianbo/bastionsql/v2/internal/app"
+	"github.com/andylaijianbo/bastionsql/v2/internal/config"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/crypto"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/migrations"
 )
 
 func TestOperationalStoreSelectionAndKeyRotation(t *testing.T) {

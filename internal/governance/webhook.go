@@ -18,8 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/kernel/ids"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/ids"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 // WebhookMaxAttempts is the number of delivery attempts made for an event or

@@ -6,7 +6,7 @@ import (
 	"net/netip"
 	"strings"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
 )
 
 func parseCIDROrIP(raw string) (netip.Prefix, error) {

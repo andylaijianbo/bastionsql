@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 func (s *Store) ListAuthorTokens(ctx context.Context, accountID string) ([]store.AuthorTokenRecord, error) {

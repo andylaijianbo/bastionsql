@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
-	"github.com/andylaijianbo/bastionsql/internal/store"
-	"github.com/andylaijianbo/bastionsql/internal/store/audit"
-	"github.com/andylaijianbo/bastionsql/internal/surface/httpx"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/audit"
+	"github.com/andylaijianbo/bastionsql/v2/internal/surface/httpx"
 )
 
 func (h *Handler) handleListInvocations(w http.ResponseWriter, r *http.Request) {

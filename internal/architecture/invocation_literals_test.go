@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 // TestInvocationVocabularyUsesStoreConstants keeps persisted invocation

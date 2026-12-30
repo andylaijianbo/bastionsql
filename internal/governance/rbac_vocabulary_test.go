@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/rbac"
 )
 
 // TestPermissionCatalogMatchesVocabulary keeps the user-facing permission

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 func (s *Store) UpsertComponent(ctx context.Context, c store.ComponentRecord) error {

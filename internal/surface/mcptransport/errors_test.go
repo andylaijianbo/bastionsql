@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/surface/mcptransport"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/surface/mcptransport"
 )
 
 func TestMapErrorStatusAndJSONRPCCode(t *testing.T) {

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (2.0)
+- Go module path is now `github.com/andylaijianbo/bastionsql/v2` in line with Go
+  Semantic Import Versioning for the upcoming 2.0 major release. `Makefile`
+  default build version and the Helm chart `version` / `appVersion` are set to
+  `2.0.0`. No release tag is cut by this change.
+
 - Performance: `/mcp` and `/mcp-author` serve every request from MCP
   servers built once at startup instead of building one per request, so a
   tool call no longer re-validates every tool schema or lists the caller's

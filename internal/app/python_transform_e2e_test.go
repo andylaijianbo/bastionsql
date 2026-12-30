@@ -8,16 +8,16 @@ import (
 	"os/exec"
 	"testing"
 
-	configassets "github.com/andylaijianbo/bastionsql/config"
-	adrassets "github.com/andylaijianbo/bastionsql/docs/adr"
-	"github.com/andylaijianbo/bastionsql/internal/app"
-	bconfig "github.com/andylaijianbo/bastionsql/internal/config"
-	"github.com/andylaijianbo/bastionsql/internal/contract"
-	"github.com/andylaijianbo/bastionsql/internal/demo"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/hash"
-	"github.com/andylaijianbo/bastionsql/internal/store"
-	"github.com/andylaijianbo/bastionsql/internal/store/migrations"
-	"github.com/andylaijianbo/bastionsql/web"
+	configassets "github.com/andylaijianbo/bastionsql/v2/config"
+	adrassets "github.com/andylaijianbo/bastionsql/v2/docs/adr"
+	"github.com/andylaijianbo/bastionsql/v2/internal/app"
+	bconfig "github.com/andylaijianbo/bastionsql/v2/internal/config"
+	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
+	"github.com/andylaijianbo/bastionsql/v2/internal/demo"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/hash"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/migrations"
+	"github.com/andylaijianbo/bastionsql/v2/web"
 )
 
 // TestPythonTransformServedOverHTTP exercises the full python-transform path on

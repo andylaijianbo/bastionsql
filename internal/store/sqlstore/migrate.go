@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/store"
-	"github.com/andylaijianbo/bastionsql/internal/store/sqldialect"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/sqldialect"
 )
 
 func Migrate(ctx context.Context, db *sql.DB, migrationsFS fs.FS, dir string, d sqldialect.Dialect) (store.MigrationStatus, error) {
