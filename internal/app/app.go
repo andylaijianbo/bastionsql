@@ -177,6 +177,7 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		limiter = ratelimit.NewLimiterWithCounter(redisLimiter)
 	}
 	execSvc := engine.NewExecutionService(st, execReg, limiter, guardrails.NewLoopBreaker(pgPool, 30*time.Second, 5), []byte(cfg.ParamHashKey))
+	execSvc.SetOAuthSigningKeys([]byte(cfg.OAuthSigningKey), []byte(cfg.PreviousOAuthSigningKey))
 	if strings.TrimSpace(cfg.OIDCJWKSURL) != "" {
 		execSvc.SetOIDCVerifier(guardrails.NewOIDCVerifier(guardrails.OIDCConfig{
 			JWKSURL:     cfg.OIDCJWKSURL,

@@ -29,6 +29,7 @@ type Config struct {
 	PreviousAWSKMSCiphertext                                        string
 	AWSAccessKeyID, AWSSecretAccessKey, AWSSessionToken             string
 	AuditHMACKey, ParamHashKey, ApprovalPolicyFile, AdrDir          string
+	OAuthSigningKey, PreviousOAuthSigningKey                        string
 	DataPlaneURL, ControlPlaneURL, OTLPEndpoint, CORSOrigins        string
 	// OTLPHeaders are extra OTLP export headers in OTEL_EXPORTER_OTLP_HEADERS
 	// format (k=v,k2=v2), e.g. collector authentication.
@@ -147,6 +148,12 @@ func (c *Config) EnsureEphemeralKeys() error {
 	}
 	if strings.TrimSpace(c.ParamHashKey) == "" {
 		c.ParamHashKey = deriveSubkeyHex(c.MasterKey, "param-hash-v1")
+	}
+	if strings.TrimSpace(c.OAuthSigningKey) == "" {
+		c.OAuthSigningKey = deriveSubkeyHex(c.MasterKey, "oauth-signing-v2")
+	}
+	if strings.TrimSpace(c.PreviousMasterKey) != "" && strings.TrimSpace(c.PreviousOAuthSigningKey) == "" {
+		c.PreviousOAuthSigningKey = deriveSubkeyHex(c.PreviousMasterKey, "oauth-signing-v2")
 	}
 	return nil
 }

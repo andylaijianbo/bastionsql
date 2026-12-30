@@ -25,7 +25,7 @@ Required in every mode unless local development explicitly sets `BASTION_ALLOW_E
 | `BASTION_LISTEN_ADDR` | HTTP listen address (default `127.0.0.1:4174`) |
 | `BASTION_MASTER_KEY` | Master secret (`>= 32` chars) for AES-256-GCM envelope encryption and key derivation. Required in every mode unless `BASTION_ALLOW_EPHEMERAL_KEYS=true`; keep it stable across restarts so stored credentials stay decryptable and audit/HMAC continuity holds |
 | `BASTION_MASTER_KEY_ID` | Key identifier recorded with ciphertext (default `k1`) |
-| `BASTION_PREVIOUS_MASTER_KEY` / `BASTION_PREVIOUS_KEY_ID` | Retired key retained during rotation so old ciphertext stays readable |
+| `BASTION_PREVIOUS_MASTER_KEY` / `BASTION_PREVIOUS_KEY_ID` | Retired key retained during rotation so old ciphertext stays readable and OAuth access tokens signed before rotation stay valid |
 | `BASTION_SECRET_KEY` | Legacy alias for `BASTION_MASTER_KEY` and `BASTION_AUDIT_HMAC_KEY`; prefer the explicit names |
 | `BASTION_AUDIT_HMAC_KEY` | Optional explicit audit HMAC key (derived from `BASTION_MASTER_KEY` if omitted) |
 | `BASTION_PARAM_HASH_KEY` | Optional explicit keyset cursor / loop-breaker HMAC key (derived from `BASTION_MASTER_KEY` if omitted) |
@@ -207,6 +207,17 @@ For every dialect without a runtime guard, and for the hand-written analyzers, a
   Exports are signed with a domain-separated HMAC derived from the audit key;
   imports reject unsigned or tampered bundles. Both instances must share
   `BASTION_MASTER_KEY` (or `BASTION_AUDIT_HMAC_KEY`) for a snapshot to import.
+- **OAuth access token signing & rotation**: OAuth access tokens (`bsql_o_*`) are
+  HMAC-SHA256 signed with a dedicated subkey derived from `BASTION_MASTER_KEY`
+  (KDF label `oauth-signing-v2`), domain-separated from the keyset cursor /
+  parameter key (`BASTION_PARAM_HASH_KEY`) and the audit HMAC key. All replicas
+  that must accept each other's tokens (control plane and data plane in split
+  deployments) must share `BASTION_MASTER_KEY`. To rotate without invalidating
+  in-flight tokens, set `BASTION_PREVIOUS_MASTER_KEY` to the retiring master key
+  on every replica: new tokens are signed with the new master key while tokens
+  signed with the previous key are still verified until they expire (access
+  tokens are short-lived and stateless). Remove `BASTION_PREVIOUS_MASTER_KEY`
+  once the old token lifetime has elapsed.
 - **Audit Chain, External Checkpoints & Envelope Key Rotation**:
   ```bash
   bastionsql audit verify --store-dsn /data/bastionsql-meta.db \

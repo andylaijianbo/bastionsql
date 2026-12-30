@@ -132,6 +132,30 @@ func TestEnsureEphemeralKeysConfiguredKeysArePreserved(t *testing.T) {
 		if cfg.ParamHashKey != deriveSubkeyHex(masterKey, "param-hash-v1") {
 			t.Fatal("expected ParamHashKey to be derived from configured master key")
 		}
+		wantOAuth := deriveSubkeyHex(masterKey, "oauth-signing-v2")
+		if cfg.OAuthSigningKey != wantOAuth {
+			t.Fatalf("expected OAuthSigningKey to be derived from configured master key, got %q", cfg.OAuthSigningKey)
+		}
+		if cfg.OAuthSigningKey == cfg.ParamHashKey || cfg.OAuthSigningKey == cfg.AuditHMACKey {
+			t.Fatal("OAuthSigningKey must be domain-separated from ParamHashKey and AuditHMACKey")
+		}
+		if cfg.PreviousOAuthSigningKey != "" {
+			t.Fatalf("expected no PreviousOAuthSigningKey without BASTION_PREVIOUS_MASTER_KEY, got %q", cfg.PreviousOAuthSigningKey)
+		}
+	})
+
+	t.Run("previous master key rotates OAuth signing key", func(t *testing.T) {
+		clearKeyEnv(t)
+		t.Setenv("BASTION_MODE", "server")
+		t.Setenv("BASTION_MASTER_KEY", masterKey)
+		t.Setenv("BASTION_PREVIOUS_MASTER_KEY", "previous-master-key-0123456789abcdef")
+		cfg := LoadFromEnv()
+		if err := cfg.EnsureEphemeralKeys(); err != nil {
+			t.Fatalf("EnsureEphemeralKeys: %v", err)
+		}
+		if want := deriveSubkeyHex("previous-master-key-0123456789abcdef", "oauth-signing-v2"); cfg.PreviousOAuthSigningKey != want {
+			t.Fatalf("PreviousOAuthSigningKey = %q, want %q", cfg.PreviousOAuthSigningKey, want)
+		}
 	})
 
 	t.Run("legacy BASTION_SECRET_KEY", func(t *testing.T) {
