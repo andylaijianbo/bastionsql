@@ -257,6 +257,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     [docs/guides/mcp-and-obo-integration.md](docs/guides/mcp-and-obo-integration.md#5-error-responses).
 
 ### Security
+- Hand-written SQL analyzer hardening (SQL Server, Oracle, Trino), each fix with a regression test that fails without it:
+  - SQL Server block comments nest in T-SQL; nested comments are now rejected and placeholder rewriting follows engine nesting, closing an injection bypass where `/* /* */ ' */ … ; DELETE …` desynchronized the analyzer from the engine.
+  - SQL Server statement-starter keywords that need no semicolon (`SHUTDOWN`, `WAITFOR`, `DBCC`, `DECLARE`, `KILL`, `BACKUP`, `DENY`, and similar) are rejected in read-only SQL (`USE` stays allowed for `OPTION (USE HINT …)`).
+  - Oracle `seq.NEXTVAL` and SQL Server `NEXT VALUE FOR` are rejected as side effects, matching PostgreSQL `nextval`.
+  - The analyzer's quadratic scan (2.5–7.7 s for ~200 KB of repeated `SELECT `) is fixed (~20 ms).
+- Oracle read-only APIs now execute inside a transaction whose first statement is `SET TRANSACTION READ ONLY` (go-ora rejects `TxOptions{ReadOnly: true}`; setup failure fails closed, never falling back to an unguarded query). SQL Server has no read-only transaction and remains on the statement check plus a read-only account; `docs/ops/deployment.md` documents both, including Oracle `ORA-01466` after very recent DDL.
+- MCP tool calls on protocol versions before 2026-07-28 now cancel their server-side SQL query when the client abandons the HTTP request; `bastionsql mcp-stdio` translates a client `notifications/cancelled` into cancellation of the matching in-flight HTTP request instead of forwarding it to a stateless server that cannot correlate it.
 - In-memory event bus: a slow subscriber whose queue overflows now receives an
   explicit `eventbus.overflow` invalidation marker (coalescing the backlog)
   instead of silently dropping permission/route events, so cache revocation
@@ -311,6 +318,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   set for `POST /apis` and `POST /accounts/{id}/tokens`. The v2 contract is
   documented in `api/openapi/control-v2.yaml` (generated from `control-v1.yaml`,
   drift-tested) and [docs/guides/control-api-v2.md](docs/guides/control-api-v2.md).
+- MCP prompts for common workflows: `explore_catalog` on `/mcp` (progressive and
+  direct modes) and `draft_api_from_table` on `/mcp-author`. Prompts return
+  static workflow guidance plus the caller's own bounded arguments, no catalog
+  or schema data (`prompts` capability with `listChanged: false`). A
+  `tools/call` carrying `_meta.progressToken` is answered with
+  `text/event-stream` progress notifications followed by the final result
+  (requests without a token stay `application/json`). `bastionsql mcp-stdio`
+  now streams SSE events incrementally and maps stdio cancellation to the
+  in-flight HTTP request.
+- Child trace spans under the HTTP server span: `mcp.tool <name>`, `sql.analyze`
+  and `datasource.call` (identifiers, dialects, row counts and error codes
+  only; never SQL text or parameter values). `/metrics` adds per-datasource
+  `bastionsql_datasource_circuit_state` (0 closed, 1 half-open, 2 open),
+  `bastionsql_datasource_circuit_rejections_total`,
+  `bastionsql_datasource_circuit_trips_total` and
+  `bastionsql_datasource_rate_limit_rejections_total`; see
+  [docs/ops/observability.md](docs/ops/observability.md).
+- Real-engine differential tests and native Go fuzzing for the hand-written SQL
+  Server, Oracle and Trino analyzers (`FuzzHandWrittenReadOnlyAnalyzers` and
+  non-executing `SET PARSEONLY` / `EXPLAIN PLAN` / `EXPLAIN (TYPE VALIDATE)`
+  differential runs), plus `sqlast.BoundRowLimit` top-level row limiting for
+  SQL Server and Trino: `TOP (n)` / `OFFSET 0 ROWS FETCH NEXT n ROWS ONLY` /
+  `LIMIT n` are applied at the query's top level, preserving `ORDER BY` and
+  CTEs and fixing SQL Server unnamed/duplicate columns (`SELECT COUNT(*)`).
+- Linux + PostgreSQL 16 multi-replica benchmark job (`benchmarks-linux-pg16` in
+  `.github/workflows/integration-nightly.yml`) with measured 1-vs-3-replica
+  results published in [docs/benchmarks.md](docs/benchmarks.md).
 - OAuth refresh tokens and RFC 7009 token revocation: `authorization_code` and
   `refresh_token` grants issue hashed-at-rest `bsql_r_` refresh tokens (30-day
   TTL, persisted in `oauth_refresh_tokens` via migration `0022`). Every refresh
