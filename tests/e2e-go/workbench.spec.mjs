@@ -342,9 +342,17 @@ try {
     page.getByRole("button", { name: "Run over HTTP", exact: true }).press("Enter"),
   ]);
   const order = await orderResponse.json();
-  assert(orderResponse.ok() && order.meta.consumerId === financeApp && order.data.length > 0 &&
-    order.data.every(row => Object.keys(row).sort().join(",") === "order_no,status"), "The viewer must receive only the two fields granted to this application");
-  await page.getByText("Trace · " + order.meta.traceId, { exact: true }).waitFor();
+  assert(orderResponse.status() === 400 && order.code === "BASTION_VALIDATION_FAILED",
+    "A truncated page ordered by a column outside the binding's allowedFields must fail explicitly rather than return an empty cursor");
+  await page.getByText("Trace · " + order.traceId, { exact: true }).waitFor();
+  const pageUrl = new URL("/svc/commerce/orders", baseURL);
+  pageUrl.searchParams.set("env", "dev");
+  pageUrl.searchParams.set("pageSize", "50");
+  const unpaged = await page.request.get(pageUrl.toString(), { headers: { Authorization: `Bearer ${financeCredential}` } });
+  const unpagedBody = await unpaged.json();
+  assert(unpaged.ok() && unpagedBody.meta.consumerId === financeApp && !unpagedBody.meta.truncated &&
+    unpagedBody.data.length > 0 && unpagedBody.data.every(row => Object.keys(row).sort().join(",") === "order_no,status"),
+    "An untruncated page must return only the two fields granted to this application");
 
   // Grant one masked field in dev and exercise the saved scope through both data-plane entry points.
   await signOut(page);
