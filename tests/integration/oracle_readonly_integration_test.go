@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -98,11 +99,12 @@ func TestOracleReadOnlyTransactionIntegration(t *testing.T) {
 
 	reg := newIntegrationRegistry(t, ctx, "it-oracle-ro", "oracle", dsn)
 	selectSQL := fmt.Sprintf("SELECT id, note FROM %s ORDER BY id", table)
+	waitReadOnlyReadable(t, ctx, raw, selectSQL)
 
 	t.Run("ExecuteReadOnlyReturnsRows", func(t *testing.T) {
 		res, err := reg.ExecuteReadOnly(ctx, "it-oracle-ro", selectSQL, nil, 15000, 10)
 		if err != nil {
-			t.Fatalf("ExecuteReadOnly: %v", err)
+			t.Fatalf("ExecuteReadOnly: %v (cause: %v)", err, errors.Unwrap(err))
 		}
 		assertIDs(t, res.Rows, []int64{1})
 		if !strings.Contains(res.DriverSQL, "ROWNUM <= 11") {
@@ -136,7 +138,7 @@ func TestOracleReadOnlyTransactionIntegration(t *testing.T) {
 		// and post-failure calls succeeding shows every read ends its transaction.
 		for i := range 25 {
 			if _, err := reg.ExecuteReadOnly(ctx, "it-oracle-ro", selectSQL, nil, 15000, 10); err != nil {
-				t.Fatalf("sequential ExecuteReadOnly #%d: %v", i, err)
+				t.Fatalf("sequential ExecuteReadOnly #%d: %v (cause: %v)", i, err, errors.Unwrap(err))
 			}
 		}
 		if _, err := reg.ExecuteReadOnly(ctx, "it-oracle-ro", "SELECT missing_col FROM "+table, nil, 15000, 10); err == nil {
@@ -156,7 +158,7 @@ func TestOracleReadOnlyTransactionIntegration(t *testing.T) {
 		wg.Wait()
 		close(errs)
 		for err := range errs {
-			t.Fatalf("concurrent ExecuteReadOnly after failure: %v", err)
+			t.Fatalf("concurrent ExecuteReadOnly after failure: %v (cause: %v)", err, errors.Unwrap(err))
 		}
 		// The read-only transaction must not leak into other sessions.
 		if _, err := raw.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s (id, note) VALUES (3, 'rw')", table)); err != nil {
@@ -164,8 +166,40 @@ func TestOracleReadOnlyTransactionIntegration(t *testing.T) {
 		}
 		res, err := reg.ExecuteReadOnly(ctx, "it-oracle-ro", selectSQL, nil, 15000, 10)
 		if err != nil {
-			t.Fatalf("ExecuteReadOnly after write: %v", err)
+			t.Fatalf("ExecuteReadOnly after write: %v (cause: %v)", err, errors.Unwrap(err))
 		}
 		assertIDs(t, res.Rows, []int64{1, 3})
 	})
+}
+
+// waitReadOnlyReadable waits until query succeeds in a read-only transaction.
+// Oracle raises ORA-01466 when a read-only transaction reads a table whose
+// definition is newer than the transaction's snapshot, which happens for a
+// table created moments earlier.
+func waitReadOnlyReadable(t *testing.T, ctx context.Context, db *sql.DB, query string) {
+	t.Helper()
+	var lastErr error
+	for range 20 {
+		lastErr = func() error {
+			tx, err := db.BeginTx(ctx, &sql.TxOptions{})
+			if err != nil {
+				return err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if _, err := tx.ExecContext(ctx, "SET TRANSACTION READ ONLY"); err != nil {
+				return err
+			}
+			rows, err := tx.QueryContext(ctx, query)
+			if err != nil {
+				return err
+			}
+			return rows.Close()
+		}()
+		if lastErr == nil {
+			return
+		}
+		t.Logf("read-only read not yet possible: %v", lastErr)
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Fatalf("table never became readable in a read-only transaction: %v", lastErr)
 }
