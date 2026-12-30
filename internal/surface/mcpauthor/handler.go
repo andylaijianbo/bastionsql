@@ -140,7 +140,9 @@ func (h *Handler) authenticateAuthor(r *http.Request) (*store.AccountRecord, err
 	return acc, nil
 }
 
-func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, toolName string, args map[string]any) map[string]any {
+func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, toolName string, args map[string]any) (toolResult map[string]any) {
+	ctx, endSpan := mcptransport.StartToolSpan(ctx, "author", toolName)
+	defer func() { endSpan(toolResult) }()
 	toolErr := func(err error) map[string]any { return mcptransport.ToolError(ctx, err, false) }
 	str := func(k string) string { s, _ := args[k].(string); return s }
 	switch toolName {

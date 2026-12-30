@@ -19,7 +19,9 @@ type QueryResult struct {
 	DriverSQL string           `json:"driverSql,omitempty"`
 }
 
-func (r *Registry) ExecuteReadOnly(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows int) (QueryResult, error) {
+func (r *Registry) ExecuteReadOnly(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows int) (res QueryResult, err error) {
+	ctx, finish := r.startCallSpan(ctx, dsID, "read")
+	defer func() { finish(res, err) }()
 	return r.withCircuit(dsID, func() (QueryResult, error) {
 		return r.executeReadOnlyInner(ctx, dsID, driverSQL, driverArgs, contract.EffectiveTimeoutMs(timeoutMs), contract.EffectiveMaxRows(maxRows))
 	})

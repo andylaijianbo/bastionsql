@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"runtime"
 	rmetrics "runtime/metrics"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -32,6 +33,26 @@ type ReadinessInfo struct {
 	// SpanExport reports OTLP spans dropped on a full queue and export
 	// requests that failed; nil when OTLP is not configured.
 	SpanExport func() (dropped, failedExports uint64)
+	// DatasourceMetrics reports circuit-breaker and rate-limit state per
+	// datasource, sorted by ID; nil emits no datasource metrics.
+	DatasourceMetrics func() []DatasourceMetric
+}
+
+// Values of bastionsql_datasource_circuit_state.
+const (
+	CircuitStateClosed   = 0
+	CircuitStateHalfOpen = 1
+	CircuitStateOpen     = 2
+)
+
+// DatasourceMetric is one datasource's row in /metrics.
+type DatasourceMetric struct {
+	ID string
+	// CircuitState is CircuitStateClosed, CircuitStateHalfOpen or CircuitStateOpen.
+	CircuitState        int
+	CircuitRejections   uint64
+	CircuitTrips        uint64
+	RateLimitRejections uint64
 }
 
 var (
@@ -206,6 +227,10 @@ func Mount(r chi.Router, info ReadinessInfo, metrics ...*Metrics) {
 			fmt.Fprintf(&b, "# HELP bastionsql_otlp_export_failures_total OTLP export requests that failed or were rejected; each loses one batch.\n# TYPE bastionsql_otlp_export_failures_total counter\nbastionsql_otlp_export_failures_total %d\n", failed)
 		}
 
+		if info.DatasourceMetrics != nil {
+			writeDatasourceMetrics(&b, info.DatasourceMetrics())
+		}
+
 		var dropped uint64
 		if info.DroppedWebhookEvents != nil {
 			fmt.Fprintf(&b, "# HELP bastionsql_webhook_events_dropped_total Local webhook events dropped before dispatch due to queue overflow.\n# TYPE bastionsql_webhook_events_dropped_total counter\nbastionsql_webhook_events_dropped_total %d\n", info.DroppedWebhookEvents())
@@ -234,6 +259,36 @@ func Mount(r chi.Router, info ReadinessInfo, metrics ...*Metrics) {
 		_, _ = w.Write([]byte(b.String()))
 	})
 }
+
+func writeDatasourceMetrics(b *strings.Builder, rows []DatasourceMetric) {
+	if len(rows) == 0 {
+		return
+	}
+	family := func(name, typ, help string, value func(DatasourceMetric) string) {
+		fmt.Fprintf(b, "# HELP %s %s\n# TYPE %s %s\n", name, help, name, typ)
+		for _, row := range rows {
+			fmt.Fprintf(b, "%s{datasource=\"%s\"} %s\n", name, escapeLabel(row.ID), value(row))
+		}
+	}
+	family("bastionsql_datasource_circuit_state", "gauge",
+		"SQL datasource circuit breaker state: 0 = closed, 1 = half-open, 2 = open.",
+		func(r DatasourceMetric) string { return strconv.Itoa(r.CircuitState) })
+	family("bastionsql_datasource_circuit_rejections_total", "counter",
+		"SQL datasource calls refused by an open or probing circuit breaker.",
+		func(r DatasourceMetric) string { return strconv.FormatUint(r.CircuitRejections, 10) })
+	family("bastionsql_datasource_circuit_trips_total", "counter",
+		"Times the SQL datasource circuit breaker opened, including failed half-open probes.",
+		func(r DatasourceMetric) string { return strconv.FormatUint(r.CircuitTrips, 10) })
+	family("bastionsql_datasource_rate_limit_rejections_total", "counter",
+		"API calls on the datasource refused by a rate limit, request quota or row/byte budget.",
+		func(r DatasourceMetric) string { return strconv.FormatUint(r.RateLimitRejections, 10) })
+}
+
+// labelEscaper escapes a Prometheus text-format label value: backslash,
+// double quote and line feed. Other bytes, including UTF-8, pass through.
+var labelEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+
+func escapeLabel(v string) string { return labelEscaper.Replace(v) }
 
 // llmsTxt is the /llms.txt index (https://llmstxt.org) for this instance. It
 // lists only the entry points this role serves and never catalog contents,

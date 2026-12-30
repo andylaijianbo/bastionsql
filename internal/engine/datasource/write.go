@@ -74,7 +74,9 @@ func (r *Registry) EstimateWriteRows(ctx context.Context, dsID, driverSQL string
 // approved upper bound for rows the statement may change; a statement that
 // affects more is rolled back before commit. A non-positive bound disables the
 // check for internal callers that do not go through approval.
-func (r *Registry) ExecuteWrite(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows, maxAffectedRows int) (QueryResult, error) {
+func (r *Registry) ExecuteWrite(ctx context.Context, dsID, driverSQL string, driverArgs []any, timeoutMs, maxRows, maxAffectedRows int) (res QueryResult, err error) {
+	ctx, finish := r.startCallSpan(ctx, dsID, "write")
+	defer func() { finish(res, err) }()
 	return r.withCircuit(dsID, func() (QueryResult, error) {
 		return r.executeWriteInner(ctx, dsID, driverSQL, driverArgs, contract.EffectiveTimeoutMs(timeoutMs), contract.EffectiveMaxRows(maxRows), maxAffectedRows)
 	})

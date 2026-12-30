@@ -43,7 +43,9 @@ func (e *SQLReadExecutor) read(ctx context.Context, execCtx ExecutionContext, ki
 	if err != nil {
 		return ExecutionOutcome{}, err
 	}
+	_, endAnalyze := startAnalyzeSpan(ctx, dsID, dialect, "read")
 	analysis, err := e.analyzer.ValidateReadOnly(execCtx.SQL, dialect)
+	endAnalyze.Finish(err, nil)
 	if err != nil {
 		return ExecutionOutcome{}, err
 	}

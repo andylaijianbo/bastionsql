@@ -252,6 +252,9 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	if a.otlp != nil {
 		info.SpanExport = func() (uint64, uint64) { return a.otlp.DroppedSpans(), a.otlp.FailedExports() }
 	}
+	info.DatasourceMetrics = func() []ops.DatasourceMetric {
+		return datasourceMetrics(dsReg.CircuitSnapshots(), execSvc.DatasourceRateLimitRejections())
+	}
 	if pgPool != nil {
 		info.PGPoolWait = func() (int64, time.Duration) {
 			stats := pgPool.Stat()
