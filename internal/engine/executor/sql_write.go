@@ -212,12 +212,8 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 			// Definite failure (rolled back / never took effect): release the ticket
 			// so a one-time approval is not burned by a failed attempt, then abort
 			// the idempotency claim so a retry with the same key can proceed.
-			if ticketID != "" {
-				if rel, ok := e.store.(interface {
-					ReleaseWriteTicket(context.Context, string) error
-				}); ok {
-					_ = rel.ReleaseWriteTicket(context.Background(), ticketID)
-				}
+			if ticketID != "" && e.store != nil {
+				_ = e.store.ReleaseWriteTicket(context.Background(), ticketID)
 			}
 			_ = e.ledger.Abort(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeExecutionFailed, e.leaseOwner)
 		}

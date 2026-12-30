@@ -315,6 +315,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a decided review state.
 - `ExtractClientIP` skips intermediate proxy hops in multi-proxy
   `X-Forwarded-For` chains instead of attributing requests to the previous proxy.
+- CI stability: `TestExecutionServiceCacheIsolationAndPurge` allows the
+  asynchronous setup-event invalidation queue to drain before asserting the
+  first cache HIT, removing a flake on loaded CI runners.
 
 
 ## [1.0.0] - 2026-12-08
