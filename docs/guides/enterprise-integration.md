@@ -90,16 +90,29 @@ data-plane-only nodes for the two `/.well-known` documents):
 
 - `GET /.well-known/oauth-protected-resource` and `.../mcp` — RFC 9728 metadata
   with `resource` and `authorization_servers`.
-- `GET /.well-known/oauth-authorization-server` — authorization, token and
-  registration endpoints, PKCE `S256`, `authorization_code` and
-  `client_credentials` grants.
-- `POST /oauth/register` — dynamic client registration (in-memory, restart
-  clears registrations).
+- `GET /.well-known/oauth-authorization-server` — authorization, token,
+  registration and revocation endpoints, PKCE `S256`, `authorization_code`,
+  `client_credentials` and `refresh_token` grants.
+- `POST /oauth/register` — dynamic client registration (persisted in the
+  metadata store with a TTL and shared across replicas).
 - `GET /oauth/authorize` — authorization code + PKCE; requires a signed-in
   Workbench session and `consumer_id`; requested scopes must be a subset of the
   consumer's active bindings.
-- `POST /oauth/token` — `authorization_code` or `client_credentials`
-  (`client_id` is the consumer ID, `client_secret` is a consumer credential).
+- `POST /oauth/token` — `authorization_code`, `client_credentials` or
+  `refresh_token` (`client_id` is the consumer ID, `client_secret` is a consumer
+  credential for `client_credentials`). `authorization_code` and `refresh_token`
+  responses include a rotating `bsql_r_` refresh token (30-day TTL, hashed at
+  rest in `oauth_refresh_tokens`); `client_credentials` never issues refresh
+  tokens. Replaying a consumed refresh token for its owning client revokes the
+  entire rotation family. Refresh narrows scopes to currently active consumer
+  bindings and checks account `tokens_revoked_before`, and non-burning
+  validation errors (`invalid_target`, `invalid_scope`) leave the refresh token
+  usable.
+- `POST /oauth/revoke` — RFC 7009 token revocation (`token` form field, optional
+  `token_type_hint`). Revoking a refresh token revokes its rotation family;
+  revoking a `bsql_o_` access token deny-lists its `jti` until `exp` so data-plane
+  servers reject it immediately. Returns `200` for unknown or foreign-owned
+  tokens and `Cache-Control: no-store`.
   Since 2.0, OAuth requests and token grants must include an RFC 8707 `resource`
   matching this server (or `BASTION_DATA_PLANE_URL`) or its `/mcp` endpoint.
   Every issued `bsql_o_` token carries an audience (`aud`) bound to one data-plane
@@ -110,8 +123,11 @@ data-plane-only nodes for the two `/.well-known` documents):
 
 An unauthenticated `/mcp` request returns `401` with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.
-Access tokens use the `bsql_o_` prefix, are HMAC-signed and stateless, so they
-work across split control/data planes that share the same key material. Scopes
+Access tokens use the `bsql_o_` prefix and are HMAC-signed with a dedicated
+`oauth-signing-v2` subkey derived from `BASTION_MASTER_KEY` (plus optional
+`BASTION_PREVIOUS_MASTER_KEY` during rotation), so they work across split
+control/data planes that share the same master key; revocation deny-list
+checks also consult the shared metadata store. Scopes
 are derived from active bindings (`api:<id>:<env>[:read|write]`); APIs outside
 the scope return `403`, and a consumer with no active bindings gets the `none`
 scope (deny all). Static `bsql_c_*` tokens remain supported and unrestricted.

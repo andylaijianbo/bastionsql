@@ -351,3 +351,39 @@ func TestOAuthRefreshBlockedByAccountAccessRevocation(t *testing.T) {
 		t.Fatalf("expected invalid_grant after account access revocation, got %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestOAuthRefreshReplayByAnotherClientDoesNotRevokeVictimFamily(t *testing.T) {
+	f := newOAuthTestFixture(t)
+	ctx := t.Context()
+	clientA, secretA := f.registerClient(t, "Client A", "https://claude.ai/api/mcp/auth_callback", "client_secret_basic")
+	clientB, secretB := f.registerClient(t, "Client B", "https://claude.ai/api/mcp/auth_callback", "client_secret_basic")
+	aud := "http://bastion.example.com/mcp"
+
+	_, victimRT1 := exchangeAuthCodeWithRT(t, f, clientA, secretA, aud, "api:orders:prod")
+	rot := postOAuthForm(t, f, "/oauth/token", url.Values{
+		"grant_type": {"refresh_token"}, "refresh_token": {victimRT1},
+	}, clientA, secretA)
+	if rot.Code != http.StatusOK {
+		t.Fatalf("victim rotation failed: %d %s", rot.Code, rot.Body.String())
+	}
+	victimRT2 := decodeJSONMap(t, rot)["refresh_token"].(string)
+
+	// Client B presents victim's already-rotated refresh token with B's own credentials.
+	foreign := postOAuthForm(t, f, "/oauth/token", url.Values{
+		"grant_type": {"refresh_token"}, "refresh_token": {victimRT1},
+	}, clientB, secretB)
+	if foreign.Code != http.StatusBadRequest || decodeJSONMap(t, foreign)["error"] != "invalid_grant" {
+		t.Fatalf("foreign replay expected 400 invalid_grant, got %d %s", foreign.Code, foreign.Body.String())
+	}
+
+	// Victim's successor token must still refresh cleanly.
+	succ := postOAuthForm(t, f, "/oauth/token", url.Values{
+		"grant_type": {"refresh_token"}, "refresh_token": {victimRT2},
+	}, clientA, secretA)
+	if succ.Code != http.StatusOK {
+		t.Fatalf("victim successor must remain usable after foreign replay attempt, got %d %s", succ.Code, succ.Body.String())
+	}
+	if _, _, err := f.execSvc.AuthorizeConsumerForResource(ctx, decodeJSONMap(t, succ)["access_token"].(string), "", []string{aud}); err != nil {
+		t.Fatalf("victim successor access token failed to authenticate: %v", err)
+	}
+}
