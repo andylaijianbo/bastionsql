@@ -151,7 +151,10 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: |
-          mkdir -p bench-bin
+          # The server embeds web/dist; a placeholder index.html is enough because
+          # the benchmark never serves the workbench UI.
+          mkdir -p web/dist bench-bin
+          [ -e web/dist/index.html ] || echo '<!doctype html>' > web/dist/index.html
           go build -o bench-bin/bastionsql ./cmd/bastionsql
 
       - name: Run benchmark (1 and 3 replicas)
