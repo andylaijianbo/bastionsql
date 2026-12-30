@@ -18,7 +18,6 @@ This roadmap lists known gaps and planned work. It is a statement of direction, 
 - A versioned Control Plane API (`/api/v2`) that makes route naming consistent and returns `201 Created` for creates. `/api/v1` stays available under the [deprecation policy](GOVERNANCE.md#deprecation-policy).
 
 **Runtime correctness and scale**
-- Renew SQL-write idempotency leases while a write is still running and measure lease deadlines against the database server clock rather than the app host clock (clock skew between replicas can otherwise expire a live lease).
 - Enforce (or tie-break with a primary key) a unique order-by column for keyset pagination: `OrderBy` columns are not checked for uniqueness today, so rows sharing a sort key can be skipped or repeated across pages.
 
 **Operations**

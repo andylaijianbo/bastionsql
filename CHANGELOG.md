@@ -317,6 +317,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   server-side; error codes and HTTP statuses are unchanged.
 
 ### Fixed
+- SQL write idempotency leases now renew in the background (heartbeat every
+  `min(ttl/3, 5s)`, clamped to 20ms minimum) from claim acquisition until the
+  terminal `Complete`/`Abort`/`MarkUncertain` transition, so a slow write with
+  an explicit short lease TTL no longer loses its lease and gets marked
+  `UNCERTAIN` by a concurrent retry. On PostgreSQL lease timestamps and expiry
+  checks use the database server clock (`clock_timestamp()`) instead of the
+  application host clock, eliminating clock-skew false expirations.
 - Python SDK: every `202` response raises `BastionError`; an RFC 9457
   `BASTION_WRITE_APPROVAL_REQUIRED` body without the legacy `error` object was
   returned as a successful write that never ran.
