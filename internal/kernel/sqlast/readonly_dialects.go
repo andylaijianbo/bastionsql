@@ -56,6 +56,39 @@ var roForbiddenKeywords = map[string]bool{
 	"ROLLBACK": true,
 }
 
+// roSQLServerStatementKeywords are reserved T-SQL words that only begin a
+// statement. T-SQL does not require ';' between statements, so "SELECT 1
+// SHUTDOWN" is a two-statement batch. None of these can appear unquoted in a
+// single SELECT.
+var roSQLServerStatementKeywords = map[string]bool{
+	"BACKUP":      true,
+	"BREAK":       true,
+	"CHECKPOINT":  true,
+	"CLOSE":       true,
+	"CONTINUE":    true,
+	"DBCC":        true,
+	"DEALLOCATE":  true,
+	"DECLARE":     true,
+	"DENY":        true,
+	"GOTO":        true,
+	"IF":          true,
+	"KILL":        true,
+	"OPEN":        true,
+	"PRINT":       true,
+	"RAISERROR":   true,
+	"READTEXT":    true,
+	"RECONFIGURE": true,
+	"RESTORE":     true,
+	"RETURN":      true,
+	"REVERT":      true,
+	"SETUSER":     true,
+	"SHUTDOWN":    true,
+	"UPDATETEXT":  true,
+	"WAITFOR":     true,
+	"WHILE":       true,
+	"WRITETEXT":   true,
+}
+
 var roSQLServerLockHints = map[string]bool{
 	"UPDLOCK":  true,
 	"HOLDLOCK": true,
@@ -259,7 +292,7 @@ func (a *Analyzer) analyzeReadOnlyDialect(rawSQL, dialect string) Analysis {
 
 		// Reject DML/DDL/procedural keywords anywhere in unquoted, non-dotted code tokens.
 		if tok.kind == roTokIdent && !tok.quoted && (i == 0 || tokens[i-1].kind != roTokDot) {
-			if roForbiddenKeywords[tok.upper] {
+			if roForbiddenKeywords[tok.upper] || isSQLServer && roSQLServerStatementKeywords[tok.upper] {
 				return Analysis{
 					StatementType: tok.upper,
 					DriverSQL:     driverSQL,
@@ -293,6 +326,15 @@ func (a *Analyzer) analyzeReadOnlyDialect(rawSQL, dialect string) Analysis {
 			if roFromClauseFunctions[tok.upper] {
 				ignoreFromAtClose[tokens[i+1].close] = true
 			}
+		}
+
+		// Sequence advances write state: Oracle seq.NEXTVAL and SQL Server
+		// NEXT VALUE FOR seq.
+		if dialect == "oracle" && tok.isKeyword("NEXTVAL") && i > 0 && tokens[i-1].kind == roTokDot {
+			sideEffectSet["nextval"] = true
+		}
+		if isSQLServer && tok.isKeyword("NEXT") && i+2 < len(tokens) && tokens[i+1].isKeyword("VALUE") && tokens[i+2].isKeyword("FOR") {
+			sideEffectSet["next value for"] = true
 		}
 
 		// Extract function calls: ident(...) and schema.ident(...) / catalog.schema.ident(...)
@@ -417,7 +459,9 @@ func hasSelectInto(tokens []roToken, selectIdx int) bool {
 		if t.depth > depth {
 			continue
 		}
-		if t.isKeyword("FROM") || isSetOperator(t) || t.kind == roTokSemi {
+		// A later SELECT at this depth runs its own check, so stopping there keeps
+		// the scan linear on inputs like "SELECT SELECT SELECT ...".
+		if t.isKeyword("FROM") || t.isKeyword("SELECT") || isSetOperator(t) || t.kind == roTokSemi {
 			break
 		}
 		if t.isKeyword("INTO") && (tokens[j-1].kind != roTokDot) {
@@ -820,11 +864,17 @@ func lexReadOnlyDialect(sql, dialect string) ([]roToken, error) {
 			}
 			continue
 		}
-		// Block comment: /* ... */ (non-nested to match rewrite.go boundaries).
+		// Block comment: /* ... */. SQL Server nests block comments, so an inner
+		// "/*" moves the engine's comment end past the first "*/" and can turn
+		// what looks like a string literal here into executable code. Reject
+		// nesting there instead of modelling it (fail closed).
 		if ch == '/' && i+1 < n && sql[i+1] == '*' {
 			end := strings.Index(sql[i+2:], "*/")
 			if end < 0 {
 				return nil, fmt.Errorf("unterminated block comment")
+			}
+			if isSQLServer && strings.Contains(sql[i+2:i+2+end], "/*") {
+				return nil, fmt.Errorf("nested block comments are not permitted in %s SQL", dialect)
 			}
 			i += 2 + end + 2
 			continue

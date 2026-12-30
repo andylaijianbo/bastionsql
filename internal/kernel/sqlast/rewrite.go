@@ -78,20 +78,10 @@ func skipNonCode(sql string, i int, isPG, isMySQL, isSQLite, isSQLServer, isOrac
 		if isMySQL && i+2 < n && (sql[i+2] == '!' || (i+3 < n && (sql[i+2] == 'M' || sql[i+2] == 'm') && sql[i+3] == '!')) {
 			return 0, false, errors.New("MySQL conditional executable comments are not permitted")
 		}
-		depth, j := 1, i+2
-		for j < n && depth > 0 {
-			if isPG && sql[j] == '/' && j+1 < n && sql[j+1] == '*' {
-				depth++
-				j += 2
-			} else if sql[j] == '*' && j+1 < n && sql[j+1] == '/' {
-				depth--
-				j += 2
-			} else {
-				j++
-			}
-		}
-		if depth > 0 {
-			return 0, false, errors.New("unterminated block comment")
+		// PostgreSQL and SQL Server nest block comments.
+		j, err := skipBlockComment(sql, i, isPG || isSQLServer)
+		if err != nil {
+			return 0, false, err
 		}
 		return j, true, nil
 	}
@@ -448,3 +438,24 @@ func scanOracleAltQuote(sql string, i int) (int, error) {
 
 func isIdentStart(b byte) bool { return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' }
 func isIdentChar(b byte) bool  { return isIdentStart(b) || (b >= '0' && b <= '9') }
+
+// skipBlockComment returns the index just past the block comment starting at
+// sql[start]. With nested set, each inner "/*" needs its own "*/".
+func skipBlockComment(sql string, start int, nested bool) (int, error) {
+	depth, j, n := 1, start+2, len(sql)
+	for j < n && depth > 0 {
+		if nested && sql[j] == '/' && j+1 < n && sql[j+1] == '*' {
+			depth++
+			j += 2
+		} else if sql[j] == '*' && j+1 < n && sql[j+1] == '/' {
+			depth--
+			j += 2
+		} else {
+			j++
+		}
+	}
+	if depth > 0 {
+		return 0, errors.New("unterminated block comment")
+	}
+	return j, nil
+}

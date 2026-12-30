@@ -8,9 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
-	"net/url"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -21,10 +19,6 @@ import (
 	"github.com/andylaijianbo/bastionsql/v2/internal/engine/datasource"
 	"github.com/andylaijianbo/bastionsql/v2/internal/engine/guardrails"
 	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/sqlast"
-	"github.com/andylaijianbo/bastionsql/v2/internal/store"
-	"github.com/andylaijianbo/bastionsql/v2/internal/store/crypto"
-	"github.com/andylaijianbo/bastionsql/v2/internal/store/migrations"
-	"github.com/andylaijianbo/bastionsql/v2/internal/store/sqlite"
 )
 
 type engineSpec struct {
@@ -156,36 +150,8 @@ func runConnectorSuite(t *testing.T, spec engineSpec, dsn string, analyzer *sqla
 	// Seed table via the database/sql driver registered by datasource imports.
 	seedFixture(t, ctx, spec, dsn, fullTable)
 
-	// Configure a real SQLite metadata store and NetGuard allowing loopback
-	// (plus the explicit host in the test DSN).
-	metaPath := filepath.Join(t.TempDir(), "meta.db")
-	kr, err := crypto.NewKeyRing("it-k1", []byte("bastionsql-integration-master-key"))
-	if err != nil {
-		t.Fatalf("NewKeyRing: %v", err)
-	}
-	st, err := sqlite.NewStore(ctx, metaPath, migrations.FS, kr, []byte("bastionsql-integration-hmac-key!!"))
-	if err != nil {
-		t.Fatalf("sqlite.NewStore: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-
-	allowedHosts := []string{"127.0.0.1", "localhost", "::1"}
-	if u, uErr := url.Parse(dsn); uErr == nil && u.Hostname() != "" {
-		allowedHosts = append(allowedHosts, u.Hostname())
-	}
-	reg := datasource.NewRegistry(st, datasource.NewNetGuard(allowedHosts, false))
-	t.Cleanup(func() { _ = reg.Close() })
-
 	dsID := "it-" + spec.name
-	if err := st.UpsertDatasource(ctx, store.DatasourceRecord{
-		ID:          dsID,
-		Name:        "Integration " + spec.name,
-		Dialect:     spec.dialect,
-		Environment: "test",
-		Status:      "healthy",
-	}, store.DatasourceConnection{ConnectionString: dsn}); err != nil {
-		t.Fatalf("UpsertDatasource: %v", err)
-	}
+	reg := newIntegrationRegistry(t, ctx, dsID, spec.dialect, dsn)
 
 	t.Run("TestConnection", func(t *testing.T) {
 		res := reg.TestConnection(ctx, dsID)
