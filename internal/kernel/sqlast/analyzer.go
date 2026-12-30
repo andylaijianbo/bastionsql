@@ -705,10 +705,18 @@ func stripCTEs(tables, cteNames map[string]bool) {
 		return
 	}
 	lowerCTEs := make(map[string]struct{}, len(cteNames))
+	// A CTE reference is always an unqualified single identifier; schema-qualified
+	// or catalog-qualified table names can never refer to a CTE, even if a quoted
+	// CTE identifier literally contains dots (e.g. "sys.objects").
 	for cte := range cteNames {
-		lowerCTEs[strings.ToLower(cte)] = struct{}{}
+		if !strings.Contains(cte, ".") {
+			lowerCTEs[strings.ToLower(cte)] = struct{}{}
+		}
 	}
 	for tbl := range tables {
+		if strings.Contains(tbl, ".") {
+			continue
+		}
 		if _, isCTE := lowerCTEs[strings.ToLower(tbl)]; isCTE {
 			delete(tables, tbl)
 		}

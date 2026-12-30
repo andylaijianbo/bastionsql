@@ -104,7 +104,10 @@ func dedupeStrings(in []string) []string {
 	return out
 }
 func (s *Service) appendAudit(ctx context.Context, actorID, action, resType, resID, summary string, meta map[string]any) {
-	metaBytes, _ := json.Marshal(meta)
+	metaBytes, err := json.Marshal(meta)
+	if err != nil {
+		metaBytes = []byte("{}")
+	}
 	audit.Record(ctx, s.store, audit.Event{EventID: ids.New("evt_", 16), ActorID: actorID, Action: action, ResourceType: resType, ResourceID: resID, Summary: summary, MetadataJSON: string(metaBytes)})
 }
 func (s *Service) auditPublish(ctx context.Context, actorID, action, resType, resID, summary string, auditMeta map[string]any, evType, apiID, env string, evPayload map[string]any) {

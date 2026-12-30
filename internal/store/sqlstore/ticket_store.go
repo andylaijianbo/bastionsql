@@ -143,3 +143,12 @@ func (s *Store) ConsumeWriteTicket(ctx context.Context, id string) error {
 	}
 	return nil
 }
+
+// ReleaseWriteTicket returns a consumed ticket to unused state after a write
+// definitively failed (and rolled back) without taking effect. It intentionally
+// is not part of store.Store so only the SQL write executor's compensation path
+// uses it; unknown-outcome writes keep their ticket consumed.
+func (s *Store) ReleaseWriteTicket(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, s.q(`UPDATE write_tickets SET consumed_at = NULL WHERE id = ? AND consumed_at IS NOT NULL AND approved_by <> ''`), id)
+	return err
+}

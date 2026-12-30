@@ -74,7 +74,7 @@ func DecodeKeysetCursor(hmacKey []byte, rawCursor, apiID string, releaseNo int, 
 		if json.Unmarshal(rv, &v) != nil {
 			return nil, berr.New(berr.CodeValidationFailed, "Invalid pagination cursor payload")
 		}
-		if f, ok := v.(float64); ok && f == math.Trunc(f) && math.Abs(f) <= math.MaxInt64 {
+		if f, ok := v.(float64); ok && f == math.Trunc(f) && f >= -9223372036854775808.0 && f < 9223372036854775808.0 {
 			v = int64(f)
 		}
 		vals[i] = v

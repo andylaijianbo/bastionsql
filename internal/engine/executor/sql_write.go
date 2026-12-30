@@ -118,23 +118,46 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 	if clientKey == "" {
 		return ExecutionOutcome{}, berr.New(berr.CodeValidationFailed, "Idempotency-Key is required for sql-write execution", map[string]any{"field": "idempotencyKey"})
 	}
+	if len(clientKey) > 255 {
+		return ExecutionOutcome{}, berr.New(berr.CodeValidationFailed, "Idempotency-Key must be at most 255 characters", map[string]any{"field": "idempotencyKey"})
+	}
+	for _, r := range clientKey {
+		if r < 0x20 || r == 0x7f {
+			return ExecutionOutcome{}, berr.New(berr.CodeValidationFailed, "Idempotency-Key must not contain control characters", map[string]any{"field": "idempotencyKey"})
+		}
+	}
 	// Keys are namespaced per caller: two consumers (or two OBO users of one
 	// consumer) that pick the same key must never replay each other's result.
+	// Encode consumer and actor separately with length prefixes so a '/' or
+	// delimiter inside an ID cannot collide two distinct (consumer, actor) pairs.
 	principal := execCtx.CallerPrincipal()
 	idemKey := clientKey
-	if principal != "" {
-		idemKey = principal + "\x1f" + clientKey
+	if execCtx.ConsumerID != "" {
+		scope := fmt.Sprintf("c:%d:%s", len(execCtx.ConsumerID), execCtx.ConsumerID)
+		if execCtx.ActorID != "" {
+			scope += fmt.Sprintf("|a:%d:%s", len(execCtx.ActorID), execCtx.ActorID)
+		}
+		idemKey = scope + "\x1f" + clientKey
 	}
 	if e.ledger == nil {
 		return ExecutionOutcome{}, berr.New(berr.CodeDatasourceUnavailable, "Write idempotency ledger is not initialized")
 	}
-	fpBytes, err := hash.CanonicalJSON(map[string]any{"dsId": dsID, "apiId": execCtx.APIID, "env": env, "principal": principal, "sql": analysis.DriverSQL, "params": execCtx.Params})
+	fpBytes, err := hash.CanonicalJSON(map[string]any{"dsId": dsID, "apiId": execCtx.APIID, "env": env, "consumerId": execCtx.ConsumerID, "actorId": execCtx.ActorID, "sql": analysis.DriverSQL, "params": execCtx.Params})
 	if err != nil {
 		return ExecutionOutcome{}, err
 	}
+	// The lease must outlive the write timeout; otherwise a slow write (timeout
+	// up to 120s) loses its lease at 30s, a concurrent retry marks the key
+	// UNCERTAIN, and the clean commit can never record its result.
+	leaseTTL := e.leaseTTL
+	if execCtx.TimeoutMs > 0 {
+		if minTTL := time.Duration(execCtx.TimeoutMs)*time.Millisecond + 30*time.Second; minTTL > leaseTTL {
+			leaseTTL = minTTL
+		}
+	}
 	scopedAPIID := env + ":" + execCtx.APIID
 	claim, err := e.ledger.Claim(ctx, idempotency.ClaimRequest{
-		DatasourceID: dsID, APIID: scopedAPIID, Key: idemKey, Fingerprint: hash.SHA256Hex(fpBytes), LeaseOwner: e.leaseOwner, LeaseTTL: e.leaseTTL,
+		DatasourceID: dsID, APIID: scopedAPIID, Key: idemKey, Fingerprint: hash.SHA256Hex(fpBytes), LeaseOwner: e.leaseOwner, LeaseTTL: leaseTTL,
 	})
 	if err != nil {
 		if be, ok := berr.AsBastionError(err); ok && be.Code == berr.CodeIdempotencyUncertain {
@@ -175,7 +198,9 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 			_ = e.ledger.Abort(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeWriteApprovalRequired, e.leaseOwner)
 			return ExecutionOutcome{}, err
 		}
-		if maxApproved > approvedLimit {
+		// The ticket is the authorization bound: never widen its row cap to the
+		// (often larger) batch threshold. Ticketless writes use batchThreshold.
+		if maxApproved > 0 {
 			approvedLimit = maxApproved
 		}
 	}
@@ -184,6 +209,16 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 		if isUncertainWriteError(execErr) {
 			_ = e.ledger.MarkUncertain(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeIdempotencyUncertain, e.leaseOwner)
 		} else {
+			// Definite failure (rolled back / never took effect): release the ticket
+			// so a one-time approval is not burned by a failed attempt, then abort
+			// the idempotency claim so a retry with the same key can proceed.
+			if ticketID != "" {
+				if rel, ok := e.store.(interface {
+					ReleaseWriteTicket(context.Context, string) error
+				}); ok {
+					_ = rel.ReleaseWriteTicket(context.Background(), ticketID)
+				}
+			}
 			_ = e.ledger.Abort(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeExecutionFailed, e.leaseOwner)
 		}
 		return ExecutionOutcome{}, execErr

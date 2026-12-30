@@ -61,14 +61,16 @@ func RewritePlaceholders(sql, dialect string) (string, []ParamBinding, error) {
 func skipNonCode(sql string, i int, isPG, isMySQL, isSQLite, isSQLServer, isOracle bool) (int, bool, error) {
 	n, ch := len(sql), sql[i]
 	if ch == '-' && i+1 < n && sql[i+1] == '-' && (!isMySQL || i+2 == n || isSpace(sql[i+2])) {
-		if j := strings.IndexByte(sql[i+2:], '\n'); j >= 0 {
-			return i + 2 + j + 1, true, nil
+		// SQL dialects terminate -- comments at LF or CR (a lone CR must not
+		// leave the lexer inside a comment that the engine already closed).
+		if j := strings.IndexAny(sql[i+2:], "\r\n"); j >= 0 {
+			return i + 2 + j, true, nil
 		}
 		return n, true, nil
 	}
 	if isMySQL && ch == '#' {
-		if j := strings.IndexByte(sql[i+1:], '\n'); j >= 0 {
-			return i + 1 + j + 1, true, nil
+		if j := strings.IndexAny(sql[i+1:], "\r\n"); j >= 0 {
+			return i + 1 + j, true, nil
 		}
 		return n, true, nil
 	}
@@ -175,6 +177,11 @@ func scanAndRewrite(sql, dialect string, alsoPG bool) (driverSQL, pgSQL string, 
 			i = next
 			continue
 		}
+		// Native positional markers ($1 on PG, :1 on Oracle) are rejected:
+		// they collide with rewritten :name parameters and with wrapper LIMIT binds.
+		if isPG && ch == '$' && i+1 < n && sql[i+1] >= '0' && sql[i+1] <= '9' && !isIdentBefore(sql[:i]) {
+			return "", "", nil, errors.New("Native positional parameters ($N) are not permitted; use named :param placeholders")
+		}
 		if ch != ':' {
 			i++
 			continue
@@ -186,6 +193,9 @@ func scanAndRewrite(sql, dialect string, alsoPG bool) (driverSQL, pgSQL string, 
 		if i > 0 && (isIdentChar(sql[i-1]) || sql[i-1] == ':') {
 			i++
 			continue
+		}
+		if isOracle && i+1 < n && sql[i+1] >= '0' && sql[i+1] <= '9' {
+			return "", "", nil, errors.New("Native positional parameters (:N) are not permitted; use named :param placeholders")
 		}
 		if i+1 >= n || !isIdentStart(sql[i+1]) {
 			i++

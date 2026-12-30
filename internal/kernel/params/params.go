@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -295,18 +296,33 @@ func toInt64(val any) (int64, error) {
 		}
 		return int64(v), nil
 	case json.Number:
-		return strconv.ParseInt(strings.TrimSpace(v.String()), 10, 64)
-	case float64:
-		if !isFinite(v) || float64(int64(v)) != v {
+		s := strings.TrimSpace(v.String())
+		if strings.Contains(s, "/") {
 			return 0, fmt.Errorf("non-integral")
+		}
+		if iv, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return iv, nil
+		}
+		// Handle decimal/exponent integer forms such as "100.0" or "1e3" with exact
+		// arbitrary-precision arithmetic rather than float64 rounding.
+		r, ok := new(big.Rat).SetString(s)
+		if !ok || !r.IsInt() || !r.Num().IsInt64() {
+			return 0, fmt.Errorf("integer overflow or non-integral")
+		}
+		return r.Num().Int64(), nil
+	case float64:
+		// Explicit bounds check: float64(math.MaxInt64) rounds to 2^63 and
+		// float->int overflow behavior differs between amd64 and arm64.
+		if !isFinite(v) || v < -9223372036854775808.0 || v >= 9223372036854775808.0 || math.Trunc(v) != v {
+			return 0, fmt.Errorf("non-integral or overflow")
 		}
 		return int64(v), nil
 	case float32:
-		if fv := float64(v); !isFinite(fv) || float64(int64(fv)) != fv {
-			return 0, fmt.Errorf("non-integral")
-		} else {
-			return int64(fv), nil
+		fv := float64(v)
+		if !isFinite(fv) || fv < -9223372036854775808.0 || fv >= 9223372036854775808.0 || math.Trunc(fv) != fv {
+			return 0, fmt.Errorf("non-integral or overflow")
 		}
+		return int64(fv), nil
 	case string:
 		return strconv.ParseInt(strings.TrimSpace(v), 10, 64)
 	}
