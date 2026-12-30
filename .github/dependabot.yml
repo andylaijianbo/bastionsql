@@ -16,6 +16,12 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
+      # Vite, its React plugin, Vitest and jest-dom have tight peer ranges
+      # (e.g. plugin-react v4 excludes Vite 8, jest-dom v8 needs Vitest >=5).
+      # Update them in one PR so major bumps don't fail npm ci on peer conflicts.
+      web-toolchain:
+        patterns: ["vite", "@vitejs/plugin-react", "vitest", "@testing-library/jest-dom"]
+        update-types: ["minor", "patch", "major"]
       web-minor-and-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
@@ -46,3 +52,7 @@ updates:
     groups:
       base-images:
         patterns: ["*"]
+    ignore:
+      # CI and @types/node pin Node 22; Node 22-alpine digest updates still flow.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
