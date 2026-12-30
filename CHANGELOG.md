@@ -340,6 +340,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rate_limit.*`, `candidate.*`, `grant.expiring` and `usage.anomaly` domain
   events no longer fall into the catalog's default handler and clear the entire
   response cache and snapshot on every node.
+- SQLite datasource pools rebuild when the configured file path changes on a
+  node that did not handle the update itself, and replaced or evicted SQLite
+  pools close after a 30s retirement grace instead of closing handles in use.
 
 ### Fixed
 - Candidate reviews on PostgreSQL lock the candidate row (`FOR UPDATE`) and use
