@@ -200,6 +200,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     [docs/guides/mcp-and-obo-integration.md](docs/guides/mcp-and-obo-integration.md#5-error-responses).
 
 ### Security
+- In-memory event bus: a slow subscriber whose queue overflows now receives an
+  explicit `eventbus.overflow` invalidation marker (coalescing the backlog)
+  instead of silently dropping permission/route events, so cache revocation
+  cannot be lost under write bursts.
 - **Breaking for dev setups that started the server with only
   `BASTION_ALLOW_PRIVATE_IP`:** `BASTION_ALLOW_PRIVATE_IP=true` (and
   `--allow-private-ip`) no longer waives `BASTION_MASTER_KEY`. Without a master
