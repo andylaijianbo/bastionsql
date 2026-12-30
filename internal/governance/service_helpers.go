@@ -110,10 +110,6 @@ func (s *Service) appendAudit(ctx context.Context, actorID, action, resType, res
 	}
 	audit.Record(ctx, s.store, audit.Event{EventID: ids.New("evt_", 16), ActorID: actorID, Action: action, ResourceType: resType, ResourceID: resID, Summary: summary, MetadataJSON: string(metaBytes)})
 }
-func (s *Service) auditPublish(ctx context.Context, actorID, action, resType, resID, summary string, auditMeta map[string]any, evType, apiID, env string, evPayload map[string]any) {
-	s.appendAudit(ctx, actorID, action, resType, resID, summary, auditMeta)
-	s.publish(ctx, evType, apiID, env, evPayload)
-}
 
 // publish emits a domain event for a change whose audit the store already
 // wrote inside the change's transaction.

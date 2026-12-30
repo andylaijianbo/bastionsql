@@ -152,7 +152,6 @@ type consumerAuthStore struct {
 	lookups int
 }
 
-func (s *consumerAuthStore) DataMutationSeq() uint64   { return 1 }
 func (s *consumerAuthStore) AccessMutationSeq() uint64 { return 1 }
 func (s *consumerAuthStore) AuthenticateConsumerCredential(context.Context, string) (*store.ConsumerRecord, *time.Time, error) {
 	s.lookups++
@@ -174,7 +173,6 @@ func TestMalformedConsumerNetworkDeniedOnCacheHitAndMiss(t *testing.T) {
 
 type discoveryStore struct{ store.Store }
 
-func (discoveryStore) DataMutationSeq() uint64    { return 1 }
 func (discoveryStore) CatalogMutationSeq() uint64 { return 1 }
 func (discoveryStore) AccessMutationSeq() uint64  { return 1 }
 func (discoveryStore) ListBindings(context.Context, store.BindingFilter) ([]store.AccessBindingRecord, error) {
