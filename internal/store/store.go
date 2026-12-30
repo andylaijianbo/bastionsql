@@ -532,6 +532,7 @@ type GovernanceStore interface {
 	ApproveWriteTicket(ctx context.Context, id, approverID string, expiresAt time.Time, allowSelfApproval bool) error
 	RevokeWriteTicket(ctx context.Context, id string) error
 	ConsumeWriteTicket(ctx context.Context, id string) error
+	ReleaseWriteTicket(ctx context.Context, id string) error
 	ClaimAlertDedup(ctx context.Context, key string, expiresAt time.Time) (bool, error)
 	PruneWriteIdempotency(ctx context.Context, before time.Time) (int64, error)
 }
