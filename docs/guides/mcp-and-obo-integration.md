@@ -67,6 +67,8 @@ To cancel a tool call, cancel or close its HTTP request; in the official SDKs, c
 
 A `notifications/cancelled` message sent in a separate `POST` cannot reach the original call, because the transport is stateless and each `POST` is its own session. Clients that send it after aborting the request (the official SDKs do) lose nothing; clients that send it while keeping the original request open must close that request instead.
 
+Stdio clients behind `bastionsql mcp-stdio` can send `notifications/cancelled` as usual: the bridge cancels the matching HTTP request itself (see [Progress and cancellation over stdio](#progress-and-cancellation-over-stdio)).
+
 ---
 
 ## 1. Cursor / Claude Desktop Configuration
@@ -121,6 +123,12 @@ A `notifications/cancelled` message sent in a separate `POST` cannot reach the o
 ```
 
 Use `--author` with `BASTION_SERVER` and `BASTION_TOKEN` (`bsql_a_*`) to bridge `/mcp-author`, and `--delegated-token` (or `BASTION_DELEGATED_TOKEN`) for on-behalf-of APIs. OAuth tokens (`bsql_o_*`) work in place of `bsql_c_*`.
+
+#### Progress and cancellation over stdio
+
+- **Progress.** When the server answers a tool call with an SSE stream, the bridge writes each `notifications/progress` to stdout as soon as it arrives, before the final response.
+- **Cancellation.** A `notifications/cancelled` from the client is not forwarded. The bridge cancels the in-flight HTTP request named by `params.requestId`, which stops the server-side query, and writes nothing more for that request: no response and no error. Cancellations for unknown or finished requests are ignored.
+- **Batches.** A JSON-RPC batch (`[...]`) is still answered as one array line once the whole response has arrived; its requests are not streamed and cannot be cancelled individually.
 
 ---
 
