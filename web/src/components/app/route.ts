@@ -95,6 +95,26 @@ export function routeHref(route: WorkbenchRoute): string {
   return routePath(route);
 }
 
+/**
+ * Whether a `go(next, replace)` call should be skipped.
+ *
+ * `current` is the router's last committed location. While an explicit
+ * (non-replace) navigation is still pending — for example waiting for a lazy
+ * route chunk — `current` still points at the view being left, so an automatic
+ * replace from that view would otherwise cancel the pending navigation and
+ * pull the user back. `pendingPath` records the target of that explicit
+ * navigation until it settles.
+ */
+export function shouldSkipNavigation(current: string, next: string, replace: boolean, pendingPath?: string): boolean {
+  const nextTab = next.split("?")[0];
+  const currentTab = current.split("?")[0];
+  if (replace) {
+    if (pendingPath && pendingPath.split("?")[0] !== nextTab) return true;
+    if (currentTab !== nextTab) return true;
+  }
+  return current === next;
+}
+
 export function tabPath(tab: TabId) {
   return `/${tab}` as const;
 }

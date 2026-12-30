@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { legacyHashPath, parseRouteSearch, routeFromLocation, routeHref, routePath, searchFromRoute } from "../components/app/route";
+import { legacyHashPath, parseRouteSearch, routeFromLocation, routeHref, routePath, searchFromRoute, shouldSkipNavigation } from "../components/app/route";
 
 describe("workbench path routes", () => {
   it("builds path and query strings for each route", () => {
@@ -51,5 +51,26 @@ describe("workbench path routes", () => {
     expect(legacyHashPath("#/studio")).toBe("/studio");
     expect(legacyHashPath("#not-a-tab")).toBeNull();
     expect(legacyHashPath("")).toBeNull();
+  });
+});
+
+describe("shouldSkipNavigation", () => {
+  it("ignores automatic replace from a view that is navigating away to a pending explicit target", () => {
+    const current = "/catalog?api=inventory-restock&env=dev&app=reader";
+    // User clicked "Try in sandbox": explicit navigation to /consumers is still
+    // in flight, so router.state.location still reports /catalog.
+    const pending = "/consumers?api=inventory-restock&env=dev&app=reader&task=sandbox";
+    expect(shouldSkipNavigation(current, "/catalog?api=inventory-restock&env=dev&app=reader&v=2", true, pending)).toBe(true);
+    expect(shouldSkipNavigation(current, "/catalog?api=inventory-restock&env=dev&app=other", true, pending)).toBe(true);
+  });
+
+  it("still allows automatic replace on the current view when no explicit navigation is pending", () => {
+    expect(shouldSkipNavigation("/catalog?api=a", "/catalog?api=b", true, undefined)).toBe(false);
+    expect(shouldSkipNavigation("/catalog?api=a", "/consumers?api=a", true, undefined)).toBe(true);
+  });
+
+  it("never blocks an explicit navigation and dedupes identical current URLs", () => {
+    expect(shouldSkipNavigation("/catalog?api=a", "/consumers?api=a", false, "/catalog?api=a")).toBe(false);
+    expect(shouldSkipNavigation("/catalog?api=a", "/catalog?api=a", false, undefined)).toBe(true);
   });
 });

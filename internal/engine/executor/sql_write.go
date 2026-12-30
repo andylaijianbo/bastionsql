@@ -50,6 +50,7 @@ type SQLWriteExecutor struct {
 	defaultBatchThreshold int
 	leaseOwner            string
 	leaseTTL              time.Duration
+	leaseTTLConfigured    bool
 	verifyTicket          WriteTicketVerifier
 	onAfterCommit         func() error
 }
@@ -71,7 +72,7 @@ func NewSQLWriteExecutor(opts SQLWriteOptions) *SQLWriteExecutor {
 	}
 	return &SQLWriteExecutor{
 		datasources: opts.Datasources, analyzer: opts.Analyzer, ledger: opts.Ledger, store: opts.Store,
-		defaultBatchThreshold: threshold, leaseOwner: owner, leaseTTL: ttl, verifyTicket: verifier, onAfterCommit: opts.OnAfterBusinessCommit,
+		defaultBatchThreshold: threshold, leaseOwner: owner, leaseTTL: ttl, leaseTTLConfigured: opts.LeaseTTL > 0, verifyTicket: verifier, onAfterCommit: opts.OnAfterBusinessCommit,
 	}
 }
 
@@ -148,9 +149,11 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 	}
 	// The lease must outlive the write timeout; otherwise a slow write (timeout
 	// up to 120s) loses its lease at 30s, a concurrent retry marks the key
-	// UNCERTAIN, and the clean commit can never record its result.
+	// UNCERTAIN, and the clean commit can never record its result. Only apply
+	// this floor to the default lease; an explicitly configured LeaseTTL is
+	// honored as given (callers may deliberately want short leases).
 	leaseTTL := e.leaseTTL
-	if execCtx.TimeoutMs > 0 {
+	if !e.leaseTTLConfigured && execCtx.TimeoutMs > 0 {
 		if minTTL := time.Duration(execCtx.TimeoutMs)*time.Millisecond + 30*time.Second; minTTL > leaseTTL {
 			leaseTTL = minTTL
 		}
