@@ -154,7 +154,7 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	challenge := strings.TrimSpace(q.Get("code_challenge"))
-	if challenge == "" || !strings.EqualFold(q.Get("code_challenge_method"), "S256") {
+	if !validPKCEChallenge(challenge) || !strings.EqualFold(q.Get("code_challenge_method"), "S256") {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "PKCE with S256 is required")
 		return
 	}
@@ -412,6 +412,35 @@ button.approve{background:#111827;border-color:#111827;color:#fff}
 	)
 }
 
+// RFC 7636 §4.1: 43-128 characters from [A-Za-z0-9._~-]; §4.2 S256 challenge is 43 chars.
+func validPKCEVerifier(v string) bool {
+	if len(v) < 43 || len(v) > 128 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '~' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func validPKCEChallenge(ch string) bool {
+	if len(ch) != 43 {
+		return false
+	}
+	for i := 0; i < len(ch); i++ {
+		c := ch[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 	if h.loginLimiter != nil {
 		clientIP := httpx.ExtractClientIP(r, h.trustProxy)
@@ -478,7 +507,10 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 		code := strings.TrimSpace(r.Form.Get("code"))
 		verifier := strings.TrimSpace(r.Form.Get("code_verifier"))
 		redirectURI := strings.TrimSpace(r.Form.Get("redirect_uri"))
-		entry, err := h.store.ConsumeOAuthCode(r.Context(), authn.HashToken(code), time.Now().UTC())
+		codeHash := authn.HashToken(code)
+		// Verify binding, PKCE and resource against a non-consuming read first so a
+		// mistyped verifier or mismatched resource does not burn the legitimate code.
+		entry, err := h.store.GetOAuthCode(r.Context(), codeHash, time.Now().UTC())
 		if err != nil {
 			writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not load authorization code")
 			return
@@ -488,7 +520,7 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sum := sha256.Sum256([]byte(verifier))
-		if subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(entry.Challenge)) != 1 {
+		if !validPKCEVerifier(verifier) || subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(entry.Challenge)) != 1 {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "PKCE verification failed")
 			return
 		}
@@ -500,6 +532,16 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			resource = normRes
+		}
+		// Re-read with a conditional DELETE so concurrent redemptions yield one winner.
+		entry, err = h.store.ConsumeOAuthCode(r.Context(), codeHash, clientID, redirectURI, time.Now().UTC())
+		if err != nil {
+			writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not consume authorization code")
+			return
+		}
+		if entry == nil {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "Authorization code is invalid or expired")
+			return
 		}
 		h.issueOAuthResponse(w, entry.ConsumerID, clientID, entry.AccountID, entry.Scopes, resource)
 	default:

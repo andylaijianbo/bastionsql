@@ -122,25 +122,48 @@ func (s *Store) PutOAuthCode(ctx context.Context, rec store.OAuthCodeRecord) err
 	return err
 }
 
-// ConsumeOAuthCode atomically deletes and returns an unexpired authorization code.
-func (s *Store) ConsumeOAuthCode(ctx context.Context, codeHash string, now time.Time) (*store.OAuthCodeRecord, error) {
+// GetOAuthCode reads an unexpired authorization code without consuming it so
+// the token endpoint can verify client, redirect_uri, PKCE and resource first.
+func (s *Store) GetOAuthCode(ctx context.Context, codeHash string, now time.Time) (*store.OAuthCodeRecord, error) {
 	if codeHash == "" {
 		return nil, nil
 	}
 	now = now.UTC()
-	var rec store.OAuthCodeRecord
-	var scopesStr string
-	var cAt, eAt flexTime
-	err := s.db.QueryRowContext(ctx, s.q(`
-		DELETE FROM oauth_codes
-		WHERE code_hash = ? AND expires_at > ?
-		RETURNING code_hash, client_id, consumer_id, account_id, redirect_uri, code_challenge, `+s.textCast("scopes_json")+`, resource, created_at, expires_at`),
-		codeHash, s.timeArg(now)).
-		Scan(&rec.CodeHash, &rec.ClientID, &rec.ConsumerID, &rec.AccountID, &rec.RedirectURI, &rec.Challenge, &scopesStr, &rec.Resource, &cAt, &eAt)
+	rec, err := s.scanOAuthCode(s.db.QueryRowContext(ctx, s.q(`
+		SELECT code_hash, client_id, consumer_id, account_id, redirect_uri, code_challenge, `+s.textCast("scopes_json")+`, resource, created_at, expires_at
+		FROM oauth_codes WHERE code_hash = ? AND expires_at > ?`), codeHash, s.timeArg(now)))
 	if errors.Is(err, sql.ErrNoRows) {
 		_, _ = s.db.ExecContext(ctx, s.q(`DELETE FROM oauth_codes WHERE code_hash = ? AND expires_at <= ?`), codeHash, s.timeArg(now))
 		return nil, nil
 	}
+	return rec, err
+}
+
+// ConsumeOAuthCode atomically deletes and returns an unexpired authorization code
+// bound to client_id and redirect_uri. Mismatched binding never burns the code.
+func (s *Store) ConsumeOAuthCode(ctx context.Context, codeHash, clientID, redirectURI string, now time.Time) (*store.OAuthCodeRecord, error) {
+	if codeHash == "" {
+		return nil, nil
+	}
+	now = now.UTC()
+	rec, err := s.scanOAuthCode(s.db.QueryRowContext(ctx, s.q(`
+		DELETE FROM oauth_codes
+		WHERE code_hash = ? AND client_id = ? AND redirect_uri = ? AND expires_at > ?
+		RETURNING code_hash, client_id, consumer_id, account_id, redirect_uri, code_challenge, `+s.textCast("scopes_json")+`, resource, created_at, expires_at`),
+		codeHash, clientID, redirectURI, s.timeArg(now)))
+	if errors.Is(err, sql.ErrNoRows) {
+		_, _ = s.db.ExecContext(ctx, s.q(`DELETE FROM oauth_codes WHERE code_hash = ? AND expires_at <= ?`), codeHash, s.timeArg(now))
+		return nil, nil
+	}
+	return rec, err
+}
+
+func (s *Store) scanOAuthCode(row *sql.Row) (*store.OAuthCodeRecord, error) {
+	var rec store.OAuthCodeRecord
+	var scopesStr string
+	var cAt, eAt flexTime
+	err := row.
+		Scan(&rec.CodeHash, &rec.ClientID, &rec.ConsumerID, &rec.AccountID, &rec.RedirectURI, &rec.Challenge, &scopesStr, &rec.Resource, &cAt, &eAt)
 	if err != nil {
 		return nil, err
 	}

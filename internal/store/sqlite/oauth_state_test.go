@@ -96,14 +96,14 @@ func TestOAuthCodesConsentsAndOIDCStateAtomicity(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("PutOAuthCode(expired): %v", err)
 	}
-	if got, err := st.ConsumeOAuthCode(ctx, "ch_expired", now); err != nil || got != nil {
+	if got, err := st.ConsumeOAuthCode(ctx, "ch_expired", "", "", now); err != nil || got != nil {
 		t.Fatalf("expected expired code nil, got=(%+v, %v)", got, err)
 	}
-	gotCode, err := st.ConsumeOAuthCode(ctx, "ch_active", now)
+	gotCode, err := st.ConsumeOAuthCode(ctx, "ch_active", "cid", "https://example.com/cb", now)
 	if err != nil || gotCode == nil || gotCode.AccountID != "alice" || len(gotCode.Scopes) != 1 {
 		t.Fatalf("first ConsumeOAuthCode = (%+v, %v)", gotCode, err)
 	}
-	if second, err := st.ConsumeOAuthCode(ctx, "ch_active", now); err != nil || second != nil {
+	if second, err := st.ConsumeOAuthCode(ctx, "ch_active", "cid", "https://example.com/cb", now); err != nil || second != nil {
 		t.Fatalf("second ConsumeOAuthCode must return nil, got=(%+v, %v)", second, err)
 	}
 
@@ -171,7 +171,7 @@ func TestOAuthCodesConsentsAndOIDCStateAtomicity(t *testing.T) {
 	if got, _ := st.GetOAuthClient(ctx, "p_keep", now.Add(2*time.Minute)); got == nil {
 		t.Fatal("expected p_keep preserved")
 	}
-	if got, _ := st.ConsumeOAuthCode(ctx, "pc_exp", now); got != nil {
+	if got, _ := st.ConsumeOAuthCode(ctx, "pc_exp", "", "", now); got != nil {
 		t.Fatal("expected pc_exp purged")
 	}
 	if got, _ := st.ConsumeOAuthConsent(ctx, "pt_exp", "a", now); got != nil {
