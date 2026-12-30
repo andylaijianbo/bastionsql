@@ -17,12 +17,21 @@ import (
 )
 
 type sqliteEntry struct {
+	dsn     string
 	db      *sql.DB
 	roDB    *sql.DB
 	owned   bool
 	mu      sync.Mutex
 	roConn  *sql.Conn
 	roStmts map[string]*sql.Stmt
+}
+
+// retireSQLitePool closes replaced/evicted pools after a grace period so
+// in-flight queries on the old handle are not cut off with "database is closed".
+func retireSQLitePoolAsync(e *sqliteEntry) {
+	if e != nil {
+		time.AfterFunc(30*time.Second, e.closeAll)
+	}
 }
 
 func (e *sqliteEntry) closeAll() {
@@ -107,9 +116,7 @@ func (r *Registry) RegisterSQLiteDB(dsID string, db *sql.DB) {
 	old := r.sqliteDBs[dsID]
 	r.sqliteDBs[dsID] = &sqliteEntry{db: db}
 	r.mu.Unlock()
-	if old != nil {
-		old.closeAll()
-	}
+	retireSQLitePoolAsync(old)
 }
 
 func buildSQLiteReadOnlyDSN(dsn string) string {
@@ -131,9 +138,18 @@ func buildSQLiteReadOnlyDSN(dsn string) string {
 
 func (r *Registry) getSQLiteEntry(dsID string, conn store.DatasourceConnection) (*sqliteEntry, error) {
 	r.mu.Lock()
-	if e := r.sqliteDBs[dsID]; e != nil {
+	if e := r.sqliteDBs[dsID]; e != nil && (!e.owned || e.dsn == "") {
 		r.mu.Unlock()
 		return e, nil
+	} else if e != nil {
+		dsnNow := strings.TrimSpace(conn.RawPath)
+		if dsnNow == "" {
+			dsnNow = strings.TrimSpace(conn.ConnectionString)
+		}
+		if e.dsn == dsnNow {
+			r.mu.Unlock()
+			return e, nil
+		}
 	}
 	r.mu.Unlock()
 	dsn := strings.TrimSpace(conn.RawPath)
@@ -175,7 +191,7 @@ func (r *Registry) getSQLiteEntry(dsID string, conn store.DatasourceConnection) 
 		}
 	}
 	r.mu.Lock()
-	if e := r.sqliteDBs[dsID]; e != nil {
+	if e := r.sqliteDBs[dsID]; e != nil && (!e.owned || e.dsn == dsn) {
 		r.mu.Unlock()
 		_ = opened.Close()
 		if roOpened != nil {
@@ -183,9 +199,11 @@ func (r *Registry) getSQLiteEntry(dsID string, conn store.DatasourceConnection) 
 		}
 		return e, nil
 	}
-	entry := &sqliteEntry{db: opened, roDB: roOpened, owned: true}
+	old := r.sqliteDBs[dsID]
+	entry := &sqliteEntry{dsn: dsn, db: opened, roDB: roOpened, owned: true}
 	r.sqliteDBs[dsID] = entry
 	r.mu.Unlock()
+	retireSQLitePoolAsync(old)
 	return entry, nil
 }
 

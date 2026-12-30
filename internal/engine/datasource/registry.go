@@ -150,9 +150,7 @@ func (r *Registry) Evict(dsID string) {
 	oldSQ := r.sqliteDBs[dsID]
 	delete(r.sqliteDBs, dsID)
 	r.mu.Unlock()
-	if oldSQ != nil {
-		oldSQ.closeAll()
-	}
+	retireSQLitePoolAsync(oldSQ)
 }
 
 func (r *Registry) Close() error {
