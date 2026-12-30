@@ -5,6 +5,11 @@
 // POSTed to the endpoint as one request; the JSON-RPC response (or batch
 // response array) is written to stdout as one line. The BastionSQL server is
 // stateless, so no session has to be kept.
+//
+// For a single request answered with an SSE stream, each event (for example a
+// notifications/progress) is written to stdout as soon as it arrives. A
+// notifications/cancelled from the client is not forwarded: it cancels the
+// in-flight HTTP request it names, which stops the call on the server.
 package mcpstdio
 
 import (
@@ -22,6 +27,9 @@ import (
 
 // maxMessageBytes caps one stdin message, matching the server's request limit.
 const maxMessageBytes = 2 * 1024 * 1024
+
+// maxResponseBytes caps one HTTP response body, including all its SSE events.
+const maxResponseBytes = 32 * 1024 * 1024
 
 // maxInFlight bounds concurrent requests so a slow tool call does not block
 // pings and other calls, without opening unbounded connections.
@@ -54,8 +62,18 @@ type Options struct {
 type Bridge struct {
 	opts Options
 
-	mu              sync.Mutex // guards protocolVersion and serializes writes to out
+	mu              sync.Mutex // guards protocolVersion, call.cancelled and serializes writes to out
 	protocolVersion string
+
+	callsMu sync.Mutex
+	calls   map[string]*call // in-flight single requests by canonical id
+}
+
+// call is one in-flight single request that a client may cancel.
+type call struct {
+	key       string
+	cancel    context.CancelFunc
+	cancelled bool // set under Bridge.mu; suppresses all output for the call
 }
 
 func New(opts Options) *Bridge {
@@ -68,7 +86,7 @@ func New(opts Options) *Bridge {
 	if opts.Log == nil {
 		opts.Log = io.Discard
 	}
-	return &Bridge{opts: opts}
+	return &Bridge{opts: opts, calls: map[string]*call{}}
 }
 
 // Run copies messages from in to the endpoint and responses to out until in
@@ -100,10 +118,19 @@ func (b *Bridge) read(ctx context.Context, in io.Reader, out io.Writer, wg *sync
 			continue
 		}
 		msg := append([]byte(nil), line...)
+		var e envelope
+		if !isBatch(msg) {
+			_ = json.Unmarshal(msg, &e)
+		}
+		if e.Method == "notifications/cancelled" && !hasID(e.ID) {
+			b.cancelCall(e.Params)
+			continue
+		}
 		// initialize must finish first: it negotiates the protocol version
-		// that later requests send in MCP-Protocol-Version.
-		if isInitialize(msg) {
-			b.forward(ctx, msg, out)
+		// that later requests send in MCP-Protocol-Version. Stdin is not read
+		// meanwhile, so it cannot be cancelled and is not tracked.
+		if e.Method == "initialize" {
+			b.forward(ctx, msg, out, nil)
 			continue
 		}
 		select {
@@ -111,11 +138,15 @@ func (b *Bridge) read(ctx context.Context, in io.Reader, out io.Writer, wg *sync
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+		// Register before the request starts so a cancellation read next
+		// from stdin always finds it.
+		callCtx, c := b.track(ctx, e.ID)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			b.forward(ctx, msg, out)
+			defer b.untrack(c)
+			b.forward(callCtx, msg, out, c)
 		}()
 	}
 	if err := sc.Err(); err != nil {
@@ -127,13 +158,74 @@ func (b *Bridge) read(ctx context.Context, in io.Reader, out io.Writer, wg *sync
 type envelope struct {
 	ID     json.RawMessage `json:"id,omitempty"`
 	Method string          `json:"method,omitempty"`
+	Params json.RawMessage `json:"params,omitempty"`
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  json.RawMessage `json:"error,omitempty"`
 }
 
-func isInitialize(msg []byte) bool {
-	var e envelope
-	return json.Unmarshal(msg, &e) == nil && e.Method == "initialize"
+// canonicalID returns the compact form of a JSON-RPC id, or "" if id is
+// absent, null or malformed.
+func canonicalID(id json.RawMessage) string {
+	if !hasID(id) {
+		return ""
+	}
+	var buf bytes.Buffer
+	if json.Compact(&buf, id) != nil {
+		return ""
+	}
+	return buf.String()
+}
+
+// track registers a cancellable request for id. Requests without an id get
+// the bridge context and a nil call.
+func (b *Bridge) track(ctx context.Context, id json.RawMessage) (context.Context, *call) {
+	key := canonicalID(id)
+	if key == "" {
+		return ctx, nil
+	}
+	callCtx, cancel := context.WithCancel(ctx)
+	c := &call{key: key, cancel: cancel}
+	b.callsMu.Lock()
+	b.calls[key] = c // a reused id replaces the older registration
+	b.callsMu.Unlock()
+	return callCtx, c
+}
+
+// untrack releases c without dropping a newer request that reused its id.
+func (b *Bridge) untrack(c *call) {
+	if c == nil {
+		return
+	}
+	b.callsMu.Lock()
+	if b.calls[c.key] == c {
+		delete(b.calls, c.key)
+	}
+	b.callsMu.Unlock()
+	c.cancel()
+}
+
+// cancelCall handles a client notifications/cancelled. The stateless server
+// cannot match a separate POST to the original call, so the bridge cancels the
+// original HTTP request instead and never forwards the notification. Unknown
+// or already finished ids and malformed params are ignored.
+func (b *Bridge) cancelCall(params json.RawMessage) {
+	var p struct {
+		RequestID json.RawMessage `json:"requestId"`
+	}
+	_ = json.Unmarshal(params, &p)
+	key := canonicalID(p.RequestID)
+	b.callsMu.Lock()
+	c := b.calls[key]
+	delete(b.calls, key)
+	b.callsMu.Unlock()
+	if c == nil {
+		_, _ = fmt.Fprintf(b.opts.Log, "bastionsql mcp-stdio: ignoring cancellation of unknown request %s\n", key)
+		return
+	}
+	b.mu.Lock()
+	c.cancelled = true
+	b.mu.Unlock()
+	c.cancel()
 }
 
 func isBatch(msg []byte) bool {
@@ -144,7 +236,9 @@ func hasID(id json.RawMessage) bool {
 	return len(id) > 0 && string(id) != "null"
 }
 
-func (b *Bridge) forward(ctx context.Context, msg []byte, out io.Writer) {
+// forward POSTs msg and writes the reply. c, if non-nil, is the client's
+// handle for cancelling a single request; once cancelled nothing is written.
+func (b *Bridge) forward(ctx context.Context, msg []byte, out io.Writer, c *call) {
 	batch := isBatch(msg)
 	var req envelope
 	var ids []json.RawMessage // request ids that expect a response
@@ -162,7 +256,7 @@ func (b *Bridge) forward(ctx context.Context, msg []byte, out io.Writer) {
 			ids = []json.RawMessage{req.ID}
 		}
 	}
-	fail := func(err error) { b.fail(out, ids, batch, err) }
+	fail := func(err error) { b.fail(out, c, ids, batch, err) }
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, b.opts.Endpoint, bytes.NewReader(msg))
 	if err != nil {
@@ -189,34 +283,36 @@ func (b *Bridge) forward(ctx context.Context, msg []byte, out io.Writer) {
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 32*1024*1024))
-	if err != nil {
-		fail(err)
-		return
-	}
+	body := io.LimitReader(resp.Body, maxResponseBytes)
+	sse := strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
 
-	var messages [][]byte
-	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
-		messages = sseData(body)
-	} else if len(bytes.TrimSpace(body)) > 0 {
-		messages = [][]byte{body}
-	}
 	if batch {
+		data, err := io.ReadAll(body)
+		if err != nil {
+			fail(err)
+			return
+		}
+		var messages [][]byte
+		if sse {
+			_ = readSSE(bytes.NewReader(data), func(m []byte) { messages = append(messages, m) })
+		} else if len(bytes.TrimSpace(data)) > 0 {
+			messages = [][]byte{data}
+		}
 		b.writeBatch(out, ids, messages, resp.StatusCode)
 		return
 	}
-	if len(messages) == 0 {
-		if len(ids) > 0 {
-			fail(fmt.Errorf("HTTP %d with no JSON-RPC response", resp.StatusCode))
-		}
-		return // 202 Accepted for a notification
-	}
-	for _, m := range messages {
+
+	answered := false // a response or error for the request was written
+	handle := func(m []byte) {
 		m = bytes.TrimSpace(m)
 		var res envelope
 		if json.Unmarshal(m, &res) != nil {
 			fail(fmt.Errorf("HTTP %d with a non-JSON body", resp.StatusCode))
-			continue
+			answered = true
+			return
+		}
+		if hasID(res.ID) || len(res.Error) > 0 {
+			answered = true
 		}
 		// Authentication failures happen before the server reads the body, so
 		// they carry id null; restore the request id so the client can match it.
@@ -233,7 +329,26 @@ func (b *Bridge) forward(ctx context.Context, msg []byte, out io.Writer) {
 				b.mu.Unlock()
 			}
 		}
-		b.write(out, m)
+		b.write(out, c, m)
+	}
+
+	if sse {
+		// Write each event as it completes so progress reaches the client
+		// before the final response.
+		err = readSSE(body, handle)
+	} else {
+		var data []byte
+		if data, err = io.ReadAll(body); err == nil && len(bytes.TrimSpace(data)) > 0 {
+			handle(data)
+		}
+	}
+	switch {
+	case answered || len(ids) == 0:
+		// done; a notification gets 202 Accepted and no reply
+	case err != nil:
+		fail(err)
+	default:
+		fail(fmt.Errorf("HTTP %d with no JSON-RPC response", resp.StatusCode))
 	}
 }
 
@@ -251,13 +366,13 @@ func (b *Bridge) writeBatch(out io.Writer, ids []json.RawMessage, messages [][]b
 		case json.Unmarshal(m, &one) == nil:
 			items = append(items, m)
 		default:
-			b.fail(out, ids, true, fmt.Errorf("HTTP %d with a non-JSON body", status))
+			b.fail(out, nil, ids, true, fmt.Errorf("HTTP %d with a non-JSON body", status))
 			return
 		}
 	}
 	if len(items) == 0 {
 		if len(ids) > 0 {
-			b.fail(out, ids, true, fmt.Errorf("HTTP %d with no JSON-RPC response", status))
+			b.fail(out, nil, ids, true, fmt.Errorf("HTTP %d with no JSON-RPC response", status))
 		}
 		return // only notifications
 	}
@@ -275,36 +390,54 @@ func (b *Bridge) writeBatch(out io.Writer, ids []json.RawMessage, messages [][]b
 	}
 	line, err := json.Marshal(items)
 	if err != nil {
-		b.fail(out, ids, true, err)
+		b.fail(out, nil, ids, true, err)
 		return
 	}
-	b.write(out, line)
+	b.write(out, nil, line)
 }
 
-// sseData extracts the data payload of each event in an SSE body.
-func sseData(body []byte) [][]byte {
-	var out [][]byte
-	var cur []byte
-	flush := func() {
-		if len(cur) > 0 {
-			out = append(out, cur)
-			cur = nil
+// readSSE parses a text/event-stream body and calls fn with the data of each
+// event as soon as the event ends. Lines end in LF or CRLF; comments and
+// fields other than data are ignored; pending data is dispatched at EOF but
+// not after a read error, which is returned.
+func readSSE(r io.Reader, fn func([]byte)) error {
+	br := bufio.NewReader(r)
+	var data []byte
+	pending := false
+	dispatch := func() {
+		if pending && len(data) > 0 {
+			fn(data)
 		}
+		data, pending = nil, false
 	}
-	for _, line := range bytes.Split(body, []byte("\n")) {
-		line = bytes.TrimRight(line, "\r")
-		switch {
-		case len(line) == 0:
-			flush()
-		case bytes.HasPrefix(line, []byte("data:")):
-			if cur != nil {
-				cur = append(cur, '\n')
-			}
-			cur = append(cur, bytes.TrimPrefix(bytes.TrimPrefix(line, []byte("data:")), []byte(" "))...)
+	for {
+		line, err := br.ReadBytes('\n')
+		if err != nil && err != io.EOF {
+			return err // drop the incomplete event
 		}
+		if err == io.EOF && len(line) == 0 {
+			dispatch()
+			return nil
+		}
+		line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+		if len(line) == 0 {
+			dispatch()
+			continue
+		}
+		if line[0] == ':' {
+			continue
+		}
+		field, value, _ := bytes.Cut(line, []byte(":"))
+		if string(field) != "data" {
+			continue
+		}
+		value = bytes.TrimPrefix(value, []byte(" "))
+		if pending {
+			data = append(data, '\n')
+		}
+		data = append(data, value...)
+		pending = true
 	}
-	flush()
-	return out
 }
 
 func withID(msg []byte, id json.RawMessage) []byte {
@@ -322,7 +455,10 @@ func withID(msg []byte, id json.RawMessage) []byte {
 
 // fail logs err and answers each request id with a JSON-RPC error: one object
 // for a single request, one array line for a batch. Notifications get nothing.
-func (b *Bridge) fail(out io.Writer, ids []json.RawMessage, batch bool, err error) {
+func (b *Bridge) fail(out io.Writer, c *call, ids []json.RawMessage, batch bool, err error) {
+	if b.isCancelled(c) {
+		return // the client cancelled the call; the HTTP error is expected
+	}
 	_, _ = fmt.Fprintf(b.opts.Log, "bastionsql mcp-stdio: %v\n", err)
 	if len(ids) == 0 {
 		return
@@ -341,10 +477,20 @@ func (b *Bridge) fail(out io.Writer, ids []json.RawMessage, batch bool, err erro
 	} else {
 		resp, _ = json.Marshal(errs[0])
 	}
-	b.write(out, resp)
+	b.write(out, c, resp)
 }
 
-func (b *Bridge) write(out io.Writer, msg []byte) {
+func (b *Bridge) isCancelled(c *call) bool {
+	if c == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return c.cancelled
+}
+
+// write emits msg as one compact line, unless c was cancelled by the client.
+func (b *Bridge) write(out io.Writer, c *call, msg []byte) {
 	compact := new(bytes.Buffer)
 	if json.Compact(compact, msg) != nil {
 		compact.Reset()
@@ -353,5 +499,8 @@ func (b *Bridge) write(out io.Writer, msg []byte) {
 	compact.WriteByte('\n')
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if c != nil && c.cancelled {
+		return
+	}
 	_, _ = out.Write(compact.Bytes())
 }

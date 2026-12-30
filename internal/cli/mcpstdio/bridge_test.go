@@ -1,6 +1,7 @@
 package mcpstdio
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -191,5 +193,184 @@ func TestBridgeConcurrentResponsesNeverInterleave(t *testing.T) {
 		if !json.Valid([]byte(l)) {
 			t.Fatalf("corrupt line %q", l)
 		}
+	}
+}
+
+// pipeBridge runs b with stdin and stdout as pipes so a test can interleave
+// writes and reads. Close stdin to stop it; the returned channel yields Run's
+// error.
+func pipeBridge(t *testing.T, b *Bridge) (stdin io.WriteCloser, stdout *bufio.Reader, done <-chan error) {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	ch := make(chan error, 1)
+	go func() {
+		ch <- b.Run(context.Background(), inR, outW)
+		_ = outW.Close()
+	}()
+	t.Cleanup(func() { _ = inW.Close(); _ = outR.Close() })
+	return inW, bufio.NewReader(outR), ch
+}
+
+func readLine(t *testing.T, r *bufio.Reader) string {
+	t.Helper()
+	type res struct {
+		line string
+		err  error
+	}
+	ch := make(chan res, 1)
+	go func() { l, err := r.ReadString('\n'); ch <- res{l, err} }()
+	select {
+	case got := <-ch:
+		if got.err != nil {
+			t.Fatalf("read stdout: %v (partial %q)", got.err, got.line)
+		}
+		return strings.TrimRight(got.line, "\n")
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for a stdout line")
+		return ""
+	}
+}
+
+func waitDone(t *testing.T, done <-chan error) {
+	t.Helper()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after stdin EOF")
+	}
+}
+
+func TestBridgeStreamsProgressBeforeFinalResponse(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		// CRLF framing, a comment, an event field and data split over two lines.
+		_, _ = io.WriteString(w, ": keepalive\r\nevent: message\r\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\r\ndata: \"params\":{\"progressToken\":\"p\",\"progress\":1,\"total\":2}}\r\n\r\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = io.WriteString(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{}}\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	stdin, stdout, done := pipeBridge(t, New(Options{Endpoint: srv.URL}))
+	_, _ = io.WriteString(stdin, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"_meta":{"progressToken":"p"}}}`+"\n")
+
+	first := readLine(t, stdout)
+	if !strings.Contains(first, `"notifications/progress"`) || !json.Valid([]byte(first)) {
+		t.Fatalf("want the progress notification first, got %q", first)
+	}
+	close(release)
+	var res struct {
+		ID     json.RawMessage `json:"id"`
+		Result json.RawMessage `json:"result"`
+	}
+	final := readLine(t, stdout)
+	if json.Unmarshal([]byte(final), &res) != nil || string(res.ID) != "5" || res.Result == nil {
+		t.Fatalf("want the final response for id 5, got %q", final)
+	}
+	_ = stdin.Close()
+	waitDone(t, done)
+}
+
+func TestBridgeStreamWithoutResponseFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}") // no trailing blank line
+	}))
+	t.Cleanup(srv.Close)
+	lines := runBridge(t, New(Options{Endpoint: srv.URL}), `{"jsonrpc":"2.0","id":3,"method":"tools/call"}`+"\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], "notifications/progress") || !strings.Contains(lines[1], `"id":3`) || !strings.Contains(lines[1], "-32603") {
+		t.Fatalf("want the pending event flushed at EOF, then an error for id 3, got %q", lines)
+	}
+}
+
+// cancelServer answers ping immediately and blocks tools/call until its HTTP
+// request is cancelled, reporting that on cancelled.
+func cancelServer(t *testing.T) (srv *httptest.Server, cancelled <-chan struct{}, requests *atomic.Int32) {
+	t.Helper()
+	ch := make(chan struct{}, 4)
+	var n atomic.Int32
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		var e envelope
+		_ = json.NewDecoder(r.Body).Decode(&e)
+		if e.Method == "tools/call" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			ch <- struct{}{}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":`+string(e.ID)+`,"result":{}}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, ch, &n
+}
+
+func TestBridgeClientCancellationCancelsHTTPRequest(t *testing.T) {
+	srv, cancelled, requests := cancelServer(t)
+	b := New(Options{Endpoint: srv.URL})
+	stdin, stdout, done := pipeBridge(t, b)
+	_, _ = io.WriteString(stdin, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"slow"}}`+"\n")
+	// Make sure the call reached the server before cancelling it.
+	for requests.Load() < 1 {
+		time.Sleep(time.Millisecond)
+	}
+	_, _ = io.WriteString(stdin, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7,"reason":"user"}}`+"\n")
+	select {
+	case <-cancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("server did not observe the cancellation")
+	}
+	// A later request still works, and is the only output.
+	_, _ = io.WriteString(stdin, `{"jsonrpc":"2.0","id":8,"method":"ping"}`+"\n")
+	if line := readLine(t, stdout); !strings.Contains(line, `"id":8`) {
+		t.Fatalf("want the ping response, got %q", line)
+	}
+	_ = stdin.Close()
+	waitDone(t, done)
+	if rest, _ := io.ReadAll(stdout); len(rest) != 0 {
+		t.Fatalf("want no output for the cancelled call, got %q", rest)
+	}
+	if n := requests.Load(); n != 2 {
+		t.Fatalf("want 2 POSTs (call and ping, no forwarded cancellation), got %d", n)
+	}
+	b.callsMu.Lock()
+	defer b.callsMu.Unlock()
+	if len(b.calls) != 0 {
+		t.Fatalf("in-flight map not empty: %v", b.calls)
+	}
+}
+
+func TestBridgeIgnoresUnknownOrMalformedCancellation(t *testing.T) {
+	srv, _, requests := cancelServer(t)
+	lines := runBridge(t, New(Options{Endpoint: srv.URL}), strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"ping"}`,
+		`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":99}}`,
+		`{"jsonrpc":"2.0","method":"notifications/cancelled","params":"bogus"}`,
+		`{"jsonrpc":"2.0","method":"notifications/cancelled"}`,
+	}, "\n")+"\n")
+	if len(lines) != 1 || !strings.Contains(lines[0], `"id":1`) {
+		t.Fatalf("want only the ping response, got %q", lines)
+	}
+	if n := requests.Load(); n != 1 {
+		t.Fatalf("cancellations must not be forwarded: server saw %d requests", n)
+	}
+}
+
+func TestReadSSE(t *testing.T) {
+	var got []string
+	err := readSSE(strings.NewReader(": c\nid: 1\ndata:a\ndata: b\nretry: 5\n\n\n\ndata: {\"x\":1}\r\n\r\ndata:  two spaces\n"), func(m []byte) { got = append(got, string(m)) })
+	want := []string{"a\nb", `{"x":1}`, " two spaces"}
+	if err != nil || strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("got %q, %v; want %q", got, err, want)
 	}
 }
