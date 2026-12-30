@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 func TestInvalidPostgreSQLConfigurationHintsWithoutLeakingConnectionString(t *testing.T) {

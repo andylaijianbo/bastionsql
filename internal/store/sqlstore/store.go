@@ -13,9 +13,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/store"
-	"github.com/andylaijianbo/bastionsql/internal/store/crypto"
-	"github.com/andylaijianbo/bastionsql/internal/store/sqldialect"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/crypto"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/sqldialect"
 )
 
 type Store struct {

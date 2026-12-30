@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 // OverflowEventType is delivered when a subscriber's queue overflowed and

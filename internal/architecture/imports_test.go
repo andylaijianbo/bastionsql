@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const modulePath = "github.com/andylaijianbo/bastionsql/"
+const modulePath = "github.com/andylaijianbo/bastionsql/v2/"
 
 // layerImports is the production dependency graph. Peer packages in the same
 // layer may collaborate. Go rejects cycles between individual packages.

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/store/migrations"
-	"github.com/andylaijianbo/bastionsql/internal/store/sqlite"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/migrations"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/sqlite"
 )
 
 func TestMigrateIsIdempotent(t *testing.T) {

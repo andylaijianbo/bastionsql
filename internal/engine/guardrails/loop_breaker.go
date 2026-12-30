@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/engine/ratelimit"
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/engine/ratelimit"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 

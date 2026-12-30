@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/contract"
+	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
 )
 
 func TestApplyFieldGuardrailsIdentityProjection(t *testing.T) {

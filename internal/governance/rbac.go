@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 func HasAnyRole(acc *store.AccountRecord, allowed ...string) bool {

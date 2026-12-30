@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/kernel/hash"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/hash"
 )
 
 // Checkpoint pins the hash-chain tip at a point in time. Operators copy the

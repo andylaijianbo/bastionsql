@@ -8,12 +8,12 @@ import (
 	"io/fs"
 	"strings"
 
-	"github.com/andylaijianbo/bastionsql/internal/config"
-	"github.com/andylaijianbo/bastionsql/internal/store"
-	"github.com/andylaijianbo/bastionsql/internal/store/crypto"
-	"github.com/andylaijianbo/bastionsql/internal/store/crypto/kms"
-	"github.com/andylaijianbo/bastionsql/internal/store/postgres"
-	"github.com/andylaijianbo/bastionsql/internal/store/sqlite"
+	"github.com/andylaijianbo/bastionsql/v2/internal/config"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/crypto"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/crypto/kms"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/postgres"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/sqlite"
 )
 
 // MetadataStore exposes startup capabilities only to the composition layer.

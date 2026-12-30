@@ -7,10 +7,10 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/andylaijianbo/bastionsql/internal/kernel/environment"
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/params"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/environment"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/params"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/text"
 )
 
 // Execution limits. A contract without its own limit gets the default; the

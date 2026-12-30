@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/store/crypto/kms"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/crypto/kms"
 )
 
 func TestVaultTransitIntegration(t *testing.T) {

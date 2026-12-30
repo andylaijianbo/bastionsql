@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"strings"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/observability"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/observability"
 )
 
 // MaxRPCBodyBytes caps an MCP request body.

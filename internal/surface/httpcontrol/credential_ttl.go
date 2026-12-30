@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
 )
 
 // credentialTTL resolves the lifetime requested for a newly minted credential.

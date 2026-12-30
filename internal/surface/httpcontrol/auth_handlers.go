@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/kernel/authn"
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/ids"
-	"github.com/andylaijianbo/bastionsql/internal/store"
-	"github.com/andylaijianbo/bastionsql/internal/store/audit"
-	"github.com/andylaijianbo/bastionsql/internal/surface/httpx"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/authn"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/ids"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/audit"
+	"github.com/andylaijianbo/bastionsql/v2/internal/surface/httpx"
 )
 
 func (h *Handler) resolveAuth(r *http.Request) (*store.AccountRecord, *store.SessionRecord, *berr.BastionError) {

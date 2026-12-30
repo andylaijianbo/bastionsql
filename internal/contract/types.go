@@ -1,6 +1,6 @@
 package contract
 
-import "github.com/andylaijianbo/bastionsql/internal/kernel/params"
+import "github.com/andylaijianbo/bastionsql/v2/internal/kernel/params"
 
 type CapabilityKind string
 

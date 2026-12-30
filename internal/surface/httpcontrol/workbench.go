@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/governance"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/environment"
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/governance"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/environment"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 	"github.com/go-chi/chi/v5"
 )
 

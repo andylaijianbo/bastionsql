@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 	"github.com/go-sql-driver/mysql"
 	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/microsoft/go-mssqldb/msdsn"

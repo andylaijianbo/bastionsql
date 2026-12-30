@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"strings"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 // Notification is the provider-neutral rendering of a domain event. Webhook

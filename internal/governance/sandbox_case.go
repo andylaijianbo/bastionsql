@@ -6,13 +6,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/andylaijianbo/bastionsql/internal/contract"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/environment"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/params"
+	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/environment"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/params"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 // Sandbox cases store inputs and assertions. Credentials and response bodies

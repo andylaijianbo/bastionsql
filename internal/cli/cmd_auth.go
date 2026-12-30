@@ -15,9 +15,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/app"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/app"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/text"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 	"github.com/spf13/cobra"
 )
 

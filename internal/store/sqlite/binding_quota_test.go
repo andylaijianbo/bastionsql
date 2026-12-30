@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 func TestBindingQuotaFieldsRoundTrip(t *testing.T) {

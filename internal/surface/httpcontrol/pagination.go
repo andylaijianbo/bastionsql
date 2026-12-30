@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/surface/httpx"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/surface/httpx"
 )
 
 // maxPageLimit caps the limit query parameter of every Control Plane list.

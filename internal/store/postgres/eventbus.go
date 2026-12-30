@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/store"
-	"github.com/andylaijianbo/bastionsql/internal/store/sqlstore"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/sqlstore"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 

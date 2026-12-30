@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
 )
 
 func TestRedisCounterSharesWindowAcrossClients(t *testing.T) {

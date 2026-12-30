@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/contract"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 // listingStore returns a fixed binding list and counts single lookups.

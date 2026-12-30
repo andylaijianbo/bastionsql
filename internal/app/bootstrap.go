@@ -8,11 +8,11 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/andylaijianbo/bastionsql/internal/config"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/authn"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
-	"github.com/andylaijianbo/bastionsql/internal/store"
-	"github.com/andylaijianbo/bastionsql/internal/store/audit"
+	"github.com/andylaijianbo/bastionsql/v2/internal/config"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/authn"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/audit"
 )
 
 const minBootstrapPasswordLen = 12

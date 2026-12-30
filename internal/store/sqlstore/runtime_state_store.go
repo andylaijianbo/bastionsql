@@ -5,8 +5,8 @@ import (
 	"sort"
 	"time"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 // ClaimAlertDedup atomically claims a deduplication key if it is absent or

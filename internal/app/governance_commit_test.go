@@ -7,10 +7,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/app"
-	"github.com/andylaijianbo/bastionsql/internal/contract"
-	"github.com/andylaijianbo/bastionsql/internal/governance"
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/app"
+	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
+	"github.com/andylaijianbo/bastionsql/v2/internal/governance"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 // Fail a single write in the real database. All other statements still run normally.

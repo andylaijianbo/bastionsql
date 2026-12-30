@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/contract"
-	"github.com/andylaijianbo/bastionsql/internal/governance/policy"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/hash"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
-	"github.com/andylaijianbo/bastionsql/internal/store"
-	"github.com/andylaijianbo/bastionsql/internal/store/crypto"
-	"github.com/andylaijianbo/bastionsql/internal/store/migrations"
-	"github.com/andylaijianbo/bastionsql/internal/store/sqlite"
+	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
+	"github.com/andylaijianbo/bastionsql/v2/internal/governance/policy"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/hash"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/rbac"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/crypto"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/migrations"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/sqlite"
 )
 
 func workbenchService(t *testing.T) (*Service, *sqlite.Store) {

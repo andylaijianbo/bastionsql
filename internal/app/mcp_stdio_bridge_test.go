@@ -10,9 +10,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/andylaijianbo/bastionsql/internal/cli/mcpstdio"
-	bconfig "github.com/andylaijianbo/bastionsql/internal/config"
-	"github.com/andylaijianbo/bastionsql/internal/demo"
+	"github.com/andylaijianbo/bastionsql/v2/internal/cli/mcpstdio"
+	bconfig "github.com/andylaijianbo/bastionsql/v2/internal/config"
+	"github.com/andylaijianbo/bastionsql/v2/internal/demo"
 )
 
 // connectThroughBridge starts a stdio bridge to endpoint and connects the

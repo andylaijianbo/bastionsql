@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
 )
 
 // SidecarRunner executes Python transform scripts by calling an isolated HTTP

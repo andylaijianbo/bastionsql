@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 )
 
 func (s *Store) AcquireEditLock(ctx context.Context, apiID, holderID, holderName string, ttl time.Duration) (*store.EditLockRecord, error) {

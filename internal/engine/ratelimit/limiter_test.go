@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
 )
 
 func TestLimiterQuotaAndIsolation(t *testing.T) {

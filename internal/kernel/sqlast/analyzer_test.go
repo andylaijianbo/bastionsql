@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/kernel/sqlast"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/sqlast"
 )
 
 func TestRewritePlaceholdersPreservesCastsStringsAndComments(t *testing.T) {

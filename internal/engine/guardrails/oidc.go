@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
 )
 
 type OIDCConfig struct {

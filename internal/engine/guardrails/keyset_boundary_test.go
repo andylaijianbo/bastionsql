@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/engine/guardrails"
+	"github.com/andylaijianbo/bastionsql/v2/internal/engine/guardrails"
 )
 
 func TestKeysetCursorRejectsInt64WrapAround(t *testing.T) {

@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/andylaijianbo/bastionsql/internal/contract"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/sqlast"
+	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/sqlast"
 )
 
 // fallbackSQLDialects are tried in order when a capability's datasource is

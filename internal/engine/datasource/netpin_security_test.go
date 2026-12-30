@@ -5,7 +5,7 @@ import (
 	"net"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/engine/datasource"
+	"github.com/andylaijianbo/bastionsql/v2/internal/engine/datasource"
 )
 
 func TestSecurityNetGuardSSRFMatrix(t *testing.T) {

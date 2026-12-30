@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/governance/policy"
-	"github.com/andylaijianbo/bastionsql/internal/store"
-	"github.com/andylaijianbo/bastionsql/internal/surface/httpx"
-	"github.com/andylaijianbo/bastionsql/internal/surface/ops"
+	"github.com/andylaijianbo/bastionsql/v2/internal/governance/policy"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/surface/httpx"
+	"github.com/andylaijianbo/bastionsql/v2/internal/surface/ops"
 	"github.com/go-chi/chi/v5"
 )
 

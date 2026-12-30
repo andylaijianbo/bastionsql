@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const kernelErrorsImport = "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+const kernelErrorsImport = "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
 
 // errorMessageAllowlist lists structured-error call sites whose message
 // intentionally carries detail derived from client input. Server-side failure

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/observability"
+	"github.com/andylaijianbo/bastionsql/v2/internal/observability"
 )
 
 // AccessLogMiddleware emits one structured log line per HTTP request. It

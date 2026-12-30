@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/kernel/params"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/params"
 )
 
 func TestIntegerCoercionPreservesExactPrecisionAndBounds(t *testing.T) {

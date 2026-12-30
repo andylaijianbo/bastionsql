@@ -10,9 +10,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/andylaijianbo/bastionsql/internal/kernel/authn"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/environment"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/authn"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/environment"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/text"
 	"github.com/spf13/cobra"
 )
 

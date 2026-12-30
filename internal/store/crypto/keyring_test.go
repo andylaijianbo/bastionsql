@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/andylaijianbo/bastionsql/internal/store/crypto"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/crypto"
 )
 
 func TestKeyRingEncryptDecryptRotateAndFailClosed(t *testing.T) {

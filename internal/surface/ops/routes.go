@@ -11,11 +11,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/governance/policy"
-	"github.com/andylaijianbo/bastionsql/internal/kernel/text"
-	"github.com/andylaijianbo/bastionsql/internal/observability"
-	"github.com/andylaijianbo/bastionsql/internal/store"
-	"github.com/andylaijianbo/bastionsql/internal/surface/httpx"
+	"github.com/andylaijianbo/bastionsql/v2/internal/governance/policy"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/text"
+	"github.com/andylaijianbo/bastionsql/v2/internal/observability"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store"
+	"github.com/andylaijianbo/bastionsql/v2/internal/surface/httpx"
 	"github.com/go-chi/chi/v5"
 )
 

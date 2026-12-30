@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/contract"
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
+	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
 )
 
 func TestSecurityGuardrailsEndToEnd(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/andylaijianbo/bastionsql/internal/engine/datasource"
+	"github.com/andylaijianbo/bastionsql/v2/internal/engine/datasource"
 )
 
 type stubResolver struct {
