@@ -25,6 +25,7 @@ func TestTokenPrefixesUseAuthnConstants(t *testing.T) {
 		authn.AuthorTokenPrefix,
 		authn.ConsumerTokenPrefix,
 		authn.OAuthTokenPrefix,
+		authn.OAuthRefreshTokenPrefix,
 		authn.OAuthClientIDPrefix,
 		authn.OAuthClientSecretPrefix,
 		store.WriteTicketIDPrefix,

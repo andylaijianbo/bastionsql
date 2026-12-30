@@ -89,7 +89,7 @@ func (h *Handler) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var secret, secretHash string
-	grantTypes := []string{"authorization_code"}
+	grantTypes := []string{"authorization_code", "refresh_token"}
 	if authMethod != "none" {
 		secret, err = randomOAuthSecret(authn.OAuthClientSecretPrefix)
 		if err != nil {
@@ -547,22 +547,266 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "Authorization code is invalid or expired")
 			return
 		}
-		h.issueOAuthResponse(w, entry.ConsumerID, clientID, entry.AccountID, entry.Scopes, resource)
+		h.issueOAuthTokenResponse(r.Context(), w, entry.ConsumerID, clientID, entry.AccountID, entry.Scopes, resource, true)
+	case "refresh_token":
+		h.handleOAuthRefreshGrant(w, r, clientID, clientSecret)
 	default:
-		writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type", "Supported grants are client_credentials and authorization_code")
+		writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type", "Supported grants are client_credentials, authorization_code and refresh_token")
 	}
 }
 
 func (h *Handler) issueOAuthResponse(w http.ResponseWriter, consumerID, clientID, actorID string, scopes []string, audience string) {
-	token, expiresIn, err := h.execSvc.IssueOAuthTokenForActor(consumerID, clientID, actorID, scopes, time.Hour, audience)
+	h.issueOAuthTokenResponse(context.Background(), w, consumerID, clientID, actorID, scopes, audience, false)
+}
+
+const oauthRefreshTokenTTL = 30 * 24 * time.Hour
+
+func (h *Handler) issueOAuthTokenResponse(ctx context.Context, w http.ResponseWriter, consumerID, clientID, actorID string, scopes []string, audience string, withRefresh bool) {
+	resp, err := h.mintOAuthTokenPayload(ctx, consumerID, clientID, actorID, scopes, audience, "", withRefresh)
 	if err != nil {
-		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not issue access token")
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not issue token")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+// mintOAuthTokenPayload mints an access token and optionally persists + returns a
+// new hashed-at-rest refresh token in familyID (or a new family when empty).
+func (h *Handler) mintOAuthTokenPayload(ctx context.Context, consumerID, clientID, actorID string, scopes []string, audience, familyID string, withRefresh bool) (map[string]any, error) {
+	token, expiresIn, err := h.execSvc.IssueOAuthTokenForActor(consumerID, clientID, actorID, scopes, time.Hour, audience)
+	if err != nil {
+		return nil, err
+	}
+	resp := map[string]any{
 		"access_token": token, "token_type": "Bearer", "expires_in": expiresIn, "scope": strings.Join(scopes, " "),
-	})
+	}
+	if !withRefresh {
+		return resp, nil
+	}
+	rawRefresh, err := randomOAuthSecret(authn.OAuthRefreshTokenPrefix)
+	if err != nil {
+		return nil, err
+	}
+	if familyID == "" {
+		familyID = ids.New("rtf_", 16)
+	}
+	now := time.Now().UTC()
+	if err := h.store.PutOAuthRefreshToken(ctx, store.OAuthRefreshTokenRecord{
+		TokenHash:  authn.HashToken(rawRefresh),
+		FamilyID:   familyID,
+		ClientID:   clientID,
+		ConsumerID: consumerID,
+		AccountID:  actorID,
+		Resource:   audience,
+		Scopes:     scopes,
+		CreatedAt:  now,
+		ExpiresAt:  now.Add(oauthRefreshTokenTTL),
+	}); err != nil {
+		return nil, err
+	}
+	resp["refresh_token"] = rawRefresh
+	return resp, nil
+}
+
+func (h *Handler) handleOAuthRefreshGrant(w http.ResponseWriter, r *http.Request, clientID, clientSecret string) {
+	ctx := r.Context()
+	if h.store == nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "OAuth store unavailable")
+		return
+	}
+	client, ok := h.oauthClient(ctx, clientID)
+	if !ok || client == nil || clientID == "" {
+		writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "Unknown client_id")
+		return
+	}
+	if client.AuthMethod != "none" {
+		if clientSecret == "" || client.SecretHash == "" || subtle.ConstantTimeCompare([]byte(authn.HashToken(clientSecret)), []byte(client.SecretHash)) != 1 {
+			writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "Invalid client credentials")
+			return
+		}
+	}
+	rawRT := strings.TrimSpace(r.Form.Get("refresh_token"))
+	if !authn.IsOAuthRefreshToken(rawRT) {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "Refresh token is invalid, expired or revoked")
+		return
+	}
+	now := time.Now().UTC()
+	tokenHash := authn.HashToken(rawRT)
+	rec, err := h.store.GetOAuthRefreshToken(ctx, tokenHash)
+	if err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not load refresh token")
+		return
+	}
+	// Reuse of an already-rotated token indicates theft/credential leakage:kill the lineage.
+	if rec != nil && rec.UsedAt != nil {
+		if rerr := h.store.RevokeOAuthRefreshFamily(ctx, rec.FamilyID, now); rerr != nil {
+			writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not revoke refresh token family")
+			return
+		}
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "Refresh token reuse detected; grant revoked")
+		return
+	}
+	if rec == nil || rec.ClientID != clientID || rec.RevokedAt != nil || !rec.ExpiresAt.After(now) {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "Refresh token is invalid, expired or revoked")
+		return
+	}
+	// Validate target, consumer, actor and narrowed scopes BEFORE consuming the
+	// refresh token so non-burning failures leave it usable by the legitimate client.
+	resource := rec.Resource
+	if rawRes := strings.TrimSpace(r.Form.Get("resource")); rawRes != "" {
+		normRes, valid := h.validateOAuthResource(r, rawRes)
+		if !valid || (resource != "" && normRes != resource) {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_target", "resource does not match authorized target")
+			return
+		}
+		resource = normRes
+	}
+	if resource == "" {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_target", "resource is required (RFC 8707)")
+		return
+	}
+	cons, err := h.store.GetConsumer(ctx, rec.ConsumerID)
+	if err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not load consumer")
+		return
+	}
+	if cons == nil || cons.RevokedAt != nil || !strings.EqualFold(cons.Status, store.StatusActive) {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "Refresh token consumer is inactive")
+		return
+	}
+	if rec.AccountID != "" {
+		acc, aerr := h.store.GetAccount(ctx, rec.AccountID)
+		if aerr != nil {
+			writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not load account")
+			return
+		}
+		if acc == nil || !acc.IsActive() || (acc.TokensRevokedBefore != nil && !rec.CreatedAt.After(*acc.TokensRevokedBefore)) {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "Refresh token authorization is no longer valid")
+			return
+		}
+	}
+	current, err := h.execSvc.ConsumerScopes(ctx, rec.ConsumerID)
+	if err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not load consumer scopes")
+		return
+	}
+	currentSet := make(map[string]bool, len(current))
+	for _, sc := range current {
+		currentSet[sc] = true
+	}
+	base := make([]string, 0, len(rec.Scopes))
+	for _, sc := range rec.Scopes {
+		if currentSet[sc] {
+			base = append(base, sc)
+		}
+	}
+	scopes := base
+	if reqScopes := strings.TrimSpace(r.Form.Get("scope")); reqScopes != "" {
+		narrowed, ok := narrowScopes(reqScopes, base)
+		if !ok {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "Requested scope is not granted")
+			return
+		}
+		scopes = narrowed
+	}
+	if len(scopes) == 0 {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "Requested scope is not granted")
+		return
+	}
+	consumed, err := h.store.ConsumeOAuthRefreshToken(ctx, tokenHash, clientID, now)
+	if err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not consume refresh token")
+		return
+	}
+	if consumed == nil {
+		// Lost a concurrent rotation race: replay of an in-flight token revokes the family.
+		if rec2, gerr := h.store.GetOAuthRefreshToken(ctx, tokenHash); gerr == nil && rec2 != nil && rec2.UsedAt != nil {
+			_ = h.store.RevokeOAuthRefreshFamily(ctx, rec.FamilyID, time.Now().UTC())
+		}
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "Refresh token is invalid, expired or revoked")
+		return
+	}
+	resp, err := h.mintOAuthTokenPayload(ctx, rec.ConsumerID, clientID, rec.AccountID, scopes, resource, rec.FamilyID, true)
+	if err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not issue rotated tokens")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) handleOAuthRevoke(w http.ResponseWriter, r *http.Request) {
+	if h.loginLimiter != nil {
+		clientIP := httpx.ExtractClientIP(r, h.trustProxy)
+		if err := h.loginLimiter.Allow(r.Context(), "oauthrevoke:"+clientIP, 60); err != nil {
+			w.Header().Set("Retry-After", "60")
+			writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "Too many revocation requests")
+			return
+		}
+	}
+	if h.store == nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "OAuth store unavailable")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := r.ParseForm(); err != nil {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "Malformed form body")
+		return
+	}
+	clientID, clientSecret := oauthClientCredentials(r)
+	if clientID == "" {
+		writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "Client authentication is required")
+		return
+	}
+	ctx := r.Context()
+	if client, ok := h.oauthClient(ctx, clientID); ok {
+		if client.AuthMethod != "none" {
+			if clientSecret == "" || client.SecretHash == "" || subtle.ConstantTimeCompare([]byte(authn.HashToken(clientSecret)), []byte(client.SecretHash)) != 1 {
+				writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "Invalid client credentials")
+				return
+			}
+		}
+	} else if authn.IsConsumerToken(clientSecret) {
+		cons, err := h.execSvc.AuthenticateConsumer(ctx, clientSecret)
+		if err != nil || cons == nil || cons.ID != clientID {
+			writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "Invalid client credentials")
+			return
+		}
+	} else {
+		writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "Invalid client credentials")
+		return
+	}
+	rawTok := strings.TrimSpace(r.Form.Get("token"))
+	if rawTok == "" {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "token is required")
+		return
+	}
+	now := time.Now().UTC()
+	switch {
+	case authn.IsOAuthRefreshToken(rawTok):
+		rec, err := h.store.GetOAuthRefreshToken(ctx, authn.HashToken(rawTok))
+		if err != nil {
+			writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not load refresh token")
+			return
+		}
+		if rec != nil && rec.ClientID == clientID {
+			if err := h.store.RevokeOAuthRefreshFamily(ctx, rec.FamilyID, now); err != nil {
+				writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not revoke refresh token family")
+				return
+			}
+		}
+	case authn.IsOAuthToken(rawTok) && len(rawTok) <= 8192:
+		grant, verr := h.execSvc.VerifyOAuthToken(rawTok)
+		if verr == nil && grant != nil && grant.ClientID == clientID && grant.TokenID != "" {
+			if err := h.store.RevokeOAuthAccessToken(ctx, grant.TokenID, time.Unix(grant.ExpiresAt, 0).UTC()); err != nil {
+				writeOAuthError(w, http.StatusInternalServerError, "server_error", "Could not revoke access token")
+				return
+			}
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{})
 }
 
 func (h *Handler) oauthClient(ctx context.Context, id string) (*store.OAuthClientRecord, bool) {

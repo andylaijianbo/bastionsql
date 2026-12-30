@@ -207,6 +207,7 @@ func (h *Handler) Mount(r chi.Router) {
 	r.Get("/oauth/authorize", h.handleOAuthAuthorize)
 	r.Post("/oauth/authorize", h.handleOAuthAuthorizeDecision)
 	r.Post("/oauth/token", h.handleOAuthToken)
+	r.Post("/oauth/revoke", h.handleOAuthRevoke)
 	r.Get("/auth/oidc/config", h.handleOIDCConfig)
 	r.Get("/auth/oidc/start", h.handleOIDCStart)
 	r.Get("/auth/oidc/callback", h.handleOIDCCallback)

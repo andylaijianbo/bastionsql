@@ -203,6 +203,15 @@ func (s *ExecutionService) authenticateConsumer(ctx context.Context, raw string,
 		if !audienceAccepted(grant.Audience, audiences) {
 			return nil, nil, berr.New(berr.CodeUnauthenticated, "OAuth token audience does not match this resource server")
 		}
+		if s.store != nil && grant.TokenID != "" {
+			revoked, rerr := s.store.IsOAuthAccessTokenRevoked(ctx, grant.TokenID, time.Now().UTC())
+			if rerr != nil {
+				return nil, nil, berr.Internal(berr.CodeExecutionFailed, "Check OAuth token revocation", rerr)
+			}
+			if revoked {
+				return nil, nil, berr.New(berr.CodeUnauthenticated, "OAuth token has been revoked")
+			}
+		}
 		cons, err := s.catalog.getConsumerByIDCached(ctx, grant.ConsumerID)
 		if err != nil {
 			return nil, nil, berr.Internal(berr.CodeExecutionFailed, "Load OAuth consumer", err)

@@ -13,6 +13,7 @@ const (
 	AuthorTokenPrefix       = "bsql_a_"
 	ConsumerTokenPrefix     = "bsql_c_"
 	OAuthTokenPrefix        = "bsql_o_"
+	OAuthRefreshTokenPrefix = "bsql_r_"
 	OAuthClientIDPrefix     = "bsql_client_"
 	OAuthClientSecretPrefix = "bsql_secret_"
 )
@@ -48,3 +49,6 @@ func HashToken(raw string) string { return hash.SHA256Hex([]byte(raw)) }
 func IsAuthorToken(raw string) bool   { return strings.HasPrefix(raw, AuthorTokenPrefix) }
 func IsConsumerToken(raw string) bool { return strings.HasPrefix(raw, ConsumerTokenPrefix) }
 func IsOAuthToken(raw string) bool    { return strings.HasPrefix(raw, OAuthTokenPrefix) }
+func IsOAuthRefreshToken(raw string) bool {
+	return strings.HasPrefix(raw, OAuthRefreshTokenPrefix)
+}
