@@ -310,13 +310,17 @@ try {
     await palette.getByRole("button", {name:/Inventory Restock.*dev/}).waitFor();
     await shared.keyboard.press("ArrowDown");
     await shared.keyboard.press("Enter");
+    await palette.waitFor({ state: "hidden" });
     await shared.waitForURL(url => url.pathname + url.search === "/catalog?api=inventory-restock&env=dev&app=" + financeApp);
     await shared.keyboard.press("Control+k");
+    await palette.getByRole("textbox").waitFor();
     await palette.getByRole("textbox").fill("inventory");
     assert(await palette.getByRole("button", {name:/Edit .* in Studio/}).count() === 0, "Viewer search must not offer a draft edit");
     await palette.getByRole("textbox").fill("试调 inventory");
-    await palette.getByRole("button", { name: `Try ${inventoryName} in the sandbox dev` }).waitFor();
-    await shared.keyboard.press("Enter");
+    // Click the command itself instead of pressing Enter on the first DOM button:
+    // the palette re-sorts and re-renders as its queries settle, so keyboard focus
+    // order is not a stable way to pick the dev sandbox command.
+    await palette.getByRole("button", { name: `Try ${inventoryName} in the sandbox dev` }).click();
     await back.waitFor();
     assert(await shared.getByRole("combobox", { name: "Environment", exact: true }).inputValue() === "dev", "A try command must keep the current environment");
     assert(await shared.getByRole("combobox", { name: "API", exact: true }).inputValue() === "inventory-restock", "A try command must select its matching API");
