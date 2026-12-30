@@ -23,7 +23,14 @@ import (
 // Mcp-Session-Id is issued, so any data-plane replica can answer any request
 // and nothing has to be shared between them. GET and DELETE are answered with
 // 405 by the SDK, which is how a stateless server tells a client it offers no
-// standalone notification stream. Responses are application/json.
+// standalone notification stream. Responses are application/json, except
+// for a call that carries _meta.progressToken: that one is answered with a
+// text/event-stream holding its notifications/progress messages and then the
+// response, because a JSON response has nowhere to put notifications.
+//
+// When the client abandons a call (it cancels the request or closes the
+// connection), the tool handler's context is cancelled, so the datasource
+// query stops; see withRequestCancel.
 //
 // getServer is called once per request, after authentication, and returns the
 // server holding that caller's tools and resources. Cross-origin browser
@@ -32,12 +39,23 @@ import (
 // plane); "*" disables the check. Requests that reach a loopback listener with
 // a non-loopback Host are rejected by the SDK's DNS rebinding protection.
 func NewHTTPHandler(getServer func(*http.Request) *mcp.Server, trustedOrigins []string) http.Handler {
-	h := mcp.NewStreamableHTTPHandler(getServer, &mcp.StreamableHTTPOptions{
-		Stateless:                    true,
-		JSONResponse:                 true,
-		MaxRequestBodyBytes:          MaxRPCBodyBytes,
-		PropagateRequestCancellation: true,
-	})
+	opts := func(jsonResponse bool) *mcp.StreamableHTTPOptions {
+		return &mcp.StreamableHTTPOptions{
+			Stateless:                    true,
+			JSONResponse:                 jsonResponse,
+			MaxRequestBodyBytes:          MaxRPCBodyBytes,
+			PropagateRequestCancellation: true,
+		}
+	}
+	jsonH := mcp.NewStreamableHTTPHandler(getServer, opts(true))
+	sseH := mcp.NewStreamableHTTPHandler(getServer, opts(false))
+	h := withHTTPRequestContext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if wantsProgress(r) {
+			sseH.ServeHTTP(w, r)
+			return
+		}
+		jsonH.ServeHTTP(w, r)
+	}))
 	protection := http.NewCrossOriginProtection()
 	for _, o := range trustedOrigins {
 		if o == "*" {
@@ -50,17 +68,25 @@ func NewHTTPHandler(getServer func(*http.Request) *mcp.Server, trustedOrigins []
 	return protection.Handler(h)
 }
 
+// Features selects the optional capabilities a server advertises next to tools.
+type Features struct {
+	Resources, Prompts bool
+}
+
 // NewServer returns an MCP server that advertises only what BastionSQL
-// implements: tools and resources, without list-change notifications (the
-// stateless transport has no stream to deliver them on) and without resource
-// subscriptions.
-func NewServer(name, version, instructions string, resources bool) *mcp.Server {
+// implements: tools and the selected features, without list-change
+// notifications (the stateless transport has no stream to deliver them on)
+// and without resource subscriptions.
+func NewServer(name, version, instructions string, f Features) *mcp.Server {
 	if strings.TrimSpace(version) == "" {
 		version = "dev"
 	}
 	caps := &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: false}}
-	if resources {
+	if f.Resources {
 		caps.Resources = &mcp.ResourceCapabilities{ListChanged: false, Subscribe: false}
+	}
+	if f.Prompts {
+		caps.Prompts = &mcp.PromptCapabilities{ListChanged: false}
 	}
 	return mcp.NewServer(&mcp.Implementation{Name: name, Version: version}, &mcp.ServerOptions{
 		Instructions: instructions,
@@ -107,9 +133,14 @@ func ToolHandler(reqCtx context.Context, includeTrace bool, fn func(ctx context.
 // SDK derives a stateless session's handler context from the HTTP request
 // context (Server.Connect receives r.Context() and jsonrpc2 keeps its values),
 // so per-request values set by HTTP middleware are read from ctx itself and
-// nothing request-scoped is captured when the tool is registered.
+// nothing request-scoped is captured when the tool is registered. fn's ctx is
+// cancelled when the client abandons the call and carries the call's progress
+// reporter (see Progress).
 func SharedToolHandler(includeTrace bool, fn func(ctx context.Context, args map[string]any) map[string]any) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		ctx, cancel := withRequestCancel(ctx)
+		defer cancel()
+		ctx = withProgress(ctx, req)
 		args, err := DecodeToolArguments(req.Params.Arguments)
 		if err != nil {
 			return CallToolResult(ToolError(ctx, err, includeTrace)), nil
@@ -225,3 +256,19 @@ func ProtocolError(ctx context.Context, method string, err error) error {
 
 // BoolPtr returns a pointer to b, for optional ToolAnnotations hints.
 func BoolPtr(b bool) *bool { return &b }
+
+// maxPromptArgLen bounds a prompt argument echoed into prompt text.
+const maxPromptArgLen = 200
+
+// PromptArg returns the named prompts/get argument with whitespace collapsed
+// and its length capped, ready to echo into prompt text.
+func PromptArg(req *mcp.GetPromptRequest, name string) string {
+	if req == nil || req.Params == nil {
+		return ""
+	}
+	v := strings.Join(strings.Fields(req.Params.Arguments[name]), " ")
+	if r := []rune(v); len(r) > maxPromptArgLen {
+		v = string(r[:maxPromptArgLen])
+	}
+	return v
+}

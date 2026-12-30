@@ -130,7 +130,7 @@ func callerFromContext(ctx context.Context) *caller {
 }
 
 func (h *Handler) newServer(direct bool) *mcp.Server {
-	srv := mcptransport.NewServer("bastionsql-consumer-mcp", h.version, serverInstructions, true)
+	srv := mcptransport.NewServer("bastionsql-consumer-mcp", h.version, serverInstructions, mcptransport.Features{Resources: true, Prompts: true})
 	if !direct {
 		for _, t := range progressiveTools {
 			srv.AddTool(t, h.toolHandler(t.Name))
@@ -148,6 +148,7 @@ func (h *Handler) newServer(direct bool) *mcp.Server {
 		}
 		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: "application/json", Text: content}}}, nil
 	}
+	srv.AddPrompt(explorePrompt, explorePromptHandler(direct))
 	srv.AddResource(catalogSummaryResource, read)
 	srv.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: contractURIPrefix + "{env}/{apiId}", Name: "api-contract", Title: "API contract",
 		Description: "Parameter contract, effective response fields and limits of one authorized API.", MIMEType: "application/json"}, read)
@@ -505,6 +506,8 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 	switch toolName {
 	case "bastion_discover_apis":
 		toolset, _ := args["toolset"].(string)
+		mcptransport.Progress(ctx, 1, 2, "loading catalog")
+		defer mcptransport.Progress(ctx, 2, 2, "done")
 		contracts, err := h.execSvc.Catalog().VisibleContracts(ctx, consumer.ID, env)
 		if err != nil {
 			return mcptransport.ToolError(ctx, err, true)
@@ -519,6 +522,8 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 		return mcptransport.ToolOK(map[string]any{"apis": apis})
 	case "bastion_describe_api":
 		apiID, _ := args["apiId"].(string)
+		mcptransport.Progress(ctx, 1, 2, "loading contract")
+		defer mcptransport.Progress(ctx, 2, 2, "done")
 		rt, err := h.execSvc.Catalog().GetByToolNameEnv(ctx, apiID, env)
 		if err != nil {
 			return mcptransport.ToolError(ctx, err, true)
@@ -567,6 +572,8 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 
 func (h *Handler) invokeBoundAPI(ctx context.Context, consumer *store.ConsumerRecord, env, delegatedToken, sessionID, apiID string, rt *engine.CompiledRoute, paramsMap, metaArgs map[string]any) map[string]any {
 	str := func(k string) string { s, _ := metaArgs[k].(string); return s }
+	mcptransport.Progress(ctx, 1, 3, "executing")
+	defer mcptransport.Progress(ctx, 3, 3, "done")
 	resp, err := h.execSvc.ExecuteConsume(ctx, engine.ConsumeRequest{
 		ConsumerOverride: consumer, ClientIP: clientIPFromContext(ctx), APIID: apiID, Environment: env, Channel: store.ChannelMCP,
 		CompiledRouteOverride: rt, Params: paramsMap, Scopes: consumerScopesFromContext(ctx),
@@ -579,6 +586,7 @@ func (h *Handler) invokeBoundAPI(ctx context.Context, consumer *store.ConsumerRe
 		result["traceId"] = observability.FromContext(ctx).TraceID
 		return result
 	}
+	mcptransport.Progress(ctx, 2, 3, "formatting result")
 	return mcptransport.ToolOK(resp)
 }
 
