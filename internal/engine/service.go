@@ -530,18 +530,25 @@ func (s *ExecutionService) finalizeSelected(outcome executor.ExecutionOutcome, e
 	}
 	budgetedRows, finalTruncated := maskedRows[:keptCount], outcome.Truncated || byteTruncated
 	var nextCursor string
-	if finalTruncated && pg != nil && strings.EqualFold(pg.Mode, "keyset") && keptCount > 0 && cursorColumnsSafe(pg, eff) {
+	if finalTruncated && pg != nil && strings.EqualFold(pg.Mode, "keyset") {
+		if keptCount == 0 {
+			return ConsumeResponse{}, berr.New(berr.CodeExecutionFailed, "Keyset page is empty after response byte budget truncation; increase maxResponseBytes")
+		}
+		if !keysetColumnsSafe(pg, eff) {
+			return ConsumeResponse{}, berr.New(berr.CodeValidationFailed, "Keyset pagination cannot emit a cursor because an orderBy/keyColumns column is masked or denied", map[string]any{"field": "pagination.orderBy"})
+		}
 		vals, ok := guardrails.ExtractNextCursorValues(budgetedRows[keptCount-1], pg)
 		if !ok && keptCount <= len(outcome.Rows) {
-			// Requested fields may omit the orderBy columns even though the
-			// caller is allowed to see them. The raw row still carries them,
-			// and cursorColumnsSafe has already ruled out denied or masked
+			// Requested fields may omit the orderBy/keyColumns columns even though
+			// the caller is allowed to see them. The raw row still carries them,
+			// and keysetColumnsSafe has already ruled out denied or masked
 			// sort keys, so fall back to it instead of dropping the cursor.
 			vals, ok = guardrails.ExtractNextCursorValues(outcome.Rows[keptCount-1], pg)
 		}
-		if ok {
-			nextCursor, _ = guardrails.EncodeKeysetCursor(s.paramKey, guardrails.KeysetCursor{APIID: apiID, Environment: env, ReleaseNo: rel.ReleaseNo, DefinitionHash: rel.DefinitionHash, Values: vals})
+		if !ok {
+			return ConsumeResponse{}, berr.New(berr.CodeValidationFailed, "Keyset pagination cannot emit a cursor because an orderBy/keyColumns value is null or missing", map[string]any{"field": "pagination.orderBy"})
 		}
+		nextCursor, _ = guardrails.EncodeKeysetCursor(s.paramKey, guardrails.KeysetCursor{APIID: apiID, Environment: env, ReleaseNo: rel.ReleaseNo, DefinitionHash: rel.DefinitionHash, Values: vals})
 	}
 	var outMeta map[string]any
 	if includeMeta {
@@ -673,13 +680,17 @@ func compileRelease(apiID string, rel *store.ReleaseRecord, compiled *CompiledRo
 	return contract.CompileStored(apiID, rel.DefinitionJSON)
 }
 
-func cursorColumnsSafe(pg *contract.PaginationConfig, eff contract.EffectiveContract) bool {
+func keysetColumnsSafe(pg *contract.PaginationConfig, eff contract.EffectiveContract) bool {
+	cols := guardrails.EffectiveKeysetOrderBy(pg)
+	if len(cols) == 0 {
+		return true
+	}
 	if len(eff.EffectiveFields) == 0 && !eff.ExplicitFields {
 		denied := make(map[string]bool, len(eff.DeniedFields))
 		for _, d := range eff.DeniedFields {
 			denied[strings.ToLower(d)] = true
 		}
-		for _, ob := range pg.OrderBy {
+		for _, ob := range cols {
 			if denied[strings.ToLower(ob.Column)] {
 				return false
 			}
@@ -690,7 +701,7 @@ func cursorColumnsSafe(pg *contract.PaginationConfig, eff contract.EffectiveCont
 	for _, f := range eff.EffectiveFields {
 		allowed[strings.ToLower(f.Name)] = f
 	}
-	for _, ob := range pg.OrderBy {
+	for _, ob := range cols {
 		if f, ok := allowed[strings.ToLower(ob.Column)]; !ok || strings.EqualFold(string(f.Permission), string(contract.FieldMasked)) || strings.TrimSpace(f.Mask) != "" {
 			return false
 		}

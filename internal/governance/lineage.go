@@ -125,6 +125,11 @@ func usesPolicyColumn(meta contract.APIMeta, column string) bool {
 				return true
 			}
 		}
+		for _, k := range p.KeyColumns {
+			if strings.EqualFold(strings.TrimSpace(k), column) {
+				return true
+			}
+		}
 	}
 	return false
 }

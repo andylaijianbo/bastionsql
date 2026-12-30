@@ -137,6 +137,7 @@ type OrderBySpec struct {
 type PaginationConfig struct {
 	Mode            string        `json:"mode"`
 	OrderBy         []OrderBySpec `json:"orderBy,omitempty"`
+	KeyColumns      []string      `json:"keyColumns,omitempty"`
 	DefaultPageSize int           `json:"defaultPageSize,omitempty"`
 	MaxPageSize     int           `json:"maxPageSize,omitempty"`
 }

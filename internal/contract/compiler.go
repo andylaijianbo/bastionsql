@@ -165,6 +165,12 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 	pagCopy := clonePtr(def.API.Pagination)
 	if pagCopy != nil {
 		pagCopy.OrderBy = append([]OrderBySpec(nil), def.API.Pagination.OrderBy...)
+		pagCopy.KeyColumns = append([]string(nil), def.API.Pagination.KeyColumns...)
+		if strings.EqualFold(pagCopy.Mode, "keyset") {
+			if err := normalizeKeysetPagination(pagCopy); err != nil {
+				return nil, err
+			}
+		}
 	}
 	agCopy := clonePtr(def.API.Agentic)
 	if agCopy != nil {
@@ -235,6 +241,45 @@ func CompileCapabilityIR(apiID string, def APIDefinition) (*CapabilityIR, error)
 }
 
 var queryIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+
+func normalizeKeysetPagination(pag *PaginationConfig) error {
+	if len(pag.OrderBy) == 0 {
+		return berr.New(berr.CodeValidationFailed, "keyset pagination requires at least one orderBy column")
+	}
+	seenOrder := make(map[string]bool, len(pag.OrderBy))
+	for i, ob := range pag.OrderBy {
+		col := strings.TrimSpace(ob.Column)
+		if !queryIdentRe.MatchString(col) {
+			return berr.New(berr.CodeValidationFailed, fmt.Sprintf("pagination.orderBy[%d].column %q must match ^[A-Za-z_][A-Za-z0-9_]{0,63}$", i, ob.Column))
+		}
+		low := strings.ToLower(col)
+		if seenOrder[low] {
+			return berr.New(berr.CodeValidationFailed, fmt.Sprintf("duplicate pagination.orderBy column %q", col))
+		}
+		seenOrder[low] = true
+		switch strings.ToLower(strings.TrimSpace(ob.Direction)) {
+		case "", "asc", "desc":
+		default:
+			return berr.New(berr.CodeValidationFailed, fmt.Sprintf("pagination.orderBy column %q has invalid direction %q; use ASC or DESC", col, ob.Direction))
+		}
+	}
+	seenKey := make(map[string]bool, len(pag.KeyColumns))
+	keys := make([]string, 0, len(pag.KeyColumns))
+	for _, raw := range pag.KeyColumns {
+		col := strings.TrimSpace(raw)
+		if !queryIdentRe.MatchString(col) {
+			return berr.New(berr.CodeValidationFailed, fmt.Sprintf("pagination.keyColumns entry %q must match ^[A-Za-z_][A-Za-z0-9_]{0,63}$", raw))
+		}
+		low := strings.ToLower(col)
+		if seenKey[low] {
+			continue
+		}
+		seenKey[low] = true
+		keys = append(keys, col)
+	}
+	pag.KeyColumns = keys
+	return nil
+}
 
 func normalizeQueryConfig(kind CapabilityKind, def APIDefinition, fields []FieldDef) (*QueryConfig, error) {
 	cfg := def.API.Query
