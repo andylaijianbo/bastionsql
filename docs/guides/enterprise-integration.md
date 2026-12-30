@@ -49,6 +49,17 @@ return `BASTION_PARAM_INVALID`; the generated predicate still passes the AST
 firewall and field policy. The Workbench Studio **Settings** panel edits both
 lists and shows a hint when keyset pagination locks sorting.
 
+Keyset pagination (`pagination.mode: "keyset"`): declare at least one
+`orderBy` column (no duplicate or invalid columns; direction `ASC` or `DESC`)
+and set `pagination.keyColumns` to unique tie-breaker columns such as the
+primary key (`["id"]`) when `orderBy` columns are not themselves unique.
+Tie-breakers are appended in ascending order to `ORDER BY` and to the signed
+cursor tuple so rows sharing a sort value are neither skipped nor repeated
+across pages. Since 2.0, a truncated page that cannot produce a valid cursor
+(NULL sort key, masked/denied sort column, or a response byte budget too small
+for one row) fails with a structured error rather than returning
+`truncated: true` with an empty `nextCursor`..
+
 ## 2. OIDC browser login
 
 Set:

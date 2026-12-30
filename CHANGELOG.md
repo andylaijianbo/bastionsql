@@ -30,6 +30,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   announced as `Unreleased` (never shipped in a tagged 1.x release) are removed in 2.0.
 
 ### Changed (2.0)
+- Keyset pagination is now deterministic and never returns `truncated: true`
+  with an empty cursor. Definitions may set `pagination.keyColumns` (e.g.
+  `["id"]` for the primary key) as unique tie-breakers appended in ascending
+  order to `orderBy` and to signed cursor tuples. Compilation rejects keyset
+  pagination with empty `orderBy`, duplicate columns or non-`ASC`/`DESC`
+  directions; at runtime a page that is truncated after response byte-budget
+  trimming with 0 rows, or whose effective sort/tie-break column is masked,
+  denied or `NULL` on the last row, returns a structured error instead of an
+  unusable response (2.0 behavior change).
 - `role=data` no longer runs schema migrations, bootstrap administrator
   creation or background control-plane workers (webhook delivery, email
   notifications, retention/auth-state/counter pruning and audit checkpoints).

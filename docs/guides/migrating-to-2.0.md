@@ -44,3 +44,9 @@ Unchanged:
 ## 6. Release activation (from 1.x follow-ups)
 
 Activating an API release fails with `409 BASTION_COMPATIBILITY_BLOCKED` if its MCP tool name (or API ID) collides with another active API's tool name in the same environment (for example `foo-bar` vs `foo_bar`).
+
+## 7. Keyset pagination strictness
+
+- `pagination.orderBy` for `mode: "keyset"` must be non-empty, contain unique valid identifiers and use only `ASC`/`DESC` directions. Invalid contracts now fail compilation with `BASTION_VALIDATION_FAILED`.
+- Set `pagination.keyColumns` (for example `["id"]`) to unique tie-breaker columns when `orderBy` is not unique; tie-breakers are included in `ORDER BY` and in cursor values.
+- A truncated keyset page that cannot emit a cursor (e.g. `NULL` on a sort column of the last row, masked/denied sort column, or `maxResponseBytes` smaller than a single row) now returns an error instead of `meta.truncated: true` with an empty `meta.nextCursor`.
