@@ -80,7 +80,8 @@ func actorFromContext(ctx context.Context) *store.AccountRecord {
 // context of a stateless request from that request's context, so the actor
 // and trace values set in Mount are read from ctx rather than captured here.
 func (h *Handler) newServer() *mcp.Server {
-	srv := mcptransport.NewServer("bastionsql-authoring-mcp", h.version, authorInstructions, false)
+	srv := mcptransport.NewServer("bastionsql-authoring-mcp", h.version, authorInstructions, mcptransport.Features{Prompts: true})
+	srv.AddPrompt(draftPrompt, draftPromptHandler)
 	registered := make(map[string]bool, len(safeAuthoringTools))
 	for _, t := range safeAuthoringTools {
 		name := t.Name
@@ -90,6 +91,8 @@ func (h *Handler) newServer() *mcp.Server {
 			if actor == nil {
 				return mcptransport.ToolError(ctx, berr.New(berr.CodeUnauthenticated, "Missing or invalid author bearer token"), false)
 			}
+			mcptransport.Progress(ctx, 1, 3, "started")
+			defer mcptransport.Progress(ctx, 3, 3, "done")
 			return h.callTool(ctx, actor, name, args)
 		}))
 	}
@@ -148,6 +151,7 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 		if h.gov == nil || !h.gov.HasPermission(ctx, actor, rbac.PermAPIRead) {
 			return toolErr(berr.New(berr.CodeForbidden, "Account does not have api:read permission"))
 		}
+		mcptransport.Progress(ctx, 2, 3, "listing datasources")
 		list, err := h.store.ListDatasources(ctx)
 		if err != nil {
 			return toolErr(err)
@@ -161,18 +165,22 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 		if h.gov == nil || !h.gov.HasPermission(ctx, actor, rbac.PermAPIEdit) {
 			return toolErr(berr.New(berr.CodeForbidden, "Account does not have api:edit permission"))
 		}
-		if dsID := str("datasourceId"); dsID == "" {
+		dsID := str("datasourceId")
+		if dsID == "" {
 			return toolErr(berr.New(berr.CodeValidationFailed, "datasourceId is required"))
-		} else if schema, err := h.dsRegistry.IntrospectSchema(ctx, dsID); err != nil {
-			return toolErr(err)
-		} else {
-			return mcptransport.ToolOK(schema)
 		}
+		mcptransport.Progress(ctx, 2, 3, "introspecting schema")
+		schema, err := h.dsRegistry.IntrospectSchema(ctx, dsID)
+		if err != nil {
+			return toolErr(err)
+		}
+		return mcptransport.ToolOK(schema)
 	case "bastion_author_save_draft":
 		def, err := decodeDefinition(args["definition"])
 		if err != nil {
 			return toolErr(err)
 		}
+		mcptransport.Progress(ctx, 2, 3, "compiling and saving draft")
 		saved, capIR, err := h.gov.SaveAPIDraft(ctx, actor, governance.ViaMCPAuthor, text.FirstNonEmpty(str("apiId"), def.API.ID), def, nil)
 		if err != nil {
 			return toolErr(err)
@@ -191,6 +199,7 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 			defPtr = &def
 		}
 		p, _ := args["params"].(map[string]any)
+		mcptransport.Progress(ctx, 2, 3, "running debug query")
 		res, err := h.execSvc.ExecuteDebug(ctx, engine.DebugRequest{ActorID: actor.ID, APIID: str("apiId"), Environment: text.FirstNonEmpty(str("env"), "dev"), Params: p, DefinitionOverride: defPtr})
 		if err != nil {
 			return toolErr(err)
@@ -201,19 +210,23 @@ func (h *Handler) callTool(ctx context.Context, actor *store.AccountRecord, tool
 		if err != nil {
 			return toolErr(err)
 		}
+		mcptransport.Progress(ctx, 2, 3, "running impact analysis and acceptance checks")
 		cand, risk, err := h.gov.ProposeCandidate(ctx, actor, governance.ViaMCPAuthor, text.FirstNonEmpty(str("apiId"), def.API.ID), text.FirstNonEmpty(str("env"), "dev"), def, nil)
 		if err != nil {
 			return toolErr(err)
 		}
 		return mcptransport.ToolOK(map[string]any{"candidate": cand, "risk": risk, "notice": "Candidate proposed; human reviewer must approve and activate in the Control Plane UI."})
 	case "bastion_author_run_acceptance":
-		if candID := str("candidateId"); candID == "" {
+		candID := str("candidateId")
+		if candID == "" {
 			return toolErr(berr.New(berr.CodeValidationFailed, "candidateId is required"))
-		} else if cand, rep, err := h.gov.RunCandidateAcceptance(ctx, actor, candID); err != nil {
-			return toolErr(err)
-		} else {
-			return mcptransport.ToolOK(map[string]any{"candidate": cand, "acceptance": rep})
 		}
+		mcptransport.Progress(ctx, 2, 3, "running acceptance checks")
+		cand, rep, err := h.gov.RunCandidateAcceptance(ctx, actor, candID)
+		if err != nil {
+			return toolErr(err)
+		}
+		return mcptransport.ToolOK(map[string]any{"candidate": cand, "acceptance": rep})
 	default:
 		return toolErr(berr.New(berr.CodeForbidden, fmt.Sprintf("Unknown or restricted tool %q on /mcp-author", toolName)))
 	}

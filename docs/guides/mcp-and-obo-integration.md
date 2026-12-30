@@ -9,8 +9,8 @@ Both endpoints are served by the official [MCP Go SDK](https://github.com/modelc
 
 ### Transport behavior
 
-- **Stateless.** Every `POST` is a complete exchange. No `Mcp-Session-Id` is issued, so any data-plane replica can answer any request. `GET` and `DELETE` return `405`: there is no standalone notification stream, and `tools.listChanged` / `resources.listChanged` are advertised as `false`. Re-list tools when the catalog may have changed.
-- **Headers.** Clients must send `Accept: application/json, text/event-stream` (Streamable HTTP requirement); responses are `application/json`. Official SDK clients do this automatically.
+- **Stateless.** Every `POST` is a complete exchange. No `Mcp-Session-Id` is issued, so any data-plane replica can answer any request. `GET` and `DELETE` return `405`: there is no standalone notification stream, and `tools.listChanged` / `resources.listChanged` / `prompts.listChanged` are advertised as `false`. Re-list tools when the catalog may have changed.
+- **Headers.** Clients must send `Accept: application/json, text/event-stream` (Streamable HTTP requirement); responses are `application/json`, except for a request that asks for progress (see [Progress notifications](#progress-notifications)). Official SDK clients do this automatically.
 - **Browser origins.** Cross-origin browser requests are rejected unless the origin is listed in `BASTION_CORS_ORIGINS`. Requests that reach a loopback listener with a non-loopback `Host` are rejected (DNS rebinding protection).
 - **Pagination.** `tools/list` and `resources/list` are paginated (100 per page) with `nextCursor`.
 
@@ -25,6 +25,47 @@ Both endpoints are served by the official [MCP Go SDK](https://github.com/modelc
 
 - `bastion://catalog/summary` — all authorized APIs for the consumer.
 - `bastion://contracts/{env}/{apiId}` — one API contract (also listed as a resource template). `apiId` is URL path-escaped (`url.PathEscape`), so IDs containing `/`, `%`, `#` or `?` round-trip unambiguously. BastionSQL 2.0 removed the old `bastionsql://contracts/...` scheme.
+
+### MCP prompts
+
+Each endpoint offers one prompt that returns workflow guidance as a single `user` message. Prompts contain static instructions plus the arguments you pass; they never contain catalog entries, schemas or rows. All arguments are optional.
+
+| Endpoint | Prompt | Arguments |
+| --- | --- | --- |
+| `/mcp` (progressive and direct mode) | `explore_catalog` | `focus`: business goal, API id or keyword. `env`: the environment you intend to use; the prompt names the connection's environment (`?env=`) and tells you to reconnect if they differ. |
+| `/mcp-author` | `draft_api_from_table` | `datasourceId` (omit to start from `bastion_author_list_datasources`), `table`, `apiId`, `env` (defaults to `dev`). |
+
+```json
+{"jsonrpc": "2.0", "id": 3, "method": "prompts/get",
+ "params": {"name": "explore_catalog", "arguments": {"focus": "unpaid orders"}}}
+```
+
+`explore_catalog` walks through `bastion_discover_apis` (or `bastion://catalog/summary`), `bastion_describe_api` and `bastion_invoke_api` in progressive mode, or `tools/list` and the API's own tool in direct mode, with the pagination, write and error-handling rules. `draft_api_from_table` walks through list datasources, introspect schema, save draft, debug run, propose candidate and run acceptance, and states first that the agent cannot approve, activate or roll back. Prompt arguments are echoed with whitespace collapsed and cut at 200 characters.
+
+### Progress notifications
+
+Tool calls on both endpoints report progress when the request carries `_meta.progressToken`:
+
+```json
+{"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+ "params": {"_meta": {"progressToken": "call-7"}, "name": "bastion_invoke_api",
+            "arguments": {"apiId": "commerce-orders", "params": {"status": "paid"}}}}
+```
+
+Such a request is answered with `Content-Type: text/event-stream`: one SSE event per `notifications/progress`, then the JSON-RPC response as the last event. A request without a progress token is answered with `application/json` as before. Official SDK clients set the token when you pass one in the call's `_meta` (Go: `params.SetProgressToken("call-7")`) and hand notifications to their progress handler.
+
+```json
+{"jsonrpc": "2.0", "method": "notifications/progress",
+ "params": {"progressToken": "call-7", "progress": 1, "total": 3, "message": "executing"}}
+```
+
+`progress` grows with every notification and never exceeds `total`. Messages name stages only (`loading catalog`, `executing`, `formatting result`, `running debug query`, `done`); they never contain parameter values, rows or credentials. Stages follow what the server can observe: a running SQL query reports no intermediate progress.
+
+### Cancellation
+
+To cancel a tool call, cancel or close its HTTP request; in the official SDKs, cancel the call's context or abort signal. The tool handler's context is then cancelled and the datasource query is interrupted, on every protocol version: from `2026-07-28` by the SDK, and on older versions by BastionSQL, which ties each tool call to its HTTP request. The cancelled call gets no response.
+
+A `notifications/cancelled` message sent in a separate `POST` cannot reach the original call, because the transport is stateless and each `POST` is its own session. Clients that send it after aborting the request (the official SDKs do) lose nothing; clients that send it while keeping the original request open must close that request instead.
 
 ---
 
