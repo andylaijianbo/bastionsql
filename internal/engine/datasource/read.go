@@ -8,6 +8,7 @@ import (
 
 	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
 	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/sqlast"
 	"github.com/andylaijianbo/bastionsql/v2/internal/store"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -119,7 +120,10 @@ func (r *Registry) execTrinoReadOnly(ctx context.Context, dsID string, conn stor
 		return QueryResult{}, berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to open read-only transaction on datasource %q", dsID), err, map[string]any{"retry": true})
 	}
 	defer func() { _ = tx.Rollback() }()
-	boundedSQL := fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT %d", cleanSQL, maxRows+1)
+	boundedSQL, err := boundedTopLevelSQL(cleanSQL, "trino", maxRows)
+	if err != nil {
+		return QueryResult{}, err
+	}
 	rows, err := tx.QueryContext(ctx, boundedSQL, driverArgs...)
 	if err != nil {
 		return QueryResult{}, wrapQueryErr(ctx, err, timeoutMs, "Trino query execution failed")
@@ -140,7 +144,10 @@ func (r *Registry) execSQLServerReadOnly(ctx context.Context, dsID string, conn 
 	if err != nil {
 		return QueryResult{}, err
 	}
-	boundedSQL := fmt.Sprintf("SELECT TOP (%d) * FROM (\n%s\n) AS bastion_bounded", maxRows+1, cleanSQL)
+	boundedSQL, err := boundedTopLevelSQL(cleanSQL, "sqlserver", maxRows)
+	if err != nil {
+		return QueryResult{}, err
+	}
 	rows, err := db.QueryContext(ctx, boundedSQL, driverArgs...)
 	if err != nil {
 		return QueryResult{}, wrapQueryErr(ctx, err, timeoutMs, "SQL Server query execution failed")
@@ -190,6 +197,18 @@ const oracleReadOnlyTxSQL = "SET TRANSACTION READ ONLY"
 
 func oracleBoundedSQL(cleanSQL string, maxRows int) string {
 	return fmt.Sprintf("SELECT * FROM (\n%s\n) bastion_bounded WHERE ROWNUM <= %d", cleanSQL, maxRows+1)
+}
+
+// boundedTopLevelSQL limits a SQL Server or Trino query to maxRows+1 rows at
+// its own top level, which keeps ORDER BY and CTEs intact (a derived-table
+// wrapper drops or rejects them). collectSQLRows still caps the rows read when
+// the query keeps a limit that cannot be tightened.
+func boundedTopLevelSQL(cleanSQL, dialect string, maxRows int) (string, error) {
+	bounded, err := sqlast.BoundRowLimit(cleanSQL, dialect, maxRows+1)
+	if err != nil {
+		return "", berr.Internal(berr.CodeSQLRejected, "Query cannot be bounded for read-only execution", err)
+	}
+	return bounded, nil
 }
 
 func appendArg(driverArgs []any, tail any) []any {

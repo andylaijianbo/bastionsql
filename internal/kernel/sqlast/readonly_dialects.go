@@ -32,6 +32,8 @@ type roToken struct {
 	quoted bool
 	depth  int
 	close  int // matching close index for '(' or '['
+	pos    int // byte offset of the token in the SQL text
+	end    int // byte offset just past the token
 }
 
 var roForbiddenKeywords = map[string]bool{
@@ -849,7 +851,18 @@ func lexReadOnlyDialect(sql, dialect string) ([]roToken, error) {
 	var bracketStack []int
 
 	n := len(sql)
+	// Every loop iteration appends at most one token, starting at the offset
+	// where the iteration began, so offsets are recorded on the next pass.
+	located, tokStart := 0, 0
+	locate := func(end int) {
+		if len(tokens) > located {
+			tokens[located].pos, tokens[located].end = tokStart, end
+			located = len(tokens)
+		}
+	}
 	for i := 0; i < n; {
+		locate(i)
+		tokStart = i
 		ch := sql[i]
 		if isSpace(ch) {
 			i++
@@ -1040,6 +1053,7 @@ func lexReadOnlyDialect(sql, dialect string) ([]roToken, error) {
 		}
 		return nil, fmt.Errorf("unexpected character %q in %s SQL", ch, dialect)
 	}
+	locate(n)
 
 	if len(parenStack) != 0 {
 		return nil, fmt.Errorf("unbalanced parentheses")

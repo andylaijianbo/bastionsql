@@ -47,7 +47,8 @@ type diffEngine struct {
 	corpus  []diffCase
 	// templates for the seeded random pass; see expandTemplate.
 	templates []string
-	wrap      func(q string) string
+	// wrap applies the row bound the registry applies before execution.
+	wrap func(q string) (string, error)
 }
 
 type engineValidator func(ctx context.Context, query string) error
@@ -96,7 +97,7 @@ func runDiffCorpus(t *testing.T, ctx context.Context, analyzer *sqlast.Analyzer,
 				t.Errorf("analyzer accepted %q but %s rejects it: %v", tc.sql, eng.name, err)
 				continue
 			}
-			err := validate(ctx, eng.wrap(engineSQL))
+			err := validateBounded(ctx, eng, validate, engineSQL)
 			switch {
 			case err != nil && tc.wrapNote == "":
 				mismatches++
@@ -154,7 +155,7 @@ func runDiffRandom(t *testing.T, ctx context.Context, analyzer *sqlast.Analyzer,
 			mismatches++
 			t.Errorf("accepted generated query has inconsistent analysis %q: %+v", q, an)
 		}
-		if vErr := validate(ctx, eng.wrap(diffEngineSQL(t, q, eng.dialect))); vErr != nil {
+		if vErr := validateBounded(ctx, eng, validate, diffEngineSQL(t, q, eng.dialect)); vErr != nil {
 			mismatches++
 			t.Errorf("analyzer accepted generated %q but %s rejects it: %v", q, eng.name, vErr)
 		}
@@ -308,6 +309,14 @@ func injectWrite(rng *rand.Rand, q, dialect string) string {
 	}
 }
 
+func validateBounded(ctx context.Context, eng diffEngine, validate engineValidator, q string) error {
+	bounded, err := eng.wrap(q)
+	if err != nil {
+		return fmt.Errorf("bounding failed: %w", err)
+	}
+	return validate(ctx, bounded)
+}
+
 func diffEngines() []diffEngine {
 	return []diffEngine{
 		{
@@ -315,17 +324,15 @@ func diffEngines() []diffEngine {
 			setup:     setupSQLServerParseOnly,
 			corpus:    sqlServerDiffCorpus,
 			templates: sqlServerDiffTemplates,
-			wrap: func(q string) string {
-				return fmt.Sprintf("SELECT TOP (11) * FROM (\n%s\n) AS bastion_bounded", q)
-			},
+			wrap:      func(q string) (string, error) { return sqlast.BoundRowLimit(q, "sqlserver", 11) },
 		},
 		{
 			name: "oracle", envVar: "BASTION_IT_ORACLE_DSN", dialect: "oracle",
 			setup:     setupOracleExplain,
 			corpus:    oracleDiffCorpus,
 			templates: oracleDiffTemplates,
-			wrap: func(q string) string {
-				return fmt.Sprintf("SELECT * FROM (\n%s\n) bastion_bounded WHERE ROWNUM <= 11", q)
+			wrap: func(q string) (string, error) {
+				return fmt.Sprintf("SELECT * FROM (\n%s\n) bastion_bounded WHERE ROWNUM <= 11", q), nil
 			},
 		},
 		{
@@ -333,9 +340,7 @@ func diffEngines() []diffEngine {
 			setup:     setupTrinoValidate,
 			corpus:    trinoDiffCorpus,
 			templates: trinoDiffTemplates,
-			wrap: func(q string) string {
-				return fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT 11", q)
-			},
+			wrap:      func(q string) (string, error) { return sqlast.BoundRowLimit(q, "trino", 11) },
 		},
 	}
 }
@@ -443,8 +448,6 @@ func setupTrinoValidate(t *testing.T, ctx context.Context, dsn string) engineVal
 	}
 }
 
-const cteWrapNote = "T-SQL does not allow WITH inside a derived table"
-
 var sqlServerDiffCorpus = []diffCase{
 	// Read-only forms.
 	{sql: "SELECT 1 AS one", allowed: true},
@@ -494,9 +497,18 @@ var sqlServerDiffCorpus = []diffCase{
 	{sql: "SELECT COUNT(*) OVER () AS total, id FROM dbo.bdiff_orders", allowed: true},
 	{sql: "SELECT t.[open], t.[close] FROM dbo.bdiff_orders AS t", allowed: true},
 	{sql: "(SELECT 1 AS a)", allowed: true},
-	{sql: "WITH c AS (SELECT id FROM dbo.bdiff_orders) SELECT id FROM c", allowed: true, wrapNote: cteWrapNote},
-	{sql: "WITH a AS (SELECT 1 AS n), b AS (SELECT n FROM a) SELECT n FROM b", allowed: true, wrapNote: cteWrapNote},
-	{sql: "WITH r (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 5) SELECT n FROM r", allowed: true, wrapNote: cteWrapNote},
+	{sql: "SELECT COUNT(*), MAX(amount) FROM dbo.bdiff_orders", allowed: true},
+	{sql: "SELECT o.id, c.id FROM dbo.bdiff_orders AS o JOIN dbo.bdiff_customers AS c ON c.id = o.cust_id", allowed: true},
+	{sql: "SELECT id FROM dbo.bdiff_orders ORDER BY id OPTION (RECOMPILE)", allowed: true},
+	{sql: "SELECT id FROM dbo.bdiff_orders ORDER BY id FOR JSON PATH", allowed: true},
+	{sql: "SELECT id FROM dbo.bdiff_orders ORDER BY id -- trailing comment", allowed: true},
+	{sql: "SELECT DISTINCT TOP (500) status FROM dbo.bdiff_orders ORDER BY status", allowed: true},
+	{sql: "SELECT id FROM dbo.bdiff_orders UNION SELECT id FROM dbo.bdiff_customers ORDER BY id", allowed: true},
+	{sql: "WITH c AS (SELECT id FROM dbo.bdiff_orders) SELECT id FROM c ORDER BY id DESC", allowed: true},
+	{sql: "WITH c AS (SELECT id FROM dbo.bdiff_orders) SELECT id FROM c UNION ALL SELECT id FROM c", allowed: true},
+	{sql: "WITH c AS (SELECT id FROM dbo.bdiff_orders) SELECT id FROM c", allowed: true},
+	{sql: "WITH a AS (SELECT 1 AS n), b AS (SELECT n FROM a) SELECT n FROM b", allowed: true},
+	{sql: "WITH r (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 5) SELECT n FROM r", allowed: true},
 	// Writes, DDL, procedural and dangerous forms.
 	{sql: "INSERT INTO dbo.bdiff_orders (id) VALUES (1)"},
 	{sql: "UPDATE dbo.bdiff_orders SET status = 'x'"},
@@ -701,6 +713,11 @@ var trinoDiffCorpus = []diffCase{
 	{sql: "WITH a AS (SELECT 1 AS n), b AS (SELECT n FROM a) SELECT n FROM b", allowed: true},
 	{sql: "WITH RECURSIVE r (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 5) SELECT n FROM r", allowed: true},
 	{sql: "(SELECT 1)", allowed: true},
+	{sql: "SELECT count(*), max(amount) FROM bdiff_orders", allowed: true},
+	{sql: "SELECT id FROM bdiff_orders ORDER BY id LIMIT 500", allowed: true},
+	{sql: "SELECT id FROM bdiff_orders ORDER BY id LIMIT ALL", allowed: true},
+	{sql: "SELECT id FROM bdiff_orders ORDER BY id -- trailing comment", allowed: true},
+	{sql: "SELECT id FROM bdiff_orders UNION SELECT id FROM bdiff_customers ORDER BY id", allowed: true},
 	// Writes, DDL, session and dangerous forms.
 	{sql: "INSERT INTO bdiff_orders (id) VALUES (1)"},
 	{sql: "UPDATE bdiff_orders SET status = 'x'"},

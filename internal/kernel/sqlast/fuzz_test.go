@@ -142,6 +142,25 @@ func checkHandWrittenInvariants(t *testing.T, shared *Analyzer, dialect, query s
 	if violation := refReadOnlyViolation(query, dialect); violation != "" {
 		t.Fatalf("%s: analyzer accepted %q but the engine-rules lexer sees %s", dialect, query, violation)
 	}
+	if dialect == "oracle" {
+		return
+	}
+	// The registry bounds accepted queries at their top level; the bounded
+	// text must still be one read-only statement.
+	clean, err := StripTrailingSemicolon(an.DriverSQL, dialect)
+	if err != nil {
+		t.Fatalf("%s: StripTrailingSemicolon(%q): %v", dialect, an.DriverSQL, err)
+	}
+	bounded, err := BoundRowLimit(clean, dialect, 11)
+	if err != nil {
+		t.Fatalf("%s: BoundRowLimit rejected accepted query %q: %v", dialect, clean, err)
+	}
+	if violation := refReadOnlyViolation(bounded, dialect); violation != "" {
+		t.Fatalf("%s: bounded query %q has %s", dialect, bounded, violation)
+	}
+	if _, err := shared.ValidateReadOnly(bounded, dialect); err != nil {
+		t.Fatalf("%s: bounded query %q is rejected by the analyzer: %v", dialect, bounded, err)
+	}
 }
 
 // fuzzFiller turns arbitrary payload bytes into separator text that every
