@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Semantic Import Versioning for the upcoming 2.0 major release. `Makefile`
   default build version and the Helm chart `version` / `appVersion` are set to
   `2.0.0`. No release tag is cut by this change.
+- OAuth access tokens (`bsql_o_*`) are signed with a dedicated, rotatable
+  subkey derived from `BASTION_MASTER_KEY` (`oauth-signing-v2`) instead of the
+  parameter / keyset-cursor key (`BASTION_PARAM_HASH_KEY` or `param-hash-v1`).
+  Tokens signed with a 1.x parameter key are rejected; clients re-authenticate.
+  During master-key rotation, `BASTION_PREVIOUS_MASTER_KEY` keeps tokens
+  signed with the retiring key verifiable until they expire.
 
 - Performance: `/mcp` and `/mcp-author` serve every request from MCP
   servers built once at startup instead of building one per request, so a

@@ -18,8 +18,10 @@ import (
 )
 
 // OAuthGrant is the signed payload carried by a short-lived OAuth access
-// token. Tokens are HMAC-signed with the instance param key so every control
-// and data plane replica can verify them without a shared token table.
+// token. Tokens are HMAC-signed with a dedicated OAuth signing key derived
+// from the master key (domain-separated from the params/keyset-cursor key) so
+// every control and data plane replica sharing the master key verifies them
+// without a shared token table, and key rotation accepts the previous key.
 type OAuthGrant struct {
 	TokenID    string   `json:"jti,omitempty"`
 	ConsumerID string   `json:"sub"`
@@ -72,10 +74,39 @@ func (s *ExecutionService) IssueOAuthTokenForActor(consumerID, clientID, actorID
 		return "", 0, berr.Internal(berr.CodeExecutionFailed, "Encode OAuth token", err)
 	}
 	encoded := base64.RawURLEncoding.EncodeToString(payload)
-	mac := hmac.New(sha256.New, s.paramKey)
-	_, _ = mac.Write([]byte(encoded))
-	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	return authn.OAuthTokenPrefix + encoded + "." + sig, int(ttl.Seconds()), nil
+	return authn.OAuthTokenPrefix + encoded + "." + oauthTokenSignature(s.oauthSignKey, encoded), int(ttl.Seconds()), nil
+}
+
+// deriveOAuthSigningSubkey domain-separates the OAuth token signing key from
+// the param/keyset-cursor HMAC key even when a caller only supplies one key.
+func deriveOAuthSigningSubkey(key []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("bastionsql:oauth-signing:v2"))
+	return mac.Sum(nil)
+}
+
+func oauthTokenSignature(key []byte, encodedPayload string) string {
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(encodedPayload))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// SetOAuthSigningKeys installs the active OAuth token signing key and optional
+// previous keys accepted only for verification during master-key rotation.
+// Call before serving requests.
+func (s *ExecutionService) SetOAuthSigningKeys(active []byte, previous ...[]byte) {
+	if len(active) == 0 {
+		return
+	}
+	keys := make([][]byte, 0, 1+len(previous))
+	keys = append(keys, append([]byte(nil), active...))
+	for _, p := range previous {
+		if len(p) > 0 {
+			keys = append(keys, append([]byte(nil), p...))
+		}
+	}
+	s.oauthSignKey = keys[0]
+	s.oauthVerifyKeys = keys
 }
 
 // VerifyOAuthToken validates the signature and expiry and returns the grant.
@@ -95,11 +126,8 @@ func (s *ExecutionService) VerifyOAuthTokenForAudience(raw, expectedAud string) 
 	if len(parts) != 2 {
 		return nil, berr.New(berr.CodeUnauthenticated, "Invalid OAuth token format")
 	}
-	mac := hmac.New(sha256.New, s.paramKey)
-	_, _ = mac.Write([]byte(parts[0]))
-	want := mac.Sum(nil)
 	got, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil || !hmac.Equal(want, got) {
+	if err != nil || !s.oauthSignatureValid(parts[0], got) {
 		return nil, berr.New(berr.CodeUnauthenticated, "Invalid OAuth token signature")
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[0])
@@ -119,6 +147,21 @@ func (s *ExecutionService) VerifyOAuthTokenForAudience(raw, expectedAud string) 
 		}
 	}
 	return &grant, nil
+}
+
+// oauthSignatureValid checks the signature against every configured
+// verification key (active plus rotation predecessors) without short-circuiting
+// key count on the first match.
+func (s *ExecutionService) oauthSignatureValid(encodedPayload string, got []byte) bool {
+	valid := false
+	for _, key := range s.oauthVerifyKeys {
+		mac := hmac.New(sha256.New, key)
+		_, _ = mac.Write([]byte(encodedPayload))
+		if hmac.Equal(mac.Sum(nil), got) {
+			valid = true
+		}
+	}
+	return valid
 }
 
 func normalizeOAuthAudience(raw string) string {

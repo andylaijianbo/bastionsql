@@ -106,28 +106,30 @@ type ResponseMeta struct {
 }
 
 type ExecutionService struct {
-	store         store.Store
-	catalog       *CompiledCatalog
-	executors     *executor.Registry
-	rateLimiter   *ratelimit.Limiter
-	loopBreaker   *guardrails.LoopBreaker
-	oidc          *guardrails.OIDCVerifier
-	paramKey      []byte
-	invCh         chan store.InvocationRecord
-	flushReq      chan chan struct{}
-	stopCh        chan struct{}
-	stopOnce      sync.Once
-	closed        atomic.Bool
-	droppedInvs   atomic.Uint64
-	workerWG      sync.WaitGroup
-	writeFailures atomic.Uint64
-	retriedInvs   atomic.Uint64
-	lostInvs      atomic.Uint64
-	gapMu         sync.Mutex
-	pendingGaps   map[string]invocationGap
-	gapErr        error
-	alertMu       sync.Mutex
-	rateAlerts    map[string]int64
+	store           store.Store
+	catalog         *CompiledCatalog
+	executors       *executor.Registry
+	rateLimiter     *ratelimit.Limiter
+	loopBreaker     *guardrails.LoopBreaker
+	oidc            *guardrails.OIDCVerifier
+	paramKey        []byte
+	oauthSignKey    []byte
+	oauthVerifyKeys [][]byte
+	invCh           chan store.InvocationRecord
+	flushReq        chan chan struct{}
+	stopCh          chan struct{}
+	stopOnce        sync.Once
+	closed          atomic.Bool
+	droppedInvs     atomic.Uint64
+	workerWG        sync.WaitGroup
+	writeFailures   atomic.Uint64
+	retriedInvs     atomic.Uint64
+	lostInvs        atomic.Uint64
+	gapMu           sync.Mutex
+	pendingGaps     map[string]invocationGap
+	gapErr          error
+	alertMu         sync.Mutex
+	rateAlerts      map[string]int64
 }
 
 func NewExecutionService(st store.Store, executors *executor.Registry, limiter *ratelimit.Limiter, loopBreaker *guardrails.LoopBreaker, paramHashKey []byte) *ExecutionService {
@@ -145,6 +147,12 @@ func NewExecutionService(st store.Store, executors *executor.Registry, limiter *
 		paramKey: append([]byte(nil), paramHashKey...), invCh: make(chan store.InvocationRecord, 4096), flushReq: make(chan chan struct{}),
 		stopCh: make(chan struct{}),
 	}
+	// OAuth access tokens use a dedicated signing subkey domain-separated from
+	// paramKey (keyset cursors and parameter hashing). app.Build replaces it with
+	// the master-key-derived subkey; this default keeps directly constructed
+	// test services interoperable.
+	svc.oauthSignKey = deriveOAuthSigningSubkey(paramHashKey)
+	svc.oauthVerifyKeys = [][]byte{svc.oauthSignKey}
 	if st != nil {
 		svc.workerWG.Add(1)
 		go svc.runInvocationFlusher()
