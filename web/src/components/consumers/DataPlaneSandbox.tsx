@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Eye, EyeOff, Play } from "lucide-react";
-import { errorMessage, type PublishedAPIItem, type ReleaseEnvironment } from "../../api/client";
+import { errorMessage, errorPayload, type PublishedAPIItem, type ReleaseEnvironment } from "../../api/client";
 import { mcpInvokeCall, releaseRef, releaseRequest, sampleParameters } from "../../api/releaseRequest";
 import { ActionButton, Badge, CopyButton, Panel, btnSecondaryCls, inputCls, selectCls } from "../ui";
 
@@ -122,7 +122,8 @@ function InvocationForm({ release, dataPlaneBase, token, obo, application }: {
       const envelope = record(parsed);
       const result = record(envelope.result);
       const tool = channel === "mcp";
-      const error = record(envelope.error);
+      // RFC 9457 top-level members first, then the legacy (or JSON-RPC) error object.
+      const error = record(errorPayload(parsed));
       // MCP tool failures carry the structured BASTION_* error in structuredContent.error.
       const remediation = record(record(result.structuredContent).error);
       const validResponse = tool ? !!envelope.result && envelope.jsonrpc === "2.0" : parsed !== undefined || method === "HEAD" || response.status === 204;

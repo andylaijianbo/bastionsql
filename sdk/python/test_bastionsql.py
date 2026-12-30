@@ -349,6 +349,51 @@ class BastionClientTest(unittest.TestCase):
         self.assertEqual(ctx.exception.message, "API not found")
         self.assertEqual(ctx.exception.trace_id, "tr-p")
 
+    def test_202_rfc9457_problem_without_legacy_envelope_raises(self) -> None:
+        self.server.reset(
+            lambda _r, _b: (
+                202,
+                {"type": "https://example/docs/errors.md#bastion_write_approval_required", "title": "Accepted",
+                 "status": 202, "code": "BASTION_WRITE_APPROVAL_REQUIRED", "detail": "approval ticket required",
+                 "remediationHint": "attach an approval ticket"},
+                {},
+            )
+        )
+        client = BastionClient(self.server.base_url, "bsql_c_test", max_retries=3)
+        with self.assertRaises(BastionError) as ctx:
+            client.request("POST", "inventory/restock", body={"sku": "a"}, headers={"Idempotency-Key": "k1"})
+        self.assertEqual(ctx.exception.status, 202)
+        self.assertEqual(ctx.exception.code, "BASTION_WRITE_APPROVAL_REQUIRED")
+        self.assertEqual(ctx.exception.message, "approval ticket required")
+        self.assertEqual(ctx.exception.remediation_hint, "attach an approval ticket")
+        self.assertFalse(ctx.exception.retryable)
+        self.assertEqual(len(self.server.requests), 1)
+
+    def test_202_without_error_body_still_raises(self) -> None:
+        self.server.reset(lambda _r, _b: (202, {}, {}))
+        client = BastionClient(self.server.base_url, "bsql_c_test", max_retries=0)
+        with self.assertRaises(BastionError) as ctx:
+            client.invoke("inventory/restock")
+        self.assertEqual(ctx.exception.status, 202)
+
+    def test_get_openapi_retries_transient_failure(self) -> None:
+        attempts = {"count": 0}
+
+        def handler(_req: http.server.BaseHTTPRequestHandler, _body: bytes) -> Tuple[int, Any, Dict[str, str]]:
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                return 503, {"code": "BASTION_UPSTREAM_ERROR", "detail": "unavailable"}, {"Retry-After": "0"}
+            return 200, {"openapi": "3.1.0", "paths": {}}, {}
+
+        self.server.reset(handler)
+        client = BastionClient(self.server.base_url, "bsql_c_test", max_retries=2)
+        with mock.patch("bastionsql.time.sleep") as mock_sleep:
+            doc = client.get_openapi("staging")
+        self.assertEqual(doc, {"openapi": "3.1.0", "paths": {}})
+        self.assertEqual(attempts["count"], 2)
+        self.assertEqual(mock_sleep.call_args_list, [mock.call(0)])
+        self.assertEqual(self.server.requests[1]["path"], "/svc/_openapi?env=staging")
+
     def test_non_json_error_fallback(self) -> None:
         self.server.reset(lambda _r, _b: (400, b"plain text error", {"Content-Type": "text/plain"}))
         client = BastionClient(self.server.base_url, "bsql_c_test", max_retries=0)

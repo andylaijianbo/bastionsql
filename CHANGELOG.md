@@ -268,6 +268,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   <driver error>` now reads `Write execution failed`). The cause is logged
   server-side; error codes and HTTP statuses are unchanged.
 
+### Fixed
+- Python SDK: every `202` response raises `BastionError`; an RFC 9457
+  `BASTION_WRITE_APPROVAL_REQUIRED` body without the legacy `error` object was
+  returned as a successful write that never ran.
+- Python and TypeScript SDKs: `get_openapi` / `getOpenAPI` use the same
+  timeout and retry policy as other requests. TypeScript `request()` now
+  sends `fields`, `pageSize`, `cursor` and `maxResponseBytes`, and repeats
+  array parameters (`tag=a&tag=b`) like `invoke()`.
+- The CLI, Workbench and Data Plane sandbox read RFC 9457 top-level `code`,
+  `detail` and `remediationHint` before the legacy `error` object, and show
+  OAuth errors such as `{"error":"invalid_grant"}` as readable messages.
+- Catalog snippets read RFC 9457 error members, and the Python snippet is
+  valid Python (JSON `true`/`false`/`null` bodies and the `Authorization`
+  header no longer raise `NameError`/`SyntaxError`).
+- `bastionsql mcp-stdio` answers JSON-RPC batches with one array line instead
+  of dropping them, uses a 120s HTTP timeout, and exits within 2s of stdin
+  closing even when a request is still pending.
+
 ## [1.0.0] - 2026-12-08
 
 ### Added

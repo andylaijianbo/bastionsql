@@ -1,9 +1,10 @@
 // Package mcpstdio bridges an MCP client that speaks the stdio transport to a
 // BastionSQL Streamable HTTP endpoint (/mcp or /mcp-author).
 //
-// Each newline-delimited JSON-RPC message read from stdin is POSTed to the
-// endpoint as one request; the JSON-RPC response is written to stdout as one
-// line. The BastionSQL server is stateless, so no session has to be kept.
+// Each newline-delimited JSON-RPC message (or batch array) read from stdin is
+// POSTed to the endpoint as one request; the JSON-RPC response (or batch
+// response array) is written to stdout as one line. The BastionSQL server is
+// stateless, so no session has to be kept.
 package mcpstdio
 
 import (
@@ -16,6 +17,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // maxMessageBytes caps one stdin message, matching the server's request limit.
@@ -25,6 +27,12 @@ const maxMessageBytes = 2 * 1024 * 1024
 // pings and other calls, without opening unbounded connections.
 const maxInFlight = 8
 
+// defaultHTTPTimeout bounds one request so a stuck endpoint cannot hang the bridge.
+const defaultHTTPTimeout = 120 * time.Second
+
+// defaultShutdownGrace is how long in-flight requests may finish after stdin closes.
+const defaultShutdownGrace = 2 * time.Second
+
 // Options configure a Bridge.
 type Options struct {
 	// Endpoint is the full MCP URL, e.g. https://data.example.com/mcp?env=prod.
@@ -33,10 +41,13 @@ type Options struct {
 	Token string
 	// Headers are extra request headers, e.g. X-Delegated-User-Token.
 	Headers map[string]string
-	// HTTPClient defaults to http.DefaultClient.
+	// HTTPClient defaults to a client with a 120s timeout.
 	HTTPClient *http.Client
 	// Log receives diagnostics; it must not be stdout. Defaults to io.Discard.
 	Log io.Writer
+	// ShutdownGrace is how long Run waits for in-flight requests after stdin
+	// closes before cancelling them. Defaults to 2s.
+	ShutdownGrace time.Duration
 }
 
 // Bridge forwards stdio JSON-RPC traffic to a Streamable HTTP endpoint.
@@ -49,7 +60,10 @@ type Bridge struct {
 
 func New(opts Options) *Bridge {
 	if opts.HTTPClient == nil {
-		opts.HTTPClient = http.DefaultClient
+		opts.HTTPClient = &http.Client{Timeout: defaultHTTPTimeout}
+	}
+	if opts.ShutdownGrace <= 0 {
+		opts.ShutdownGrace = defaultShutdownGrace
 	}
 	if opts.Log == nil {
 		opts.Log = io.Discard
@@ -58,13 +72,28 @@ func New(opts Options) *Bridge {
 }
 
 // Run copies messages from in to the endpoint and responses to out until in
-// reaches EOF or ctx is cancelled. It waits for in-flight requests to finish.
+// reaches EOF or ctx is cancelled. After that it gives in-flight requests
+// Options.ShutdownGrace to finish, then cancels them, so it always returns.
 func (b *Bridge) Run(ctx context.Context, in io.Reader, out io.Writer) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	err := b.read(runCtx, in, out, &wg)
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(b.opts.ShutdownGrace):
+		cancel()
+		<-done
+	}
+	return err
+}
+
+func (b *Bridge) read(ctx context.Context, in io.Reader, out io.Writer, wg *sync.WaitGroup) error {
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 64*1024), maxMessageBytes)
 	sem := make(chan struct{}, maxInFlight)
-	var wg sync.WaitGroup
-	defer wg.Wait()
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
@@ -107,14 +136,37 @@ func isInitialize(msg []byte) bool {
 	return json.Unmarshal(msg, &e) == nil && e.Method == "initialize"
 }
 
+func isBatch(msg []byte) bool {
+	return len(msg) > 0 && msg[0] == '['
+}
+
+func hasID(id json.RawMessage) bool {
+	return len(id) > 0 && string(id) != "null"
+}
+
 func (b *Bridge) forward(ctx context.Context, msg []byte, out io.Writer) {
+	batch := isBatch(msg)
 	var req envelope
-	_ = json.Unmarshal(msg, &req) // batches and malformed input are forwarded unchanged
-	hasID := len(req.ID) > 0 && string(req.ID) != "null"
+	var ids []json.RawMessage // request ids that expect a response
+	if batch {
+		var items []envelope
+		_ = json.Unmarshal(msg, &items) // malformed batches are forwarded unchanged
+		for _, it := range items {
+			if hasID(it.ID) {
+				ids = append(ids, it.ID)
+			}
+		}
+	} else {
+		_ = json.Unmarshal(msg, &req) // malformed input is forwarded unchanged
+		if hasID(req.ID) {
+			ids = []json.RawMessage{req.ID}
+		}
+	}
+	fail := func(err error) { b.fail(out, ids, batch, err) }
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, b.opts.Endpoint, bytes.NewReader(msg))
 	if err != nil {
-		b.fail(out, req.ID, hasID, err)
+		fail(err)
 		return
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -133,13 +185,13 @@ func (b *Bridge) forward(ctx context.Context, msg []byte, out io.Writer) {
 
 	resp, err := b.opts.HTTPClient.Do(httpReq)
 	if err != nil {
-		b.fail(out, req.ID, hasID, err)
+		fail(err)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 32*1024*1024))
 	if err != nil {
-		b.fail(out, req.ID, hasID, err)
+		fail(err)
 		return
 	}
 
@@ -149,9 +201,13 @@ func (b *Bridge) forward(ctx context.Context, msg []byte, out io.Writer) {
 	} else if len(bytes.TrimSpace(body)) > 0 {
 		messages = [][]byte{body}
 	}
+	if batch {
+		b.writeBatch(out, ids, messages, resp.StatusCode)
+		return
+	}
 	if len(messages) == 0 {
-		if hasID {
-			b.fail(out, req.ID, hasID, fmt.Errorf("HTTP %d with no JSON-RPC response", resp.StatusCode))
+		if len(ids) > 0 {
+			fail(fmt.Errorf("HTTP %d with no JSON-RPC response", resp.StatusCode))
 		}
 		return // 202 Accepted for a notification
 	}
@@ -159,12 +215,12 @@ func (b *Bridge) forward(ctx context.Context, msg []byte, out io.Writer) {
 		m = bytes.TrimSpace(m)
 		var res envelope
 		if json.Unmarshal(m, &res) != nil {
-			b.fail(out, req.ID, hasID, fmt.Errorf("HTTP %d with a non-JSON body", resp.StatusCode))
+			fail(fmt.Errorf("HTTP %d with a non-JSON body", resp.StatusCode))
 			continue
 		}
 		// Authentication failures happen before the server reads the body, so
 		// they carry id null; restore the request id so the client can match it.
-		if hasID && (len(res.ID) == 0 || string(res.ID) == "null") && len(res.Error) > 0 {
+		if len(ids) > 0 && !hasID(res.ID) && len(res.Error) > 0 {
 			m = withID(m, req.ID)
 		}
 		if req.Method == "initialize" && len(res.Result) > 0 {
@@ -179,6 +235,50 @@ func (b *Bridge) forward(ctx context.Context, msg []byte, out io.Writer) {
 		}
 		b.write(out, m)
 	}
+}
+
+// writeBatch emits the responses to a batch request as one JSON array line.
+// The server answers with an array, or with one SSE event per message.
+func (b *Bridge) writeBatch(out io.Writer, ids []json.RawMessage, messages [][]byte, status int) {
+	var items []json.RawMessage
+	for _, m := range messages {
+		m = bytes.TrimSpace(m)
+		var arr []json.RawMessage
+		var one envelope
+		switch {
+		case json.Unmarshal(m, &arr) == nil:
+			items = append(items, arr...)
+		case json.Unmarshal(m, &one) == nil:
+			items = append(items, m)
+		default:
+			b.fail(out, ids, true, fmt.Errorf("HTTP %d with a non-JSON body", status))
+			return
+		}
+	}
+	if len(items) == 0 {
+		if len(ids) > 0 {
+			b.fail(out, ids, true, fmt.Errorf("HTTP %d with no JSON-RPC response", status))
+		}
+		return // only notifications
+	}
+	// A failure before the server reads the batch (e.g. authentication) is one
+	// error with id null; answer every request with it so each id is matched.
+	if len(items) == 1 && len(ids) > 0 {
+		var res envelope
+		if json.Unmarshal(items[0], &res) == nil && !hasID(res.ID) && len(res.Error) > 0 {
+			single := items[0]
+			items = items[:0]
+			for _, id := range ids {
+				items = append(items, withID(single, id))
+			}
+		}
+	}
+	line, err := json.Marshal(items)
+	if err != nil {
+		b.fail(out, ids, true, err)
+		return
+	}
+	b.write(out, line)
 }
 
 // sseData extracts the data payload of each event in an SSE body.
@@ -220,16 +320,27 @@ func withID(msg []byte, id json.RawMessage) []byte {
 	return b
 }
 
-func (b *Bridge) fail(out io.Writer, id json.RawMessage, hasID bool, err error) {
+// fail logs err and answers each request id with a JSON-RPC error: one object
+// for a single request, one array line for a batch. Notifications get nothing.
+func (b *Bridge) fail(out io.Writer, ids []json.RawMessage, batch bool, err error) {
 	_, _ = fmt.Fprintf(b.opts.Log, "bastionsql mcp-stdio: %v\n", err)
-	if !hasID {
+	if len(ids) == 0 {
 		return
 	}
-	resp, _ := json.Marshal(map[string]any{
-		"jsonrpc": "2.0",
-		"id":      id,
-		"error":   map[string]any{"code": -32603, "message": "BastionSQL endpoint unreachable: " + err.Error()},
-	})
+	errs := make([]map[string]any, 0, len(ids))
+	for _, id := range ids {
+		errs = append(errs, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"error":   map[string]any{"code": -32603, "message": "BastionSQL endpoint unreachable: " + err.Error()},
+		})
+	}
+	var resp []byte
+	if batch {
+		resp, _ = json.Marshal(errs)
+	} else {
+		resp, _ = json.Marshal(errs[0])
+	}
 	b.write(out, resp)
 }
 

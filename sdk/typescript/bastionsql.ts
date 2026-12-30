@@ -150,6 +150,11 @@ export class BastionClient {
 
   /** Invoke a governed API by its consumer path, e.g. "/commerce/orders". */
   async invoke<T = Record<string, unknown>>(path: string, options: InvokeOptions = {}): Promise<InvokeResponse<T>> {
+    return this.request<T>("GET", path, options);
+  }
+
+  /** Invoke any method with a JSON body (used for write APIs). */
+  async request<T = Record<string, unknown>>(method: string, path: string, options: RequestOptions = {}): Promise<InvokeResponse<T>> {
     const url = new URL(this.fullPath(path), this.baseUrl);
     for (const [key, value] of Object.entries(options.params ?? {})) {
       if (value === undefined || value === null) continue;
@@ -163,26 +168,7 @@ export class BastionClient {
     if (options.pageSize) url.searchParams.set("pageSize", String(options.pageSize));
     if (options.cursor) url.searchParams.set("cursor", options.cursor);
     if (options.maxResponseBytes) url.searchParams.set("maxResponseBytes", String(options.maxResponseBytes));
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-      Authorization: `Bearer ${options.token ?? this.token}`,
-      ...options.headers,
-    };
-    return this.requestJson<T>("GET", url.toString(), headers);
-  }
-
-  /** Invoke any method with a JSON body (used for write APIs). */
-  async request<T = Record<string, unknown>>(method: string, path: string, options: RequestOptions = {}): Promise<InvokeResponse<T>> {
-    const url = new URL(this.fullPath(path), this.baseUrl);
-    for (const [key, value] of Object.entries(options.params ?? {})) {
-      if (value === undefined || value === null) continue;
-      url.searchParams.set(key, String(value));
-    }
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-      Authorization: `Bearer ${options.token ?? this.token}`,
-      ...options.headers,
-    };
+    const headers = this.headers(options.token, options.headers);
     const httpMethod = (method || "GET").toUpperCase();
     let body: string | undefined;
     if (options.body !== undefined) {
@@ -206,11 +192,12 @@ export class BastionClient {
   /** Fetch the Data Plane OpenAPI 3.1 description of APIs this consumer may call. */
   async getOpenAPI(env = "prod"): Promise<OpenAPIDocument> {
     const url = `${this.baseUrl}${API_PREFIX}/_openapi?env=${encodeURIComponent(env)}`;
-    const res = await this.fetchImpl(url, {
-      headers: { Accept: "application/json", Authorization: `Bearer ${this.token}` },
-    });
-    if (!res.ok) throw await this.toError(res);
+    const res = await this.send("GET", url, this.headers());
     return (await res.json()) as OpenAPIDocument;
+  }
+
+  private headers(token?: string, extra?: Record<string, string>): Record<string, string> {
+    return { Accept: "application/json", Authorization: `Bearer ${token ?? this.token}`, ...extra };
   }
 
   private fullPath(path: string) {
@@ -219,6 +206,22 @@ export class BastionClient {
   }
 
   private async requestJson<T>(method: string, url: string, headers: Record<string, string>, body?: string): Promise<InvokeResponse<T>> {
+    const res = await this.send(method, url, headers, body);
+    const raw = (await res.json()) as { data?: T[]; meta?: InvokeResponse<T>["meta"] };
+    return {
+      data: raw.data ?? [],
+      meta: raw.meta ?? {},
+      rateLimit: {
+        limit: parseNumber(res.headers.get("X-RateLimit-Limit")),
+        remaining: parseNumber(res.headers.get("X-RateLimit-Remaining")),
+        resetUnix: parseNumber(res.headers.get("X-RateLimit-Reset")),
+      },
+      raw,
+    };
+  }
+
+  /** One logical request with timeout and retries; resolves with a 2xx (non-202) response. */
+  private async send(method: string, url: string, headers: Record<string, string>, body?: string): Promise<Response> {
     // Retrying a write without an idempotency key could apply it twice.
     const canRetry = SAFE_METHODS.has(method) || Object.keys(headers).some((h) => h.toLowerCase() === "idempotency-key");
     for (let attempt = 0; ; attempt++) {
@@ -238,19 +241,7 @@ export class BastionClient {
       clearTimeout(timer);
       // 202 carries BASTION_WRITE_APPROVAL_REQUIRED: the write did not run.
       if (res.status === 202) throw await this.toError(res);
-      if (res.ok) {
-        const raw = (await res.json()) as { data?: T[]; meta?: InvokeResponse<T>["meta"] };
-        return {
-          data: raw.data ?? [],
-          meta: raw.meta ?? {},
-          rateLimit: {
-            limit: parseNumber(res.headers.get("X-RateLimit-Limit")),
-            remaining: parseNumber(res.headers.get("X-RateLimit-Remaining")),
-            resetUnix: parseNumber(res.headers.get("X-RateLimit-Reset")),
-          },
-          raw,
-        };
-      }
+      if (res.ok) return res;
       const error = await this.toError(res);
       if (canRetry && error.retryable && attempt < this.maxRetries) {
         const waitMs = error.retryAfterSec != null ? error.retryAfterSec * 1000 : backoffMs(attempt);
