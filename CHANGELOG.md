@@ -301,6 +301,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cap, and Unix CPU/memory/file-size rlimits; the feature is opt-in.
 
 ### Added
+- Versioned Control Plane API `/api/v2` alongside `/api/v1` (v1 routes,
+  handlers and status codes are unchanged and remain supported):
+  `POST` creates return `201 Created` with the same JSON body, and two
+  inconsistent routes are normalized — `POST /api/v2/accounts/{id}/revoke-sessions`
+  (was `/iam/accounts/{id}/revoke-sessions`) and
+  `DELETE /api/v2/accounts/{id}/tokens/{tokenId}` (was `/author-tokens/{id}`,
+  and now refuses to revoke a token owned by another account). `Location` is
+  set for `POST /apis` and `POST /accounts/{id}/tokens`. The v2 contract is
+  documented in `api/openapi/control-v2.yaml` (generated from `control-v1.yaml`,
+  drift-tested) and [docs/guides/control-api-v2.md](docs/guides/control-api-v2.md).
 - OAuth refresh tokens and RFC 7009 token revocation: `authorization_code` and
   `refresh_token` grants issue hashed-at-rest `bsql_r_` refresh tokens (30-day
   TTL, persisted in `oauth_refresh_tokens` via migration `0022`). Every refresh

@@ -12,11 +12,6 @@ This roadmap lists known gaps and planned work. It is a statement of direction, 
 - MCP prompts for common workflows (explore a catalog, draft an API from a table).
 - Progress notifications and cancellation for long-running tool calls.
 
-**API**
-- A versioned Control Plane API (`/api/v2`) that makes route naming consistent and returns `201 Created` for creates. `/api/v1` stays available under the [deprecation policy](GOVERNANCE.md#deprecation-policy).
-
-**Runtime correctness and scale**
-
 **Operations**
 - Benchmarks on Linux with PostgreSQL 16 and several data-plane replicas, published next to the existing SQLite numbers in [docs/benchmarks.md](docs/benchmarks.md).
 - Child spans for SQL analysis, datasource calls and MCP tool calls, and per-datasource circuit-breaker and rate-limit metrics.

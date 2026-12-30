@@ -220,6 +220,7 @@ Observed on Windows/amd64 (`Intel Core i5-6300HQ`, 4 cores, `CGO_ENABLED=0 go te
 - **MCP & OBO Guide**: [docs/guides/mcp-and-obo-integration.md](./docs/guides/mcp-and-obo-integration.md)
 - **Error Code Reference (RFC 9457)**: [docs/errors.md](./docs/errors.md)
 - **Migrating to 2.0**: [docs/guides/migrating-to-2.0.md](./docs/guides/migrating-to-2.0.md) (error format, SDKs, MCP resource URIs, OAuth audience & signing key, `role=data` startup, strict keyset pagination)
+- **Control Plane API v2**: [docs/guides/control-api-v2.md](./docs/guides/control-api-v2.md) (`/api/v2`: consistent route naming, `201 Created` for creates; `/api/v1` remains fully supported; OpenAPI: [api/openapi/control-v2.yaml](./api/openapi/control-v2.yaml))
 - **Agent index**: [llms.txt](./llms.txt); a running instance also serves `/llms.txt` for its own endpoints
 - **Governance, versioning & roadmap**: [GOVERNANCE.md](./GOVERNANCE.md), [MAINTAINERS.md](./MAINTAINERS.md), [ROADMAP.md](./ROADMAP.md)
 - **Enterprise Integration Guide**: [docs/guides/enterprise-integration.md](./docs/guides/enterprise-integration.md) (OIDC, MCP OAuth 2.1, query filters, notifications, Vault/KMS, quotas, usage, SDKs)
