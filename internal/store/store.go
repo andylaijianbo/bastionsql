@@ -532,6 +532,7 @@ type GovernanceStore interface {
 	ReleaseWriteTicket(ctx context.Context, id string) error
 	ClaimAlertDedup(ctx context.Context, key string, expiresAt time.Time) (bool, error)
 	PruneWriteIdempotency(ctx context.Context, before time.Time) (int64, error)
+	PruneExpiredCounterWindows(ctx context.Context, now time.Time) (int64, error)
 }
 
 type ConsumerStore interface {

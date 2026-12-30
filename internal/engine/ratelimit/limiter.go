@@ -84,7 +84,7 @@ func (w *WindowCounter) Add(ctx context.Context, key string, winSecs int64, delt
 	bucket := nowUnix / win
 	if w.pgPool != nil && w.pgQuery != "" {
 		var count int
-		return count, w.pgPool.QueryRow(ctx, w.pgQuery, key, bucket, delta).Scan(&count)
+		return count, w.pgPool.QueryRow(ctx, w.pgQuery, key, bucket, delta, (bucket+1)*win).Scan(&count)
 	}
 	sh := &w.shards[counterShardIdx(key)]
 	sh.mu.Lock()
@@ -152,7 +152,7 @@ func (w *WindowCounter) PGQuery() string { return w.pgQuery }
 type Limiter struct{ counter Counter }
 
 func NewLimiter(pgPool *pgxpool.Pool) *Limiter {
-	wc := NewWindowCounter(pgPool, `INSERT INTO rate_limit_windows (scope_key, window_start, count) VALUES ($1, $2, $3) ON CONFLICT (scope_key, window_start) DO UPDATE SET count = rate_limit_windows.count + $3 RETURNING count`)
+	wc := NewWindowCounter(pgPool, `INSERT INTO rate_limit_windows (scope_key, window_start, count, expires_at) VALUES ($1, $2, $3, to_timestamp($4)) ON CONFLICT (scope_key, window_start) DO UPDATE SET count = rate_limit_windows.count + $3 RETURNING count`)
 	wc.pgGetQuery = `SELECT count FROM rate_limit_windows WHERE scope_key = $1 AND window_start = $2`
 	return NewLimiterWithCounter(wc)
 }

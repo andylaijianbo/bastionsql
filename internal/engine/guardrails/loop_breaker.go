@@ -25,7 +25,7 @@ func NewLoopBreaker(pgPool *pgxpool.Pool, window time.Duration, threshold int) *
 		threshold = 5
 	}
 	return &LoopBreaker{
-		counter: ratelimit.NewWindowCounter(pgPool, `INSERT INTO loop_breaker_hits (hit_key, window_start, count) VALUES ($1, $2, $3) ON CONFLICT (hit_key, window_start) DO UPDATE SET count = loop_breaker_hits.count + $3 RETURNING count`),
+		counter: ratelimit.NewWindowCounter(pgPool, `INSERT INTO loop_breaker_hits (hit_key, window_start, count, expires_at) VALUES ($1, $2, $3, to_timestamp($4)) ON CONFLICT (hit_key, window_start) DO UPDATE SET count = loop_breaker_hits.count + $3 RETURNING count`),
 		window:  window, threshold: threshold,
 	}
 }

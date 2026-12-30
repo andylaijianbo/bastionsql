@@ -146,3 +146,20 @@ func (s *Store) PruneWriteIdempotency(ctx context.Context, before time.Time) (in
 	}
 	return res.RowsAffected()
 }
+
+// PruneExpiredCounterWindows deletes rate limit and loop-breaker buckets whose
+// window end timestamp is <= now. Rows written before migration 0021 have NULL
+// expires_at and are left to age out only after they receive new counter writes.
+func (s *Store) PruneExpiredCounterWindows(ctx context.Context, now time.Time) (int64, error) {
+	var total int64
+	for _, tbl := range []string{"rate_limit_windows", "loop_breaker_hits"} {
+		res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM `+tbl+` WHERE expires_at IS NOT NULL AND expires_at <= ?`), s.timeArg(now.UTC()))
+		if err != nil {
+			return total, err
+		}
+		if n, err := res.RowsAffected(); err == nil {
+			total += n
+		}
+	}
+	return total, nil
+}

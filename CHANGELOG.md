@@ -324,6 +324,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request context is canceled.
 
 ### Fixed
+- Activating a release now rejects API IDs whose normalized MCP tool name (or
+  raw API ID) collides with another active API in the same environment with
+  `409 BASTION_COMPATIBILITY_BLOCKED` instead of silently overwriting the other
+  API's MCP tool. The check is serialized across concurrent activations on
+  PostgreSQL and also applies within one batch activation.
+- Added migration `0021_counter_window_expiry` (PostgreSQL and SQLite) adding an
+  `expires_at` timestamp and index to `rate_limit_windows` and
+  `loop_breaker_hits`; the periodic maintenance job now deletes expired counter
+  buckets so those tables no longer grow without bound on PostgreSQL. Pre-0021
+  rows with `NULL` expiry remain untouched until refreshed or removed manually.
 - OAuth `authorization_code` exchange verifies client binding, PKCE verifier
   (43-128 unreserved characters per RFC 7636, S256 challenges of 43 chars) and
   RFC 8707 `resource` before consuming the code, and consumes it with a

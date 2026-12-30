@@ -8,8 +8,8 @@ import (
 
 func TestLoopBreakerPGQueryUsesDeltaPlaceholder(t *testing.T) {
 	lb := NewLoopBreaker(nil, 30*time.Second, 5)
-	if lb.counter == nil || !strings.Contains(lb.counter.PGQuery(), "$3") {
-		t.Fatalf("expected LoopBreaker PG query to bind $3 delta parameter")
+	if lb.counter == nil || !strings.Contains(lb.counter.PGQuery(), "$3") || !strings.Contains(lb.counter.PGQuery(), "$4") {
+		t.Fatalf("expected LoopBreaker PG query to bind $3 delta and $4 expiry parameters")
 	}
 }
 
