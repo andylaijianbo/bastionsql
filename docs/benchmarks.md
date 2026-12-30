@@ -40,3 +40,26 @@ All benchmarks below are reproducible from source using the Go toolchain on zero
 1. **Dedicated SQLite Read Pool (`roDB`) & Batched WAL Writes**: Metadata reads route to an isolated `?mode=ro` connection pool while `ExecutionService` batches async invocation records up to `128` rows (or `15 ms` linger) into multi-row SQLite `INSERT`s.
 2. **Pre-Compiled Routing & Pre-Parsed CIDRs**: `CompiledCatalog` indexes exact paths, parametric segments, and `byToolNameEnv` atomically while `AuthenticateConsumerDetailCached` caches parsed `netip.Prefix` slices per credential.
 3. **Cache-Line Padded Prometheus Counters & Non-STW Heap Metrics**: `ops.Metrics` pads hot `atomic.Uint64` counters to 64 bytes and reads Go `runtime/metrics` instead of calling stop-the-world `runtime.ReadMemStats`.
+
+---
+
+## Hot-Path Optimization Round (2026-12-30)
+
+Hardware & runtime:
+- CPU: AMD Ryzen 7 8840U (16 logical CPUs), OS/Arch: `windows/amd64`, `CGO_ENABLED=0`, `-benchtime=1s`.
+- Pre-change numbers measured on this machine at commit `b3beb49` (before PR #33); current numbers at `main` after PRs #33/#34/#35.
+
+| Benchmark | Pre-change | Optimized | Speedup / Change |
+|---|---|---|---|
+| `BenchmarkMCPConsumerToolCall` | `628,213 ns/op` | `215,187 ns/op`, `46,171 B/op`, `457 allocs/op` | **2.92x faster** (ns/op -65.8%); shared MCP server, per-caller visibility middleware |
+| `BenchmarkMCPConsumerDirectModeParallel` | `190,303 ns/op` | `68,504 ns/op`, `46,377 B/op`, `449 allocs/op` | **2.78x faster** (ns/op -64.0%) |
+| `BenchmarkVisibleContracts10kRoutes5Bindings` | `1,021,324 ns/op` | `1,188 ns/op`, `1,624 B/op`, `7 allocs/op` | **~860x faster** via binding-driven lookup instead of full-catalog scan |
+| `BenchmarkApplyFieldGuardrails50RowsUnmasked` | `15,866 ns/op` | `1,109 ns/op`, `48 B/op`, `1 alloc/op` | **14.3x faster** (identity fast-path skips per-row map copies) |
+| `BenchmarkDataPlaneHTTPInvoke` | — | `90,663 ns/op`, `28,106 B/op`, `309 allocs/op` | End-to-end `/svc/*` path (includes SQLite query and in-process HTTP) |
+
+Note: pre-change rows list `ns/op` only where back-to-back pre/post runs recorded latency reliably; the pre-change MCP server built and schema-validated every tool on each request, which is why `ns/op` dropped 2.8-2.9x. End-to-end `/svc/*` SQL invocation is bound by datasource and SQLite I/O, not gateway CPU — gateway-side gains on SQL execution itself come from response caching (`CacheHit` path above), not from faster SQL execution.
+
+Command used for the table above:
+```bash
+CGO_ENABLED=0 go test -run '^$' -bench 'BenchmarkMCPConsumerToolCall$|BenchmarkMCPConsumerDirectModeParallel$|BenchmarkDataPlaneHTTPInvoke$|BenchmarkVisibleContracts10kRoutes5Bindings|BenchmarkApplyFieldGuardrails50RowsUnmasked' -benchmem -benchtime=1s ./internal/app/ ./internal/engine/ ./internal/engine/guardrails/
+```
