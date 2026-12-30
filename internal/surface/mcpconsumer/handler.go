@@ -48,12 +48,13 @@ func NewHandler(execSvc *engine.ExecutionService) *Handler {
 }
 func (h *Handler) SetTrustProxy(trust bool) { h.trustProxy = trust }
 
-// SetPublicURL sets the externally visible data-plane base URL, accepted as an
-// OAuth token audience in addition to the request origin.
+// SetPublicURL sets the externally visible MCP OAuth resource URL (typically
+// the data-plane origin; tokens are matched against its /mcp resource URI).
+// When empty, the request origin's /mcp URI is used instead.
 func (h *Handler) SetPublicURL(u string) { h.publicURL = u }
 
 func (h *Handler) audiences(r *http.Request) []string {
-	return httpx.ResourceAudiences(r, h.trustProxy, h.publicURL)
+	return httpx.MCPResourceAudiences(r, h.trustProxy, h.publicURL)
 }
 
 // SetVersion sets the build version reported in serverInfo.

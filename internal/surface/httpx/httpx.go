@@ -335,37 +335,54 @@ func RequestScheme(r *http.Request, trustProxy bool) string {
 	return "http"
 }
 
-// RequestOrigin returns "<scheme>://<host>" derived via RequestScheme.
-// ResourceAudiences lists the RFC 8707 resource identifiers a data-plane
-// request may legitimately carry in an OAuth token audience: the request
-// origin, its /mcp resource, and the same pair for each configured public base
-// URL (for deployments behind a different external hostname).
-//
-// The result is never nil: nil means "skip the check" to the engine, and a
-// data-plane request must always enforce it.
-// ResourceAudiences lists audiences accepted at this data-plane resource server.
-// When a configured public base URL (BASTION_DATA_PLANE_URL) is supplied, only
-// that origin (and its /mcp endpoint) is accepted so a forged Host header cannot
-// pass audience validation. With no configured base it falls back to the
-// request origin for single-origin local setups.
-func ResourceAudiences(r *http.Request, trustProxy bool, publicBases ...string) []string {
-	out := []string{}
-	add := func(base string) {
-		base = strings.TrimRight(strings.TrimSpace(base), "/")
-		if base != "" {
-			out = append(out, base, base+"/mcp")
-		}
+// MCPResourceAudiences lists the RFC 8707 resource identifiers accepted by the
+// MCP surface (/mcp). BastionSQL 2.0 binds OAuth token audiences per surface so
+// a token minted for the HTTP origin (/svc/*) cannot be replayed against /mcp.
+// Each audience is "<base>/mcp" for every configured public base (or the request
+// origin when none is configured); the bare origin is never included.
+func MCPResourceAudiences(r *http.Request, trustProxy bool, publicBases ...string) []string {
+	bases := audienceBases(r, trustProxy, publicBases...)
+	out := make([]string, 0, len(bases))
+	for _, base := range bases {
+		out = append(out, base+"/mcp")
 	}
-	for _, b := range publicBases {
-		add(b)
-	}
-	if len(out) > 0 {
-		return out
-	}
-	add(RequestOrigin(r, trustProxy))
 	return out
 }
 
+// HTTPResourceAudiences lists the RFC 8707 resource identifiers accepted by the
+// HTTP consumer surface (/svc/*). Only the bare configured public bases (or the
+// request origin when none is configured) are accepted, never "<base>/mcp", so a
+// token minted for MCP cannot be replayed against /svc/*.
+func HTTPResourceAudiences(r *http.Request, trustProxy bool, publicBases ...string) []string {
+	bases := audienceBases(r, trustProxy, publicBases...)
+	out := make([]string, 0, len(bases))
+	for _, base := range bases {
+		out = append(out, base)
+	}
+	return out
+}
+
+// audienceBases resolves the public origins for audience validation. Configured
+// public base URLs (BASTION_DATA_PLANE_URL) win over the request Host header so a
+// forged Host cannot pass audience validation. Both helpers return non-nil
+// slices because nil means "skip the check" to the engine.
+func audienceBases(r *http.Request, trustProxy bool, publicBases ...string) []string {
+	bases := []string{}
+	for _, b := range publicBases {
+		if b = strings.TrimRight(strings.TrimSpace(b), "/"); b != "" {
+			bases = append(bases, b)
+		}
+	}
+	if len(bases) > 0 {
+		return bases
+	}
+	if origin := strings.TrimRight(RequestOrigin(r, trustProxy), "/"); origin != "" {
+		bases = append(bases, origin)
+	}
+	return bases
+}
+
+// RequestOrigin returns "<scheme>://<host>" derived via RequestScheme.
 func RequestOrigin(r *http.Request, trustProxy bool) string {
 	if r == nil {
 		return ""
