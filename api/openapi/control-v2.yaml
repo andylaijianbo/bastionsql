@@ -1,0 +1,2651 @@
+# Generated from control-v1.yaml. Do not edit by hand; regenerate with:
+#   go test ./internal/surface/httpcontrol -run TestControlV2Spec -update
+openapi: 3.1.0
+info:
+  title: BastionSQL Control Plane API v2
+  version: 2.0.0
+  description: >
+    Control Plane API v2. It serves the same operations as /api/v1 with consistent route names and 201 Created for resource creates (see docs/guides/control-api-v2.md). This document lists only the /api/v2 paths. The unversioned endpoints (/auth, /oauth, /scim, /.well-known) are shared by both versions and stay documented in control-v1.yaml. /api/v1 remains fully supported.
+
+servers:
+  - url: /
+    description: Current BastionSQL Control Plane origin
+security:
+  - sessionCookie: []
+  - bearerAuthor: []
+tags:
+  - name: Auth
+  - name: System
+  - name: Datasources
+  - name: APIs
+  - name: Candidates
+  - name: Consumers
+  - name: Accounts
+  - name: Observability
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: bastion_session
+    bearerAuthor:
+      type: http
+      scheme: bearer
+      description: Authoring bearer token (`bsql_a_*`)
+    scimBearer:
+      type: http
+      scheme: bearer
+      description: SCIM directory sync token (BASTION_SCIM_TOKEN).
+    csrfToken:
+      type: apiKey
+      in: header
+      name: X-Bastion-CSRF
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: Page size. Without limit the full list is returned (no nextCursor).
+      schema: {type: integer, minimum: 1, maximum: 500}
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque nextCursor from the previous page; pass it unchanged.
+      schema: {type: string}
+  responses:
+    OAuthError:
+      description: OAuth 2.0 error response (RFC 6749 section 5.2).
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: {type: string, examples: [invalid_request, invalid_grant, invalid_target]}
+              error_description: {type: string}
+    SCIMError:
+      description: SCIM error (RFC 7644 section 3.12).
+      content:
+        application/scim+json:
+          schema:
+            type: object
+            properties:
+              schemas: {type: array, items: {type: string}}
+              status: {type: string}
+              scimType: {type: string}
+              detail: {type: string}
+    Problem:
+      description: >
+        Error as RFC 9457 problem details. `type` links to the BASTION_* code in docs/errors.md; `error` repeats the fields in the previous envelope.
+
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    ProtectedResourceMetadata:
+      type: object
+      required: [resource, authorization_servers]
+      properties:
+        resource: {type: string, description: The /mcp resource identifier.}
+        authorization_servers: {type: array, items: {type: string}}
+        scopes_supported: {type: array, items: {type: string}}
+        bearer_methods_supported: {type: array, items: {type: string}}
+    ListPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {type: object}}
+        nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+    Problem:
+      type: object
+      description: RFC 9457 problem details with BastionSQL extension members.
+      required: [type, title, status, code, retryable]
+      properties:
+        type: {type: string, format: uri, description: 'docs/errors.md anchor of the BASTION_* code.'}
+        title: {type: string, description: HTTP status text.}
+        status: {type: integer}
+        detail: {type: string, description: Client-safe message.}
+        instance: {type: string, description: Request path.}
+        code: {type: string, description: 'BASTION_* error code.', examples: [BASTION_FORBIDDEN]}
+        retryable: {type: boolean, description: Whether retrying the same request can succeed.}
+        action: {type: string, description: Suggested next step, for example request_approval.: ''}
+        remediationHint: {type: string}
+        traceId: {type: string, description: Also returned in X-Bastion-Trace-Id.}
+        details: {type: object, additionalProperties: true}
+    Workflow:
+      type: object
+      required: [steps, output]
+      description: Steps call read-only leaf APIs in order in the same environment. Live calls use the caller's grants and delegated identity for each step.
+      properties:
+        steps:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            type: object
+            required: [id, apiId]
+            properties:
+              id: {type: string, pattern: '^[A-Za-z][A-Za-z0-9_]{0,63}$', description: Unique step name within this workflow.}
+              apiId: {type: string, description: Published read-only API to invoke.}
+              params:
+                type: object
+                additionalProperties: {type: string}
+                description: 'Map a parameter to input.name, steps.id.field (first row of an earlier step), or const:<JSON>.'
+              when:
+                type: object
+                required: [ref, equals]
+                properties:
+                  ref: {type: string}
+                  equals: {description: JSON value compared to the resolved reference.}
+              onError: {type: string, enum: [stop, continue], default: stop}
+        rowsFrom: {type: string, description: Emit one output row per row of this step. Omit for a single output row.}
+        output:
+          type: object
+          minProperties: 1
+          maxProperties: 128
+          additionalProperties: {type: string}
+          description: Map output field names to references. Use row.field to read the current row of rowsFrom.
+    PromotionInput:
+      type: object
+      required: [sourceEnvironment, releaseNo, baseReleaseNo]
+      properties:
+        sourceEnvironment: {type: string, enum: [dev, test]}
+        releaseNo: {type: integer, minimum: 1, description: Published version in the source environment.}
+        baseReleaseNo: {type: integer, minimum: 0, description: Reviewed production version. Use zero for the first release.}
+        targetDataSource: {type: string, description: Production datasource ID for a SQL-backed release. A batch may supply a shared mapping.}
+        targetUpstream:
+          type: object
+          required: [url]
+          properties:
+            url: {type: string, format: uri}
+            headers: {type: object, additionalProperties: {type: string}}
+      description: For a workflow, omit both connection settings. Its steps resolve APIs in the target environment.
+    ReleaseBatch:
+      type: object
+      required: [id, name, creator, createdAt, items]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        creator: {type: string}
+        createdAt: {type: string, format: date-time}
+        items:
+          type: array
+          items:
+            type: object
+            required: [candidateId, apiId, state, sourceEnvironment, releaseNo, baseReleaseNo, passed]
+            properties:
+              candidateId: {type: string}
+              apiId: {type: string}
+              state: {type: string}
+              sourceEnvironment: {type: string, enum: [dev, test]}
+              releaseNo: {type: integer}
+              baseReleaseNo: {type: integer}
+              sourceDataSource: {type: string}
+              targetDataSource: {type: string}
+              passed: {type: boolean, description: Result of the candidate's HTTP and MCP acceptance cases.}
+              failure: {type: string}
+    DownstreamAPI:
+      type: object
+      required: [apiId, releaseNo, owner, team, match, applications]
+      properties:
+        apiId: {type: string}
+        releaseNo: {type: integer}
+        owner: {type: string}
+        team: {type: string}
+        match: {type: string, enum: [table, column, wildcard, possible, unresolved, policy, workflow]}
+        via: {type: string, description: Step API through which the workflow depends on the table.}
+        applications:
+          type: [array, 'null']
+          items:
+            type: object
+            required: [id, team]
+            properties:
+              id: {type: string}
+              team: {type: string}
+    GrantNotice:
+      type: object
+      required: [id, bindingId, consumerId, apiId, environment, message, actor, createdAt]
+      properties:
+        id: {type: string}
+        bindingId: {type: string}
+        consumerId: {type: string}
+        apiId: {type: string}
+        environment: {type: string}
+        message: {type: string, description: Review note or the grant expiry timestamp for a system reminder.}
+        actor: {type: string}
+        createdAt: {type: string, format: date-time}
+    TrendPoint:
+      type: object
+      required: [day, calls, failures, p95Ms]
+      properties:
+        day: {type: string, description: UTC date for a daily point or an empty string for the whole period.}
+        calls: {type: integer, minimum: 0}
+        failures: {type: integer, minimum: 0}
+        p95Ms: {type: [integer, 'null'], description: Nearest-rank 95th percentile in milliseconds. Null for an empty sample.}
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+    WriteTicket:
+      type: object
+      description: >
+        Human approval for one sql-write execution of at most maxEstimatedRows rows. The executor consumes an approved, unexpired ticket once.
+
+      required: [id, apiId, environment, maxEstimatedRows, requestedBy, reason, createdAt]
+      properties:
+        id: {type: string, examples: [bsql_wtk_0123456789ab]}
+        apiId: {type: string}
+        environment: {type: string, enum: [dev, test, prod]}
+        maxEstimatedRows: {type: integer, minimum: 1}
+        requestedBy: {type: string}
+        approvedBy: {type: string}
+        reason: {type: string}
+        expiresAt: {type: string, format: date-time}
+        consumedAt: {type: string, format: date-time}
+        createdAt: {type: string, format: date-time}
+    AccountSummary:
+      type: object
+      required: [id, name, kind, roles, status]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [human, service]
+        roles:
+          type: array
+          items:
+            type: string
+        team:
+          type: string
+        department:
+          type: string
+        region:
+          type: string
+        status:
+          type: string
+          enum: [active, disabled]
+        permissions:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+    SessionResponse:
+      type: object
+      required: [authenticated]
+      properties:
+        authenticated:
+          type: boolean
+        csrfToken:
+          type: string
+        account:
+          $ref: '#/components/schemas/AccountSummary'
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+    DeviceStartResponse:
+      type: object
+      required: [deviceCode, userCode, verificationUri, expiresInSeconds, intervalSeconds]
+      properties:
+        deviceCode:
+          type: string
+        userCode:
+          type: string
+        verificationUri:
+          type: string
+        expiresInSeconds:
+          type: integer
+        intervalSeconds:
+          type: integer
+    DeviceTokenRequest:
+      type: object
+      required: [deviceCode]
+      properties:
+        deviceCode:
+          type: string
+    DeviceApproveRequest:
+      type: object
+      required: [userCode]
+      properties:
+        userCode:
+          type: string
+        approve:
+          type: boolean
+    SystemInfo:
+      type: object
+      required: [mode, role, wasmWarmupMs, approvalPolicyHash]
+      properties:
+        mode:
+          type: string
+        role:
+          type: string
+        wasmWarmupMs:
+          type: integer
+        approvalPolicyVersion:
+          type: string
+        approvalPolicyAdr:
+          type: string
+        approvalPolicyHash:
+          type: string
+        storeDialect:
+          type: string
+        schemaVersion:
+          type: string
+        dataPlaneUrl:
+          type: string
+    DatasourceSummary:
+      type: object
+      required: [id, name, kind, status]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [postgres, mysql, sqlite, http_upstream]
+        status:
+          type: string
+        hasSecret:
+          type: boolean
+        configSummary:
+          type: object
+          additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CreateDatasourceRequest:
+      type: object
+      required: [name, kind]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [postgres, mysql, sqlite, http_upstream]
+        dsn:
+          type: string
+        baseUrl:
+          type: string
+        allowPrivateIp:
+          type: boolean
+        timeoutMs:
+          type: integer
+        maxRows:
+          type: integer
+    SchemaColumn:
+      type: object
+      required: [name, dataType, nullable]
+      properties:
+        name:
+          type: string
+        dataType:
+          type: string
+        nullable:
+          type: boolean
+        primaryKey:
+          type: boolean
+    SchemaTable:
+      type: object
+      required: [schema, name, columns]
+      properties:
+        schema:
+          type: string
+        name:
+          type: string
+        columns:
+          type: array
+          items:
+            $ref: '#/components/schemas/SchemaColumn'
+    SchemaIntrospectionResponse:
+      type: object
+      required: [datasourceId, kind, tables]
+      properties:
+        datasourceId:
+          type: string
+        kind:
+          type: string
+        tables:
+          type: array
+          items:
+            $ref: '#/components/schemas/SchemaTable'
+    APIDefinition:
+      type: object
+      required: [id, slug, kind, datasourceId, status, definition]
+      properties:
+        id:
+          type: string
+        slug:
+          type: string
+        title:
+          type: string
+        kind:
+          type: string
+          enum: [sql_read, sql_write, http_proxy]
+        datasourceId:
+          type: string
+        status:
+          type: string
+        activeReleaseId:
+          type: string
+        definition:
+          type: object
+          additionalProperties: true
+        createdBy:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+    UpsertAPIRequest:
+      type: object
+      required: [definition]
+      properties:
+        id:
+          type: string
+          description: Defaults to definition.api.id.
+        createOnly:
+          type: boolean
+          default: false
+          description: Fail if the API already exists.
+        definition:
+          type: object
+          additionalProperties: true
+          properties:
+            api:
+              type: object
+              properties:
+                kind: {type: string, enum: [sql-read, sql-write, http-upstream, python-transform, workflow]}
+                workflow: {$ref: '#/components/schemas/Workflow'}
+        acceptanceCases:
+          type: array
+          items: {$ref: '#/components/schemas/AcceptanceCase'}
+          description: Replaces saved acceptance cases when supplied. Omit to keep the current cases.
+    EditLock:
+      type: object
+      required: [apiId, holderAccountId, expiresAt]
+      properties:
+        apiId:
+          type: string
+        holderAccountId:
+          type: string
+        holderUsername:
+          type: string
+        leaseSeconds:
+          type: integer
+        expiresAt:
+          type: string
+          format: date-time
+    ReleaseSummary:
+      type: object
+      required: [id, apiId, version, compiledHash, active, createdAt]
+      properties:
+        id:
+          type: string
+        apiId:
+          type: string
+        version:
+          type: integer
+        compiledHash:
+          type: string
+        active:
+          type: boolean
+        capability:
+          type: object
+          additionalProperties: true
+        createdBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    DebugRunRequest:
+      type: object
+      properties:
+        params:
+          type: object
+          additionalProperties: true
+        fields:
+          type: array
+          items:
+            type: string
+        consumerId:
+          type: string
+        env:
+          type: string
+          enum: [prod, staging, dev]
+        mode:
+          type: string
+          enum: [read_only, read_write]
+        dryRun:
+          type: boolean
+        cursor:
+          type: string
+        limit:
+          type: integer
+    AcceptanceCase:
+      type: object
+      properties:
+        name: {type: string}
+        params: {type: object, additionalProperties: true}
+        fields: {type: array, items: {type: string}}
+        oboUserId: {type: string}
+        dryRun: {type: boolean}
+        expectOk: {type: boolean}
+        expectErrorCode: {type: string, description: Requires this business error on both channels. Implies expectOk=false.}
+        expectMinRows: {type: integer, minimum: 0}
+        expectFields: {type: array, items: {type: string}}
+        forbiddenFields: {type: array, items: {type: string}}
+        expectValues: {type: object, additionalProperties: true, description: Exact JSON values checked on every row.}
+        expectTypes:
+          type: object
+          additionalProperties: {type: string, enum: ['null', number, integer, string, boolean, array, object]}
+        expectMasked:
+          type: object
+          additionalProperties: {type: string, enum: [redact, email, phone, hash, partial]}
+    AcceptanceReport:
+      type: object
+      required: [executedAt, passed, cases]
+      properties:
+        executedAt: {type: string, format: date-time}
+        passed: {type: boolean}
+        error: {type: string}
+        cases:
+          type: array
+          items:
+            type: object
+            properties:
+              name: {type: string}
+              passed: {type: boolean}
+              httpStatus: {type: integer}
+              httpOk: {type: boolean}
+              mcpOk: {type: boolean}
+              httpPassed: {type: boolean}
+              mcpPassed: {type: boolean}
+              error: {type: string}
+        dependencies:
+          type: array
+          description: Child contracts pinned for both channels of this run.
+          items:
+            type: object
+            required: [stepId, apiId, releaseNo, definitionHash]
+            properties:
+              stepId: {type: string}
+              apiId: {type: string}
+              releaseNo: {type: integer}
+              definitionHash: {type: string}
+    SmokeChannel:
+      type: object
+      required: [traceId, calledAt, fields, rows, passed]
+      properties:
+        traceId: {type: string}
+        calledAt: {type: string, format: date-time}
+        fields: {type: [array, 'null'], items: {type: string}}
+        rows: {type: integer}
+        passed: {type: boolean}
+        errorCode: {type: string}
+    ApplicationSmoke:
+      type: object
+      required: [consumerId, environment, releaseNo, definitionHash, expectedFields, http, mcp, passed]
+      properties:
+        consumerId: {type: string}
+        environment: {type: string}
+        releaseNo: {type: integer}
+        definitionHash: {type: string}
+        expectedFields: {type: array, items: {type: string}}
+        http: {$ref: '#/components/schemas/SmokeChannel'}
+        mcp: {$ref: '#/components/schemas/SmokeChannel'}
+        passed: {type: boolean}
+    CandidateSummary:
+      type: object
+      required: [id, apiId, environment, baseReleaseNo, state, proposedBy, createdAt]
+      properties:
+        id:
+          type: string
+        apiId:
+          type: string
+        environment: {type: string}
+        baseReleaseNo:
+          type: integer
+        state:
+          type: string
+          enum: [DRAFT, PROPOSED, APPROVED, REJECTED, ACTIVATED]
+        risk:
+          type: object
+          properties:
+            riskLevel: {type: string}
+            acceptance: {$ref: '#/components/schemas/AcceptanceReport'}
+            affectedWorkflows:
+              type: array
+              description: Advisory results for published parents executed against the candidate child.
+              items:
+                type: object
+                properties:
+                  apiId: {type: string}
+                  releaseNo: {type: integer}
+                  definitionHash: {type: string}
+                  caseSource: {enum: [candidate, api], description: Frozen candidate cases or fallback to currently saved API cases.}
+                  changes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        stepId: {type: string}
+                        code: {type: string}
+                        subject: {type: string}
+                  acceptance: {$ref: '#/components/schemas/AcceptanceReport'}
+        proposedBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    ProposeCandidateRequest:
+      type: object
+      required: [definition]
+      properties:
+        apiId:
+          type: string
+        environment: {enum: [dev, test, prod]}
+        definition: {type: object}
+        acceptanceCases:
+          type: array
+          items: {$ref: '#/components/schemas/AcceptanceCase'}
+    ApprovalDecisionRequest:
+      type: object
+      properties:
+        comment:
+          type: string
+    ConsumerSummary:
+      type: object
+      required: [id, name, tenantId, createdAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        tenantId:
+          type: string
+        description:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    CreateConsumerRequest:
+      type: object
+      required: [name, tenantId]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        tenantId:
+          type: string
+        description:
+          type: string
+    IssueCredentialRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Key label (defaults to `default-key`).
+        expiresInDays:
+          type: integer
+          minimum: 1
+          maximum: 180
+          description: Lifetime in days. Defaults to 90 when omitted; values over 180 are rejected.
+        expiresInSeconds:
+          type: integer
+          minimum: 300
+          description: Lifetime in seconds; wins over `expiresInDays` when both are supplied.
+    IssueCredentialResponse:
+      type: object
+      required: [credentialId, token, prefix, expiresAt]
+      properties:
+        credentialId:
+          type: string
+        token:
+          type: string
+        prefix:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+          description: Always set; consumer keys are never permanent.
+        expiresInSeconds:
+          type: integer
+    AccessBindingSummary:
+      type: object
+      required: [id, consumerId, apiId, env, mode, allowedFields, deniedFields]
+      properties:
+        id:
+          type: string
+        consumerId:
+          type: string
+        apiId:
+          type: string
+        env:
+          type: string
+        mode:
+          type: string
+        allowedFields:
+          type: array
+          items:
+            type: string
+        deniedFields:
+          type: array
+          items:
+            type: string
+        rowFilter:
+          type: object
+          additionalProperties: true
+        qpsLimit:
+          type: integer
+        dailyQuota:
+          type: integer
+    UpsertBindingRequest:
+      type: object
+      required: [consumerId, apiId]
+      properties:
+        consumerId: {type: string}
+        apiId: {type: string}
+        environment: {type: string}
+        allowedFields:
+          type: array
+          items: {type: string}
+        rateLimitPerMin: {type: integer}
+        expiresAt: {type: string, format: date-time}
+    InvocationRecord:
+      type: object
+      required: [id, traceId, consumerId, apiSlug, surface, statusCode, latencyMs, createdAt]
+      properties:
+        id:
+          type: string
+        traceId:
+          type: string
+        consumerId:
+          type: string
+        apiSlug:
+          type: string
+        surface:
+          type: string
+        statusCode:
+          type: integer
+        rowCount:
+          type: integer
+        latencyMs:
+          type: integer
+        errorCode:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    AuditEvent:
+      type: object
+      required: [seq, eventType, actorType, actorId, targetType, targetId, prevHash, eventHash, createdAt]
+      properties:
+        seq:
+          type: integer
+        eventType:
+          type: string
+        actorType:
+          type: string
+        actorId:
+          type: string
+        targetType:
+          type: string
+        targetId:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+        prevHash:
+          type: string
+        eventHash:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+paths:
+  /api/v2/system/info:
+    get:
+      tags: [System]
+      summary: Get runtime system, policy, and store status
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: System info
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemInfo'
+  /api/v2/datasources:
+    get:
+      tags: [Datasources]
+      summary: List datasources (redacted secrets)
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Datasources list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DatasourceSummary'
+    post:
+      tags: [Datasources]
+      summary: Create or update datasource with encrypted secret
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDatasourceRequest'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '201':
+          description: Created. Saved datasource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasourceSummary'
+  /api/v2/datasources/{id}/test:
+    post:
+      tags: [Datasources]
+      summary: Test connectivity to datasource
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Test result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  latencyMs:
+                    type: integer
+                  error:
+                    type: string
+  /api/v2/datasources/{id}/schema:
+    get:
+      tags: [Datasources]
+      summary: Introspect datasource tables and columns
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Introspected schema
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchemaIntrospectionResponse'
+  /api/v2/apis:
+    get:
+      tags: [APIs]
+      summary: List API definitions or active per-environment releases
+      parameters:
+        - name: published
+          in: query
+          schema: {type: boolean, default: false}
+          description: Return one entry per published API and environment.
+        - name: env
+          in: query
+          schema: {type: string}
+          description: Filter published entries by release environment.
+        - name: view
+          in: query
+          schema: {type: string, enum: [catalog]}
+          description: With published=true, include the callable contract, visible field permissions, and owner for each active release. Excludes implementation and draft definitions for every role.
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: APIs list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/APIDefinition'
+    post:
+      tags: [APIs]
+      summary: Create or update API draft definition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertAPIRequest'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '201':
+          description: Created. Saved API record and compiled capability
+          headers:
+            Location:
+              description: URL of the created API, /api/v2/apis/{id}.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [api, capability]
+                properties:
+                  api: {type: object}
+                  capability: {type: object}
+  /api/v2/release-batches:
+    get:
+      tags: [Candidates]
+      summary: List production release batches and each candidate's review and acceptance state
+      description: Requires api:propose, api:approve or api:activate.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Batches ordered by creation time.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+                  items: {type: array, items: {$ref: '#/components/schemas/ReleaseBatch'}}
+    post:
+      tags: [Candidates]
+      summary: Prepare production candidates from a batch of published dev or test releases
+      description: Requires api:propose. Each candidate runs its HTTP and MCP acceptance cases. Workflow steps can exercise sibling candidates in the same batch. The same author can retry the same request with the same ID.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, name, items]
+              properties:
+                id: {type: string, pattern: '^[A-Za-z0-9_-]{1,80}$'}
+                name: {type: string, minLength: 1, maxLength: 160}
+                datasourceMappings:
+                  type: object
+                  additionalProperties: {type: string}
+                  description: Map each source datasource ID to a production datasource ID.
+                items:
+                  type: array
+                  minItems: 2
+                  maxItems: 50
+                  description: Select each API only once.
+                  items:
+                    allOf:
+                      - $ref: '#/components/schemas/PromotionInput'
+                      - type: object
+                        required: [apiId]
+                        properties:
+                          apiId: {type: string}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '201':
+          description: Created. Saved batch with per-candidate acceptance results.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseBatch'}
+        '409':
+          description: A production base release changed after the caller reviewed it.
+  /api/v2/release-batches/{id}/activate:
+    post:
+      tags: [Candidates]
+      summary: Activate every approved candidate in one transaction
+      description: Requires api:activate. Every member must satisfy the current approval policy, pass acceptance and match its production base. Retrying an already activated batch returns its existing releases' status.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Activated batch.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseBatch'}
+        '409':
+          description: A candidate or production base changed before activation.
+  /api/v2/datasources/{id}/downstream:
+    get:
+      tags: [Datasources]
+      summary: Find the published APIs and applications that depend on a table or column
+      description: Requires datasource:manage, api:edit or api:approve. The datasource determines the environment. Results include SQL and policy references, dependent workflows, API owners and applications with active grants.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: table, in: query, required: true, schema: {type: string}}
+        - {name: schema, in: query, schema: {type: string}}
+        - {name: column, in: query, schema: {type: string}}
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Downstream dependencies and confidence of each match.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+                  items: {type: array, items: {$ref: '#/components/schemas/DownstreamAPI'}}
+  /api/v2/grant-reviews:
+    get:
+      tags: [Consumers]
+      summary: Find active grants due for review in one environment
+      description: Requires consumer:manage or api:approve. Flags identify grants expiring within 30 days, grants without a successful call for at least 30 days and grants covering sensitive or masked fields.
+      parameters:
+        - {name: env, in: query, schema: {type: string, enum: [dev, test, prod], default: prod}}
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Grant snapshots and the last recorded review, when available.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [binding, team, fingerprint, flags, sensitiveFields]
+                      properties:
+                        binding: {type: object}
+                        team: {type: string}
+                        fingerprint: {type: string, description: Identifies the grant and the deployed API version reviewed.}
+                        flags: {type: array, items: {type: string, enum: [expiring, inactive, sensitive]}}
+                        sensitiveFields: {type: array, items: {type: string}}
+                        lastUsed: {type: string, format: date-time}
+                        review: {type: object}
+    post:
+      tags: [Consumers]
+      summary: Record a review decision for selected grant snapshots
+      description: Requires consumer:manage. Reminders and revocations add a notice to the application's inbox. A stale snapshot prevents the batch of decisions from being applied.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [environment, decision, grants]
+              properties:
+                environment: {type: string, enum: [dev, test, prod]}
+                decision: {type: string, enum: [retain, remind, revoke]}
+                note: {type: string, maxLength: 1200}
+                grants:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [id, fingerprint]
+                    properties:
+                      id: {type: string, description: Binding ID.}
+                      fingerprint: {type: string}
+              if:
+                properties:
+                  decision: {enum: [remind, revoke]}
+              then:
+                required: [note]
+                properties:
+                  note: {type: string, minLength: 1}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Number of grants reviewed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reviewed]
+                properties:
+                  reviewed: {type: integer}
+        '409':
+          description: The grant or the deployed API version changed since the review.
+  /api/v2/invocations/trends:
+    get:
+      tags: [Observability]
+      summary: Aggregate invocation counts, latency and denial reasons for a UTC calendar window
+      description: Requires api:approve, iam:manage or api:edit. The window includes today. The total P95 uses all recorded live invocations in the window, including failures.
+      parameters:
+        - {name: env, in: query, schema: {type: string, enum: [dev, test, prod], default: prod}}
+        - {name: days, in: query, schema: {type: integer, enum: [7, 30], default: 7}}
+        - {name: apiId, in: query, schema: {type: string}}
+        - {name: consumerId, in: query, schema: {type: string}}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Daily and whole-period counts and latency, plus denial counts grouped by error code.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [days, total, denials]
+                properties:
+                  days: {type: array, items: {$ref: '#/components/schemas/TrendPoint'}}
+                  total: {$ref: '#/components/schemas/TrendPoint'}
+                  denials: {type: object, additionalProperties: {type: integer}}
+  /api/v2/usage/consumers:
+    get:
+      tags: [Observability]
+      summary: Aggregate per-consumer requests, error rate, P95, rows and bytes for a 7- or 30-day window
+      description: Requires api:approve, iam:manage or api:edit. Set format=csv to download the same report as CSV. Authoring and smoke calls are excluded. Anomalies compare the window with the preceding equal-length window.
+      parameters:
+        - {name: env, in: query, schema: {type: string, enum: [dev, test, prod], default: prod}}
+        - {name: days, in: query, schema: {type: integer, enum: [7, 30], default: 7}}
+        - {name: format, in: query, schema: {type: string, enum: [json, csv], default: json}}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Consumer usage rows (JSON) or the CSV export.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment, days, items]
+                properties:
+                  environment: {type: string}
+                  days: {type: integer}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        consumerId: {type: string}
+                        consumerName: {type: string}
+                        team: {type: string}
+                        requests: {type: integer}
+                        allowed: {type: integer}
+                        denied: {type: integer}
+                        errors: {type: integer}
+                        errorRate: {type: number}
+                        p95Ms: {type: integer}
+                        rows: {type: integer}
+                        bytes: {type: integer}
+                        agentCalls: {type: integer}
+                        denials: {type: object, additionalProperties: {type: integer}}
+                        channels: {type: object, additionalProperties: {type: integer}}
+                  anomalies:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        consumerId: {type: string}
+                        rule: {type: string}
+                        severity: {type: string}
+                        message: {type: string}
+            text/csv:
+              schema: {type: string}
+  /api/v2/apis/{id}/promotions:
+    post:
+      tags: [Candidates]
+      summary: Propose a production candidate from a specific dev or test release
+      description: Requires api:propose. The server loads the published definition, maps its production connection, and runs acceptance against prod. Use the candidate approval and activation endpoints to publish it.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromotionInput'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Frozen production candidate with source provenance, impact summary, and acceptance results.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [candidate, risk]
+                properties:
+                  candidate: {type: object}
+                  risk:
+                    type: object
+                    required: [source, acceptance]
+                    properties:
+                      source:
+                        type: object
+                        required: [environment, releaseNo, definitionHash]
+                        properties:
+                          environment: {type: string}
+                          releaseNo: {type: integer}
+                          definitionHash: {type: string}
+                          dataSource: {type: string}
+                          targetDataSource: {type: string}
+                      acceptance: {type: object}
+        '404':
+          description: The selected source release does not exist.
+        '409':
+          description: Production has moved since the caller reviewed the base version.
+  /api/v2/apis/{id}/acceptance-cases:
+    post:
+      tags: [APIs]
+      summary: Append a sandbox example to the API's acceptance cases
+      description: Requires api:edit. Validate parameters against a published release or a saved draft. Subsequent candidates run the case over HTTP and MCP.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [environment, name]
+              oneOf:
+                - required: [releaseNo]
+                  properties:
+                    releaseNo: {type: integer, minimum: 1}
+                    draft: {const: false}
+                - required: [draft]
+                  properties:
+                    draft: {const: true}
+                    releaseNo: {const: 0}
+              properties:
+                environment: {type: string, enum: [dev, test, prod]}
+                releaseNo: {type: integer, minimum: 0}
+                draft: {type: boolean, default: false, description: Validate against the saved draft for an unpublished API.}
+                name: {type: string, minLength: 1}
+                params: {type: object, additionalProperties: true}
+                expectMinRows: {type: integer, minimum: 0}
+                expectFields: {type: array, items: {type: string}}
+                forbiddenFields: {type: array, items: {type: string}}
+                dryRun: {type: boolean}
+                oboUserId: {type: string, description: Delegated account ID for the acceptance runner.}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Case saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved]
+                properties:
+                  saved: {type: boolean, const: true}
+  /api/v2/apis/{id}:
+    get:
+      tags: [APIs]
+      summary: Get API definition, active release, lock, and candidates
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: API detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  api:
+                    $ref: '#/components/schemas/APIDefinition'
+                  lock:
+                    $ref: '#/components/schemas/EditLock'
+                  releases:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ReleaseSummary'
+  /api/v2/apis/{id}/lock:
+    post:
+      tags: [APIs]
+      summary: Acquire exclusive edit lock for an API
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Acquired edit lock
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EditLock'
+        '409':
+          description: Edit lock held by another actor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    delete:
+      tags: [APIs]
+      summary: Release edit lock
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Lock released
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+  /api/v2/apis/{id}/debug-run:
+    post:
+      tags: [APIs]
+      summary: Execute draft/active API in sandboxed debug mode
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DebugRunRequest'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Debug execution output
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/v2/apis/{id}/releases:
+    get:
+      tags: [APIs]
+      summary: List immutable releases for API
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Release list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ReleaseSummary'
+  /api/v2/apis/{id}/rollback:
+    post:
+      tags: [APIs]
+      summary: Roll back active release to a previous immutable release version
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetVersion]
+              properties:
+                targetVersion:
+                  type: integer
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Rolled back active release
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseSummary'
+  /api/v2/candidates:
+    get:
+      tags: [Candidates]
+      summary: List release candidates
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Candidates list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CandidateSummary'
+    post:
+      tags: [Candidates]
+      summary: Propose a new release candidate with impact analysis and acceptance execution
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposeCandidateRequest'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '201':
+          description: Created. Proposed candidate
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  candidate: {$ref: '#/components/schemas/CandidateSummary'}
+                  risk: {$ref: '#/components/schemas/CandidateSummary/properties/risk'}
+  /api/v2/candidates/{id}/impact:
+    get:
+      tags: [Candidates]
+      summary: Compare a candidate with its base release and identify affected consumers
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Compatibility and permission changes, current bindings, and consumers with recorded calls in the last 30 days
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [candidateId, apiId, environment, baseRelease, compatibility, permissions, bindings, observedSince, observedConsumers, incomplete]
+                properties:
+                  candidateId: {type: string}
+                  apiId: {type: string}
+                  environment: {type: string}
+                  baseRelease: {type: integer}
+                  compatibility: {type: array, items: {type: object}}
+                  permissions: {type: array, items: {type: object}}
+                  bindings: {type: array, items: {type: object}}
+                  observedSince: {type: string, format: date-time}
+                  incomplete: {type: boolean, description: The observation window overlaps a known invocation history gap.}
+                  observedConsumers: {type: array, items: {type: string}}
+                  applicationSmoke:
+                    type: array
+                    description: Latest 20 recorded deployed application checks, newest first.
+                    items: {$ref: '#/components/schemas/ApplicationSmoke'}
+  /api/v2/candidates/{id}/application-smoke:
+    post:
+      tags: [Candidates]
+      summary: Verify deployed HTTP and MCP application traces for an activated candidate
+      description: Requires api:edit or api:approve. Invoke each data-plane entry point with mode=smoke using the application's credential, then submit its trace IDs. A completed comparison can return passed=false.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [consumerId, expectedFields, httpTraceId, mcpTraceId]
+              properties:
+                consumerId: {type: string}
+                expectedFields: {type: array, minItems: 1, items: {type: string}}
+                httpTraceId: {type: string}
+                mcpTraceId: {type: string}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Stored application smoke evidence
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApplicationSmoke'}
+        '404': {description: Candidate or recorded trace unavailable}
+  /api/v2/candidates/{id}/acceptance:
+    post:
+      tags: [Candidates]
+      summary: Run HTTP and MCP acceptance verification on a candidate
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Acceptance report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  candidate: {$ref: '#/components/schemas/CandidateSummary'}
+                  acceptance: {$ref: '#/components/schemas/AcceptanceReport'}
+  /api/v2/candidates/{id}/approve:
+    post:
+      tags: [Candidates]
+      summary: Approve release candidate (human reviewer/admin only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecisionRequest'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Approved candidate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateSummary'
+  /api/v2/candidates/{id}/reject:
+    post:
+      tags: [Candidates]
+      summary: Reject release candidate
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecisionRequest'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Rejected candidate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateSummary'
+  /api/v2/candidates/{id}/activate:
+    post:
+      tags: [Candidates]
+      summary: Activate an approved release candidate to become live release
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Activated release
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseSummary'
+  /api/v2/consumers:
+    get:
+      tags: [Consumers]
+      summary: List registered consumers and bindings
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Consumers list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ConsumerSummary'
+    post:
+      tags: [Consumers]
+      summary: Create or update consumer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateConsumerRequest'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '201':
+          description: Created. Consumer record
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsumerSummary'
+  /api/v2/consumers/{id}/credentials:
+    post:
+      tags: [Consumers]
+      summary: Issue new consumer bearer credential (`bsql_c_*`)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssueCredentialRequest'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Issued credential (secret returned once)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssueCredentialResponse'
+  /api/v2/bindings:
+    get:
+      tags: [Consumers]
+      summary: List access bindings
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Access bindings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AccessBindingSummary'
+    post:
+      tags: [Consumers]
+      summary: Upsert consumer access binding (fields, rowFilter, rate limits)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertBindingRequest'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '201':
+          description: Created. Saved binding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessBindingSummary'
+  /api/v2/accounts:
+    get:
+      tags: [Accounts]
+      summary: List control plane accounts (admin)
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Account list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AccountSummary'
+    post:
+      tags: [Accounts]
+      summary: Create or update an account (requires iam:manage)
+      description: >
+        The body replaces the stored account: omitted status becomes active and omitted team, department or region are cleared. Assigning platform-admin or admin requires the caller to hold platform-admin or admin. A password sets or rotates the local login credential.
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, roles]
+              properties:
+                id: {type: string, description: Lowercase slug; generated when omitted}
+                name: {type: string}
+                kind: {type: string, enum: [human, service], default: human}
+                roles: {type: array, minItems: 1, items: {type: string}}
+                team: {type: string}
+                department: {type: string}
+                region: {type: string}
+                status: {type: string, enum: [active, disabled], default: active}
+                password: {type: string, writeOnly: true}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '201':
+          description: Created. Saved account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountSummary'
+  /api/v2/write-tickets:
+    get:
+      tags: [APIs]
+      summary: List write approval tickets (requires api:propose, api:approve or api:edit)
+      parameters:
+        - {name: apiId, in: query, schema: {type: string}}
+        - {name: environment, in: query, schema: {type: string, enum: [dev, test, prod]}}
+        - name: state
+          in: query
+          description: >
+            Filters are not exclusive: pending means not yet approved, whether or not it has expired; expired means past its expiry and not consumed.
+
+          schema: {type: string, enum: [pending, approved, consumed, expired]}
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Ticket list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WriteTicket'
+    post:
+      tags: [APIs]
+      summary: Request human approval for a sql-write execution (requires api:propose)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [apiId, maxEstimatedRows, reason]
+              properties:
+                apiId: {type: string}
+                environment: {type: string, enum: [dev, test, prod], default: prod}
+                maxEstimatedRows: {type: integer, minimum: 1}
+                reason: {type: string}
+                expiresInSeconds:
+                  type: integer
+                  description: Ticket lifetime; default 24 hours, clamped to 5 minutes – 7 days.
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '201':
+          description: Created. Pending ticket
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WriteTicket'
+  /api/v2/write-tickets/{id}/approve:
+    post:
+      tags: [APIs]
+      summary: Approve a pending write ticket (requires api:approve; the requester cannot approve unless BASTION_ALLOW_SELF_APPROVAL is enabled)
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string}}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expiresInSeconds:
+                  type: integer
+                  description: New lifetime from approval; same default and limits as the request.
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Approved ticket
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WriteTicket'
+  /api/v2/write-tickets/{id}/revoke:
+    post:
+      tags: [APIs]
+      summary: Revoke a write ticket before it is consumed (requires api:approve)
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string}}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Revoked ticket
+  /api/v2/invocations:
+    get:
+      tags: [Observability]
+      summary: List recent data plane invocation records
+      parameters:
+        - name: traceId
+          in: query
+          description: Match an exact trace ID before applying the limit.
+          schema: {type: string}
+        - name: apiId
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Invocation list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InvocationRecord'
+  /api/v2/audit:
+    get:
+      tags: [Observability]
+      summary: List audit trail events and HMAC chain verification status
+      description: A successful HTTP response can report a failed chain check. Check verified independently of missing governance evidence.
+      parameters:
+        - name: full
+          in: query
+          description: Verify the entire chain and reconcile governance evidence. By default the chain check may use a previous verification checkpoint.
+          schema: {type: boolean, default: false}
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Audit events and chain integrity status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [verified, verifiedAt, count, items]
+                properties:
+                  nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+                  verified:
+                    type: boolean
+                  verifiedAt: {type: string, format: date-time}
+                  verifyError:
+                    type: string
+                    description: Present when chain verification fails.
+                  missingGovernanceAudit:
+                    type: array
+                    description: Returned only for full=true, including an empty list when no evidence is missing.
+                    items:
+                      type: object
+                      required: [action, resource]
+                      properties:
+                        action: {type: string}
+                        resource: {type: string}
+                  count:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEvent'
+  /api/v2/events:
+    get:
+      tags: [Observability]
+      summary: Subscribe to control/data plane change events via SSE
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: text/event-stream feed
+          content:
+            text/event-stream:
+              schema:
+                type: string
+  /api/v2/snapshot/export:
+    get:
+      tags: [System]
+      summary: Export portable control-plane bundle JSON
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Exported snapshot bundle
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /api/v2/snapshot/import:
+    post:
+      tags: [System]
+      summary: Import portable control-plane bundle JSON
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Import summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  importedApis:
+                    type: integer
+                  importedConsumers:
+                    type: integer
+  /api/v2/whoami:
+    get:
+      tags: [Auth]
+      summary: Get current authenticated account identity and effective permissions
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Account payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  account:
+                    $ref: '#/components/schemas/AccountSummary'
+  /api/v2/apis/{id}/cache/purge:
+    post:
+      tags: [APIs]
+      summary: Purge per-API cached Data Plane responses (requires api:edit)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Purge count
+  /api/v2/consumers/{id}/status:
+    post:
+      tags: [Consumers]
+      summary: Enable or disable a consumer (requires consumer:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Updated consumer
+  /api/v2/credentials/{id}:
+    delete:
+      tags: [Consumers]
+      summary: Revoke a consumer credential (requires consumer:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Revoked credential
+  /api/v2/bindings/{id}:
+    delete:
+      tags: [Consumers]
+      summary: Revoke an access binding (requires consumer:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Revoked binding
+  /api/v2/my-apps:
+    get:
+      tags: [Consumers]
+      summary: List visible applications with their grants and pending requests in one environment
+      description: Team members see their team's applications. Accounts with consumer:manage can see all applications.
+      parameters:
+        - {name: env, in: query, required: true, schema: {type: string, enum: [dev, test, prod]}}
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Applications with their unrevoked bindings and pending requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  nextCursor: {type: string, description: Cursor of the next page; absent on the last page.}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, team, status, bindings, requests]
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        team: {type: string}
+                        status: {type: string}
+                        bindings: {type: array, items: {type: object}}
+                        requests: {type: array, items: {type: object}}
+                        notices:
+                          type: [array, 'null']
+                          description: The latest 100 review and expiry notices for this application in the selected environment.
+                          items: {$ref: '#/components/schemas/GrantNotice'}
+  /api/v2/my-apps/{id}/renewals:
+    post:
+      tags: [Consumers]
+      summary: Request a later expiry for an application's grant
+      description: Requires access:request and visibility of the application. Approval extends the grant with its current fields and rate limit.
+      parameters:
+        - {name: id, in: path, required: true, description: Consumer application ID., schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [apiId, environment, expiresAt]
+              properties:
+                apiId: {type: string}
+                environment: {type: string, enum: [dev, test, prod]}
+                expiresAt: {type: string, format: date-time, description: Future expiry later than the grant's current expiry.}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Pending access request for the existing grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, bindingId, state, requestedExpiresAt]
+                properties:
+                  id: {type: string}
+                  bindingId: {type: string}
+                  state: {type: string, const: PENDING}
+                  requestedExpiresAt: {type: string, format: date-time}
+  /api/v2/catalog/releases:
+    get:
+      tags: [APIs]
+      summary: List published versions or read a specific version's public contract
+      parameters:
+        - {name: apiId, in: query, required: true, schema: {type: string}}
+        - {name: env, in: query, required: true, schema: {type: string, enum: [dev, test, prod]}}
+        - {name: version, in: query, schema: {type: integer, minimum: 1}}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Version numbers, or the public contract when version is supplied.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [versions]
+                    properties:
+                      versions: {type: array, items: {type: integer}}
+                  - type: object
+                    required: [id, name, environment, releaseNo, contract]
+                    properties:
+                      id: {type: string}
+                      name: {type: string}
+                      environment: {type: string}
+                      releaseNo: {type: integer}
+                      contract: {type: object}
+        '404':
+          description: Published version not found.
+  /api/v2/catalog/mock:
+    get:
+      tags: [APIs]
+      summary: Generate a synthetic response from a published contract
+      parameters:
+        - {name: apiId, in: query, required: true, schema: {type: string}}
+        - {name: env, in: query, required: true, schema: {type: string, enum: [dev, test, prod]}}
+        - {name: scenario, in: query, required: true, schema: {type: string, enum: [normal, empty, quota]}}
+        - {name: version, in: query, description: Defaults to the active release., schema: {type: integer, minimum: 1}}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Synthetic rows for the normal or empty scenario, with meta.mock set to true.
+          headers:
+            X-Bastion-Mock: {schema: {type: string, const: 'true'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: {type: array, items: {type: object}}
+                  meta: {type: object}
+        '429':
+          description: Simulated quota exhaustion with an error and meta.mock set to true.
+          headers:
+            X-Bastion-Mock: {schema: {type: string, const: 'true'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, meta]
+                properties:
+                  error: {type: object}
+                  meta: {type: object}
+  /api/v2/catalog/field-scope:
+    get:
+      tags: [APIs]
+      summary: Preview the effective fields for a proposed field scope on an active release
+      parameters:
+        - {name: apiId, in: query, required: true, schema: {type: string}}
+        - {name: env, in: query, required: true, schema: {type: string}}
+        - name: field
+          in: query
+          style: form
+          explode: true
+          schema: {type: array, items: {type: string}}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Effective field names, types, permissions, explicitFields flag, and releaseNo.
+        '404':
+          description: No active release for this API and environment.
+  /api/v2/catalog/openapi:
+    get:
+      tags: [APIs]
+      summary: Export the OpenAPI 3.1 catalog document for active releases or a published version
+      parameters:
+        - in: query
+          name: apiId
+          schema:
+            type: string
+        - in: query
+          name: env
+          schema:
+            type: string
+        - name: version
+          in: query
+          description: Published version of the API. Supply apiId and env together with version.
+          schema: {type: integer, minimum: 1}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: OpenAPI 3.1 JSON document
+  /api/v2/catalog/export:
+    get:
+      tags: [APIs]
+      summary: Export the catalog as a Postman v2.1 collection or a Bruno collection zip
+      description: Requires api:read. The exported collection carries collection-level bearer auth and baseUrl/token variables, so no manual authentication setup is needed after import.
+      parameters:
+        - name: format
+          in: query
+          schema: {type: string, enum: [postman, bruno], default: postman}
+        - name: apiId
+          in: query
+          schema: {type: string}
+        - name: env
+          in: query
+          schema: {type: string}
+        - name: version
+          in: query
+          schema: {type: integer, minimum: 1}
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Postman collection JSON or Bruno collection zip archive
+          content:
+            application/json:
+              schema: {type: object}
+            application/zip:
+              schema: {type: string, format: binary}
+  /api/v2/access-requests:
+    get:
+      tags: [Consumers]
+      summary: List consumer access requests
+      parameters:
+        - in: query
+          name: state
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Access request list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPage'
+    post:
+      tags: [Consumers]
+      summary: Submit a consumer access request for human approval
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '201':
+          description: Created. Created access request
+  /api/v2/access-requests/{id}/approve:
+    post:
+      tags: [Consumers]
+      summary: Approve a pending consumer access request and provision binding
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Approved access request and created binding
+  /api/v2/access-requests/{id}/reject:
+    post:
+      tags: [Consumers]
+      summary: Reject a pending consumer access request
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Rejected access request
+  /api/v2/accounts/{id}/status:
+    post:
+      tags: [Accounts]
+      summary: Enable or disable an account (requires iam:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Updated account
+  /api/v2/accounts/{id}/revoke-sessions:
+    post:
+      tags: [Accounts]
+      summary: Revoke all sessions, author tokens, and actor-bound OAuth tokens for an account (requires iam:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Revocation confirmation
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revoked:
+                    type: boolean
+                  accountId:
+                    type: string
+                  tokensRevokedBefore:
+                    type: string
+                    format: date-time
+  /api/v2/accounts/{id}/tokens:
+    get:
+      tags: [Accounts]
+      summary: List personal author tokens for an account
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Token list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPage'
+    post:
+      tags: [Accounts]
+      summary: Issue a personal CLI author token (bsql_a_*)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '201':
+          description: Created. Newly issued token
+          headers:
+            Location:
+              description: URL of the account's token collection, /api/v2/accounts/{id}/tokens.
+              schema:
+                type: string
+  /api/v2/accounts/{id}/tokens/{tokenId}:
+    delete:
+      tags: [Accounts]
+      summary: Revoke a personal author token of the account (the token must belong to the account)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: tokenId
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Revoked token
+  /api/v2/roles:
+    get:
+      tags: [Accounts]
+      summary: List built-in and custom RBAC roles and effective permission matrix
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Role catalog
+    post:
+      tags: [Accounts]
+      summary: Create or update a custom RBAC role (requires iam:manage)
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '201':
+          description: Created. Saved custom role
+  /api/v2/roles/{id}:
+    delete:
+      tags: [Accounts]
+      summary: Delete a custom RBAC role (requires iam:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Deleted role
+  /api/v2/policy:
+    get:
+      tags: [System]
+      summary: Inspect active ADR-0031 governance approval policy and rules
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Policy metadata and rules
+  /api/v2/webhooks:
+    get:
+      tags: [System]
+      summary: List outbound governance webhooks (requires iam:manage)
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Webhook list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPage'
+    post:
+      tags: [System]
+      summary: Create or update an outbound governance webhook (requires iam:manage)
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '201':
+          description: Created. Saved webhook
+  /api/v2/webhooks/{id}:
+    delete:
+      tags: [System]
+      summary: Delete an outbound webhook (requires iam:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Deleted webhook
+  /api/v2/webhooks/{id}/test:
+    post:
+      tags: [System]
+      summary: Deliver a signed test event to a webhook endpoint (requires iam:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Test delivery result
+  /api/v2/components:
+    get:
+      tags: [APIs]
+      summary: List reusable API components (param_schema, mask_profile, row_scope, guardrail_profile)
+      parameters:
+        - in: query
+          name: kind
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Component list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPage'
+    post:
+      tags: [APIs]
+      summary: Create or update a reusable API component (requires component:manage)
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '201':
+          description: Created. Saved component
+  /api/v2/components/{id}:
+    delete:
+      tags: [APIs]
+      summary: Delete a reusable API component (requires component:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: Deleted component
