@@ -26,14 +26,16 @@ const traceContextKey ctxKey = "bastion_trace"
 type TraceContext struct{ TraceID, SpanID, ParentSpanID, Flags string }
 
 type SpanEvent struct {
-	TraceID      string         `json:"traceId"`
-	SpanID       string         `json:"spanId"`
-	ParentSpanID string         `json:"parentSpanId,omitempty"`
-	Name         string         `json:"name"`
-	StartTime    time.Time      `json:"startTime"`
-	Duration     time.Duration  `json:"duration"`
-	StatusCode   int            `json:"statusCode"`
-	Attributes   map[string]any `json:"attributes,omitempty"`
+	TraceID      string        `json:"traceId"`
+	SpanID       string        `json:"spanId"`
+	ParentSpanID string        `json:"parentSpanId,omitempty"`
+	Name         string        `json:"name"`
+	StartTime    time.Time     `json:"startTime"`
+	Duration     time.Duration `json:"duration"`
+	StatusCode   int           `json:"statusCode"`
+	// Kind is the OTLP span kind; 0 means SpanKindServer.
+	Kind       int            `json:"kind,omitempty"`
+	Attributes map[string]any `json:"attributes,omitempty"`
 }
 
 // ExporterOptions configures the OTLP/HTTP JSON span exporter.
@@ -152,12 +154,22 @@ func (e *Exporter) emitBatchContext(ctx context.Context, batch []SpanEvent) {
 		if span.StatusCode >= 500 {
 			statusCode = 2 // STATUS_CODE_ERROR
 		}
+		kind := span.Kind
+		if kind == 0 {
+			kind = SpanKindServer
+		}
+		// Internal spans report status through bastion.error.code, not an
+		// HTTP response attribute.
+		httpStatus := span.StatusCode
+		if kind != SpanKindServer {
+			httpStatus = 0
+		}
 		// OTLP/JSON encodes 64-bit integers as decimal strings.
 		item := map[string]any{
 			"traceId":           span.TraceID,
 			"spanId":            span.SpanID,
 			"name":              span.Name,
-			"kind":              2, // SPAN_KIND_SERVER
+			"kind":              kind,
 			"startTimeUnixNano": strconv.FormatInt(span.StartTime.UnixNano(), 10),
 			"endTimeUnixNano":   strconv.FormatInt(span.StartTime.Add(span.Duration).UnixNano(), 10),
 			"status":            map[string]any{"code": statusCode},
@@ -165,10 +177,10 @@ func (e *Exporter) emitBatchContext(ctx context.Context, batch []SpanEvent) {
 		if span.ParentSpanID != "" {
 			item["parentSpanId"] = span.ParentSpanID
 		}
-		if len(span.Attributes) > 0 || span.StatusCode > 0 {
+		if len(span.Attributes) > 0 || httpStatus > 0 {
 			attrs := make([]map[string]any, 0, len(span.Attributes)+1)
-			if span.StatusCode > 0 {
-				attrs = append(attrs, map[string]any{"key": "http.response.status_code", "value": map[string]any{"intValue": span.StatusCode}})
+			if httpStatus > 0 {
+				attrs = append(attrs, map[string]any{"key": "http.response.status_code", "value": map[string]any{"intValue": httpStatus}})
 			}
 			for k, v := range span.Attributes {
 				attrs = append(attrs, map[string]any{"key": k, "value": otlpAttrValue(v)})
@@ -342,7 +354,7 @@ func Middleware(exp *Exporter) func(http.Handler) http.Handler {
 			}
 			w.Header().Set("traceparent", "00-"+tc.TraceID+"-"+tc.SpanID+"-"+tc.Flags)
 			rec := RecordResponse(w)
-			next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), traceContextKey, tc)))
+			next.ServeHTTP(rec, r.WithContext(withExporter(context.WithValue(r.Context(), traceContextKey, tc), exp)))
 			if exp != nil {
 				spanName := r.URL.Path
 				if rc := chi.RouteContext(r.Context()); rc != nil {

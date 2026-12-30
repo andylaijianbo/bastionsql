@@ -499,7 +499,9 @@ func invokeOutputSchema(fields []contract.FieldDef) map[string]any {
 	}}
 }
 
-func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, env, delegatedToken, sessionID, toolName string, args map[string]any) map[string]any {
+func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, env, delegatedToken, sessionID, toolName string, args map[string]any) (toolResult map[string]any) {
+	ctx, endSpan := mcptransport.StartToolSpan(ctx, "consumer", toolName)
+	defer func() { endSpan(toolResult) }()
 	switch toolName {
 	case "bastion_discover_apis":
 		toolset, _ := args["toolset"].(string)

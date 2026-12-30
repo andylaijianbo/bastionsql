@@ -130,6 +130,7 @@ type ExecutionService struct {
 	gapErr          error
 	alertMu         sync.Mutex
 	rateAlerts      map[string]int64
+	dsRateLimited   sync.Map // datasource ID -> *atomic.Uint64
 }
 
 func NewExecutionService(st store.Store, executors *executor.Registry, limiter *ratelimit.Limiter, loopBreaker *guardrails.LoopBreaker, paramHashKey []byte) *ExecutionService {
@@ -248,12 +249,14 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 	quota, err := s.rateLimiter.AllowWithWindows(ctx, binding.ID, binding.RateLimitPerMin, binding.DailyRequestQuota, binding.MonthlyRequestQuota)
 	if err != nil {
 		s.publishRateLimitAlert(ctx, consumer.ID, binding.ID, req.APIID, env, err)
+		s.countRateLimitRejection(releaseDatasource(req.APIID, rel, compiled))
 		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeRateLimited, started, 0, nil, "", traceID, req.AgentSessionID, 0)
 		return ConsumeResponse{}, err
 	}
 	if !smoke {
 		if err := s.rateLimiter.PrecheckBudgets(ctx, binding.ID, binding.DailyRowBudget, binding.MonthlyRowBudget, binding.DailyByteBudget); err != nil {
 			s.publishRateLimitAlert(ctx, consumer.ID, binding.ID, req.APIID, env, err)
+			s.countRateLimitRejection(releaseDatasource(req.APIID, rel, compiled))
 			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeRateLimited, started, 0, nil, "", traceID, req.AgentSessionID, 0)
 			return ConsumeResponse{}, err
 		}
@@ -414,6 +417,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		if err := s.rateLimiter.CheckBudgets(ctx, binding.ID, int64(resp.Meta.RowCount), int64(resp.Meta.ByteLength),
 			binding.DailyRowBudget, binding.MonthlyRowBudget, binding.DailyByteBudget); err != nil {
 			s.publishRateLimitAlert(ctx, consumer.ID, binding.ID, req.APIID, env, err)
+			s.countRateLimitRejection(ir.DataSource)
 			s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, berr.CodeRateLimited, started, resp.Meta.RowCount, fields, paramHash, traceID, req.AgentSessionID, 0)
 			return ConsumeResponse{}, err
 		}

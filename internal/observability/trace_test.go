@@ -128,3 +128,23 @@ func TestExporterPayloadResourceHeadersAndPrecision(t *testing.T) {
 		t.Fatalf("FailedExports = %d after a successful export", exp.FailedExports())
 	}
 }
+
+func TestExporterSpanKind(t *testing.T) {
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { body, _ = io.ReadAll(r.Body) }))
+	defer srv.Close()
+	exp := &Exporter{endpoint: srv.URL, client: srv.Client()}
+	exp.emitBatchContext(t.Context(), []SpanEvent{{TraceID: "t", SpanID: "a", Name: "GET /x", StartTime: time.Now(), StatusCode: 200}, {TraceID: "t", SpanID: "b", Name: "op", StartTime: time.Now(), StatusCode: 200, Kind: SpanKindInternal}})
+	var doc struct {
+		ResourceSpans []struct {
+			ScopeSpans []struct{ Spans []map[string]any }
+		}
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	spans := doc.ResourceSpans[0].ScopeSpans[0].Spans
+	if spans[0]["kind"] != float64(SpanKindServer) || spans[1]["kind"] != float64(SpanKindInternal) {
+		t.Fatalf("kinds = %v / %v, want 2 (zero default) and 1", spans[0]["kind"], spans[1]["kind"])
+	}
+}

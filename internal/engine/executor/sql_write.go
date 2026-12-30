@@ -91,7 +91,9 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 	if err != nil {
 		return ExecutionOutcome{}, err
 	}
+	_, endAnalyze := startAnalyzeSpan(ctx, dsID, dialect, "write")
 	analysis, err := e.analyzer.ValidateSingleWrite(execCtx.SQL, dialect)
+	endAnalyze.Finish(err, nil)
 	if err != nil {
 		return ExecutionOutcome{}, err
 	}
