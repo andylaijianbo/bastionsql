@@ -154,13 +154,42 @@ func (r *Registry) execOracleReadOnly(ctx context.Context, dsID string, conn sto
 	if err != nil {
 		return QueryResult{}, err
 	}
-	boundedSQL := fmt.Sprintf("SELECT * FROM (\n%s\n) bastion_bounded WHERE ROWNUM <= %d", cleanSQL, maxRows+1)
-	rows, err := db.QueryContext(ctx, boundedSQL, driverArgs...)
+	// go-ora rejects TxOptions{ReadOnly: true}, so open a plain transaction and
+	// make SET TRANSACTION READ ONLY its first statement. Oracle then rejects
+	// any DML in the transaction until it ends. A failure here never falls back
+	// to an unguarded query.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{})
+	if err != nil {
+		return QueryResult{}, berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to open read-only transaction on datasource %q", dsID), err, map[string]any{"retry": true})
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, oracleReadOnlyTxSQL); err != nil {
+		if ctx.Err() != nil {
+			return QueryResult{}, wrapQueryErr(ctx, err, timeoutMs, "Oracle read-only transaction setup failed")
+		}
+		return QueryResult{}, berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to start read-only transaction on datasource %q", dsID), err, map[string]any{"retry": true})
+	}
+	boundedSQL := oracleBoundedSQL(cleanSQL, maxRows)
+	rows, err := tx.QueryContext(ctx, boundedSQL, driverArgs...)
 	if err != nil {
 		return QueryResult{}, wrapQueryErr(ctx, err, timeoutMs, "Oracle query execution failed")
 	}
-	defer func() { _ = rows.Close() }()
-	return collectSQLRows(rows, maxRows, boundedSQL)
+	res, err := collectSQLRows(rows, maxRows, boundedSQL)
+	_ = rows.Close()
+	if err != nil {
+		return QueryResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return QueryResult{}, berr.Internal(berr.CodeExecutionFailed, fmt.Sprintf("Commit read-only transaction on datasource %q", dsID), err)
+	}
+	return res, nil
+}
+
+// oracleReadOnlyTxSQL must be the first statement of the Oracle transaction.
+const oracleReadOnlyTxSQL = "SET TRANSACTION READ ONLY"
+
+func oracleBoundedSQL(cleanSQL string, maxRows int) string {
+	return fmt.Sprintf("SELECT * FROM (\n%s\n) bastion_bounded WHERE ROWNUM <= %d", cleanSQL, maxRows+1)
 }
 
 func appendArg(driverArgs []any, tail any) []any {
