@@ -398,4 +398,52 @@ describe("BastionClient", () => {
       },
     );
   });
+  it("request() forwards fields, pageSize, cursor, maxResponseBytes and repeats array params like invoke()", async () => {
+    handler = (_req, res) => sendJson(res, 200, { data: [], meta: {} });
+    const client = new BastionClient({ baseUrl, token: "bsql_c_test" });
+    const opts = {
+      params: { status: ["paid", "shipped"], env: "prod" },
+      fields: ["id", "order_no"],
+      pageSize: 10,
+      cursor: "cur_1",
+      maxResponseBytes: 2048,
+    };
+    await client.request("GET", "commerce/orders", opts);
+    await client.invoke("commerce/orders", opts);
+    assert.equal(recordedRequests.length, 2);
+    const viaRequest = new URL(recordedRequests[0].url, baseUrl);
+    assert.deepEqual(viaRequest.searchParams.getAll("status"), ["paid", "shipped"]);
+    assert.equal(viaRequest.searchParams.get("fields"), "id,order_no");
+    assert.equal(viaRequest.searchParams.get("pageSize"), "10");
+    assert.equal(viaRequest.searchParams.get("cursor"), "cur_1");
+    assert.equal(viaRequest.searchParams.get("maxResponseBytes"), "2048");
+    assert.equal(recordedRequests[0].url, recordedRequests[1].url);
+  });
+
+  it("getOpenAPI() retries transient failures", async () => {
+    let calls = 0;
+    handler = (_req, res) => {
+      calls++;
+      if (calls === 1) {
+        sendJson(res, 503, { code: "BASTION_UPSTREAM_ERROR", detail: "unavailable" }, { "Retry-After": "0" });
+        return;
+      }
+      sendJson(res, 200, { openapi: "3.1.0", paths: {} });
+    };
+    const client = new BastionClient({ baseUrl, token: "bsql_c_test", maxRetries: 2 });
+    const doc = await client.getOpenAPI("staging");
+    assert.deepEqual(doc, { openapi: "3.1.0", paths: {} });
+    assert.equal(calls, 2);
+    assert.equal(recordedRequests[1].url, "/svc/_openapi?env=staging");
+  });
+
+  it("getOpenAPI() honours timeoutMs", async () => {
+    handler = () => {
+      // Never respond; the client must abort on its own.
+    };
+    const client = new BastionClient({ baseUrl, token: "bsql_c_test", maxRetries: 0, timeoutMs: 50 });
+    const started = Date.now();
+    await assert.rejects(() => client.getOpenAPI());
+    assert.ok(Date.now() - started < 5_000);
+  });
 });

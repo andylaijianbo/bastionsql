@@ -26,6 +26,40 @@ export class BastionApiError extends Error {
   }
 }
 
+function nonEmpty(value: unknown): string | undefined {
+  return typeof value === "string" && value ? value : undefined;
+}
+
+/**
+ * Flat BASTION_* fields of an error body. RFC 9457 top-level members win; the
+ * deprecated {"error": {...}} envelope is the fallback, and an OAuth-style
+ * {"error": "invalid_grant"} string becomes the code. Undefined when the body
+ * carries none of these.
+ */
+export function errorPayload(body: unknown): Partial<BastionApiErrorPayload> | undefined {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return undefined;
+  const b = body as Record<string, unknown>;
+  const legacy = b.error && typeof b.error === "object" && !Array.isArray(b.error) ? b.error as Partial<BastionApiErrorPayload> : undefined;
+  const code = nonEmpty(b.code);
+  if (code) {
+    return {
+      ...legacy,
+      code,
+      message: nonEmpty(b.detail) || legacy?.message || nonEmpty(b.title),
+      ...(typeof b.retryable === "boolean" ? { retryable: b.retryable } : {}),
+      ...(nonEmpty(b.action) ? { action: b.action as string } : {}),
+      ...(nonEmpty(b.remediationHint) ? { remediationHint: b.remediationHint as string } : {}),
+      ...(nonEmpty(b.traceId) ? { traceId: b.traceId as string } : {}),
+      ...(b.details && typeof b.details === "object" ? { details: b.details as Record<string, unknown> } : {}),
+    };
+  }
+  if (legacy) return legacy;
+  const oauth = nonEmpty(b.error);
+  if (oauth) return { code: oauth, message: nonEmpty(b.error_description) || oauth };
+  const detail = nonEmpty(b.detail) || nonEmpty(b.title);
+  return detail ? { message: detail } : undefined;
+}
+
 /** Canonical human-readable message for an unknown thrown value. */
 export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -76,10 +110,12 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}, acceptedS
         window.dispatchEvent(new CustomEvent("bastion:unauthorized"));
       }
     }
-    const errObj: BastionApiErrorPayload =
-      parsed && typeof parsed === "object" && "error" in parsed
-        ? ((parsed as { error: BastionApiErrorPayload }).error || { code: "HTTP_ERROR", message: `HTTP ${res.status}` })
-        : { code: "HTTP_ERROR", message: typeof parsed === "string" ? parsed : `HTTP ${res.status}` };
+    const found = errorPayload(parsed);
+    const errObj: BastionApiErrorPayload = {
+      ...found,
+      code: found?.code || "HTTP_ERROR",
+      message: found?.message || (typeof parsed === "string" ? parsed : `HTTP ${res.status}`),
+    };
     throw new BastionApiError(res.status, {
       ...errObj,
       traceId: errObj.traceId || traceIdFromResponse(res),

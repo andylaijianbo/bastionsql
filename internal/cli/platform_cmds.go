@@ -188,23 +188,7 @@ func (c *apiClient) do(ctx context.Context, method, path string, reqBody, dst an
 		return nil, err
 	}
 	if resp.StatusCode >= 400 {
-		var errEnv struct {
-			Error struct {
-				Code            string `json:"code"`
-				Message         string `json:"message"`
-				RemediationHint string `json:"remediationHint"`
-			} `json:"error"`
-		}
-		if json.Unmarshal(raw, &errEnv) == nil && errEnv.Error.Message != "" {
-			return nil, &apiError{
-				StatusCode: resp.StatusCode,
-				Status:     resp.Status,
-				Code:       errEnv.Error.Code,
-				Message:    errEnv.Error.Message,
-				Hint:       errEnv.Error.RemediationHint,
-			}
-		}
-		return nil, &apiError{StatusCode: resp.StatusCode, Status: resp.Status, Message: strings.TrimSpace(string(raw))}
+		return nil, decodeAPIError(resp, raw)
 	}
 	if dst != nil && len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, dst); err != nil {
@@ -212,6 +196,41 @@ func (c *apiClient) do(ctx context.Context, method, path string, reqBody, dst an
 		}
 	}
 	return raw, nil
+}
+
+// decodeAPIError reads RFC 9457 problem members (code, detail, title,
+// remediationHint) first, then the deprecated {"error": {...}} envelope, then an
+// OAuth-style {"error": "invalid_grant"} string, and finally the raw body text.
+// The message is never empty.
+func decodeAPIError(resp *http.Response, raw []byte) *apiError {
+	out := &apiError{StatusCode: resp.StatusCode, Status: resp.Status}
+	var body struct {
+		Code             string          `json:"code"`
+		Detail           string          `json:"detail"`
+		Title            string          `json:"title"`
+		RemediationHint  string          `json:"remediationHint"`
+		ErrorDescription string          `json:"error_description"`
+		Error            json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(raw, &body) == nil {
+		var legacy struct {
+			Code            string `json:"code"`
+			Message         string `json:"message"`
+			RemediationHint string `json:"remediationHint"`
+		}
+		var oauth string
+		if json.Unmarshal(body.Error, &legacy) != nil && json.Unmarshal(body.Error, &oauth) == nil {
+			legacy.Code, legacy.Message = oauth, text.FirstNonEmpty(body.ErrorDescription, oauth)
+		}
+		out.Code = text.FirstNonEmpty(body.Code, legacy.Code)
+		out.Message = text.FirstNonEmpty(body.Detail, legacy.Message, body.Title)
+		out.Hint = text.FirstNonEmpty(body.RemediationHint, legacy.RemediationHint)
+	}
+	if out.Message == "" {
+		out.Code, out.Hint = "", ""
+		out.Message = text.FirstNonEmpty(strings.TrimSpace(string(raw)), resp.Status)
+	}
+	return out
 }
 
 func (c *apiClient) render(cmd *cobra.Command, jsonPayload any, tableFn func(*tabwriter.Writer)) error {

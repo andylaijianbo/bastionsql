@@ -14,7 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 
 _RETRYABLE_STATUS = {429, 502, 503, 504}
@@ -68,6 +68,20 @@ def _number(value: Optional[str]) -> Optional[float]:
         return None
 
 
+def _problem_payload(body: Any) -> Dict[str, Any]:
+    """Normalize an error body to flat BASTION_* fields.
+
+    RFC 9457 problem details carry the members at the top level; the deprecated
+    {"error": {...}} envelope repeats them. Top-level fields win.
+    """
+    if not isinstance(body, dict):
+        return {}
+    legacy = body.get("error") if isinstance(body.get("error"), dict) else {}
+    if body.get("code"):
+        return dict(body, message=body.get("detail") or legacy.get("message"))
+    return legacy
+
+
 class BastionClient:
     def __init__(self, base_url: str, token: str, max_retries: int = 3, timeout: float = 30.0) -> None:
         if not base_url:
@@ -115,13 +129,8 @@ class BastionClient:
 
     def get_openapi(self, env: str = "prod") -> Dict[str, Any]:
         """Fetch the Data Plane OpenAPI 3.1 description of APIs this consumer may call."""
-        url = f"{self.base_url}/svc/_openapi?" + urllib.parse.urlencode({"env": env})
-        req = urllib.request.Request(url, headers={"Accept": "application/json", "Authorization": f"Bearer {self.token}"})
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as res:
-                return json.loads(res.read().decode("utf-8"))
-        except urllib.error.HTTPError as err:
-            raise self._to_error(err) from None
+        _status, _headers, raw = self._send("GET", "/svc/_openapi", query={"env": env})
+        return raw
 
     def _request(
         self,
@@ -132,6 +141,31 @@ class BastionClient:
         headers: Optional[Dict[str, str]] = None,
         token: Optional[str] = None,
     ) -> Dict[str, Any]:
+        status, res_headers, raw = self._send(method, path, query, body=body, headers=headers, token=token)
+        if status == 202:
+            # BASTION_WRITE_APPROVAL_REQUIRED: the write did not run, whatever the body shape.
+            raise self._error_from_payload(202, _problem_payload(raw), res_headers, "Accepted")
+        return {
+            "data": raw.get("data", []),
+            "meta": raw.get("meta", {}),
+            "rateLimit": {
+                "limit": _number(res_headers.get("X-RateLimit-Limit")),
+                "remaining": _number(res_headers.get("X-RateLimit-Remaining")),
+                "resetUnix": _number(res_headers.get("X-RateLimit-Reset")),
+            },
+            "raw": raw,
+        }
+
+    def _send(
+        self,
+        method: str,
+        path: str,
+        query: Dict[str, Any],
+        body: Optional[Dict[str, Any]] = None,
+        headers: Optional[Dict[str, str]] = None,
+        token: Optional[str] = None,
+    ) -> Tuple[int, Any, Any]:
+        """Run one logical request with auth, timeout and retries; return (status, headers, parsed JSON)."""
         if not path.startswith("/svc/"):
             path = "/svc" + (path if path.startswith("/") else "/" + path)
         flat: List[tuple] = []
@@ -157,19 +191,7 @@ class BastionClient:
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as res:
                     raw = json.loads(res.read().decode("utf-8") or "{}")
-                    if res.status == 202 and isinstance(raw.get("error"), dict):
-                        # BASTION_WRITE_APPROVAL_REQUIRED: the write did not run.
-                        raise self._error_from_payload(202, raw["error"], res.headers, "Accepted")
-                    return {
-                        "data": raw.get("data", []),
-                        "meta": raw.get("meta", {}),
-                        "rateLimit": {
-                            "limit": _number(res.headers.get("X-RateLimit-Limit")),
-                            "remaining": _number(res.headers.get("X-RateLimit-Remaining")),
-                            "resetUnix": _number(res.headers.get("X-RateLimit-Reset")),
-                        },
-                        "raw": raw,
-                    }
+                    return res.status, res.headers, raw
             except urllib.error.HTTPError as err:
                 error = self._to_error(err)
                 if can_retry and error.retryable and attempt < self.max_retries:
@@ -184,20 +206,11 @@ class BastionClient:
         raise RuntimeError("unreachable")
 
     def _to_error(self, err: urllib.error.HTTPError) -> BastionError:
-        payload: Dict[str, Any] = {}
         try:
             body = json.loads(err.read().decode("utf-8") or "{}")
         except Exception:  # noqa: BLE001 - non-JSON error bodies fall back to HTTP status
             body = {}
-        if not isinstance(body, dict):
-            body = {}
-        # RFC 9457 problem details: BASTION_* members are top-level, and the
-        # deprecated {"error": {...}} envelope repeats them.
-        legacy = body.get("error") if isinstance(body.get("error"), dict) else {}
-        if body.get("code"):
-            payload = dict(body, message=body.get("detail") or legacy.get("message"))
-        else:
-            payload = legacy
+        payload = _problem_payload(body)
         return self._error_from_payload(err.code, payload, err.headers, str(err.reason))
 
     @staticmethod
