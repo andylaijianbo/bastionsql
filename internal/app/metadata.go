@@ -13,7 +13,9 @@ import (
 	"github.com/andylaijianbo/bastionsql/v2/internal/store/crypto"
 	"github.com/andylaijianbo/bastionsql/v2/internal/store/crypto/kms"
 	"github.com/andylaijianbo/bastionsql/v2/internal/store/postgres"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/sqldialect"
 	"github.com/andylaijianbo/bastionsql/v2/internal/store/sqlite"
+	"github.com/andylaijianbo/bastionsql/v2/internal/store/sqlstore"
 )
 
 // MetadataStore exposes startup capabilities only to the composition layer.
@@ -67,10 +69,43 @@ func MetadataKeyRing(cfg config.Config) (*crypto.KeyRing, error) {
 // OpenMetadata uses the resolved dialect, including demo's explicit SQLite choice.
 func OpenMetadata(ctx context.Context, cfg config.Config, migrations fs.FS, kr *crypto.KeyRing) (MetadataStore, error) {
 	hmac := []byte(cfg.AuditHMACKey)
+	dataOnly := cfg.Role == config.RoleData
+	var dir string
 	switch strings.ToLower(cfg.StoreDialect) {
 	case "postgres", "postgresql":
-		return postgres.NewStore(ctx, postgres.Options{ConnURL: cfg.PGURL, Schema: cfg.PGSchema, MigrationsFS: migrations, KeyRing: kr, HMACKey: hmac})
+		dir = "postgres"
+		if !dataOnly {
+			return postgres.NewStore(ctx, postgres.Options{ConnURL: cfg.PGURL, Schema: cfg.PGSchema, MigrationsFS: migrations, KeyRing: kr, HMACKey: hmac})
+		}
+		st, err := postgres.NewStore(ctx, postgres.Options{ConnURL: cfg.PGURL, Schema: cfg.PGSchema, MigrationsFS: nil, KeyRing: kr, HMACKey: hmac})
+		return finishDataOnlyMetadata(st, err, ctx, migrations, dir, sqldialect.PGDialect{Schema: cfg.PGSchema})
 	default:
-		return sqlite.NewStore(ctx, cfg.StoreDSN, migrations, kr, hmac)
+		dir = "sqlite"
+		if !dataOnly {
+			return sqlite.NewStore(ctx, cfg.StoreDSN, migrations, kr, hmac)
+		}
+		st, err := sqlite.NewStore(ctx, cfg.StoreDSN, nil, kr, hmac)
+		return finishDataOnlyMetadata(st, err, ctx, migrations, dir, sqldialect.SQLiteDialect{})
 	}
+}
+
+func finishDataOnlyMetadata(st MetadataStore, openErr error, ctx context.Context, migrations fs.FS, dir string, d sqldialect.Dialect) (MetadataStore, error) {
+	if openErr != nil {
+		return nil, openErr
+	}
+	status, err := sqlstore.ReadMigrationStatus(ctx, st.DB(), migrations, dir, d)
+	if err != nil || status.MigrationsApplied == 0 {
+		_ = st.Close()
+		if err != nil {
+			return nil, fmt.Errorf("role=data requires a pre-migrated metadata schema (start a role=control or role=all replica to migrate it first): %w", err)
+		}
+		return nil, fmt.Errorf("role=data requires a pre-migrated metadata schema: no applied migrations found in schema_migrations")
+	}
+	switch s := st.(type) {
+	case *sqlite.Store:
+		s.SetMigrationStatus(status)
+	case *postgres.Store:
+		s.SetMigrationStatus(status)
+	}
+	return st, nil
 }

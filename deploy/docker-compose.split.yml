@@ -46,6 +46,9 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      # role=data never runs migrations itself; wait for the control plane to be ready.
+      control-plane:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${BASTION_DATA_PORT:-4175}:4175"
     environment:

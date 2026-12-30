@@ -149,6 +149,15 @@ helm upgrade --install bastionsql ./deploy/helm/bastionsql \
   --set env.trustProxy="true"
 ```
 
+Split-plane role responsibilities: `--role=control` and `--role=all` own schema
+migrations, first-admin bootstrap and background maintenance (webhook delivery,
+email notifications, retention pruning, auth-state and rate-limit cleanup, audit
+checkpoints). `--role=data` runs no DDL migrations and starts none of those
+workers; it refuses to start until the metadata database already contains applied
+migrations. Start control replicas first (Compose split does this via
+`depends_on: service_healthy`; Kubernetes `role=data` pods retry until migrations
+exist).
+
 Split-plane Compose deployment:
 
 ```bash

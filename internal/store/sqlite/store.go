@@ -26,6 +26,9 @@ type Store struct {
 
 func (s *Store) MigrationStatus() store.MigrationStatus { return s.migStatus }
 
+// SetMigrationStatus records the observed schema state for replicas that do not run migrations.
+func (s *Store) SetMigrationStatus(st store.MigrationStatus) { s.migStatus = st }
+
 func NewMemoryEventBus() *MemoryEventBus { return &MemoryEventBus{EventHub: sqlstore.NewEventHub()} }
 func (b *MemoryEventBus) Publish(_ context.Context, ev store.DomainEvent) error {
 	b.Dispatch(ev)

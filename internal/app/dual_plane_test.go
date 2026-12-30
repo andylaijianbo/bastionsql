@@ -3,6 +3,7 @@ package app_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -55,6 +56,25 @@ func buildSeededTestApp(t *testing.T, role string, dsn string) (*app.App, *demo.
 func seedConfiguredTestApp(t *testing.T, cfg bconfig.Config) (*app.App, *demo.SeededInfo) {
 	t.Helper()
 	ctx := context.Background()
+	if cfg.Role == bconfig.RoleData {
+		// Simulate the control replica having migrated the shared metadata DB before
+		// the data replica starts (role=data never runs DDL migrations itself). Keep
+		// the handle open so an in-memory shared-cache DB survives for app.Build.
+		keeper, err := sql.Open("sqlite", cfg.StoreDSN)
+		if err != nil {
+			t.Fatalf("open keeper sqlite conn: %v", err)
+		}
+		keeper.SetMaxOpenConns(1)
+		if err := keeper.PingContext(ctx); err != nil {
+			keeper.Close()
+			t.Fatalf("ping keeper sqlite conn: %v", err)
+		}
+		if _, err := sqlite.Migrate(ctx, keeper, testAssets().MigrationsFS); err != nil {
+			keeper.Close()
+			t.Fatalf("pre-migrate sqlite metadata for role=data test: %v", err)
+		}
+		t.Cleanup(func() { _ = keeper.Close() })
+	}
 	rt, err := app.Build(ctx, cfg, testAssets())
 	if err != nil {
 		t.Fatalf("app.Build(role=%s): %v", cfg.Role, err)

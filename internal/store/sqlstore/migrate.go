@@ -87,3 +87,48 @@ func Migrate(ctx context.Context, db *sql.DB, migrationsFS fs.FS, dir string, d 
 	}
 	return status, tx.Commit()
 }
+
+// ReadMigrationStatus inspects schema_migrations without applying DDL, for
+// role=data replicas that must verify a control replica already migrated.
+func ReadMigrationStatus(ctx context.Context, db *sql.DB, migrationsFS fs.FS, dir string, d sqldialect.Dialect) (store.MigrationStatus, error) {
+	status := store.MigrationStatus{Dialect: d.Name()}
+	if migrationsFS == nil {
+		return status, errors.New("migrations filesystem is required")
+	}
+	entries, err := fs.ReadDir(migrationsFS, dir)
+	if err != nil {
+		return status, err
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
+			files = append(files, e.Name())
+		}
+	}
+	sort.Strings(files)
+	applied := map[string]bool{}
+	rows, err := db.QueryContext(ctx, `SELECT version FROM schema_migrations`)
+	if err != nil {
+		return status, err
+	}
+	for rows.Next() {
+		var ver string
+		if err := rows.Scan(&ver); err != nil {
+			_ = rows.Close()
+			return status, err
+		}
+		applied[ver] = true
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return status, err
+	}
+	for _, f := range files {
+		ver := strings.TrimSuffix(f, ".sql")
+		status.LatestVersion = ver
+		if applied[ver] {
+			status.MigrationsApplied++
+		}
+	}
+	return status, nil
+}

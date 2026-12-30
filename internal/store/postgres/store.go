@@ -91,6 +91,9 @@ func NewStore(ctx context.Context, opts Options) (*Store, error) {
 
 func (s *Store) MigrationStatus() store.MigrationStatus { return s.migStatus }
 
+// SetMigrationStatus records the observed schema state for replicas that do not run migrations.
+func (s *Store) SetMigrationStatus(st store.MigrationStatus) { s.migStatus = st }
+
 func Migrate(ctx context.Context, pool *pgxpool.Pool, migrationsFS fs.FS) (store.MigrationStatus, error) {
 	db := stdlib.OpenDBFromPool(pool)
 	defer func() { _ = db.Close() }()

@@ -113,8 +113,10 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		return nil, fmt.Errorf("%s: %w", msg, err)
 	}
 
-	if err := bootstrapFirstAdmin(ctx, st, cfg); err != nil {
-		return closeOnErr("bootstrap admin", err)
+	if cfg.Role != config.RoleData {
+		if err := bootstrapFirstAdmin(ctx, st, cfg); err != nil {
+			return closeOnErr("bootstrap admin", err)
+		}
 	}
 
 	var pol *policy.Policy
@@ -186,14 +188,17 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		}))
 	}
 	govSvc := governance.NewService(st, pol, governance.Options{InvocationRetentionDays: cfg.InvocationRetentionDays, AllowSelfApproval: cfg.AllowSelfApproval, Analyzer: analyzer})
-	whDisp := governance.NewWebhookDispatcher(st, netGuard.NewHTTPClient(5*time.Second, 0), func(rawURL string) error {
-		host := governance.WebhookHost(rawURL)
-		if host == "" {
-			return berr.New(berr.CodeValidationFailed, "Webhook URL must use http or https scheme")
-		}
-		return netGuard.ValidateHost(host)
-	})
-	whDisp.SetBaseURL(cfg.PublicBaseURL)
+	var whDisp *governance.WebhookDispatcher
+	if cfg.Role != config.RoleData {
+		whDisp = governance.NewWebhookDispatcher(st, netGuard.NewHTTPClient(5*time.Second, 0), func(rawURL string) error {
+			host := governance.WebhookHost(rawURL)
+			if host == "" {
+				return berr.New(berr.CodeValidationFailed, "Webhook URL must use http or https scheme")
+			}
+			return netGuard.ValidateHost(host)
+		})
+		whDisp.SetBaseURL(cfg.PublicBaseURL)
+	}
 	emailCfg := governance.EmailConfig{
 		Addr: cfg.SMTPAddr, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, From: cfg.SMTPFrom,
 		To: cfg.NotifyEmails, Events: cfg.NotifyEvents, BaseURL: cfg.PublicBaseURL,
@@ -212,7 +217,9 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		ExecService: execSvc, Governance: govSvc, Metrics: &ops.Metrics{}, wasmWarmupMs: warmupDur.Milliseconds(), schemaVersion: migStatus.LatestVersion,
 		webhooks: whDisp, limiter: limiter, ledger: ledger, netGuard: netGuard,
 	}
-	a.emailNotify = governance.NewEmailNotifier(st, emailCfg)
+	if cfg.Role != config.RoleData {
+		a.emailNotify = governance.NewEmailNotifier(st, emailCfg)
+	}
 	if cfg.OTLPEndpoint != "" {
 		a.otlp = observability.NewExporter(cfg.OTLPEndpoint, observability.ExporterOptions{
 			ServiceVersion: assets.Version, Role: cfg.Role, Headers: observability.ParseHeaders(cfg.OTLPHeaders),
