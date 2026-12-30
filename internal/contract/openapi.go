@@ -66,7 +66,7 @@ var problemSchema = map[string]any{
 		"remediationHint": map[string]any{"type": "string"},
 		"traceId":         map[string]any{"type": "string"},
 		"details":         map[string]any{"type": "object"},
-		"error":           map[string]any{"type": "object", "description": "Deprecated pre-RFC 9457 envelope with the same fields."},
+		"error":           map[string]any{"type": "object", "deprecated": true, "description": "Deprecated pre-RFC 9457 envelope with the same fields."},
 	},
 }
 

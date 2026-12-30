@@ -43,6 +43,6 @@ Currently deprecated:
 
 | Item | Deprecated in | Replacement | Earliest removal |
 | --- | --- | --- | --- |
-| `{"error": {...}}` envelope inside error bodies | Unreleased | RFC 9457 top-level members (`code`, `detail`, ...) | 2.0 |
+| `{"error": {...}}` envelope inside error bodies, and the matching `BastionError.remediation` attribute in the Python SDK (a re-grouping of top-level `action`/`remediationHint`/`retryable`) | Unreleased | RFC 9457 top-level members (`code`, `detail`, `action`, `remediationHint`, `retryable`) | 2.0 |
 | `bastionsql://contracts/{env}/{apiId}` MCP resource URIs | Unreleased | `bastion://contracts/{env}/{apiId}` | 2.0 |
 | OAuth access tokens issued without an RFC 8707 `resource` | Unreleased | Request tokens with `resource` set to the `/mcp` URL | 2.0 |
