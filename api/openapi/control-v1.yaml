@@ -103,7 +103,7 @@ components:
     Problem:
       type: object
       description: RFC 9457 problem details with BastionSQL extension members.
-      required: [type, title, status, code, retryable, error]
+      required: [type, title, status, code, retryable]
       properties:
         type: { type: string, format: uri, description: 'docs/errors.md anchor of the BASTION_* code.' }
         title: { type: string, description: HTTP status text. }
@@ -118,6 +118,7 @@ components:
         details: { type: object, additionalProperties: true }
         error:
           type: object
+          deprecated: true
           description: Deprecated envelope kept for clients written before RFC 9457 support.
           properties:
             code: { type: string }
