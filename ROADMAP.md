@@ -4,17 +4,7 @@ This roadmap lists known gaps and planned work. It is a statement of direction, 
 
 ## Next
 
-**Security**
-- Run SQL Server and Oracle reads in a read-only session or transaction where the driver allows it. Today these dialects, StarRocks/Doris and ClickHouse rely on the statement check and on a read-only datasource account (see [docs/ops/deployment.md](docs/ops/deployment.md#datasource-accounts)).
-- Differential and fuzz testing of the SQL Server, Oracle and Trino analyzers against real engines. These dialects use a hand-written analyzer instead of a full parser.
-
-**Agent experience**
-- MCP prompts for common workflows (explore a catalog, draft an API from a table).
-- Progress notifications and cancellation for long-running tool calls.
-
-**Operations**
-- Benchmarks on Linux with PostgreSQL 16 and several data-plane replicas, published next to the existing SQLite numbers in [docs/benchmarks.md](docs/benchmarks.md).
-- Child spans for SQL analysis, datasource calls and MCP tool calls, and per-datasource circuit-breaker and rate-limit metrics.
+Nothing scheduled at present.
 
 ## Later
 
@@ -23,4 +13,4 @@ This roadmap lists known gaps and planned work. It is a statement of direction, 
 
 ## Recently shipped
 
-See [CHANGELOG.md](CHANGELOG.md). Highlights of the current development cycle: official MCP Go SDK transport, the `bastionsql mcp-stdio` bridge, `/llms.txt`, RFC 9457 errors, Control Plane pagination, signed release provenance with multi-arch images, and the hardened Helm chart.
+See [CHANGELOG.md](CHANGELOG.md). Highlights of the current development cycle: versioned Control Plane API `/api/v2`, official MCP Go SDK transport with prompts, progress notifications and cancellation, `/llms.txt`, RFC 9457 errors, OAuth audience binding, signing-key rotation, refresh tokens and RFC 7009 revocation, child trace spans and per-datasource circuit-breaker/rate-limit metrics, SQL Server/Oracle/Trino analyzer hardening with real-engine differential and fuzz tests, Linux PostgreSQL 16 multi-replica benchmarks, and the hardened Helm chart.

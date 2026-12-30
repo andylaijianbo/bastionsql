@@ -300,20 +300,21 @@ func llmsTxt(role string) string {
 	b.WriteString("# BastionSQL\n\n> Governed SQL-to-API and MCP gateway. Reviewed SQL capabilities are exposed as versioned HTTP APIs and MCP tools with field masking, row-level on-behalf-of isolation, write approval, idempotency and a tamper-evident audit chain. Every call needs a bearer credential; discovery returns only what that credential is granted.\n\n")
 	if data {
 		b.WriteString("## Consume governed APIs\n\n")
-		b.WriteString("- [Consumer MCP endpoint](/mcp): Streamable HTTP, stateless. Tools bastion_discover_apis, bastion_describe_api, bastion_invoke_api; add ?mode=direct for one tool per API and ?env=<environment> to pick an environment. Send Accept: application/json, text/event-stream.\n")
+		b.WriteString("- [Consumer MCP endpoint](/mcp): Streamable HTTP, stateless. Tools bastion_discover_apis, bastion_describe_api, bastion_invoke_api and prompt explore_catalog; add ?mode=direct for one tool per API and ?env=<environment> to pick an environment. Send Accept: application/json, text/event-stream. Send _meta.progressToken on tools/call to receive SSE progress notifications.\n")
 		b.WriteString("- [OpenAPI 3.1 of granted APIs](/svc/_openapi): generated per credential.\n")
 		b.WriteString("- [Catalog of granted APIs](/svc/_catalog)\n")
 		b.WriteString("- [OAuth protected resource metadata](/.well-known/oauth-protected-resource/mcp): RFC 9728; points at the authorization server for MCP clients.\n\n")
 	}
 	if control {
 		b.WriteString("## Author and govern APIs\n\n")
-		b.WriteString("- [Authoring MCP endpoint](/mcp-author): six tools to list datasources, introspect schemas, save drafts, debug, propose candidates and run acceptance. It never approves or activates; a human reviewer does.\n")
+		b.WriteString("- [Authoring MCP endpoint](/mcp-author): six tools to list datasources, introspect schemas, save drafts, debug, propose candidates and run acceptance, plus prompt draft_api_from_table. It never approves or activates; a human reviewer does.\n")
 		b.WriteString("- [OAuth authorization server metadata](/.well-known/oauth-authorization-server): RFC 8414.\n\n")
 	}
 	b.WriteString("## Reference\n\n")
 	b.WriteString("- [Error codes](https://github.com/andylaijianbo/bastionsql/blob/main/docs/errors.md): RFC 9457 problem details; branch on code, honour retryable and Retry-After.\n")
 	b.WriteString("- [MCP and on-behalf-of guide](https://github.com/andylaijianbo/bastionsql/blob/main/docs/guides/mcp-and-obo-integration.md)\n")
-	b.WriteString("- [Control Plane OpenAPI](https://github.com/andylaijianbo/bastionsql/blob/main/api/openapi/control-v1.yaml)\n")
+	b.WriteString("- [Control Plane OpenAPI](https://github.com/andylaijianbo/bastionsql/blob/main/api/openapi/control-v1.yaml) and [v2](https://github.com/andylaijianbo/bastionsql/blob/main/api/openapi/control-v2.yaml)\n")
+	b.WriteString("- [Observability](https://github.com/andylaijianbo/bastionsql/blob/main/docs/ops/observability.md): trace spans and per-datasource metrics\n")
 	b.WriteString("- [Source and docs](https://github.com/andylaijianbo/bastionsql)\n")
 	return b.String()
 }

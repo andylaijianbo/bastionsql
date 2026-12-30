@@ -54,14 +54,14 @@ BastionSQL compiles every authored capability into a canonical **CapabilityIR** 
 flowchart LR
   subgraph Control["Control Plane (--role=control | all)"]
     UI["React 19 Workbench UI (CodeMirror 6)"]
-    CTRL["HTTP /api/v1/* + /auth/* + SSE"]
-    MCPA["Authoring MCP /mcp-author (6 safe tools)"]
+    CTRL["HTTP /api/v1/*, /api/v2/* + /auth/* + SSE"]
+    MCPA["Authoring MCP /mcp-author (6 safe tools + prompts)"]
     GOV["ADR-0031 Governance + SoD + Edit Locks"]
   end
 
   subgraph Data["Data Plane (--role=data | all)"]
     HTTP["HTTP /svc/* + /svc/_openapi"]
-    MCPC["Consumer MCP /mcp (Progressive / Direct / Resources)"]
+    MCPC["Consumer MCP /mcp (Progressive / Direct / Prompts / Progress / Resources)"]
     AST["SQL AST Firewall (go-pgquery WASM + TiDB + ClickHouse Parser)"]
     GRD["Guardrails (Masking, Keyset HMAC, OBO RowScope, 3-State Write Lease)"]
   end
@@ -217,9 +217,10 @@ Observed on Windows/amd64 (`Intel Core i5-6300HQ`, 4 cores, `CGO_ENABLED=0 go te
 - **Distroless Container**: [deploy/Dockerfile](./deploy/Dockerfile) (`gcr.io/distroless/static-debian12:nonroot`, built-in `/bastionsql healthcheck`)
 - **Docker Compose**: [deploy/docker-compose.demo.yml](./deploy/docker-compose.demo.yml), [deploy/docker-compose.yml](./deploy/docker-compose.yml), [deploy/docker-compose.split.yml](./deploy/docker-compose.split.yml)
 - **Helm Chart**: [deploy/helm/bastionsql/](./deploy/helm/bastionsql/Chart.yaml)
-- **MCP & OBO Guide**: [docs/guides/mcp-and-obo-integration.md](./docs/guides/mcp-and-obo-integration.md)
+- **MCP & OBO Guide**: [docs/guides/mcp-and-obo-integration.md](./docs/guides/mcp-and-obo-integration.md) (tools, prompts, progress notifications, cancellation, stdio bridge, OAuth)
+- **Observability**: [docs/ops/observability.md](./docs/ops/observability.md) (child trace spans and per-datasource circuit-breaker/rate-limit metrics)
 - **Error Code Reference (RFC 9457)**: [docs/errors.md](./docs/errors.md)
-- **Migrating to 2.0**: [docs/guides/migrating-to-2.0.md](./docs/guides/migrating-to-2.0.md) (error format, SDKs, MCP resource URIs, OAuth audience & signing key, `role=data` startup, strict keyset pagination)
+- **Migrating to 2.0**: [docs/guides/migrating-to-2.0.md](./docs/guides/migrating-to-2.0.md) (error format, SDKs, MCP resource URIs, OAuth audience & signing key, `role=data` startup, strict keyset pagination, `/api/v2`, read-only guards and row limits)
 - **Control Plane API v2**: [docs/guides/control-api-v2.md](./docs/guides/control-api-v2.md) (`/api/v2`: consistent route naming, `201 Created` for creates; `/api/v1` remains fully supported; OpenAPI: [api/openapi/control-v2.yaml](./api/openapi/control-v2.yaml))
 - **Agent index**: [llms.txt](./llms.txt); a running instance also serves `/llms.txt` for its own endpoints
 - **Governance, versioning & roadmap**: [GOVERNANCE.md](./GOVERNANCE.md), [MAINTAINERS.md](./MAINTAINERS.md), [ROADMAP.md](./ROADMAP.md)

@@ -5,18 +5,19 @@
 ## Start
 
 - [README](https://github.com/andylaijianbo/bastionsql/blob/main/README.md): install, demo, publish a first API
-- [MCP and on-behalf-of guide](https://github.com/andylaijianbo/bastionsql/blob/main/docs/guides/mcp-and-obo-integration.md): /mcp and /mcp-author, tool contracts, stdio bridge, OAuth
+- [MCP and on-behalf-of guide](https://github.com/andylaijianbo/bastionsql/blob/main/docs/guides/mcp-and-obo-integration.md): /mcp and /mcp-author, tool and prompt contracts, progress and cancellation, stdio bridge, OAuth
 - [Error codes](https://github.com/andylaijianbo/bastionsql/blob/main/docs/errors.md): RFC 9457 problem details and every BASTION_* code
 
 ## API contracts
 
-- [Control Plane OpenAPI 3.1](https://github.com/andylaijianbo/bastionsql/blob/main/api/openapi/control-v1.yaml)
+- [Control Plane OpenAPI 3.1 v1](https://github.com/andylaijianbo/bastionsql/blob/main/api/openapi/control-v1.yaml) and [v2](https://github.com/andylaijianbo/bastionsql/blob/main/api/openapi/control-v2.yaml)
 - [Enterprise integration guide](https://github.com/andylaijianbo/bastionsql/blob/main/docs/guides/enterprise-integration.md): OIDC, MCP OAuth 2.1, query filters, KMS, quotas, SDKs
 - [Architecture](https://github.com/andylaijianbo/bastionsql/blob/main/docs/architecture.md)
 
 ## Operate
 
 - [Deployment](https://github.com/andylaijianbo/bastionsql/blob/main/docs/ops/deployment.md): environment variables, split planes, datasource accounts
+- [Observability](https://github.com/andylaijianbo/bastionsql/blob/main/docs/ops/observability.md): child trace spans, per-datasource circuit-breaker and rate-limit metrics
 - [Helm chart](https://github.com/andylaijianbo/bastionsql/blob/main/deploy/helm/bastionsql/README.md)
 - [Security policy](https://github.com/andylaijianbo/bastionsql/blob/main/SECURITY.md)
 

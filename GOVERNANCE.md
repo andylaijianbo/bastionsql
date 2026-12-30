@@ -21,7 +21,7 @@ BastionSQL follows [Semantic Versioning](https://semver.org/). The public interf
 | --- | --- |
 | Data Plane HTTP (`/svc/*`, `/svc/_openapi`, `/svc/_catalog`) | Existing paths, parameters and response fields keep working. |
 | Control Plane HTTP (`/api/v1/*`, `/auth/*`, `/oauth/*`, `/scim/v2/*`) as documented in [`api/openapi/control-v1.yaml`](api/openapi/control-v1.yaml) | Documented operations keep working. Undocumented routes are internal. |
-| MCP tools and resources on `/mcp` and `/mcp-author` | Tool names, required arguments and result fields keep working. New optional arguments and fields may be added. |
+| MCP tools, prompts and resources on `/mcp` and `/mcp-author` | Tool and prompt names, required arguments and result fields keep working. New optional arguments and fields may be added. |
 | Error codes (`BASTION_*`, see [docs/errors.md](docs/errors.md)) | Codes are not renamed or reused for a different meaning. |
 | API definition format (YAML/JSON contracts, `params[]`, `fields[]`) | Definitions that validate keep validating and compile to the same behavior. |
 | CLI commands and flags | Existing commands and flags keep working. Output marked as human-readable may change; `-o json` output follows the HTTP promise. |

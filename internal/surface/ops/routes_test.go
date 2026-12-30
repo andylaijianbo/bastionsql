@@ -91,9 +91,9 @@ func TestLLMsTxtListsOnlyThisRolesEntryPoints(t *testing.T) {
 		role       string
 		want, deny []string
 	}{
-		{"all", []string{"(/mcp)", "(/svc/_openapi)", "(/mcp-author)"}, nil},
-		{"data", []string{"(/mcp)", "(/svc/_openapi)"}, []string{"/mcp-author"}},
-		{"control", []string{"(/mcp-author)"}, []string{"(/mcp)", "/svc/_openapi"}},
+		{"all", []string{"(/mcp)", "(/svc/_openapi)", "(/mcp-author)", "explore_catalog", "draft_api_from_table"}, nil},
+		{"data", []string{"(/mcp)", "(/svc/_openapi)", "explore_catalog"}, []string{"/mcp-author", "draft_api_from_table"}},
+		{"control", []string{"(/mcp-author)", "draft_api_from_table"}, []string{"(/mcp)", "/svc/_openapi", "explore_catalog"}},
 	} {
 		r := chi.NewRouter()
 		ops.Mount(r, ops.ReadinessInfo{Role: tc.role})
