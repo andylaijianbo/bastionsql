@@ -337,22 +337,23 @@ try {
   await page.getByRole("heading", { name: "Fields granted to " + financeApp }).waitFor();
   await page.getByRole("button", { name: "Try in sandbox" }).press("Enter");
   await page.locator("#sandbox-credential").fill(financeCredential);
+  // Filter to the two shipped orders so the page is untruncated; a truncated page
+  // ordered by denied "id" is asserted below via API (outside browser console).
+  await page.getByText("Edit as JSON", { exact: true }).click();
+  await page.getByLabel("Request parameters (JSON object)").fill('{"status":"shipped"}');
   const [orderResponse] = await Promise.all([
     page.waitForResponse(res => res.request().method() === "GET" && new URL(res.url()).pathname === "/svc/commerce/orders"),
     page.getByRole("button", { name: "Run over HTTP", exact: true }).press("Enter"),
   ]);
   const order = await orderResponse.json();
-  assert(orderResponse.status() === 400 && order.code === "BASTION_VALIDATION_FAILED",
+  assert(orderResponse.ok() && order.meta.consumerId === financeApp && !order.meta.truncated && order.data.length === 2 &&
+    order.data.every(row => Object.keys(row).sort().join(",") === "order_no,status"), "The viewer must receive only the two fields granted to this application");
+  await page.getByText("Trace · " + order.meta.traceId, { exact: true }).waitFor();
+
+  const defaultPage = await page.request.get(baseURL + "/svc/commerce/orders?env=dev", { headers: { Authorization: `Bearer ${financeCredential}` } });
+  const defaultPageBody = await defaultPage.json();
+  assert(defaultPage.status() === 400 && defaultPageBody.code === "BASTION_VALIDATION_FAILED",
     "A truncated page ordered by a column outside the binding's allowedFields must fail explicitly rather than return an empty cursor");
-  await page.getByText("Trace · " + order.traceId, { exact: true }).waitFor();
-  const pageUrl = new URL("/svc/commerce/orders", baseURL);
-  pageUrl.searchParams.set("env", "dev");
-  pageUrl.searchParams.set("pageSize", "50");
-  const unpaged = await page.request.get(pageUrl.toString(), { headers: { Authorization: `Bearer ${financeCredential}` } });
-  const unpagedBody = await unpaged.json();
-  assert(unpaged.ok() && unpagedBody.meta.consumerId === financeApp && !unpagedBody.meta.truncated &&
-    unpagedBody.data.length > 0 && unpagedBody.data.every(row => Object.keys(row).sort().join(",") === "order_no,status"),
-    "An untruncated page must return only the two fields granted to this application");
 
   // Grant one masked field in dev and exercise the saved scope through both data-plane entry points.
   await signOut(page);
