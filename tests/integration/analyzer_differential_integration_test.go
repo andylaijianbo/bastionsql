@@ -163,7 +163,8 @@ func runDiffRandom(t *testing.T, ctx context.Context, analyzer *sqlast.Analyzer,
 }
 
 // diffEngineSQL turns Bastion's :name placeholders into text the engine can
-// validate without bind values, and strips one trailing semicolon as the
+// validate without bind values (no bind arguments are sent, so SQL Server
+// batches stay parse-only), and strips one trailing semicolon as the
 // registry does. Placeholders inside literals, identifiers and comments are
 // left alone.
 func diffEngineSQL(t *testing.T, q, dialect string) string {
@@ -214,12 +215,11 @@ func diffEngineSQL(t *testing.T, q, dialect string) string {
 			for end < n && isWord(q[end]) {
 				end++
 			}
-			switch dialect {
-			case "sqlserver":
-				b.WriteString("@" + q[i+1:end])
-			case "oracle":
+			// Oracle validates bind syntax without values; SQL Server resolves
+			// @variables even under PARSEONLY and Trino needs parameter values.
+			if dialect == "oracle" {
 				b.WriteString(q[i:end])
-			default:
+			} else {
 				b.WriteString("NULL")
 			}
 			i = end
