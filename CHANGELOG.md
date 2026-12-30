@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Performance: `/mcp` and `/mcp-author` serve every request from MCP
+  servers built once at startup instead of building one per request, so a
+  tool call no longer re-validates every tool schema or lists the caller's
+  catalog before running. Caller-specific lists (direct-mode `tools/list`,
+  `resources/list`) are computed per request with the same order, page size
+  and cursors. API discovery looks up only the consumer's own bindings
+  instead of scanning the whole catalog, and stops writing a negative cache
+  entry per unbound route. Unmasked responses skip the per-row copy.
+- MCP tool arguments keep integers beyond 2^53 exact instead of rounding
+  them through float64.
 - `bastionsql mcp-stdio` bridges MCP clients that only launch local stdio
   servers to a remote `/mcp` (or `/mcp-author` with `--author`), including
   OAuth and delegated-user tokens.

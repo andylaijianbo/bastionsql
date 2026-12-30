@@ -32,6 +32,27 @@ func ValidateRequestedFields(eff contract.EffectiveContract, requestedFields []s
 	return selected, err
 }
 
+// FieldSelection is a requested-field list validated against one effective
+// contract, so a request resolves it once and applies it to the rows later.
+type FieldSelection struct {
+	requested bool
+	selected  []string
+	plans     []fieldPlan
+}
+
+// SelectFields validates requestedFields like ValidateRequestedFields and
+// keeps the resolved projection for ApplyFieldSelection with the same eff.
+func SelectFields(eff contract.EffectiveContract, requestedFields []string) (FieldSelection, error) {
+	if len(requestedFields) == 0 {
+		return FieldSelection{}, nil
+	}
+	selected, plans, err := resolveRequestedFields(eff, requestedFields, true)
+	if err != nil {
+		return FieldSelection{}, err
+	}
+	return FieldSelection{requested: true, selected: selected, plans: plans}, nil
+}
+
 func resolveRequestedFields(eff contract.EffectiveContract, requestedFields []string, withPlans bool) ([]string, []fieldPlan, error) {
 	if len(requestedFields) == 0 {
 		return nil, nil, nil
@@ -118,12 +139,25 @@ func resolveRequestedFields(eff contract.EffectiveContract, requestedFields []st
 }
 
 func ApplyFieldGuardrails(rows []map[string]any, eff contract.EffectiveContract, requestedFields []string) (outRows []map[string]any, returnedFields []string, omittedFields []string, err error) {
+	sel, err := SelectFields(eff, requestedFields)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return ApplyFieldSelection(rows, eff, sel)
+}
+
+// ApplyFieldSelection is ApplyFieldGuardrails with the requested fields
+// already resolved by SelectFields against eff. When the projection would
+// copy every row unchanged (all effective fields unmasked and each row holding
+// exactly those columns) the input rows are returned as they are; callers
+// treat result rows as read-only.
+func ApplyFieldSelection(rows []map[string]any, eff contract.EffectiveContract, sel FieldSelection) (outRows []map[string]any, returnedFields []string, omittedFields []string, err error) {
 	if len(eff.DeniedFields) > 0 {
 		omittedFields = append([]string(nil), eff.DeniedFields...)
 	}
 	var plans []fieldPlan
 	var selectedOrder []string
-	if len(requestedFields) == 0 {
+	if !sel.requested {
 		if len(eff.EffectiveFields) == 0 {
 			if eff.ExplicitFields {
 				outRows = make([]map[string]any, len(rows))
@@ -158,14 +192,19 @@ func ApplyFieldGuardrails(rows []map[string]any, eff contract.EffectiveContract,
 			}
 			return outRows, returnedFields, omittedFields, nil
 		}
+		if rowsMatchUnmaskedFields(rows, eff.EffectiveFields) {
+			selectedOrder = make([]string, len(eff.EffectiveFields))
+			for i, f := range eff.EffectiveFields {
+				selectedOrder[i] = f.Name
+			}
+			return rows, selectedOrder, omittedFields, nil
+		}
 		plans, selectedOrder = make([]fieldPlan, len(eff.EffectiveFields)), make([]string, len(eff.EffectiveFields))
 		for i, f := range eff.EffectiveFields {
 			plans[i], selectedOrder[i] = fieldPlan{name: f.Name, mask: resolveMaskKind(f)}, f.Name
 		}
 	} else {
-		if selectedOrder, plans, err = resolveRequestedFields(eff, requestedFields, true); err != nil {
-			return nil, nil, nil, err
-		}
+		selectedOrder, plans = sel.selected, sel.plans
 	}
 	outRows = make([]map[string]any, len(rows))
 	for i, row := range rows {
@@ -178,6 +217,28 @@ func ApplyFieldGuardrails(rows []map[string]any, eff contract.EffectiveContract,
 		outRows[i] = projected
 	}
 	return outRows, selectedOrder, omittedFields, nil
+}
+
+// rowsMatchUnmaskedFields reports whether projecting rows onto fields would
+// reproduce every row unchanged: no field is masked and each row has exactly
+// the fields' columns.
+func rowsMatchUnmaskedFields(rows []map[string]any, fields []contract.FieldDef) bool {
+	for _, f := range fields {
+		if resolveMaskKind(f) != maskNone {
+			return false
+		}
+	}
+	for _, row := range rows {
+		if len(row) != len(fields) {
+			return false
+		}
+		for _, f := range fields {
+			if _, ok := row[f.Name]; !ok {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func resolveMaskKind(f contract.FieldDef) maskKind {

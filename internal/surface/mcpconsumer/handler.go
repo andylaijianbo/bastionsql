@@ -1,7 +1,10 @@
 package mcpconsumer
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/gob"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -19,6 +22,7 @@ import (
 	"github.com/andylaijianbo/bastionsql/internal/surface/httpx"
 	"github.com/andylaijianbo/bastionsql/internal/surface/mcptransport"
 	"github.com/go-chi/chi/v5"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -29,6 +33,9 @@ type Handler struct {
 	publicURL  string
 	// trustedOrigins are browser origins allowed to call /mcp cross-origin.
 	trustedOrigins []string
+	// progressive and direct are shared by every /mcp request of that mode;
+	// see serverFor.
+	progressive, direct *mcp.Server
 }
 
 // SetTrustedOrigins sets the browser origins (BASTION_CORS_ORIGINS) that may
@@ -55,6 +62,7 @@ func (h *Handler) SetVersion(v string) { h.version = v }
 // HTTP status, JSON-RPC error body and OAuth WWW-Authenticate challenge; the
 // authenticated request is then handled by the official MCP SDK.
 func (h *Handler) Mount(r chi.Router) {
+	h.progressive, h.direct = h.newServer(false), h.newServer(true)
 	sdk := mcptransport.NewHTTPHandler(h.serverFor, h.trustedOrigins)
 	r.Handle("/mcp", h.authenticate(sdk))
 }
@@ -96,72 +104,206 @@ const serverInstructions = "BastionSQL exposes governed SQL APIs. In progressive
 	"and may return BASTION_WRITE_APPROVAL_REQUIRED until a reviewer issues an approvalTicketId. Errors carry a code, " +
 	"retryable flag and remediation hint in structuredContent.error."
 
-// serverFor builds the MCP server for one authenticated request. Tools and
-// resources depend on the caller's grants, so the server is per request; with
-// the stateless transport this costs one catalog lookup per call.
+// serverFor returns the shared server of the caller's mode. Both servers
+// are built once by Mount; nothing caller-specific is registered on them.
+// The SDK derives every handler context of a stateless request from
+// r.Context(), so the caller, scopes, client IP and trace values set by
+// authenticate are read from the handler's ctx and never cross requests.
+// What differs per caller (direct-mode tools, resources/list) is computed
+// per request by listMiddleware.
 func (h *Handler) serverFor(r *http.Request) *mcp.Server {
-	reqCtx := r.Context()
-	c, _ := reqCtx.Value(callerCtxKey{}).(*caller)
+	c := callerFromContext(r.Context())
 	if c == nil {
 		return nil
 	}
+	if c.mode == "direct" {
+		return h.direct
+	}
+	return h.progressive
+}
+
+func callerFromContext(ctx context.Context) *caller {
+	c, _ := ctx.Value(callerCtxKey{}).(*caller)
+	return c
+}
+
+func (h *Handler) newServer(direct bool) *mcp.Server {
 	srv := mcptransport.NewServer("bastionsql-consumer-mcp", h.version, serverInstructions, true)
-	tools, err := h.listTools(reqCtx, c.consumer.ID, c.env, c.mode)
-	if err != nil {
-		// tools/list must fail visibly rather than return an empty list.
-		srv.AddReceivingMiddleware(failMethodsMiddleware(reqCtx, "tools/", err))
+	if !direct {
+		for _, t := range progressiveTools {
+			srv.AddTool(t, h.toolHandler(t.Name))
+		}
 	}
-	for _, t := range tools {
-		name := t.Name
-		srv.AddTool(t, mcptransport.ToolHandler(reqCtx, true, func(ctx context.Context, args map[string]any) map[string]any {
-			return h.callTool(ctx, c.consumer, c.env, c.delegatedToken, c.sessionID, name, args)
-		}))
+	read := func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		uri := req.Params.URI
+		c := callerFromContext(ctx)
+		if c == nil {
+			return nil, mcptransport.ProtocolError(ctx, "resources/read", errNoCaller())
+		}
+		content, err := h.readResource(ctx, c.consumer.ID, c.env, uri)
+		if err != nil {
+			return nil, mcptransport.ProtocolError(ctx, "resources/read", err)
+		}
+		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: "application/json", Text: content}}}, nil
 	}
-	h.addResources(reqCtx, srv, c)
+	srv.AddResource(catalogSummaryResource, read)
+	srv.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: contractURIPrefix + "{env}/{apiId}", Name: "api-contract", Title: "API contract",
+		Description: "Parameter contract, effective response fields and limits of one authorized API.", MIMEType: "application/json"}, read)
+	// Accept the pre-1.0 URI scheme so existing clients keep resolving.
+	srv.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: legacyContractURIPrefix + "{env}/{apiId}", Name: "api-contract-legacy", Title: "API contract (legacy URI)",
+		Description: "Deprecated alias of " + contractURIPrefix + "{env}/{apiId}.", MIMEType: "application/json"}, read)
+	srv.AddReceivingMiddleware(h.listMiddleware(direct))
 	return srv
 }
 
-// failMethodsMiddleware turns a catalog failure into a protocol error on
-// every method under prefix ("tools/" or "resources/") instead of answering
-// with an empty, misleading list.
-func failMethodsMiddleware(reqCtx context.Context, prefix string, cause error) mcp.Middleware {
+// toolHandler runs one tool for the caller carried by ctx.
+func (h *Handler) toolHandler(name string) mcp.ToolHandler {
+	return mcptransport.SharedToolHandler(true, func(ctx context.Context, args map[string]any) map[string]any {
+		c := callerFromContext(ctx)
+		if c == nil {
+			return mcptransport.ToolError(ctx, errNoCaller(), true)
+		}
+		return h.callTool(ctx, c.consumer, c.env, c.delegatedToken, c.sessionID, name, args)
+	})
+}
+
+func errNoCaller() error {
+	return berr.New(berr.CodeUnauthenticated, "Missing authenticated MCP caller")
+}
+
+// listMiddleware answers the caller-specific methods of a shared server:
+// resources/list lists the caller's authorized contracts and, in direct mode,
+// tools/list and tools/call resolve against the caller's authorized APIs. The
+// results match what a per-caller server with those features registered
+// would return: items sorted by URI or name, pages of listPageSize with the
+// SDK's cursor encoding, and "unknown tool" for a tool the caller cannot see.
+// A catalog failure is a protocol error rather than an empty list.
+func (h *Handler) listMiddleware(direct bool) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			if strings.HasPrefix(method, prefix) {
-				return nil, mcptransport.ProtocolError(reqCtx, method, cause)
+			switch {
+			case method == "resources/list":
+				return h.listResourcesPage(ctx, req)
+			case direct && method == "tools/list":
+				return h.listDirectToolsPage(ctx, req)
+			case direct && method == "tools/call":
+				return h.callDirectTool(ctx, req)
 			}
 			return next(ctx, method, req)
 		}
 	}
 }
 
-func (h *Handler) addResources(reqCtx context.Context, srv *mcp.Server, c *caller) {
-	read := func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-		uri := req.Params.URI
-		content, err := h.readResource(mcptransport.WithRequestValues(ctx, reqCtx), c.consumer.ID, c.env, uri)
-		if err != nil {
-			return nil, mcptransport.ProtocolError(reqCtx, "resources/read", err)
-		}
-		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: "application/json", Text: content}}}, nil
+func (h *Handler) listResourcesPage(ctx context.Context, req mcp.Request) (mcp.Result, error) {
+	c := callerFromContext(ctx)
+	if c == nil {
+		return nil, mcptransport.ProtocolError(ctx, "resources/list", errNoCaller())
 	}
-	srv.AddResource(&mcp.Resource{URI: catalogSummaryURI, Name: "catalog-summary", Title: "Consumer API Catalog Summary",
-		Description: "Authorized APIs, parameters, and effective fields for this consumer.", MIMEType: "application/json"}, read)
-	srv.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: contractURIPrefix + "{env}/{apiId}", Name: "api-contract", Title: "API contract",
-		Description: "Parameter contract, effective response fields and limits of one authorized API.", MIMEType: "application/json"}, read)
-	// Accept the pre-1.0 URI scheme so existing clients keep resolving.
-	srv.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: legacyContractURIPrefix + "{env}/{apiId}", Name: "api-contract-legacy", Title: "API contract (legacy URI)",
-		Description: "Deprecated alias of " + contractURIPrefix + "{env}/{apiId}.", MIMEType: "application/json"}, read)
-	resources, err := h.listResources(reqCtx, c.consumer.ID, c.env)
+	resources, err := h.listResources(ctx, c.consumer.ID, c.env)
 	if err != nil {
-		srv.AddReceivingMiddleware(failMethodsMiddleware(reqCtx, "resources/", err))
-		return
+		return nil, mcptransport.ProtocolError(ctx, "resources/list", err)
 	}
-	for _, res := range resources {
-		if res.URI != catalogSummaryURI {
-			srv.AddResource(res, read)
+	var cursor string
+	if p, ok := req.GetParams().(*mcp.ListResourcesParams); ok && p != nil {
+		cursor = p.Cursor
+	}
+	page, next, err := paginate(resources, func(r *mcp.Resource) string { return r.URI }, cursor)
+	if err != nil {
+		return nil, err
+	}
+	return &mcp.ListResourcesResult{Cacheable: mcp.Cacheable{CacheScope: "private"}, NextCursor: next, Resources: page}, nil
+}
+
+func (h *Handler) listDirectToolsPage(ctx context.Context, req mcp.Request) (mcp.Result, error) {
+	c := callerFromContext(ctx)
+	if c == nil {
+		return nil, mcptransport.ProtocolError(ctx, "tools/list", errNoCaller())
+	}
+	tools, err := h.listDirectTools(ctx, c.consumer.ID, c.env)
+	if err != nil {
+		return nil, mcptransport.ProtocolError(ctx, "tools/list", err)
+	}
+	var cursor string
+	if p, ok := req.GetParams().(*mcp.ListToolsParams); ok && p != nil {
+		cursor = p.Cursor
+	}
+	page, next, err := paginate(tools, func(t *mcp.Tool) string { return t.Name }, cursor)
+	if err != nil {
+		return nil, err
+	}
+	return &mcp.ListToolsResult{Cacheable: mcp.Cacheable{CacheScope: "private"}, NextCursor: next, Tools: page}, nil
+}
+
+// callDirectTool runs a direct-mode tool after checking that it is one of
+// the caller's listed tools: an API in the caller's environment, named by its
+// tool name, with an active binding and a token scope that permits it.
+func (h *Handler) callDirectTool(ctx context.Context, req mcp.Request) (mcp.Result, error) {
+	c := callerFromContext(ctx)
+	ctr, _ := req.(*mcp.CallToolRequest)
+	if c == nil || ctr == nil || ctr.Params == nil {
+		return nil, mcptransport.ProtocolError(ctx, "tools/call", errNoCaller())
+	}
+	name := ctr.Params.Name
+	rt, err := h.execSvc.Catalog().GetByToolNameEnv(ctx, name, c.env)
+	if err != nil {
+		return nil, mcptransport.ProtocolError(ctx, "tools/call", err)
+	}
+	visible := false
+	if rt != nil && rt.IR != nil && rt.IR.ToolName == name {
+		if eff, ok := h.execSvc.Catalog().VisibleContract(ctx, c.consumer.ID, rt); ok {
+			visible = engine.NewScopeMatcher(consumerScopesFromContext(ctx)).Allows(eff.IR.APIID, eff.Environment, eff.IR.SideEffect)
 		}
 	}
+	if !visible {
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("unknown tool %q", name)}
+	}
+	return h.toolHandler(name)(ctx, ctr)
 }
+
+// listPageSize matches the PageSize of mcptransport.NewServer.
+const listPageSize = 100
+
+// pageToken and the gob+base64 cursor encoding mirror the SDK's own list
+// pagination, so a cursor from either decodes to the same position.
+type pageToken struct {
+	LastUID string
+}
+
+// paginate returns the page of items after cursor. items is sorted by uid
+// and deduplicated here (a later item wins, as when registering features).
+func paginate[T any](items []T, uid func(T) string, cursor string) ([]T, string, error) {
+	sorted := make([]T, 0, len(items))
+	seen := make(map[string]int, len(items))
+	for _, it := range items {
+		if i, dup := seen[uid(it)]; dup {
+			sorted[i] = it
+			continue
+		}
+		seen[uid(it)] = len(sorted)
+		sorted = append(sorted, it)
+	}
+	sort.SliceStable(sorted, func(i, j int) bool { return uid(sorted[i]) < uid(sorted[j]) })
+	if cursor != "" {
+		raw, err := base64.URLEncoding.DecodeString(cursor)
+		var tok pageToken
+		if err != nil || gob.NewDecoder(bytes.NewReader(raw)).Decode(&tok) != nil {
+			return nil, "", &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "invalid params"}
+		}
+		sorted = sorted[sort.Search(len(sorted), func(i int) bool { return uid(sorted[i]) > tok.LastUID }):]
+	}
+	if len(sorted) <= listPageSize {
+		return sorted, "", nil
+	}
+	page := sorted[:listPageSize:listPageSize]
+	var buf bytes.Buffer
+	if err := gob.NewEncoder(&buf).Encode(pageToken{LastUID: uid(page[len(page)-1])}); err != nil {
+		return nil, "", fmt.Errorf("failed to encode page token: %w", err)
+	}
+	return page, base64.URLEncoding.EncodeToString(buf.Bytes()), nil
+}
+
+var catalogSummaryResource = &mcp.Resource{URI: catalogSummaryURI, Name: "catalog-summary", Title: "Consumer API Catalog Summary",
+	Description: "Authorized APIs, parameters, and effective fields for this consumer.", MIMEType: "application/json"}
 
 const (
 	catalogSummaryURI       = "bastion://catalog/summary"
@@ -241,23 +383,23 @@ func toConsumerContractDTO(c contract.EffectiveContract) consumerContractDTO {
 	}
 }
 
-func (h *Handler) listTools(ctx context.Context, consumerID, env, mode string) ([]*mcp.Tool, error) {
-	if mode == "direct" {
-		contracts, err := h.execSvc.Catalog().VisibleContracts(ctx, consumerID, env)
-		if err != nil {
-			return nil, err
-		}
-		contracts = filterContractsByScopes(contracts, consumerScopesFromContext(ctx))
-		out := make([]*mcp.Tool, len(contracts))
-		for i, c := range contracts {
-			out[i] = projectDirectTool(c)
-		}
-		return out, nil
+// listDirectTools projects the caller's authorized APIs to direct-mode tools.
+func (h *Handler) listDirectTools(ctx context.Context, consumerID, env string) ([]*mcp.Tool, error) {
+	contracts, err := h.execSvc.Catalog().VisibleContracts(ctx, consumerID, env)
+	if err != nil {
+		return nil, err
 	}
-	return progressiveTools(), nil
+	contracts = filterContractsByScopes(contracts, consumerScopesFromContext(ctx))
+	out := make([]*mcp.Tool, len(contracts))
+	for i, c := range contracts {
+		out[i] = projectDirectTool(c)
+	}
+	return out, nil
 }
 
-func progressiveTools() []*mcp.Tool {
+// progressiveTools are the same for every caller; they are built once and
+// must not be mutated.
+var progressiveTools = func() []*mcp.Tool {
 	str := map[string]any{"type": "string"}
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: mcptransport.BoolPtr(false)}
 	return []*mcp.Tool{
@@ -310,7 +452,7 @@ func progressiveTools() []*mcp.Tool {
 			Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: mcptransport.BoolPtr(true), IdempotentHint: false, OpenWorldHint: mcptransport.BoolPtr(false)},
 		},
 	}
-}
+}()
 
 // invokeOutputSchema describes ConsumeResponse. When fields are known the row
 // object lists them.
@@ -421,7 +563,8 @@ func (h *Handler) listResources(ctx context.Context, consumerID, env string) ([]
 		return nil, err
 	}
 	contracts = filterContractsByScopes(contracts, consumerScopesFromContext(ctx))
-	out := []*mcp.Resource{{URI: catalogSummaryURI, Name: "catalog-summary", Description: "Authorized APIs, parameters, and effective fields for this consumer.", MIMEType: "application/json"}}
+	out := make([]*mcp.Resource, 0, len(contracts)+1)
+	out = append(out, catalogSummaryResource)
 	for _, c := range contracts {
 		out = append(out, &mcp.Resource{URI: contractURIPrefix + c.Environment + "/" + c.IR.APIID, Name: c.IR.APIID, Title: c.IR.Name, Description: c.IR.Desc, MIMEType: "application/json"})
 	}
@@ -482,9 +625,10 @@ func filterContractsByScopes(contracts []contract.EffectiveContract, scopes []st
 	if len(scopes) == 0 {
 		return contracts
 	}
-	out := contracts[:0]
+	m := engine.NewScopeMatcher(scopes)
+	out := make([]contract.EffectiveContract, 0, len(contracts))
 	for _, c := range contracts {
-		if engine.ScopeAllows(scopes, c.IR.APIID, c.Environment, c.IR.SideEffect) {
+		if m.Allows(c.IR.APIID, c.Environment, c.IR.SideEffect) {
 			out = append(out, c)
 		}
 	}

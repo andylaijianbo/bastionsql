@@ -279,7 +279,8 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeError, errCodeOr(err, berr.CodeValidationFailed), started, 0, nil, paramHash, traceID, req.AgentSessionID, 0)
 		return ConsumeResponse{}, err
 	}
-	if _, err := guardrails.ValidateRequestedFields(eff, req.RequestedFields); err != nil {
+	fieldSel, err := guardrails.SelectFields(eff, req.RequestedFields)
+	if err != nil {
 		s.recordInvocation(consumer.ID, binding.ID, req.APIID, rel.ReleaseNo, env, channel, store.OutcomeDenied, errCodeOr(err, berr.CodeForbidden), started, 0, nil, paramHash, traceID, req.AgentSessionID, 0)
 		return ConsumeResponse{}, err
 	}
@@ -344,7 +345,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		if err != nil {
 			return ConsumeResponse{}, err
 		}
-		return s.finalizeResponse(outcome, eff, req.RequestedFields, req.MaxResponseBytes, ir.Pagination, rel, req.APIID, env, traceID, true)
+		return s.finalizeSelected(outcome, eff, fieldSel, req.MaxResponseBytes, ir.Pagination, rel, req.APIID, env, traceID, true)
 	}
 
 	var resp ConsumeResponse
@@ -467,7 +468,8 @@ func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (
 		return ConsumeResponse{}, err
 	}
 	eff := contract.ProjectEffectiveFields(ir, env, nil, 0)
-	if _, err := guardrails.ValidateRequestedFields(eff, req.RequestedFields); err != nil {
+	fieldSel, err := guardrails.SelectFields(eff, req.RequestedFields)
+	if err != nil {
 		return ConsumeResponse{}, err
 	}
 	dialectHint, dsEnvHint, hasHint := s.catalog.GetDialectHint(ctx, ir.DataSource)
@@ -504,11 +506,21 @@ func (s *ExecutionService) ExecuteDebug(ctx context.Context, req DebugRequest) (
 	if err != nil {
 		return ConsumeResponse{}, err
 	}
-	return s.finalizeResponse(outcome, eff, req.RequestedFields, 0, nil, &store.ReleaseRecord{ReleaseNo: releaseNo}, req.APIID, env, traceID, ir.Kind == contract.KindWorkflow)
+	return s.finalizeSelected(outcome, eff, fieldSel, 0, nil, &store.ReleaseRecord{ReleaseNo: releaseNo}, req.APIID, env, traceID, ir.Kind == contract.KindWorkflow)
 }
 
 func (s *ExecutionService) finalizeResponse(outcome executor.ExecutionOutcome, eff contract.EffectiveContract, requestedFields []string, maxBytes int, pg *contract.PaginationConfig, rel *store.ReleaseRecord, apiID, env, traceID string, includeMeta bool) (ConsumeResponse, error) {
-	maskedRows, returnedFields, omittedFields, err := guardrails.ApplyFieldGuardrails(outcome.Rows, eff, requestedFields)
+	sel, err := guardrails.SelectFields(eff, requestedFields)
+	if err != nil {
+		return ConsumeResponse{}, err
+	}
+	return s.finalizeSelected(outcome, eff, sel, maxBytes, pg, rel, apiID, env, traceID, includeMeta)
+}
+
+// finalizeSelected is finalizeResponse with the requested fields already
+// resolved by guardrails.SelectFields, so a request resolves them once.
+func (s *ExecutionService) finalizeSelected(outcome executor.ExecutionOutcome, eff contract.EffectiveContract, sel guardrails.FieldSelection, maxBytes int, pg *contract.PaginationConfig, rel *store.ReleaseRecord, apiID, env, traceID string, includeMeta bool) (ConsumeResponse, error) {
+	maskedRows, returnedFields, omittedFields, err := guardrails.ApplyFieldSelection(outcome.Rows, eff, sel)
 	if err != nil {
 		return ConsumeResponse{}, err
 	}
