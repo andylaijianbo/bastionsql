@@ -18,7 +18,7 @@ import TopBar from "./components/app/TopBar";
 import ViewErrorBoundary from "./components/app/ViewErrorBoundary";
 import { useNavGroups } from "./components/app/navigation";
 import { ShellContext, type ShellContextValue } from "./components/app/shell";
-import { routeFromLocation, routePath, type TabId, type WorkbenchRoute, type WorkbenchSearch } from "./components/app/route";
+import { routeFromLocation, routePath, shouldSkipNavigation, type TabId, type WorkbenchRoute, type WorkbenchSearch } from "./components/app/route";
 import LoginView from "./components/LoginView";
 import { consumerReadPermissions, PermissionProvider, usePermissions } from "./components/permissions";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
@@ -160,6 +160,7 @@ function AuthenticatedShell({
   const [catalogPreferences] = useState(() => new Map<ReleaseEnvironment, CatalogPreferences>());
   const lastStudio = useRef<WorkbenchRoute>({ tab: "studio" });
   if (activeTab === "studio") lastStudio.current = route;
+  const pendingPath = useRef<string | undefined>(undefined);
   const lastCatalog = useRef<WorkbenchRoute>({ tab: "catalog", env: "prod" });
   if (activeTab === "catalog") lastCatalog.current = route;
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -194,9 +195,13 @@ function AuthenticatedShell({
     const current = routePath(routeFromLocation(router.state.location.pathname, router.state.location.search as WorkbenchSearch));
     // Automatic selections (replace) only refine the view that is still on
     // screen; a view being navigated away from must not pull the user back.
-    if (replace && current.split("?")[0] !== `/${next.tab}`) return;
-    if (current === path) return;
-    void router.navigate({ href: path, replace, resetScroll: false });
+    // That includes an explicit navigation still in flight (lazy route chunk or
+    // transition pending), where router.state.location still shows the old view.
+    if (shouldSkipNavigation(current, path, replace, pendingPath.current)) return;
+    if (!replace) pendingPath.current = path;
+    void router.navigate({ href: path, replace, resetScroll: false }).finally(() => {
+      if (!replace && pendingPath.current === path) pendingPath.current = undefined;
+    });
     if (!replace) {
       if (next.tab !== activeTab && window.scrollY) window.scrollTo(0, 0);
       setPaletteOpen(false);
