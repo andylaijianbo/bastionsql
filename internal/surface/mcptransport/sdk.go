@@ -1,10 +1,13 @@
 package mcptransport
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -92,14 +95,80 @@ func (c valuesContext) Value(key any) any {
 // in-band BASTION_VALIDATION_FAILED result.
 func ToolHandler(reqCtx context.Context, includeTrace bool, fn func(ctx context.Context, args map[string]any) map[string]any) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		args := map[string]any{}
-		if len(req.Params.Arguments) > 0 {
-			if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
-				return CallToolResult(ToolError(reqCtx, berr.New(berr.CodeValidationFailed, "Tool arguments must be a JSON object"), includeTrace)), nil
-			}
+		args, err := DecodeToolArguments(req.Params.Arguments)
+		if err != nil {
+			return CallToolResult(ToolError(reqCtx, err, includeTrace)), nil
 		}
 		return CallToolResult(fn(WithRequestValues(ctx, reqCtx), args)), nil
 	}
+}
+
+// SharedToolHandler is ToolHandler for a server shared by every request. The
+// SDK derives a stateless session's handler context from the HTTP request
+// context (Server.Connect receives r.Context() and jsonrpc2 keeps its values),
+// so per-request values set by HTTP middleware are read from ctx itself and
+// nothing request-scoped is captured when the tool is registered.
+func SharedToolHandler(includeTrace bool, fn func(ctx context.Context, args map[string]any) map[string]any) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		args, err := DecodeToolArguments(req.Params.Arguments)
+		if err != nil {
+			return CallToolResult(ToolError(ctx, err, includeTrace)), nil
+		}
+		return CallToolResult(fn(ctx, args)), nil
+	}
+}
+
+// maxExactFloatInt is 2^53: integers beyond it do not survive a float64.
+const maxExactFloatInt = 1 << 53
+
+// DecodeToolArguments decodes a tools/call arguments object. Numbers decode
+// to float64 as with json.Unmarshal, except integers whose magnitude exceeds
+// 2^53, which stay json.Number so their exact digits reach parameter
+// coercion instead of being rounded.
+func DecodeToolArguments(raw json.RawMessage) (map[string]any, error) {
+	args := map[string]any{}
+	if len(raw) == 0 {
+		return args, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&args); err != nil {
+		return nil, errInvalidArguments()
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errInvalidArguments()
+	}
+	for k, v := range args {
+		args[k] = normalizeNumbers(v)
+	}
+	return args, nil
+}
+
+func errInvalidArguments() error {
+	return berr.New(berr.CodeValidationFailed, "Tool arguments must be a JSON object")
+}
+
+func normalizeNumbers(v any) any {
+	switch t := v.(type) {
+	case json.Number:
+		if i, err := strconv.ParseInt(string(t), 10, 64); err == nil && (i > maxExactFloatInt || i < -maxExactFloatInt) {
+			return t
+		}
+		f, err := strconv.ParseFloat(string(t), 64)
+		if err != nil {
+			return t
+		}
+		return f
+	case map[string]any:
+		for k, e := range t {
+			t[k] = normalizeNumbers(e)
+		}
+	case []any:
+		for i, e := range t {
+			t[i] = normalizeNumbers(e)
+		}
+	}
+	return v
 }
 
 // CallToolResult converts the map produced by ToolOK or ToolError into an SDK

@@ -223,24 +223,53 @@ func ScopeAllows(scopes []string, apiID, env, sideEffect string) bool {
 	if len(scopes) == 0 {
 		return true
 	}
+	return NewScopeMatcher(scopes).Allows(apiID, env, sideEffect)
+}
+
+// ScopeMatcher evaluates ScopeAllows for one token's scopes against many
+// APIs, normalizing the scopes once instead of per API.
+type ScopeMatcher struct {
+	any, all bool
+	set      map[string]struct{}
+}
+
+// NewScopeMatcher prepares scopes for repeated Allows calls.
+func NewScopeMatcher(scopes []string) ScopeMatcher {
+	if len(scopes) == 0 {
+		return ScopeMatcher{any: true}
+	}
+	m := ScopeMatcher{set: make(map[string]struct{}, len(scopes))}
+	for _, raw := range scopes {
+		scope := strings.ToLower(strings.TrimSpace(raw))
+		if scope == "*" {
+			m.all = true
+		}
+		m.set[scope] = struct{}{}
+	}
+	return m
+}
+
+// Allows is ScopeAllows(scopes, apiID, env, sideEffect) for the matcher's
+// scopes: "*", "api:<id>", "api:<id>:<env>" or "api:<id>:<env>:<read|write>",
+// compared case-insensitively.
+func (m ScopeMatcher) Allows(apiID, env, sideEffect string) bool {
+	if m.any || m.all {
+		return true
+	}
 	verb := "read"
 	if !strings.EqualFold(sideEffect, "read") {
 		verb = "write"
 	}
-	for _, raw := range scopes {
-		scope := strings.ToLower(strings.TrimSpace(raw))
-		switch {
-		case scope == "*":
-			return true
-		case scope == "api:"+strings.ToLower(apiID):
-			return true
-		case scope == "api:"+strings.ToLower(apiID)+":"+strings.ToLower(env):
-			return true
-		case scope == "api:"+strings.ToLower(apiID)+":"+strings.ToLower(env)+":"+verb:
-			return true
-		}
+	key := "api:" + strings.ToLower(apiID)
+	if _, ok := m.set[key]; ok {
+		return true
 	}
-	return false
+	key += ":" + strings.ToLower(env)
+	if _, ok := m.set[key]; ok {
+		return true
+	}
+	_, ok := m.set[key+":"+verb]
+	return ok
 }
 
 func normalizeScopes(scopes []string) []string {

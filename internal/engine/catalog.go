@@ -27,6 +27,7 @@ type paramBucketKey struct {
 }
 type apiEnvKey struct{ env, apiID string }
 type bindingKey struct{ consumerID, apiID, env string }
+type consumerEnvKey struct{ consumerID, env string }
 type toolEnvKey struct{ env, toolName string }
 
 type cachedConsumer struct {
@@ -120,6 +121,11 @@ type CompiledCatalog struct {
 	cancelSub     context.CancelFunc
 	subWG         sync.WaitGroup
 	responses     *ResponseCache
+	// bindingLists holds VisibleContracts' complete, unrevoked binding
+	// listing per consumer and environment ("" = all). Entries are never
+	// mutated after set.
+	bindingLists cacheMap[consumerEnvKey, map[bindingKey]*store.AccessBindingRecord]
+	routeOrder   atomic.Pointer[routeOrder]
 }
 
 func newCompiledCatalog(st store.Store) *CompiledCatalog {
@@ -175,9 +181,11 @@ func (c *CompiledCatalog) handleEvent(ev store.DomainEvent) {
 		c.consumerCache.clear()
 		c.consByIDCache.clear()
 		c.bindingCache.clear()
+		c.bindingLists.clear()
 		return
 	case strings.HasPrefix(t, "binding."):
 		c.bindingCache.clear()
+		c.bindingLists.clear()
 		if ev.APIID != "" {
 			c.PurgeResponses(ev.APIID)
 		}
@@ -204,6 +212,7 @@ func (c *CompiledCatalog) Invalidate() {
 	c.consByIDCache.clear()
 	c.accountCache.clear()
 	c.bindingCache.clear()
+	c.bindingLists.clear()
 	c.oboCache.clear()
 	c.PurgeResponses("")
 }
@@ -411,47 +420,24 @@ func (c *CompiledCatalog) Reload(ctx context.Context) error {
 
 // VisibleContracts projects discovery results. An empty filter spans environments.
 // A failed snapshot fails discovery; a missing or unreadable grant hides only its route.
+// Results keep the snapshot's route order.
 func (c *CompiledCatalog) VisibleContracts(ctx context.Context, consumerID, env string) ([]contract.EffectiveContract, error) {
 	s, err := c.snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
 	env = environment.Normalize(env)
-	now, seq, gen := time.Now(), c.accessSeq(), c.forceGen.Load()
-	nowNano := now.UnixNano()
-	// Batch-load active bindings in one query to avoid R-B negative DB lookups.
-	var byKey map[bindingKey]*store.AccessBindingRecord
 	if c.store != nil {
+		// One query for the consumer's bindings, then one route lookup per
+		// binding: the work follows the consumer's grants, not the catalog.
 		bindings, bErr := c.store.ListBindings(ctx, store.BindingFilter{ConsumerID: consumerID, Environment: env})
 		if bErr == nil {
-			byKey = make(map[bindingKey]*store.AccessBindingRecord, len(bindings))
-			for i := range bindings {
-				b := &bindings[i]
-				if b.RevokedAt != nil {
-					continue
-				}
-				k := bindingKey{consumerID: b.ConsumerID, apiID: b.APIID, env: environment.Default(b.Environment)}
-				byKey[k] = b
-				c.bindingCache.set(k, cachedBinding{binding: b, found: true}, nowNano, seq, gen)
-			}
+			return c.visibleFromBindings(s, consumerID, env, bindings), nil
 		}
 	}
-	out := make([]contract.EffectiveContract, 0, len(s.routes))
+	out := make([]contract.EffectiveContract, 0, min(len(s.routes), 64))
 	for _, rt := range s.routes {
-		if env != "" && rt.Environment != env {
-			continue
-		}
-		if rt == nil || rt.IR == nil {
-			continue
-		}
-		if byKey != nil {
-			k := bindingKey{consumerID: consumerID, apiID: rt.APIID, env: rt.Environment}
-			b := byKey[k]
-			if !b.ActiveAt(now) {
-				c.bindingCache.set(k, cachedBinding{found: false}, nowNano, seq, gen)
-				continue
-			}
-			out = append(out, contract.ProjectEffectiveFields(rt.IR, rt.Environment, b.AllowedFields, b.RateLimitPerMin))
+		if rt == nil || rt.IR == nil || (env != "" && rt.Environment != env) {
 			continue
 		}
 		if eff, ok := c.VisibleContract(ctx, consumerID, rt); ok {
@@ -459,6 +445,93 @@ func (c *CompiledCatalog) VisibleContracts(ctx context.Context, consumerID, env 
 		}
 	}
 	return out, nil
+}
+
+func (c *CompiledCatalog) visibleFromBindings(s *catalogSnapshot, consumerID, env string, bindings []store.AccessBindingRecord) []contract.EffectiveContract {
+	now, seq, gen := time.Now(), c.accessSeq(), c.forceGen.Load()
+	byKey := make(map[bindingKey]*store.AccessBindingRecord, len(bindings))
+	for i := range bindings {
+		b := &bindings[i]
+		if b.RevokedAt != nil {
+			continue
+		}
+		byKey[bindingKey{consumerID: b.ConsumerID, apiID: b.APIID, env: environment.Default(b.Environment)}] = b
+	}
+	// One entry records the complete listing, so later single-route lookups
+	// of this consumer resolve from it (bound or not) without a per-route
+	// negative entry per catalog route.
+	c.bindingLists.set(consumerEnvKey{consumerID: consumerID, env: env}, byKey, now.UnixNano(), seq, gen)
+
+	if s.byAPIEnv == nil || len(byKey) >= len(s.routes) {
+		out := make([]contract.EffectiveContract, 0, min(len(byKey), len(s.routes)))
+		for _, rt := range s.routes {
+			if rt == nil || rt.IR == nil || (env != "" && rt.Environment != env) {
+				continue
+			}
+			if b := byKey[bindingKey{consumerID: consumerID, apiID: rt.APIID, env: rt.Environment}]; b.ActiveAt(now) {
+				out = append(out, contract.ProjectEffectiveFields(rt.IR, rt.Environment, b.AllowedFields, b.RateLimitPerMin))
+			}
+		}
+		return out
+	}
+	// Fewer grants than routes: look each grant's route up and restore the
+	// snapshot's route order.
+	type hit struct {
+		pos int
+		eff contract.EffectiveContract
+	}
+	pos := c.routePositions(s)
+	hits := make([]hit, 0, len(byKey))
+	for k, b := range byKey {
+		if k.consumerID != consumerID || (env != "" && k.env != env) || !b.ActiveAt(now) {
+			continue
+		}
+		rt := s.byAPIEnv[apiEnvKey{env: k.env, apiID: k.apiID}]
+		if rt == nil || rt.IR == nil {
+			continue
+		}
+		hits = append(hits, hit{pos: pos[rt], eff: contract.ProjectEffectiveFields(rt.IR, rt.Environment, b.AllowedFields, b.RateLimitPerMin)})
+	}
+	sort.Slice(hits, func(i, j int) bool { return hits[i].pos < hits[j].pos })
+	out := make([]contract.EffectiveContract, len(hits))
+	for i := range hits {
+		out[i] = hits[i].eff
+	}
+	return out
+}
+
+// bindingFromList resolves one binding from a cached complete listing of the
+// consumer's bindings in env (or in every environment). listed is false when
+// no valid listing covers the key.
+func (c *CompiledCatalog) bindingFromList(key bindingKey, now int64, seq, gen uint64) (b *store.AccessBindingRecord, listed bool) {
+	for _, env := range [2]string{key.env, ""} {
+		if list, ok := c.bindingLists.get(consumerEnvKey{consumerID: key.consumerID, env: env}, now, seq, gen); ok {
+			return list[key], true
+		}
+	}
+	return nil, false
+}
+
+// routeOrder maps each route of one immutable snapshot to its index in
+// snapshot.routes. It is rebuilt when the snapshot changes, so it needs no
+// event invalidation.
+type routeOrder struct {
+	snap *catalogSnapshot
+	pos  map[*CompiledRoute]int
+}
+
+func (c *CompiledCatalog) routePositions(s *catalogSnapshot) map[*CompiledRoute]int {
+	if ro := c.routeOrder.Load(); ro != nil && ro.snap == s {
+		return ro.pos
+	}
+	pos := make(map[*CompiledRoute]int, len(s.routes))
+	for i, rt := range s.routes {
+		if _, dup := pos[rt]; !dup {
+			pos[rt] = i
+		}
+	}
+	c.routeOrder.Store(&routeOrder{snap: s, pos: pos})
+	return pos
 }
 
 func (c *CompiledCatalog) VisibleContract(ctx context.Context, consumerID string, rt *CompiledRoute) (contract.EffectiveContract, bool) {
@@ -541,6 +614,9 @@ func (c *CompiledCatalog) getBindingCached(ctx context.Context, consumerID, apiI
 		} else {
 			return ent.binding, nil
 		}
+	}
+	if b, listed := c.bindingFromList(key, now, seq, gen); listed && (b == nil || b.ActiveAt(time.Now())) {
+		return b, nil
 	}
 	b, err := c.store.GetBinding(ctx, consumerID, apiID, env)
 	if err != nil {

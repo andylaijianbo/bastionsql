@@ -47,7 +47,13 @@ func (h *Handler) SetVersion(v string) { h.version = v }
 // Mount serves /mcp-author: author-token authentication, then the official
 // MCP SDK over the stateless Streamable HTTP transport.
 func (h *Handler) Mount(r chi.Router) {
-	sdk := mcptransport.NewHTTPHandler(h.serverFor, nil)
+	srv := h.newServer()
+	sdk := mcptransport.NewHTTPHandler(func(r *http.Request) *mcp.Server {
+		if actorFromContext(r.Context()) == nil {
+			return nil
+		}
+		return srv
+	}, nil)
 	r.Handle("/mcp-author", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		actor, err := h.authenticateAuthor(req)
 		if err != nil {
@@ -64,18 +70,26 @@ const authorInstructions = "BastionSQL authoring tools let an agent draft, debug
 	"its author account. They never approve, activate or roll back releases; a human reviewer does that in the " +
 	"Control Plane. Typical flow: list_datasources, introspect_schema, save_draft, debug_run, propose_candidate, run_acceptance."
 
-func (h *Handler) serverFor(r *http.Request) *mcp.Server {
-	reqCtx := r.Context()
-	actor, _ := reqCtx.Value(actorCtxKey{}).(*store.AccountRecord)
-	if actor == nil {
-		return nil
-	}
+func actorFromContext(ctx context.Context) *store.AccountRecord {
+	a, _ := ctx.Value(actorCtxKey{}).(*store.AccountRecord)
+	return a
+}
+
+// newServer builds the /mcp-author server once; every request shares it.
+// The tools are the same for every author, and the SDK derives each handler
+// context of a stateless request from that request's context, so the actor
+// and trace values set in Mount are read from ctx rather than captured here.
+func (h *Handler) newServer() *mcp.Server {
 	srv := mcptransport.NewServer("bastionsql-authoring-mcp", h.version, authorInstructions, false)
-	registered := map[string]bool{}
-	for _, t := range safeAuthoringTools() {
+	registered := make(map[string]bool, len(safeAuthoringTools))
+	for _, t := range safeAuthoringTools {
 		name := t.Name
 		registered[name] = true
-		srv.AddTool(t, mcptransport.ToolHandler(reqCtx, false, func(ctx context.Context, args map[string]any) map[string]any {
+		srv.AddTool(t, mcptransport.SharedToolHandler(false, func(ctx context.Context, args map[string]any) map[string]any {
+			actor := actorFromContext(ctx)
+			if actor == nil {
+				return mcptransport.ToolError(ctx, berr.New(berr.CodeUnauthenticated, "Missing or invalid author bearer token"), false)
+			}
 			return h.callTool(ctx, actor, name, args)
 		}))
 	}
@@ -86,7 +100,7 @@ func (h *Handler) serverFor(r *http.Request) *mcp.Server {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if method == "tools/call" {
 				if p, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && !registered[p.Name] {
-					return mcptransport.CallToolResult(mcptransport.ToolError(reqCtx, forbiddenToolError(p.Name), false)), nil
+					return mcptransport.CallToolResult(mcptransport.ToolError(ctx, forbiddenToolError(p.Name), false)), nil
 				}
 			}
 			return next(ctx, method, req)
@@ -228,7 +242,9 @@ var definitionSchema = func() any {
 	return sch
 }()
 
-func safeAuthoringTools() []*mcp.Tool {
+// safeAuthoringTools are built once and shared by every request; they must
+// not be mutated.
+var safeAuthoringTools = func() []*mcp.Tool {
 	tool := func(name, title, desc string, req []string, props map[string]any, ann *mcp.ToolAnnotations) *mcp.Tool {
 		s := map[string]any{"type": "object", "properties": props}
 		if len(req) > 0 {
@@ -256,4 +272,4 @@ func safeAuthoringTools() []*mcp.Tool {
 		tool("bastion_author_propose_candidate", "Propose candidate", "Propose a release candidate for human review. Runs impact analysis and acceptance checks. It cannot approve or activate; a reviewer does that in the Control Plane.", []string{"apiId", "definition"}, map[string]any{"apiId": apiID, "env": env, "definition": definitionSchema}, writes(false)),
 		tool("bastion_author_run_acceptance", "Run acceptance", "Run the dual HTTP + MCP acceptance checks against a candidate and return the report.", []string{"candidateId"}, map[string]any{"candidateId": str("Candidate id returned by bastion_author_propose_candidate.")}, writes(true)),
 	}
-}
+}()
