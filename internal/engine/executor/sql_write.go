@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -182,6 +183,13 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 		e.recordAuditSafe(ctx, principal, "write.idempotency.replayed", execCtx.APIID, fmt.Sprintf("Replayed completed write for key %s", clientKey))
 		return replayed, nil
 	}
+	// Keep the heartbeat running until a terminal state transition, so a slow
+	// write (or a slow ticket check) cannot lose its lease to a concurrent retry
+	// marking the key UNCERTAIN. stopLease is idempotent and blocks until the
+	// heartbeat goroutine exits.
+	stopLease := e.startLeaseHeartbeat(ctx, dsID, scopedAPIID, idemKey, leaseTTL)
+	defer stopLease()
+
 	ticketID := strings.TrimSpace(execCtx.ApprovalTicketID)
 	// Without a ticket the batch threshold is the approved bound. A supplied
 	// ticket always authorizes up to its own row limit, even when the estimate
@@ -192,12 +200,14 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 	// the statement overshoots.
 	approvedLimit := batchThreshold
 	if ticketID == "" && estRows > batchThreshold {
+		stopLease()
 		_ = e.ledger.Abort(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeWriteApprovalRequired, e.leaseOwner)
 		return ExecutionOutcome{}, berr.New(berr.CodeWriteApprovalRequired, fmt.Sprintf("Write affecting estimated %d row(s) exceeds batch threshold (%d) and requires an approval ticket", estRows, batchThreshold), map[string]any{"estimatedRows": estRows, "batchThreshold": batchThreshold})
 	}
 	if ticketID != "" && e.verifyTicket != nil {
 		maxApproved, err := e.verifyTicket(ctx, ticketID, execCtx.APIID, env, estRows)
 		if err != nil {
+			stopLease()
 			_ = e.ledger.Abort(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeWriteApprovalRequired, e.leaseOwner)
 			return ExecutionOutcome{}, err
 		}
@@ -209,6 +219,7 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 	}
 	wRes, execErr := e.datasources.ExecuteWrite(ctx, dsID, analysis.DriverSQL, driverArgs, execCtx.TimeoutMs, execCtx.MaxRows, approvedLimit)
 	if execErr != nil {
+		stopLease()
 		if isUncertainWriteError(execErr) {
 			_ = e.ledger.MarkUncertain(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeIdempotencyUncertain, e.leaseOwner)
 		} else {
@@ -233,15 +244,64 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 	}
 	rawOutcome, err := json.Marshal(outcome)
 	if err != nil {
+		stopLease()
 		_ = e.ledger.MarkUncertain(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeExecutionFailed, e.leaseOwner)
 		return ExecutionOutcome{}, err
 	}
+	stopLease()
 	if err := e.ledger.Complete(context.Background(), dsID, scopedAPIID, idemKey, 200, rawOutcome, e.leaseOwner); err != nil {
 		_ = e.ledger.MarkUncertain(context.Background(), dsID, scopedAPIID, idemKey, berr.CodeIdempotencyUncertain, e.leaseOwner)
 		return ExecutionOutcome{}, berr.Internal(berr.CodeExecutionFailed, "Persist completed write idempotency outcome", err)
 	}
 	e.recordAuditSafe(ctx, principal, "write.executed", execCtx.APIID, fmt.Sprintf("Executed write for key %s (rows=%d)", clientKey, outcome.RowCount))
 	return outcome, nil
+}
+
+// startLeaseHeartbeat renews an IN_FLIGHT lease periodically until stop is
+// called or the lease is no longer owned by this executor. stop is idempotent
+// and blocks until the background goroutine has exited.
+func (e *SQLWriteExecutor) startLeaseHeartbeat(ctx context.Context, dsID, apiID, key string, ttl time.Duration) func() {
+	if ttl <= 0 {
+		ttl = idempotency.DefaultLeaseTTL
+	}
+	logCtx := context.WithoutCancel(ctx)
+	interval := min(max(ttl/3, 20*time.Millisecond), 5*time.Second)
+	stopCtx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCtx.Done():
+				return
+			case <-ticker.C:
+				callTimeout := min(5*time.Second, ttl)
+				callCtx, cancelCall := context.WithTimeout(stopCtx, callTimeout)
+				ok, err := e.ledger.Renew(callCtx, dsID, apiID, key, e.leaseOwner, ttl)
+				cancelCall()
+				if err != nil {
+					if stopCtx.Err() != nil {
+						return
+					}
+					slog.DebugContext(logCtx, "idempotency lease renewal failed; retrying on next tick", "key", key, "error", err)
+					continue
+				}
+				if !ok {
+					return
+				}
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			cancel()
+			wg.Wait()
+		})
+	}
 }
 
 // isUncertainWriteError reports whether a failed write may still have taken

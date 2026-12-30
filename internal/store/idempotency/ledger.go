@@ -94,6 +94,24 @@ func (l *Ledger) lockSQLite() func() {
 	return func() {}
 }
 
+type rowQueryer interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// dbNow reads the clock that owns lease timestamps. On PostgreSQL multiple
+// replicas share the database clock so app-host clock skew cannot expire or
+// extend a live lease; on SQLite the local clock is the single clock domain.
+func (l *Ledger) dbNow(ctx context.Context, q rowQueryer) (time.Time, error) {
+	if l.dialect != nil && l.dialect.IsPG() {
+		var now time.Time
+		if err := q.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+			return time.Time{}, err
+		}
+		return now.UTC(), nil
+	}
+	return time.Now().UTC(), nil
+}
+
 func (l *Ledger) Claim(ctx context.Context, req ClaimRequest) (ClaimResult, error) {
 	if l.db == nil || l.dialect == nil {
 		return ClaimResult{}, berr.New(berr.CodeDatasourceUnavailable, "Idempotency ledger is not initialized")
@@ -112,7 +130,10 @@ func (l *Ledger) Claim(ctx context.Context, req ClaimRequest) (ClaimResult, erro
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	now := time.Now().UTC()
+	now, err := l.dbNow(ctx, tx)
+	if err != nil {
+		return ClaimResult{}, berr.Internal(berr.CodeDatasourceUnavailable, "Read idempotency clock", err)
+	}
 	exp := now.Add(req.LeaseTTL)
 	res, err := tx.ExecContext(ctx, l.q(`
 		INSERT INTO write_idempotency (datasource_id, api_id, idempotency_key, request_fingerprint, state, lease_owner, lease_expires_at, created_at, updated_at)
@@ -178,6 +199,35 @@ func (l *Ledger) Claim(ctx context.Context, req ClaimRequest) (ClaimResult, erro
 	default:
 		return ClaimResult{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Unknown idempotency state %q", stateStr))
 	}
+}
+
+// Renew extends the lease of an IN_FLIGHT write while it is still owned by
+// leaseOwner. It returns (false, nil) when the lease is no longer owned or has
+// already left IN_FLIGHT, so callers can stop heartbeating without treating a
+// completed/aborted write as a database failure.
+func (l *Ledger) Renew(ctx context.Context, dsID, apiID, key, leaseOwner string, ttl time.Duration) (bool, error) {
+	if l.db == nil || l.dialect == nil || leaseOwner == "" {
+		return false, nil
+	}
+	if ttl <= 0 {
+		ttl = DefaultLeaseTTL
+	}
+	defer l.lockSQLite()()
+	now, err := l.dbNow(ctx, l.db)
+	if err != nil {
+		return false, err
+	}
+	exp := now.Add(ttl)
+	res, err := l.db.ExecContext(ctx, l.q(`UPDATE write_idempotency SET lease_expires_at=?, updated_at=? WHERE datasource_id=? AND api_id=? AND idempotency_key=? AND state='IN_FLIGHT' AND lease_owner=?`),
+		l.timeArg(exp), l.timeArg(now), dsID, apiID, key, leaseOwner)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
 }
 
 func uncertainErr(msg string) error {
