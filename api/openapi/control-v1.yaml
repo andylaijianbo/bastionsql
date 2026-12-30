@@ -2842,6 +2842,7 @@ paths:
                   issuer: { type: string }
                   authorization_endpoint: { type: string }
                   token_endpoint: { type: string }
+                  revocation_endpoint: { type: string }
                   registration_endpoint: { type: string }
                   response_types_supported: { type: array, items: { type: string } }
                   grant_types_supported: { type: array, items: { type: string } }
@@ -2925,7 +2926,7 @@ paths:
     post:
       tags: [OAuth]
       security: []
-      summary: Exchange an authorization code or client credentials for an access token
+      summary: Exchange an authorization code, refresh token, or client credentials for an access token
       requestBody:
         required: true
         content:
@@ -2934,10 +2935,11 @@ paths:
               type: object
               required: [grant_type]
               properties:
-                grant_type: { type: string, enum: [authorization_code, client_credentials] }
+                grant_type: { type: string, enum: [authorization_code, client_credentials, refresh_token] }
                 code: { type: string }
                 redirect_uri: { type: string }
                 code_verifier: { type: string }
+                refresh_token: { type: string, description: 'bsql_r_* refresh token for the refresh_token grant' }
                 client_id: { type: string }
                 client_secret: { type: string }
                 scope: { type: string }
@@ -2946,7 +2948,7 @@ paths:
         default:
           $ref: '#/components/responses/OAuthError'
         '200':
-          description: Access token
+          description: Access token (with a rotated refresh_token for authorization_code and refresh_token grants)
           content:
             application/json:
               schema:
@@ -2954,9 +2956,38 @@ paths:
                 required: [access_token, token_type, expires_in]
                 properties:
                   access_token: { type: string, description: 'bsql_o_* token' }
+                  refresh_token: { type: string, description: 'bsql_r_* token (omitted for client_credentials grants)' }
                   token_type: { type: string, enum: [Bearer] }
                   expires_in: { type: integer }
                   scope: { type: string }
+  /oauth/revoke:
+    post:
+      tags: [OAuth]
+      security: []
+      summary: Revoke an OAuth access or refresh token (RFC 7009)
+      description: Returns HTTP 200 with an empty JSON object for unknown, already-revoked, or foreign-owned tokens.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, description: OAuth access token (bsql_o_*) or refresh token (bsql_r_*) to revoke. }
+                token_type_hint: { type: string, enum: [access_token, refresh_token] }
+                client_id: { type: string }
+                client_secret: { type: string }
+      responses:
+        default:
+          $ref: '#/components/responses/OAuthError'
+        '200':
+          description: Revocation processed (or token unknown)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {}
   /scim/v2/Users:
     get:
       tags: [SCIM]

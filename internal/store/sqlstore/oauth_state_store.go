@@ -282,10 +282,111 @@ func (s *Store) ConsumeOIDCState(ctx context.Context, stateHash string, now time
 	return &rec, nil
 }
 
+// PutOAuthRefreshToken stores a hashed, unused OAuth refresh token.
+func (s *Store) PutOAuthRefreshToken(ctx context.Context, rec store.OAuthRefreshTokenRecord) error {
+	if rec.TokenHash == "" || rec.FamilyID == "" || rec.ClientID == "" || rec.ConsumerID == "" || rec.ExpiresAt.IsZero() {
+		return berr.New(berr.CodeValidationFailed, "oauth refresh token hash, family id, client id, consumer id, and expiry are required")
+	}
+	scopesJSON, err := marshalSlice(rec.Scopes)
+	if err != nil {
+		return err
+	}
+	createdAt := rec.CreatedAt.UTC()
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+	_, err = s.db.ExecContext(ctx, s.q(`
+		INSERT INTO oauth_refresh_tokens (token_hash, family_id, client_id, consumer_id, account_id, resource, scopes_json, created_at, expires_at, used_at, revoked_at)
+		VALUES (?, ?, ?, ?, ?, ?, `+s.jsonCast("?")+`, ?, ?, NULL, NULL)`),
+		rec.TokenHash, rec.FamilyID, rec.ClientID, rec.ConsumerID, rec.AccountID, rec.Resource,
+		scopesJSON, s.timeArg(createdAt), s.timeArg(rec.ExpiresAt.UTC()))
+	return err
+}
+
+// GetOAuthRefreshToken loads a refresh token record by hash regardless of use
+// or revocation state so replay and reuse checks can distinguish them.
+func (s *Store) GetOAuthRefreshToken(ctx context.Context, tokenHash string) (*store.OAuthRefreshTokenRecord, error) {
+	if tokenHash == "" {
+		return nil, nil
+	}
+	rec, err := s.scanOAuthRefreshToken(s.db.QueryRowContext(ctx, s.q(`
+		SELECT token_hash, family_id, client_id, consumer_id, account_id, resource, `+s.textCast("scopes_json")+`, created_at, expires_at, used_at, revoked_at
+		FROM oauth_refresh_tokens WHERE token_hash = ?`), tokenHash))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return rec, err
+}
+
+// ConsumeOAuthRefreshToken atomically marks an unexpired, unused, unrevoked
+// refresh token as used by its owning client, keeping the row for replay checks.
+// Wrong-client or already-used tokens are not modified.
+func (s *Store) ConsumeOAuthRefreshToken(ctx context.Context, tokenHash, clientID string, now time.Time) (*store.OAuthRefreshTokenRecord, error) {
+	if tokenHash == "" || clientID == "" {
+		return nil, nil
+	}
+	now = now.UTC()
+	rec, err := s.scanOAuthRefreshToken(s.db.QueryRowContext(ctx, s.q(`
+		UPDATE oauth_refresh_tokens SET used_at = ?
+		WHERE token_hash = ? AND client_id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+		RETURNING token_hash, family_id, client_id, consumer_id, account_id, resource, `+s.textCast("scopes_json")+`, created_at, expires_at, used_at, revoked_at`),
+		s.timeArg(now), tokenHash, clientID, s.timeArg(now)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return rec, err
+}
+
+// RevokeOAuthRefreshFamily revokes all not-yet-revoked refresh tokens sharing a family.
+func (s *Store) RevokeOAuthRefreshFamily(ctx context.Context, familyID string, now time.Time) error {
+	if familyID == "" {
+		return berr.New(berr.CodeValidationFailed, "oauth refresh token family id is required")
+	}
+	_, err := s.db.ExecContext(ctx, s.q(`UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL`), s.timeArg(now.UTC()), familyID)
+	return err
+}
+
+// RevokeOAuthAccessToken denylists a signed OAuth access token by jti until its exp.
+func (s *Store) RevokeOAuthAccessToken(ctx context.Context, tokenID string, expiresAt time.Time) error {
+	if tokenID == "" {
+		return berr.New(berr.CodeValidationFailed, "oauth access token id is required")
+	}
+	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO revoked_oauth_access_tokens (token_id, expires_at) VALUES (?, ?) ON CONFLICT (token_id) DO NOTHING`),
+		tokenID, s.timeArg(expiresAt.UTC()))
+	return err
+}
+
+// IsOAuthAccessTokenRevoked reports whether tokenID is denylisted at now.
+func (s *Store) IsOAuthAccessTokenRevoked(ctx context.Context, tokenID string, now time.Time) (bool, error) {
+	if tokenID == "" {
+		return false, nil
+	}
+	var count int
+	err := s.db.QueryRowContext(ctx, s.q(`SELECT COUNT(*) FROM revoked_oauth_access_tokens WHERE token_id = ? AND expires_at > ?`), tokenID, s.timeArg(now.UTC())).Scan(&count)
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+func (s *Store) scanOAuthRefreshToken(row *sql.Row) (*store.OAuthRefreshTokenRecord, error) {
+	var rec store.OAuthRefreshTokenRecord
+	var scopesStr string
+	var cAt, eAt, uAt, rAt flexTime
+	err := row.Scan(&rec.TokenHash, &rec.FamilyID, &rec.ClientID, &rec.ConsumerID, &rec.AccountID, &rec.Resource, &scopesStr, &cAt, &eAt, &uAt, &rAt)
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(scopesStr), &rec.Scopes)
+	rec.CreatedAt, rec.ExpiresAt = cAt.T, eAt.T
+	rec.UsedAt, rec.RevokedAt = uAt.Ptr(), rAt.Ptr()
+	return &rec, nil
+}
+
 // PurgeExpiredAuthState removes expired session, device-code, and OAuth/OIDC runtime state rows.
 func (s *Store) PurgeExpiredAuthState(ctx context.Context, now time.Time) error {
 	nowArg := s.timeArg(now.UTC())
-	for _, tbl := range []string{"sessions", "device_codes", "oauth_clients", "oauth_codes", "oauth_consents", "oidc_states"} {
+	for _, tbl := range []string{"sessions", "device_codes", "oauth_clients", "oauth_codes", "oauth_consents", "oidc_states", "oauth_refresh_tokens", "revoked_oauth_access_tokens"} {
 		if _, err := s.db.ExecContext(ctx, s.q(`DELETE FROM `+tbl+` WHERE expires_at <= ?`), nowArg); err != nil {
 			return err
 		}

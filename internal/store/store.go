@@ -335,6 +335,22 @@ type OAuthCodeRecord struct {
 	ExpiresAt   time.Time
 }
 
+// OAuthRefreshTokenRecord is an OAuth refresh token tracked by token_hash, with
+// its rotation lineage (family_id) and per-row use/revocation markers.
+type OAuthRefreshTokenRecord struct {
+	TokenHash  string
+	FamilyID   string
+	ClientID   string
+	ConsumerID string
+	AccountID  string
+	Resource   string
+	Scopes     []string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	UsedAt     *time.Time
+	RevokedAt  *time.Time
+}
+
 // OAuthConsentRecord is a hashed, single-use OAuth consent prompt bound to one
 // signed-in account.
 type OAuthConsentRecord struct {
@@ -628,6 +644,13 @@ type AuthStateStore interface {
 	ConsumeOAuthConsent(ctx context.Context, tokenHash, accountID string, now time.Time) (*OAuthConsentRecord, error)
 	PutOIDCState(ctx context.Context, rec OIDCStateRecord) error
 	ConsumeOIDCState(ctx context.Context, stateHash string, now time.Time) (*OIDCStateRecord, error)
+	// OAuth refresh tokens (rotation lineage + single-use marking) and RFC 7009 revocations.
+	PutOAuthRefreshToken(ctx context.Context, rec OAuthRefreshTokenRecord) error
+	GetOAuthRefreshToken(ctx context.Context, tokenHash string) (*OAuthRefreshTokenRecord, error)
+	ConsumeOAuthRefreshToken(ctx context.Context, tokenHash, clientID string, now time.Time) (*OAuthRefreshTokenRecord, error)
+	RevokeOAuthRefreshFamily(ctx context.Context, familyID string, now time.Time) error
+	RevokeOAuthAccessToken(ctx context.Context, tokenID string, expiresAt time.Time) error
+	IsOAuthAccessTokenRevoked(ctx context.Context, tokenID string, now time.Time) (bool, error)
 	PurgeExpiredAuthState(ctx context.Context, now time.Time) error
 }
 

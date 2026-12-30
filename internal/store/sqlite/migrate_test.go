@@ -23,8 +23,8 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	if st1.MigrationsApplied < 14 {
 		t.Fatalf("expected >= 14 applied migrations, got %d", st1.MigrationsApplied)
 	}
-	if st1.LatestVersion != "0021_counter_window_expiry" {
-		t.Fatalf("expected latest version 0021_counter_window_expiry, got %q", st1.LatestVersion)
+	if st1.LatestVersion != "0022_oauth_refresh_tokens" {
+		t.Fatalf("expected latest version 0022_oauth_refresh_tokens, got %q", st1.LatestVersion)
 	}
 
 	st2, err := sqlite.Migrate(ctx, db, migrations.FS)
@@ -63,6 +63,7 @@ func TestMigrateIsIdempotent(t *testing.T) {
 		{"rate_limit_windows", "idx_rate_limit_windows_expires"},
 		{"loop_breaker_hits", "idx_loop_breaker_hits_expires"},
 		{"loop_breaker_hits", "idx_loop_breaker_hits_start"},
+		{"oauth_refresh_tokens", "idx_oauth_refresh_tokens_family"},
 	} {
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name=? AND name=?`, want.tbl, want.idx).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("expected %s index on %s, count=%d, err=%v", want.idx, want.tbl, count, err)
@@ -71,7 +72,7 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_audit_resource'`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("expected redundant idx_audit_resource to be dropped, count=%d, err=%v", count, err)
 	}
-	for _, tbl := range []string{"oauth_clients", "oauth_codes", "oauth_consents", "oidc_states"} {
+	for _, tbl := range []string{"oauth_clients", "oauth_codes", "oauth_consents", "oidc_states", "oauth_refresh_tokens", "revoked_oauth_access_tokens"} {
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("expected %s table to exist, count=%d, err=%v", tbl, count, err)
 		}
