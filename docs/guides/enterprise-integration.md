@@ -58,7 +58,7 @@ cursor tuple so rows sharing a sort value are neither skipped nor repeated
 across pages. Since 2.0, a truncated page that cannot produce a valid cursor
 (NULL sort key, masked/denied sort column, or a response byte budget too small
 for one row) fails with a structured error rather than returning
-`truncated: true` with an empty `nextCursor`..
+`truncated: true` with an empty `nextCursor`.
 
 ## 2. OIDC browser login
 
