@@ -91,10 +91,34 @@ func signCursorBytes(hmacKey []byte, payloadB64 string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+// EffectiveKeysetOrderBy returns cfg.OrderBy extended with the KeyColumns
+// tie-breakers (ASC) that are not already present in OrderBy.
+func EffectiveKeysetOrderBy(cfg *contract.PaginationConfig) []contract.OrderBySpec {
+	if cfg == nil {
+		return nil
+	}
+	out := make([]contract.OrderBySpec, 0, len(cfg.OrderBy)+len(cfg.KeyColumns))
+	seen := make(map[string]bool, cap(out))
+	for _, ob := range cfg.OrderBy {
+		out = append(out, ob)
+		seen[strings.ToLower(strings.TrimSpace(ob.Column))] = true
+	}
+	for _, raw := range cfg.KeyColumns {
+		col := strings.TrimSpace(raw)
+		if col == "" || seen[strings.ToLower(col)] {
+			continue
+		}
+		seen[strings.ToLower(col)] = true
+		out = append(out, contract.OrderBySpec{Column: col, Direction: "ASC"})
+	}
+	return out
+}
+
 func ApplyKeysetPagination(rawSQL, dialect string, cfg *contract.PaginationConfig, cursor *KeysetCursor, requestedLimit int, params map[string]any) (wrappedSQL string, pageSize int, outParams map[string]any, err error) {
 	if cfg == nil || !strings.EqualFold(cfg.Mode, "keyset") || len(cfg.OrderBy) == 0 {
 		return rawSQL, requestedLimit, params, nil
 	}
+	effOrderBy := EffectiveKeysetOrderBy(cfg)
 	if pageSize = requestedLimit; pageSize <= 0 {
 		pageSize = cfg.DefaultPageSize
 	}
@@ -108,8 +132,8 @@ func ApplyKeysetPagination(rawSQL, dialect string, cfg *contract.PaginationConfi
 	if err != nil {
 		return "", 0, nil, berr.New(berr.CodeSQLRejected, err.Error())
 	}
-	quotedCols, orderParts := make([]string, len(cfg.OrderBy)), make([]string, len(cfg.OrderBy))
-	for i, ob := range cfg.OrderBy {
+	quotedCols, orderParts := make([]string, len(effOrderBy)), make([]string, len(effOrderBy))
+	for i, ob := range effOrderBy {
 		if !validSQLIdentRe.MatchString(ob.Column) {
 			return "", 0, nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Invalid keyset orderBy column %q", ob.Column))
 		}
@@ -123,23 +147,23 @@ func ApplyKeysetPagination(rawSQL, dialect string, cfg *contract.PaginationConfi
 		}
 		quotedCols[i], orderParts[i] = q, q+" "+dir
 	}
-	outParams = make(map[string]any, len(params)+len(cfg.OrderBy))
+	outParams = make(map[string]any, len(params)+len(effOrderBy))
 	for k, v := range params {
 		outParams[k] = v
 	}
 	whereClause := ""
 	if cursor != nil {
-		if len(cursor.Values) != len(cfg.OrderBy) {
+		if len(cursor.Values) != len(effOrderBy) {
 			return "", 0, nil, berr.New(berr.CodeValidationFailed, "Cursor tuple arity mismatch")
 		}
-		conds := make([]string, len(cfg.OrderBy))
-		for i := range cfg.OrderBy {
+		conds := make([]string, len(effOrderBy))
+		for i := range effOrderBy {
 			if cursor.Values[i] == nil {
 				return "", 0, nil, berr.New(berr.CodeValidationFailed, "Keyset cursor values must not be null")
 			}
 			outParams[fmt.Sprintf("__bastion_ks_%d", i)] = cursor.Values[i]
 			op := ">"
-			if strings.EqualFold(cfg.OrderBy[i].Direction, "DESC") {
+			if strings.EqualFold(effOrderBy[i].Direction, "DESC") {
 				op = "<"
 			}
 			cmp := fmt.Sprintf("%s %s :__bastion_ks_%d", quotedCols[i], op, i)
@@ -163,12 +187,21 @@ func ApplyKeysetPagination(rawSQL, dialect string, cfg *contract.PaginationConfi
 }
 
 func ExtractNextCursorValues(lastRow map[string]any, cfg *contract.PaginationConfig) ([]any, bool) {
-	if lastRow == nil || cfg == nil || len(cfg.OrderBy) == 0 {
+	effOrderBy := EffectiveKeysetOrderBy(cfg)
+	if lastRow == nil || len(effOrderBy) == 0 {
 		return nil, false
 	}
-	vals := make([]any, len(cfg.OrderBy))
-	for i, ob := range cfg.OrderBy {
+	vals := make([]any, len(effOrderBy))
+	for i, ob := range effOrderBy {
 		v, ok := lastRow[ob.Column]
+		if !ok {
+			for k, rv := range lastRow {
+				if strings.EqualFold(k, ob.Column) {
+					v, ok = rv, true
+					break
+				}
+			}
+		}
 		if !ok || v == nil {
 			return nil, false
 		}
