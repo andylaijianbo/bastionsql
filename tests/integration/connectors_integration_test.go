@@ -206,6 +206,47 @@ func runConnectorSuite(t *testing.T, spec engineSpec, dsn string, analyzer *sqla
 		assertIDs(t, res.Rows, []int64{1, 2})
 	})
 
+	// Row bounding must keep the query's own ORDER BY and allow CTEs and
+	// unnamed expressions (SQL Server and Trino bound at the top level).
+	t.Run("OrderedBoundedRead", func(t *testing.T) {
+		q := baseSQL + " ORDER BY id DESC"
+		res := execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, q, nil, 3)
+		if !res.Truncated {
+			t.Fatalf("expected truncated result")
+		}
+		assertIDs(t, res.Rows, []int64{5, 4, 3})
+	})
+
+	t.Run("CTEOrderedRead", func(t *testing.T) {
+		q := fmt.Sprintf("WITH paid AS (SELECT id, amount_cents FROM %s WHERE status = :status) SELECT id FROM paid ORDER BY amount_cents DESC", fullTable)
+		res := execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, q, map[string]any{"status": "paid"}, 100)
+		assertIDs(t, res.Rows, []int64{5, 3, 2, 1})
+	})
+
+	t.Run("CTEUnorderedTruncated", func(t *testing.T) {
+		q := fmt.Sprintf("WITH c AS (SELECT id FROM %s) SELECT id FROM c", fullTable)
+		res := execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, q, nil, 2)
+		if !res.Truncated || res.RowCount != 2 {
+			t.Fatalf("expected 2 truncated rows, got rowCount=%d truncated=%v", res.RowCount, res.Truncated)
+		}
+	})
+
+	t.Run("AggregateWithoutAlias", func(t *testing.T) {
+		q := fmt.Sprintf("SELECT COUNT(*), MAX(amount_cents) FROM %s", fullTable)
+		res := execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, q, nil, 10)
+		if res.RowCount != 1 {
+			t.Fatalf("expected one aggregate row, got %d", res.RowCount)
+		}
+	})
+
+	if spec.name == "sqlserver" || spec.name == "trino" || spec.name == "oracle" {
+		t.Run("UnionOrderedRead", func(t *testing.T) {
+			q := fmt.Sprintf("SELECT id FROM %s WHERE id < 3 UNION ALL SELECT id FROM %s WHERE id > 3 ORDER BY id DESC", fullTable, fullTable)
+			res := execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, q, nil, 3)
+			assertIDs(t, res.Rows, []int64{5, 4, 2})
+		})
+	}
+
 	t.Run("OBODerivedTableWrapping", func(t *testing.T) {
 		oboCfg := &contract.AgenticConfig{
 			OBOEnabled: true,
