@@ -111,22 +111,23 @@ func mcpChannel(seedRows int) channel {
 }
 
 type caseResult struct {
-	Replicas         int            `json:"replicas"`
-	Channel          string         `json:"channel"`
-	Requests         int            `json:"requests"`
-	OK               int            `json:"ok"`
-	Errors           int            `json:"errors"`
-	Status           map[string]int `json:"statusCounts"`
-	TransportErrors  int            `json:"transportErrors"`
-	InvalidBodies    int            `json:"invalidBodies"`
-	ElapsedSec       float64        `json:"elapsedSec"`
-	ReqPerSec        float64        `json:"reqPerSec"`
-	MeanMs           float64        `json:"meanMs"`
-	P50Ms            float64        `json:"p50Ms"`
-	P95Ms            float64        `json:"p95Ms"`
-	P99Ms            float64        `json:"p99Ms"`
-	MaxMs            float64        `json:"maxMs"`
-	UpstreamRequests []int64        `json:"upstreamRequests"`
+	Replicas            int            `json:"replicas"`
+	Channel             string         `json:"channel"`
+	Requests            int            `json:"requests"`
+	OK                  int            `json:"ok"`
+	Errors              int            `json:"errors"`
+	Status              map[string]int `json:"statusCounts"`
+	TransportErrors     int            `json:"transportErrors"`
+	FirstTransportError string         `json:"firstTransportError,omitempty"`
+	InvalidBodies       int            `json:"invalidBodies"`
+	ElapsedSec          float64        `json:"elapsedSec"`
+	ReqPerSec           float64        `json:"reqPerSec"`
+	MeanMs              float64        `json:"meanMs"`
+	P50Ms               float64        `json:"p50Ms"`
+	P95Ms               float64        `json:"p95Ms"`
+	P99Ms               float64        `json:"p99Ms"`
+	MaxMs               float64        `json:"maxMs"`
+	UpstreamRequests    []int64        `json:"upstreamRequests"`
 }
 
 type workerStats struct {
@@ -134,6 +135,7 @@ type workerStats struct {
 	status    map[int]int
 	transport int
 	invalid   int
+	firstErr  string
 }
 
 func drive(ctx context.Context, base, token string, ch channel, conc int, d time.Duration, seq *atomic.Int64, hc *http.Client, record bool) ([]workerStats, time.Duration) {
@@ -166,6 +168,9 @@ func drive(ctx context.Context, base, token string, ch channel, conc int, d time
 				elapsed := time.Since(t0)
 				if err != nil {
 					st.transport++
+					if st.firstErr == "" {
+						st.firstErr = err.Error()
+					}
 					continue
 				}
 				st.status[resp.StatusCode]++
@@ -197,6 +202,9 @@ func measure(ctx context.Context, rr *roundRobin, base, token string, ch channel
 		all = append(all, st.lat...)
 		res.TransportErrors += st.transport
 		res.InvalidBodies += st.invalid
+		if res.FirstTransportError == "" {
+			res.FirstTransportError = st.firstErr
+		}
 		for code, n := range st.status {
 			res.Status[strconv.Itoa(code)] += n
 			if code/100 == 2 {

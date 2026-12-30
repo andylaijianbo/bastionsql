@@ -71,6 +71,9 @@ func runTopology(ctx context.Context, o options, n int) ([]caseResult, error) {
 		res := measure(ctx, rr, base, token, ch, n, o)
 		fmt.Printf("[%d replica(s)] %-22s %9.1f req/s  p50 %.2f ms  p95 %.2f ms  p99 %.2f ms  errors %d/%d  split %v\n",
 			n, res.Channel, res.ReqPerSec, res.P50Ms, res.P95Ms, res.P99Ms, res.Errors, res.Requests, res.UpstreamRequests)
+		if res.FirstTransportError != "" {
+			fmt.Printf("[%d replica(s)] first transport error: %s\n", n, res.FirstTransportError)
+		}
 		out = append(out, res)
 	}
 	return out, nil
