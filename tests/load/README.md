@@ -74,6 +74,47 @@ consumer and parameters. A published workflow can be included by its own API
 ID and path. Read the per-case P95 values from `http_consume_duration` and
 `mcp_rpc_duration`, grouped by the `workload` tag.
 
+## Linux PostgreSQL 16 multi-replica benchmark (CI)
+
+`tests/load/bench` is a self-contained Go harness (no k6) that measures the data
+plane on PostgreSQL 16 for the metadata store and the business datasource, with
+one and with three `bastionsql` replicas sharing the same metadata schema. The
+`benchmarks-linux-pg16` job in `.github/workflows/integration-nightly.yml` runs it
+on `ubuntu-latest` with a `postgres:16-alpine` service, writes
+`bench-results/results.json` and `bench-results/benchmarks.md`, appends the table
+to the job summary and uploads `bench-results` as an artifact. Published numbers
+are in [docs/benchmarks.md](../../docs/benchmarks.md).
+
+For each topology the harness resets a metadata schema (`bench_r1`, `bench_r3`),
+starts replica 1 (`role=all`), provisions a datasource, a read-only SQL API, a
+consumer, a credential and a 100,000,000/min binding through the Control Plane
+HTTP API, then starts the remaining replicas (`role=data`). It checks every
+replica directly, then drives HTTP `GET /svc/bench/orders` and MCP `tools/call`
+(`bastion_invoke_api`) through a round-robin reverse proxy built into the harness.
+Each request varies `afterId`; the API has no response cache, so every request
+runs its SQL on PostgreSQL. Any transport error, non-2xx status or empty result
+fails the run. A slower three-replica result does not.
+
+All processes share one runner, so the replica comparison shows shared-store
+correctness and coordination overhead, not scale-out speedup.
+
+Run it on GitHub (workflow dispatch runs the file on the chosen ref):
+
+```bash
+gh workflow run integration-nightly.yml --ref <branch>
+```
+
+Reproduce locally against any PostgreSQL 16 database (the harness creates
+`bench_orders` in `public` and the `bench_r<N>` schemas):
+
+```bash
+CGO_ENABLED=0 go build -o bench-bin/bastionsql ./cmd/bastionsql
+CGO_ENABLED=0 go run ./tests/load/bench \
+  --bin ./bench-bin/bastionsql \
+  --pg-dsn "postgres://bench:bench@127.0.0.1:5432/bench?sslmode=disable" \
+  --out-dir bench-results --replicas 1,3 --concurrency 16 --warmup 3s --duration 12s
+```
+
 ## Soak (2 hours)
 
 ```bash
