@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -148,7 +149,12 @@ func runConnectorSuite(t *testing.T, spec engineSpec, dsn string, analyzer *sqla
 	fullTable := spec.tablePrefix + baseTable
 
 	// Seed table via the database/sql driver registered by datasource imports.
-	seedFixture(t, ctx, spec, dsn, fullTable)
+	setupDB := seedFixture(t, ctx, spec, dsn, fullTable)
+	if spec.name == "oracle" {
+		// Reads run in a read-only transaction, which cannot see a table
+		// created in the same second (ORA-01466).
+		waitReadOnlyReadable(t, ctx, setupDB, "SELECT id FROM "+fullTable)
+	}
 
 	dsID := "it-" + spec.name
 	reg := newIntegrationRegistry(t, ctx, dsID, spec.dialect, dsn)
@@ -318,7 +324,7 @@ func runConnectorSuite(t *testing.T, spec engineSpec, dsn string, analyzer *sqla
 	})
 }
 
-func seedFixture(t *testing.T, ctx context.Context, spec engineSpec, dsn, table string) {
+func seedFixture(t *testing.T, ctx context.Context, spec engineSpec, dsn, table string) *sql.DB {
 	t.Helper()
 	db, err := sql.Open(spec.setupDriver, dsn)
 	if err != nil {
@@ -365,6 +371,7 @@ func seedFixture(t *testing.T, ctx context.Context, spec engineSpec, dsn, table 
 			t.Fatalf("insert fixture on %s (%s): %v", spec.name, stmt, err)
 		}
 	}
+	return db
 }
 
 func execAnalyzed(
@@ -391,7 +398,7 @@ func execAnalyzed(
 	}
 	res, err := reg.ExecuteReadOnly(ctx, dsID, analysis.DriverSQL, args, 15000, maxRows)
 	if err != nil {
-		t.Fatalf("ExecuteReadOnly(%s) failed for %q: %v", dialect, analysis.DriverSQL, err)
+		t.Fatalf("ExecuteReadOnly(%s) failed for %q: %v (cause: %v)", dialect, analysis.DriverSQL, err, errors.Unwrap(err))
 	}
 	return res
 }
