@@ -336,7 +336,7 @@ func checkInvocationTrends(t *testing.T, rt *app.App) {
 	now := time.Now().UTC().Truncate(24 * time.Hour)
 	record := func(i int, day int, ms int, env, appID, outcome, code string) {
 		t.Helper()
-		if err := rt.Store.RecordInvocation(context.Background(), store.InvocationRecord{ID: fmt.Sprintf("trend-%d", i), APIID: "trend-fixture", ConsumerID: appID, Environment: env, ReleaseNo: 1, Channel: "http", Outcome: outcome, ErrorCode: code, DurationMs: ms, CreatedAt: now.AddDate(0, 0, day)}); err != nil {
+		if err := rt.Store.RecordInvocationsBatch(context.Background(), []store.InvocationRecord{{ID: fmt.Sprintf("trend-%d", i), APIID: "trend-fixture", ConsumerID: appID, Environment: env, ReleaseNo: 1, Channel: "http", Outcome: outcome, ErrorCode: code, DurationMs: ms, CreatedAt: now.AddDate(0, 0, day)}}); err != nil {
 			t.Fatal(err)
 		}
 	}

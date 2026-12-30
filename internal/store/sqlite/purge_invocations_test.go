@@ -24,9 +24,9 @@ func TestPurgeInvocationsRespectsCutoff(t *testing.T) {
 	defer func() { _ = st.Close() }()
 
 	for _, id := range []string{"inv_old1", "inv_old2", "inv_new"} {
-		if err := st.RecordInvocation(ctx, store.InvocationRecord{
+		if err := st.RecordInvocationsBatch(ctx, []store.InvocationRecord{{
 			ID: id, APIID: "orders", Channel: "http", Outcome: "success", TraceID: "tr_" + id,
-		}); err != nil {
+		}}); err != nil {
 			t.Fatalf("RecordInvocation(%s): %v", id, err)
 		}
 	}
@@ -42,7 +42,7 @@ func TestPurgeInvocationsRespectsCutoff(t *testing.T) {
 	if deleted != 2 {
 		t.Fatalf("expected 2 purged rows, got %d", deleted)
 	}
-	remaining, err := st.ListInvocations(ctx, "", 10)
+	remaining, err := st.ListInvocationsByTrace(ctx, "", "", 10)
 	if err != nil {
 		t.Fatalf("ListInvocations: %v", err)
 	}

@@ -41,8 +41,7 @@ type respInflight struct {
 
 // ResponseCache provides bounded 16-shard LRU + TTL response caching with sharded singleflight coalescing.
 type ResponseCache struct {
-	shards    [respCacheShards]respCacheShard
-	maxPerShd int
+	shards [respCacheShards]respCacheShard
 }
 
 func NewResponseCache(maxEntries int) *ResponseCache {
@@ -50,9 +49,7 @@ func NewResponseCache(maxEntries int) *ResponseCache {
 		maxEntries = 1024
 	}
 	per := max((maxEntries+respCacheShards-1)/respCacheShards, 16)
-	rc := &ResponseCache{
-		maxPerShd: per,
-	}
+	rc := &ResponseCache{}
 	for i := range rc.shards {
 		rc.shards[i] = respCacheShard{
 			entries:  make(map[string]*list.Element, per),

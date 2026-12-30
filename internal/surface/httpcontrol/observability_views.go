@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
 	"github.com/andylaijianbo/bastionsql/internal/kernel/rbac"
 	"github.com/andylaijianbo/bastionsql/internal/store"
 	"github.com/andylaijianbo/bastionsql/internal/store/audit"
@@ -35,15 +33,7 @@ func (h *Handler) handleListInvocations(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, r, err)
 		return
 	}
-	out, next := pageItems(items, page)
-	if out == nil {
-		out = []store.InvocationRecord{}
-	}
-	resp := map[string]any{"items": out}
-	if next != "" {
-		resp["nextCursor"] = next
-	}
-	httpx.WriteJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, pagePayload(items, page))
 }
 
 // handleListAudit lists audit events newest first. ?limit=1..500 (default
@@ -53,9 +43,9 @@ func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit := 200
 	if raw := q.Get("limit"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > maxPageLimit {
-			httpx.WriteError(w, r, berr.New(berr.CodeValidationFailed, fmt.Sprintf("limit must be an integer between 1 and %d", maxPageLimit), map[string]any{"field": "limit"}))
+		n, err := parseLimit(raw)
+		if err != nil {
+			httpx.WriteError(w, r, err)
 			return
 		}
 		limit = n
@@ -64,7 +54,7 @@ func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
 	if raw := q.Get("cursor"); raw != "" {
 		seq, ok := decodeSeqCursor(raw)
 		if !ok {
-			httpx.WriteError(w, r, berr.New(berr.CodeValidationFailed, "cursor is invalid; pass nextCursor from the previous page unchanged", map[string]any{"field": "cursor"}))
+			httpx.WriteError(w, r, errInvalidCursor())
 			return
 		}
 		before = seq
@@ -78,14 +68,14 @@ func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
 		items = []audit.Event{}
 	}
 	var verifyErr error
-	forceFull := r.URL.Query().Get("full") == "true"
-	if !forceFull {
+	full := q.Get("full") == "true"
+	if !full {
 		verifyErr = h.store.VerifyAuditChainFast(r.Context())
 	} else {
 		verifyErr = h.store.VerifyAuditChain(r.Context())
 	}
 	resp := map[string]any{"verifiedAt": time.Now().UTC(), "verified": verifyErr == nil, "count": len(items), "items": items}
-	if r.URL.Query().Get("full") == "true" {
+	if full {
 		missing, err := h.store.MissingGovernanceAudit(r.Context())
 		if err != nil {
 			httpx.WriteError(w, r, err)

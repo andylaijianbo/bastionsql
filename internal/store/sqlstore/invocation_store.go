@@ -19,9 +19,6 @@ const (
 	sqlExcludeSmokeChannels     = "channel NOT LIKE '" + store.SmokeChannelPrefix + "%'"
 )
 
-func (s *Store) RecordInvocation(ctx context.Context, inv store.InvocationRecord) error {
-	return s.RecordInvocationsBatch(ctx, []store.InvocationRecord{inv})
-}
 func (s *Store) RecordInvocationsBatch(ctx context.Context, batch []store.InvocationRecord) error {
 	if len(batch) == 0 {
 		return nil
@@ -72,9 +69,6 @@ func (s *Store) RecordInvocationsBatch(ctx context.Context, batch []store.Invoca
 		}
 	}
 	return tx.Commit()
-}
-func (s *Store) ListInvocations(ctx context.Context, apiID string, limit int) ([]store.InvocationRecord, error) {
-	return s.ListInvocationsByTrace(ctx, "", apiID, limit)
 }
 
 func (s *Store) ListRecentConsumers(ctx context.Context, apiID, env string, since time.Time) ([]string, error) {

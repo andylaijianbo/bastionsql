@@ -67,7 +67,7 @@ func TestExporterLogsRejectedBatch(t *testing.T) {
 	defer slog.SetDefault(previous)
 
 	exp := &Exporter{endpoint: srv.URL + "/fail", client: srv.Client()}
-	exp.emitBatch([]SpanEvent{{TraceID: "t", SpanID: "s", Name: "GET /x", StartTime: time.Now()}})
+	exp.emitBatchContext(t.Context(), []SpanEvent{{TraceID: "t", SpanID: "s", Name: "GET /x", StartTime: time.Now()}})
 
 	if calls.Load() != 1 {
 		t.Fatalf("export calls = %d, want 1", calls.Load())
@@ -92,7 +92,7 @@ func TestExporterPayloadResourceHeadersAndPrecision(t *testing.T) {
 	exp := NewExporter(srv.URL, ExporterOptions{ServiceVersion: "1.2.3", Role: "data", Headers: ParseHeaders("Authorization=Bearer%20abc, x-tenant = t1")})
 	defer func() { _ = exp.Close() }()
 	start := time.Unix(1700000000, 0)
-	exp.emitBatch([]SpanEvent{{TraceID: "t", SpanID: "s", Name: "GET /svc/x", StartTime: start, Duration: 250 * time.Microsecond, StatusCode: 503}})
+	exp.emitBatchContext(t.Context(), []SpanEvent{{TraceID: "t", SpanID: "s", Name: "GET /svc/x", StartTime: start, Duration: 250 * time.Microsecond, StatusCode: 503}})
 
 	if auth != "Bearer abc" {
 		t.Fatalf("Authorization header = %q, want URL-decoded value", auth)

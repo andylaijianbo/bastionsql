@@ -28,7 +28,6 @@ type Store struct {
 	bus           store.EventBus
 	closeDB       bool
 	mutSeq        atomic.Uint64
-	dataSeq       atomic.Uint64
 	catalogSeq    atomic.Uint64
 	accessSeq     atomic.Uint64
 	dsSeq         atomic.Uint64
@@ -68,7 +67,6 @@ func (s *Store) Dialect() string                { return s.dialect.Name() }
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 func (s *Store) EventBus() store.EventBus       { return s.bus }
 func (s *Store) MutationSeq() uint64            { return s.mutSeq.Load() }
-func (s *Store) DataMutationSeq() uint64        { return s.dataSeq.Load() }
 func (s *Store) CatalogMutationSeq() uint64     { return s.catalogSeq.Load() }
 func (s *Store) AccessMutationSeq() uint64      { return s.accessSeq.Load() }
 func (s *Store) DatasourceMutationSeq() uint64  { return s.dsSeq.Load() }
@@ -90,25 +88,12 @@ func (s *Store) Close() error {
 	return errors.Join(errs...)
 }
 
-func isDataPlaneEvent(evType string) bool {
-	return strings.HasPrefix(evType, "datasource.") ||
-		strings.HasPrefix(evType, "api.") ||
-		strings.HasPrefix(evType, "release.") ||
-		strings.HasPrefix(evType, "consumer.") ||
-		strings.HasPrefix(evType, "credential.") ||
-		strings.HasPrefix(evType, "binding.") ||
-		strings.HasPrefix(evType, "snapshot.")
-}
-
 func (s *Store) bump(ctx context.Context, evType, apiID, consID, env string) {
 	s.bumpEvent(ctx, store.DomainEvent{Type: evType, APIID: apiID, ConsumerID: consID, Environment: env})
 }
 func (s *Store) bumpEvent(ctx context.Context, event store.DomainEvent) {
 	t := event.Type
 	s.mutSeq.Add(1)
-	if isDataPlaneEvent(t) {
-		s.dataSeq.Add(1)
-	}
 	switch {
 	case strings.HasPrefix(t, "snapshot."):
 		s.catalogSeq.Add(1)

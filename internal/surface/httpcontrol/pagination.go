@@ -31,48 +31,64 @@ func parsePage(r *http.Request) (pageRequest, error) {
 	q := r.URL.Query()
 	var p pageRequest
 	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > maxPageLimit {
-			return p, berr.New(berr.CodeValidationFailed, fmt.Sprintf("limit must be an integer between 1 and %d", maxPageLimit), map[string]any{"field": "limit"})
+		n, err := parseLimit(raw)
+		if err != nil {
+			return p, err
 		}
 		p.limit = n
 	}
 	if raw := strings.TrimSpace(q.Get("cursor")); raw != "" {
 		off, ok := decodeCursor(raw)
 		if !ok {
-			return p, berr.New(berr.CodeValidationFailed, "cursor is invalid; pass nextCursor from the previous page unchanged", map[string]any{"field": "cursor"})
+			return p, errInvalidCursor()
 		}
 		p.offset = off
 	}
 	return p, nil
 }
 
-func encodeCursor(offset int) string {
-	return base64.RawURLEncoding.EncodeToString([]byte("o:" + strconv.Itoa(offset)))
+// parseLimit validates a non-empty ?limit value.
+func parseLimit(raw string) (int, error) {
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > maxPageLimit {
+		return 0, berr.New(berr.CodeValidationFailed, fmt.Sprintf("limit must be an integer between 1 and %d", maxPageLimit), map[string]any{"field": "limit"})
+	}
+	return n, nil
 }
 
-func decodeCursor(raw string) (int, bool) {
+func errInvalidCursor() error {
+	return berr.New(berr.CodeValidationFailed, "cursor is invalid; pass nextCursor from the previous page unchanged", map[string]any{"field": "cursor"})
+}
+
+// encodeIntCursor and decodeIntCursor carry a tagged integer ("<prefix>:<n>")
+// as an opaque base64url cursor.
+func encodeIntCursor(prefix string, n int64) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(prefix + ":" + strconv.FormatInt(n, 10)))
+}
+
+func decodeIntCursor(raw, prefix string, bitSize int) (int64, bool) {
 	b, err := base64.RawURLEncoding.DecodeString(raw)
-	if err != nil || !strings.HasPrefix(string(b), "o:") {
+	if err != nil || !strings.HasPrefix(string(b), prefix+":") {
 		return 0, false
 	}
-	n, err := strconv.Atoi(strings.TrimPrefix(string(b), "o:"))
-	return n, err == nil && n >= 0
+	n, err := strconv.ParseInt(strings.TrimPrefix(string(b), prefix+":"), 10, bitSize)
+	return n, err == nil
+}
+
+func encodeCursor(offset int) string { return encodeIntCursor("o", int64(offset)) }
+
+func decodeCursor(raw string) (int, bool) {
+	n, ok := decodeIntCursor(raw, "o", strconv.IntSize)
+	return int(n), ok && n >= 0
 }
 
 // encodeSeqCursor and decodeSeqCursor carry a keyset boundary (an audit
 // sequence number) for lists ordered by a monotonic key.
-func encodeSeqCursor(seq int64) string {
-	return base64.RawURLEncoding.EncodeToString([]byte("s:" + strconv.FormatInt(seq, 10)))
-}
+func encodeSeqCursor(seq int64) string { return encodeIntCursor("s", seq) }
 
 func decodeSeqCursor(raw string) (int64, bool) {
-	b, err := base64.RawURLEncoding.DecodeString(raw)
-	if err != nil || !strings.HasPrefix(string(b), "s:") {
-		return 0, false
-	}
-	n, err := strconv.ParseInt(strings.TrimPrefix(string(b), "s:"), 10, 64)
-	return n, err == nil && n > 0
+	n, ok := decodeIntCursor(raw, "s", 64)
+	return n, ok && n > 0
 }
 
 // pageItems applies p to items and returns the page and the cursor of the
@@ -101,6 +117,12 @@ func listPayload[T any](r *http.Request, items []T, err error) (map[string]any, 
 	if err != nil {
 		return nil, err
 	}
+	return pagePayload(items, p), nil
+}
+
+// pagePayload applies p to items and builds the list body. A nil slice is
+// sent as [].
+func pagePayload[T any](items []T, p pageRequest) map[string]any {
 	if items == nil {
 		items = []T{}
 	}
@@ -109,7 +131,7 @@ func listPayload[T any](r *http.Request, items []T, err error) (map[string]any, 
 	if next != "" {
 		out["nextCursor"] = next
 	}
-	return out, nil
+	return out
 }
 
 // writeList writes a paginated list response, or err.

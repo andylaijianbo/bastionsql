@@ -130,11 +130,9 @@ func (w *WindowCounter) Add(ctx context.Context, key string, winSecs int64, delt
 }
 
 type QuotaInfo struct {
-	Limit         int
-	Remaining     int
-	ResetUnix     int64
-	Window        string
-	RetryAfterSec int
+	Limit     int
+	Remaining int
+	ResetUnix int64
 }
 
 // Counter is the shared request counter behind the rate limiter. Implementations
@@ -216,7 +214,7 @@ func (l *Limiter) allowWindow(ctx context.Context, key string, limit int, winSec
 	if retryAfter < 1 {
 		retryAfter = 1
 	}
-	info := QuotaInfo{Limit: limit, Remaining: remaining, ResetUnix: resetUnix, Window: window, RetryAfterSec: retryAfter}
+	info := QuotaInfo{Limit: limit, Remaining: remaining, ResetUnix: resetUnix}
 	if count > limit {
 		details := map[string]any{
 			"retry": true, "limit": limit, "remaining": 0, "resetUnix": resetUnix,

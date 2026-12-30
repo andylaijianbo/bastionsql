@@ -22,25 +22,10 @@ func mountDataPlaneOAuthMetadata(r chi.Router, trustProxy bool, controlBase stri
 		return origin(req)
 	}
 	prm := func(w http.ResponseWriter, req *http.Request) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"resource":                 origin(req) + "/mcp",
-			"authorization_servers":    []string{authServer(req)},
-			"scopes_supported":         []string{"api:*"},
-			"bearer_methods_supported": []string{"header"},
-		})
+		httpx.WriteJSON(w, http.StatusOK, httpx.ProtectedResourceMetadata(origin(req), authServer(req)))
 	}
 	asMeta := func(w http.ResponseWriter, req *http.Request) {
-		base := authServer(req)
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"issuer":                                base,
-			"authorization_endpoint":                base + "/oauth/authorize",
-			"token_endpoint":                        base + "/oauth/token",
-			"registration_endpoint":                 base + "/oauth/register",
-			"response_types_supported":              []string{"code"},
-			"grant_types_supported":                 []string{"authorization_code", "client_credentials"},
-			"code_challenge_methods_supported":      []string{"S256"},
-			"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "none"},
-		})
+		httpx.WriteJSON(w, http.StatusOK, httpx.AuthorizationServerMetadata(authServer(req)))
 	}
 	r.Get("/.well-known/oauth-protected-resource", prm)
 	r.Get("/.well-known/oauth-protected-resource/mcp", prm)
