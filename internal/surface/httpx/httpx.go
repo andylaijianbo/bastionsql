@@ -354,18 +354,13 @@ func MCPResourceAudiences(r *http.Request, trustProxy bool, publicBases ...strin
 // request origin when none is configured) are accepted, never "<base>/mcp", so a
 // token minted for MCP cannot be replayed against /svc/*.
 func HTTPResourceAudiences(r *http.Request, trustProxy bool, publicBases ...string) []string {
-	bases := audienceBases(r, trustProxy, publicBases...)
-	out := make([]string, 0, len(bases))
-	for _, base := range bases {
-		out = append(out, base)
-	}
-	return out
+	return audienceBases(r, trustProxy, publicBases...)
 }
 
 // audienceBases resolves the public origins for audience validation. Configured
 // public base URLs (BASTION_DATA_PLANE_URL) win over the request Host header so a
-// forged Host cannot pass audience validation. Both helpers return non-nil
-// slices because nil means "skip the check" to the engine.
+// forged Host cannot pass audience validation. Always returns a non-nil slice
+// because nil means "skip the check" to the engine.
 func audienceBases(r *http.Request, trustProxy bool, publicBases ...string) []string {
 	bases := []string{}
 	for _, b := range publicBases {

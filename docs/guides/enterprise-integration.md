@@ -102,8 +102,11 @@ data-plane-only nodes for the two `/.well-known` documents):
   (`client_id` is the consumer ID, `client_secret` is a consumer credential).
   Since 2.0, OAuth requests and token grants must include an RFC 8707 `resource`
   matching this server (or `BASTION_DATA_PLANE_URL`) or its `/mcp` endpoint.
-  Every issued `bsql_o_` token carries an audience (`aud`); data-plane `/mcp` and
-  `/svc/*` reject audience-less tokens and tokens bound to another origin.
+  Every issued `bsql_o_` token carries an audience (`aud`) bound to one data-plane
+  surface: `/mcp` accepts only `aud` = `<base>/mcp` (request `resource` =
+  `<data-plane>/mcp`), and `/svc/*` accepts only `aud` = `<base>` (request
+  `resource` = `<data-plane>` origin). Both surfaces reject audience-less tokens,
+  tokens bound to another origin and tokens minted for the other surface.
 
 An unauthenticated `/mcp` request returns `401` with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.

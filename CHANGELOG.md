@@ -30,6 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   announced as `Unreleased` (never shipped in a tagged 1.x release) are removed in 2.0.
 
 ### Changed (2.0)
+- Data-plane OAuth audiences are bound to a specific surface (2.0 breaking
+  change): `/mcp` accepts only `aud` = `<base>/mcp` and `/svc/*` accepts only
+  `aud` = `<base>` (based on `BASTION_DATA_PLANE_URL` when set, otherwise the
+  request origin). Tokens for `<origin>/mcp` are no longer accepted on
+  `/svc/*` and bare-origin tokens are no longer accepted on `/mcp`. Clients
+  calling `/svc/*` must request `resource=https://<data-plane>` rather than
+  `.../mcp`. `httpx.ResourceAudiences` is replaced by
+  `MCPResourceAudiences` and `HTTPResourceAudiences`.
 - Keyset pagination is now deterministic and never returns `truncated: true`
   with an empty cursor. Definitions may set `pagination.keyColumns` (e.g.
   `["id"]` for the primary key) as unique tie-breakers appended in ascending

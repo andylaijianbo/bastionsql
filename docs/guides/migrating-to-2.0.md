@@ -31,9 +31,10 @@ Unchanged:
 
 ## 4. OAuth audience and `resource` (RFC 8707)
 
-- `GET /oauth/authorize` and `POST /oauth/token` (`client_credentials` grant) now require `resource`. Send `resource=https://<your-data-plane>/mcp` (or the `/mcp` URL advertised in `/.well-known/oauth-protected-resource/mcp`).
+- `GET /oauth/authorize` and `POST /oauth/token` (`client_credentials` grant) now require `resource`. Send `resource=https://<your-data-plane>/mcp` (the `/mcp` URL advertised in `/.well-known/oauth-protected-resource/mcp`) for MCP `/mcp` calls, or `resource=https://<your-data-plane>` (the bare data-plane origin, without `/mcp`) for HTTP `/svc/*` calls.
 - `authorization_code` exchanges inherit the `resource` from the authorization request; sending a different `resource` at token exchange is rejected with `invalid_target` without burning the code (as in 1.x).
 - Data-plane `/svc/*` and `/mcp` reject access tokens without an audience (`aud`).
+- Data-plane audiences are bound per surface: `/mcp` accepts only `aud` equal to `<base>/mcp`, and `/svc/*` accepts only `aud` equal to `<base>` (both relative to `BASTION_DATA_PLANE_URL` when set, otherwise the request origin). A token issued for `<origin>/mcp` now gets `401` on `/svc/*` and a token issued for `<origin>` gets `401` on `/mcp` — request separate tokens for MCP and HTTP clients (static `bsql_c_*` consumer credentials are unaffected).
 - When `BASTION_DATA_PLANE_URL` is configured, data-plane audience validation only accepts audiences matching that configured origin (not arbitrary request `Host` headers). Configure `BASTION_DATA_PLANE_URL` on data-plane nodes and `BASTION_CONTROL_PLANE_URL` (or `BASTION_PUBLIC_BASE_URL`) on control-plane nodes for stable issuer/resource URLs.
 - OAuth access tokens are now signed with a dedicated subkey derived from `BASTION_MASTER_KEY` (`oauth-signing-v2`) instead of `BASTION_PARAM_HASH_KEY`. Existing 1.x access tokens are rejected after upgrading — clients must obtain a new token via `/oauth/token` (consumer static `bsql_c_*` credentials and author sessions are unaffected). During future master-key rotation, set `BASTION_PREVIOUS_MASTER_KEY` so tokens signed before rotation remain valid until expiry. All replicas sharing token verification must share `BASTION_MASTER_KEY`.
 
