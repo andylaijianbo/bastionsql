@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed (2.0)
+- `role=data` no longer runs schema migrations, bootstrap administrator
+  creation or background control-plane workers (webhook delivery, email
+  notifications, retention/auth-state/counter pruning and audit checkpoints).
+  It refuses to start against an un-migrated metadata database and reads the
+  applied migration count from `schema_migrations` for `/readyz`. Start
+  `--role=control` (or `role=all`) first. (2.0 behavior change)
 - Go module path is now `github.com/andylaijianbo/bastionsql/v2` in line with Go
   Semantic Import Versioning for the upcoming 2.0 major release. `Makefile`
   default build version and the Helm chart `version` / `appVersion` are set to

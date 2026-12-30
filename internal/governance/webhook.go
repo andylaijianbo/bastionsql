@@ -128,7 +128,12 @@ func (d *WebhookDispatcher) getBaseURL() string {
 }
 
 // DroppedEvents counts local queue overflows before per-hook delivery begins.
-func (d *WebhookDispatcher) DroppedEvents() uint64 { return d.dropped.Load() }
+func (d *WebhookDispatcher) DroppedEvents() uint64 {
+	if d == nil {
+		return 0
+	}
+	return d.dropped.Load()
+}
 
 func (d *WebhookDispatcher) Enqueue(ev store.DomainEvent) {
 	if d == nil || d.closed.Load() || ev.Type == "" {
