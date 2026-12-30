@@ -149,11 +149,11 @@ func TestImpactAfterInvocationRetention(t *testing.T) {
 		c := candidates[0]
 		now := time.Now().UTC()
 		for name, days := range map[string]int{"older": 10, "recent": 1} {
-			err := rt.Store.RecordInvocation(ctx, store.InvocationRecord{
+			err := rt.Store.RecordInvocationsBatch(ctx, []store.InvocationRecord{{
 				ID: name, APIID: c.APIID, ConsumerID: name, Environment: c.Environment,
 				Channel: store.ChannelHTTP, Outcome: store.OutcomeAllow, ReleaseNo: 1,
 				CreatedAt: now.AddDate(0, 0, -days),
-			})
+			}})
 			if err != nil {
 				t.Fatal(err)
 			}

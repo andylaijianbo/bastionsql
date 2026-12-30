@@ -122,9 +122,15 @@ func TestIssueConsumerCredentialAlwaysSetsExpiry(t *testing.T) {
 	}
 
 	// Every stored credential has an expiry, including the ones created above.
-	creds, err := st.ListConsumerCredentials(ctx, "cons_ttl")
+	all, err := st.ListAllConsumerCredentials(ctx)
 	if err != nil {
-		t.Fatalf("ListConsumerCredentials: %v", err)
+		t.Fatalf("ListAllConsumerCredentials: %v", err)
+	}
+	var creds []store.ConsumerCredentialRecord
+	for _, c := range all {
+		if c.ConsumerID == "cons_ttl" {
+			creds = append(creds, c)
+		}
 	}
 	if len(creds) != 2 {
 		t.Fatalf("stored credentials = %d, want 2", len(creds))

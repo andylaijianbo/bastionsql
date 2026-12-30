@@ -33,26 +33,11 @@ const (
 
 func (h *Handler) handleProtectedResourceMetadata(w http.ResponseWriter, r *http.Request) {
 	base := h.oauthBaseURL(r)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"resource":                 base + "/mcp",
-		"authorization_servers":    []string{base},
-		"scopes_supported":         []string{"api:*"},
-		"bearer_methods_supported": []string{"header"},
-	})
+	httpx.WriteJSON(w, http.StatusOK, httpx.ProtectedResourceMetadata(base, base))
 }
 
 func (h *Handler) handleAuthorizationServerMetadata(w http.ResponseWriter, r *http.Request) {
-	base := h.oauthBaseURL(r)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"issuer":                                base,
-		"authorization_endpoint":                base + "/oauth/authorize",
-		"token_endpoint":                        base + "/oauth/token",
-		"registration_endpoint":                 base + "/oauth/register",
-		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code", "client_credentials"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "none"},
-	})
+	httpx.WriteJSON(w, http.StatusOK, httpx.AuthorizationServerMetadata(h.oauthBaseURL(r)))
 }
 
 func (h *Handler) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {

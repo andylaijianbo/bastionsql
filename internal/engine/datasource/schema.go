@@ -134,10 +134,6 @@ func (r *Registry) IntrospectSchema(ctx context.Context, dsID string) (SchemaRes
 	if ent.driver != "postgresql" && ent.driver != "mysql" && ent.driver != "starrocks" {
 		return SchemaResult{DatasourceID: dsID, Dialect: dialect, Tables: []SchemaTable{}}, nil
 	}
-	db, err := r.getNetworkSQLDBWithFP(qCtx, ent.driver, dsID, *ent.conn, ent.fp)
-	if err != nil {
-		return SchemaResult{}, err
-	}
 	q, outDialect := `SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, DATA_TYPE, (IS_NULLABLE = 'YES'), (COLUMN_KEY = 'PRI') FROM information_schema.columns WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, ORDINAL_POSITION`, "mysql"
 	if ent.driver == "postgresql" {
 		q, outDialect = `SELECT n.nspname, c.relname, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), NOT a.attnotnull, COALESCE(i.indisprimary, false)
@@ -145,21 +141,31 @@ func (r *Registry) IntrospectSchema(ctx context.Context, dsID string) (SchemaRes
 			LEFT JOIN pg_catalog.pg_index i ON i.indrelid = c.oid AND i.indisprimary AND a.attnum = ANY(i.indkey)
 			WHERE c.relkind IN ('r','p','v','m') AND a.attnum > 0 AND NOT a.attisdropped AND n.nspname NOT IN ('pg_catalog','information_schema') ORDER BY n.nspname, c.relname, a.attnum`, "postgres"
 	}
-	rows, err := db.QueryContext(qCtx, q)
-	if err != nil {
-		return SchemaResult{}, berr.Internal(berr.CodeExecutionFailed, fmt.Sprintf("%s schema introspection failed", outDialect), err)
-	}
-	defer func() { _ = rows.Close() }()
-	tables, err := collectSchemaTables(rows, func(rows *sql.Rows) (string, string, SchemaColumn, error) {
+	return r.queryNetworkSchema(qCtx, dsID, ent, outDialect, outDialect, q, func(rows *sql.Rows) (string, string, SchemaColumn, error) {
 		var schema, table, col, dtype string
 		var nullable, pk bool
 		err := rows.Scan(&schema, &table, &col, &dtype, &nullable, &pk)
 		return schema, table, SchemaColumn{Name: col, DataType: dtype, Nullable: nullable, PrimaryKey: pk}, err
 	})
+}
+
+// queryNetworkSchema runs one column-listing query on a network SQL datasource
+// and groups the rows into tables. label names the engine in the error message.
+func (r *Registry) queryNetworkSchema(ctx context.Context, dsID string, ent dsCacheEntry, dialect, label, query string, scanFn func(*sql.Rows) (schema, table string, col SchemaColumn, err error)) (SchemaResult, error) {
+	db, err := r.getNetworkSQLDBWithFP(ctx, ent.driver, dsID, *ent.conn, ent.fp)
 	if err != nil {
 		return SchemaResult{}, err
 	}
-	return SchemaResult{DatasourceID: dsID, Dialect: outDialect, Tables: tables}, nil
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return SchemaResult{}, berr.Internal(berr.CodeExecutionFailed, label+" schema introspection failed", err)
+	}
+	defer func() { _ = rows.Close() }()
+	tables, err := collectSchemaTables(rows, scanFn)
+	if err != nil {
+		return SchemaResult{}, err
+	}
+	return SchemaResult{DatasourceID: dsID, Dialect: dialect, Tables: tables}, nil
 }
 
 func collectSchemaTables(rows *sql.Rows, scanFn func(*sql.Rows) (schema, table string, col SchemaColumn, err error)) ([]SchemaTable, error) {
@@ -243,16 +249,7 @@ func (r *Registry) introspectSQLite(ctx context.Context, dsID string, conn store
 }
 
 func (r *Registry) introspectClickHouse(ctx context.Context, dsID string, ent dsCacheEntry) (SchemaResult, error) {
-	db, err := r.getNetworkSQLDBWithFP(ctx, ent.driver, dsID, *ent.conn, ent.fp)
-	if err != nil {
-		return SchemaResult{}, err
-	}
-	rows, err := db.QueryContext(ctx, "SELECT database, `table`, name, type, is_in_primary_key FROM system.columns WHERE database = currentDatabase() ORDER BY `table`, position")
-	if err != nil {
-		return SchemaResult{}, berr.Internal(berr.CodeExecutionFailed, "ClickHouse schema introspection failed", err)
-	}
-	defer func() { _ = rows.Close() }()
-	tables, err := collectSchemaTables(rows, func(rows *sql.Rows) (string, string, SchemaColumn, error) {
+	return r.queryNetworkSchema(ctx, dsID, ent, "clickhouse", "ClickHouse", "SELECT database, `table`, name, type, is_in_primary_key FROM system.columns WHERE database = currentDatabase() ORDER BY `table`, position", func(rows *sql.Rows) (string, string, SchemaColumn, error) {
 		var schema, table, col, dtype string
 		var pkVal any
 		err := rows.Scan(&schema, &table, &col, &dtype, &pkVal)
@@ -260,33 +257,16 @@ func (r *Registry) introspectClickHouse(ctx context.Context, dsID string, ent ds
 			Name: col, DataType: dtype, Nullable: strings.Contains(strings.ToLower(dtype), "nullable("), PrimaryKey: truthy(pkVal),
 		}, err
 	})
-	if err != nil {
-		return SchemaResult{}, err
-	}
-	return SchemaResult{DatasourceID: dsID, Dialect: "clickhouse", Tables: tables}, nil
 }
 
 func (r *Registry) introspectTrino(ctx context.Context, dsID string, ent dsCacheEntry) (SchemaResult, error) {
-	db, err := r.getNetworkSQLDBWithFP(ctx, ent.driver, dsID, *ent.conn, ent.fp)
-	if err != nil {
-		return SchemaResult{}, err
-	}
-	rows, err := db.QueryContext(ctx, `SELECT table_schema, table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema NOT IN ('information_schema', 'pg_catalog') ORDER BY table_schema, table_name, ordinal_position`)
-	if err != nil {
-		return SchemaResult{}, berr.Internal(berr.CodeExecutionFailed, "Trino schema introspection failed", err)
-	}
-	defer func() { _ = rows.Close() }()
-	tables, err := collectSchemaTables(rows, func(rows *sql.Rows) (string, string, SchemaColumn, error) {
+	return r.queryNetworkSchema(ctx, dsID, ent, "trino", "Trino", `SELECT table_schema, table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema NOT IN ('information_schema', 'pg_catalog') ORDER BY table_schema, table_name, ordinal_position`, func(rows *sql.Rows) (string, string, SchemaColumn, error) {
 		var schema, table, col, dtype, nullable string
 		err := rows.Scan(&schema, &table, &col, &dtype, &nullable)
 		return schema, table, SchemaColumn{
 			Name: col, DataType: dtype, Nullable: strings.EqualFold(nullable, "YES"),
 		}, err
 	})
-	if err != nil {
-		return SchemaResult{}, err
-	}
-	return SchemaResult{DatasourceID: dsID, Dialect: "trino", Tables: tables}, nil
 }
 
 func truthy(v any) bool {
@@ -324,11 +304,7 @@ func truthy(v any) bool {
 }
 
 func (r *Registry) introspectSQLServer(ctx context.Context, dsID string, ent dsCacheEntry) (SchemaResult, error) {
-	db, err := r.getNetworkSQLDBWithFP(ctx, ent.driver, dsID, *ent.conn, ent.fp)
-	if err != nil {
-		return SchemaResult{}, err
-	}
-	rows, err := db.QueryContext(ctx, `SELECT c.TABLE_SCHEMA, c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE,
+	return r.queryNetworkSchema(ctx, dsID, ent, "sqlserver", "SQL Server", `SELECT c.TABLE_SCHEMA, c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE,
 		CASE WHEN c.IS_NULLABLE = 'YES' THEN 1 ELSE 0 END,
 		CASE WHEN pk.COLUMN_NAME IS NULL THEN 0 ELSE 1 END
 		FROM INFORMATION_SCHEMA.COLUMNS c
@@ -340,29 +316,16 @@ func (r *Registry) introspectSQLServer(ctx context.Context, dsID string, ent dsC
 			WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'
 		) pk ON pk.TABLE_SCHEMA = c.TABLE_SCHEMA AND pk.TABLE_NAME = c.TABLE_NAME AND pk.COLUMN_NAME = c.COLUMN_NAME
 		WHERE c.TABLE_SCHEMA NOT IN ('sys', 'INFORMATION_SCHEMA')
-		ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION`)
-	if err != nil {
-		return SchemaResult{}, berr.Internal(berr.CodeExecutionFailed, "SQL Server schema introspection failed", err)
-	}
-	defer func() { _ = rows.Close() }()
-	tables, err := collectSchemaTables(rows, func(rows *sql.Rows) (string, string, SchemaColumn, error) {
+		ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION`, func(rows *sql.Rows) (string, string, SchemaColumn, error) {
 		var schema, table, col, dtype string
 		var nullable, pk int
 		err := rows.Scan(&schema, &table, &col, &dtype, &nullable, &pk)
 		return schema, table, SchemaColumn{Name: col, DataType: dtype, Nullable: nullable != 0, PrimaryKey: pk != 0}, err
 	})
-	if err != nil {
-		return SchemaResult{}, err
-	}
-	return SchemaResult{DatasourceID: dsID, Dialect: "sqlserver", Tables: tables}, nil
 }
 
 func (r *Registry) introspectOracle(ctx context.Context, dsID string, ent dsCacheEntry) (SchemaResult, error) {
-	db, err := r.getNetworkSQLDBWithFP(ctx, ent.driver, dsID, *ent.conn, ent.fp)
-	if err != nil {
-		return SchemaResult{}, err
-	}
-	rows, err := db.QueryContext(ctx, `SELECT c.OWNER, c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE, c.NULLABLE,
+	return r.queryNetworkSchema(ctx, dsID, ent, "oracle", "Oracle", `SELECT c.OWNER, c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE, c.NULLABLE,
 		CASE WHEN pk.COLUMN_NAME IS NULL THEN 0 ELSE 1 END
 		FROM ALL_TAB_COLUMNS c
 		LEFT JOIN (
@@ -372,19 +335,10 @@ func (r *Registry) introspectOracle(ctx context.Context, dsID string, ent dsCach
 			WHERE ac.CONSTRAINT_TYPE = 'P'
 		) pk ON pk.OWNER = c.OWNER AND pk.TABLE_NAME = c.TABLE_NAME AND pk.COLUMN_NAME = c.COLUMN_NAME
 		WHERE c.OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
-		ORDER BY c.OWNER, c.TABLE_NAME, c.COLUMN_ID`)
-	if err != nil {
-		return SchemaResult{}, berr.Internal(berr.CodeExecutionFailed, "Oracle schema introspection failed", err)
-	}
-	defer func() { _ = rows.Close() }()
-	tables, err := collectSchemaTables(rows, func(rows *sql.Rows) (string, string, SchemaColumn, error) {
+		ORDER BY c.OWNER, c.TABLE_NAME, c.COLUMN_ID`, func(rows *sql.Rows) (string, string, SchemaColumn, error) {
 		var schema, table, col, dtype, nullable string
 		var pk int
 		err := rows.Scan(&schema, &table, &col, &dtype, &nullable, &pk)
 		return schema, table, SchemaColumn{Name: col, DataType: dtype, Nullable: strings.EqualFold(nullable, "Y"), PrimaryKey: pk != 0}, err
 	})
-	if err != nil {
-		return SchemaResult{}, err
-	}
-	return SchemaResult{DatasourceID: dsID, Dialect: "oracle", Tables: tables}, nil
 }

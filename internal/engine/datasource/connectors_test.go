@@ -9,14 +9,31 @@ import (
 
 func TestDriverKindForConnectors(t *testing.T) {
 	cases := map[string]string{
+		"":              "postgresql",
+		"postgresql":    "postgresql",
 		"postgres":      "postgresql",
+		" PG ":          "postgresql",
 		"mysql":         "mysql",
+		"mariadb":       "mysql",
+		"tidb":          "mysql",
 		"starrocks":     "starrocks",
 		"doris":         "starrocks",
-		"clickhouse":    "clickhouse",
-		"trino":         "trino",
+		" StarRocks ":   "starrocks",
 		"sqlite":        "sqlite",
+		"sqlite3":       "sqlite",
+		"clickhouse":    "clickhouse",
+		"ch":            "clickhouse",
+		"trino":         "trino",
+		"presto":        "trino",
+		"sqlserver":     "sqlserver",
+		"mssql":         "sqlserver",
+		"oracle":        "oracle",
+		"ora":           "oracle",
+		"http":          "http",
+		"http-upstream": "http",
 		"http_upstream": "http",
+		" HTTP ":        "http",
+		" Unknown ":     "unknown",
 	}
 	for input, want := range cases {
 		if got := driverKind(input); got != want {

@@ -9,7 +9,8 @@ import (
 type WorkflowRefKind int
 
 const (
-	RefInvalid WorkflowRefKind = iota
+	// The zero Kind marks an invalid reference.
+	_ WorkflowRefKind = iota
 	// RefConst is "const:<json>", a literal JSON value.
 	RefConst
 	// RefInput is "input.<param>", a workflow request parameter.
@@ -29,7 +30,7 @@ type WorkflowRef struct {
 	Field string          // input parameter name, row field or step field
 }
 
-// ParseWorkflowRef parses a reference. It returns Kind RefInvalid for an
+// ParseWorkflowRef parses a reference. It returns the zero Kind for an
 // unknown source, a missing name or a constant that is not valid JSON.
 func ParseWorkflowRef(expr string) WorkflowRef {
 	if text, ok := strings.CutPrefix(expr, "const:"); ok {

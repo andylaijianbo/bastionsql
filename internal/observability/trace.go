@@ -142,10 +142,6 @@ func (e *Exporter) Close() error {
 	return nil
 }
 
-func (e *Exporter) emitBatch(batch []SpanEvent) {
-	e.emitBatchContext(context.Background(), batch)
-}
-
 func (e *Exporter) emitBatchContext(ctx context.Context, batch []SpanEvent) {
 	if len(batch) == 0 {
 		return

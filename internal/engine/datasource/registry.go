@@ -44,26 +44,12 @@ func isNetworkSQLDriver(driver string) bool {
 // parser still normalizes them to mysql.
 func driverKind(dialect string) string {
 	switch strings.ToLower(strings.TrimSpace(dialect)) {
-	case "", "postgresql", "postgres", "pg":
-		return "postgresql"
-	case "mysql", "mariadb", "tidb":
-		return "mysql"
 	case "starrocks", "doris":
 		return "starrocks"
-	case "sqlite", "sqlite3":
-		return "sqlite"
-	case "clickhouse", "ch":
-		return "clickhouse"
-	case "trino", "presto":
-		return "trino"
-	case "sqlserver", "mssql":
-		return "sqlserver"
-	case "oracle", "ora":
-		return "oracle"
 	case "http", "http-upstream", "http_upstream":
 		return "http"
 	default:
-		return strings.ToLower(strings.TrimSpace(dialect))
+		return sqlast.NormalizeDialect(dialect)
 	}
 }
 

@@ -71,21 +71,7 @@ func newWebhookCmd(opts *cliOpts) *cobra.Command {
 	createCmd.Flags().StringVar(&wSecret, "secret", "", "Optional HMAC-SHA256 signing secret")
 	createCmd.Flags().BoolVar(&wDisabled, "disabled", false, "Create webhook in disabled state")
 
-	delCmd := &cobra.Command{
-		Use:   "delete <webhook-id>",
-		Short: "Delete an outbound webhook",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c := newAPIClient(opts)
-			var res map[string]any
-			if _, err := c.do(cmd.Context(), http.MethodDelete, "/api/v1/webhooks/"+url.PathEscape(args[0]), nil, &res); err != nil {
-				return err
-			}
-			return c.render(cmd, res, func(w *tabwriter.Writer) {
-				fmt.Fprintf(w, "Deleted webhook %s\n", args[0])
-			})
-		},
-	}
+	delCmd := deleteByIDCmd(opts, "delete <webhook-id>", "Delete an outbound webhook", "/api/v1/webhooks/", "Deleted webhook")
 
 	testCmd := &cobra.Command{
 		Use:   "test <webhook-id>",
@@ -145,20 +131,7 @@ func newTicketCmd(opts *cliOpts) *cobra.Command {
 		Short: "List write approval tickets",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newAPIClient(opts)
-			q := url.Values{}
-			if lsAPI != "" {
-				q.Set("apiId", lsAPI)
-			}
-			if lsEnv != "" {
-				q.Set("environment", lsEnv)
-			}
-			if lsState != "" {
-				q.Set("state", lsState)
-			}
-			path := "/api/v1/write-tickets"
-			if enc := q.Encode(); enc != "" {
-				path += "?" + enc
-			}
+			path := queryPath("/api/v1/write-tickets", "apiId", lsAPI, "environment", lsEnv, "state", lsState)
 			var res struct {
 				Items []store.WriteTicketRecord `json:"items"`
 			}

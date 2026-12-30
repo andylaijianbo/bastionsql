@@ -68,17 +68,7 @@ func newCatalogCmd(opts *cliOpts) *cobra.Command {
 		Use:   "openapi",
 		Short: "Fetch live OpenAPI 3.1 specification from the catalog",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			q := url.Values{}
-			if oaAPI != "" {
-				q.Set("apiId", oaAPI)
-			}
-			if oaEnv != "" {
-				q.Set("env", oaEnv)
-			}
-			path := "/api/v1/catalog/openapi"
-			if enc := q.Encode(); enc != "" {
-				path += "?" + enc
-			}
+			path := queryPath("/api/v1/catalog/openapi", "apiId", oaAPI, "env", oaEnv)
 			c := newAPIClient(opts)
 			raw, err := c.do(cmd.Context(), http.MethodGet, path, nil, nil)
 			if err != nil {
@@ -187,21 +177,7 @@ func newComponentCmd(opts *cliOpts) *cobra.Command {
 	}
 	applyCmd.Flags().StringVarP(&applyFile, "file", "f", "", "Component JSON or YAML file")
 
-	delCmd := &cobra.Command{
-		Use:   "delete <component-id>",
-		Short: "Delete a reusable API component",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c := newAPIClient(opts)
-			var res map[string]any
-			if _, err := c.do(cmd.Context(), http.MethodDelete, "/api/v1/components/"+url.PathEscape(args[0]), nil, &res); err != nil {
-				return err
-			}
-			return c.render(cmd, res, func(w *tabwriter.Writer) {
-				fmt.Fprintf(w, "Deleted component %s\n", args[0])
-			})
-		},
-	}
+	delCmd := deleteByIDCmd(opts, "delete <component-id>", "Delete a reusable API component", "/api/v1/components/", "Deleted component")
 
 	cmd.AddCommand(lsCmd, applyCmd, delCmd)
 	return cmd

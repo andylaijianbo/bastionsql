@@ -224,10 +224,6 @@ func (n *EmailNotifier) send(ev store.DomainEvent) {
 	}
 }
 
-func sendSMTP(cfg EmailConfig, subject, body string) error {
-	return sendSMTPContext(context.Background(), cfg, subject, body)
-}
-
 func sendSMTPContext(ctx context.Context, cfg EmailConfig, subject, body string) error {
 	host, _, _ := net.SplitHostPort(cfg.Addr)
 	dialer := &net.Dialer{Timeout: 10 * time.Second}

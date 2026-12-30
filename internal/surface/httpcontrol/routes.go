@@ -106,21 +106,27 @@ func decodeBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any)
 	}
 }
 
+// runJSON decodes the request body into Req (unless maxBytes < 0) and writes
+// fn's result.
+func runJSON[Req any](w http.ResponseWriter, r *http.Request, actor *store.AccountRecord, maxBytes int64, fn func(*http.Request, *store.AccountRecord, Req) (any, error)) {
+	var req Req
+	if maxBytes >= 0 {
+		if err := decodeBody(w, r, maxBytes, &req); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+	}
+	res, err := fn(r, actor, req)
+	writeRes(w, r, res, err)
+}
+
 func jsonEP[Req any](h *Handler, perm func(*store.AccountRecord) bool, denyMsg string, maxBytes int64, fn func(*http.Request, *store.AccountRecord, Req) (any, error)) http.HandlerFunc {
 	return h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
 		if perm != nil && !perm(actor) {
 			httpx.WriteError(w, r, berr.New(berr.CodeForbidden, denyMsg))
 			return
 		}
-		var req Req
-		if maxBytes >= 0 {
-			if err := decodeBody(w, r, maxBytes, &req); err != nil {
-				httpx.WriteError(w, r, err)
-				return
-			}
-		}
-		res, err := fn(r, actor, req)
-		writeRes(w, r, res, err)
+		runJSON(w, r, actor, maxBytes, fn)
 	})
 }
 
@@ -134,15 +140,7 @@ func jsonPermEP[Req any](h *Handler, permKey, denyMsg string, maxBytes int64, fn
 			httpx.WriteError(w, r, berr.New(berr.CodeForbidden, denyMsg))
 			return
 		}
-		var req Req
-		if maxBytes >= 0 {
-			if err := decodeBody(w, r, maxBytes, &req); err != nil {
-				httpx.WriteError(w, r, err)
-				return
-			}
-		}
-		res, err := fn(r, actor, req)
-		writeRes(w, r, res, err)
+		runJSON(w, r, actor, maxBytes, fn)
 	})
 }
 
@@ -245,13 +243,9 @@ func (h *Handler) Mount(r chi.Router) {
 			saved, ir, err := save(r.Context(), actor, governance.ViaHTTP, text.FirstNonEmpty(req.ID, req.Definition.API.ID), req.Definition, req.AcceptanceCases)
 			return map[string]any{"api": saved, "capability": ir}, err
 		}))
-		api.Get("/apis/{id}", h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
-			if !h.hasAnyPerm(r.Context(), actor, rbac.PermAPIRead) {
-				httpx.WriteError(w, r, berr.New(berr.CodeForbidden, "api:read permission required"))
-				return
-			}
+		api.Get("/apis/{id}", h.requireAnyPermActor("api:read permission required", func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
 			h.handleGetAPI(w, r, actor)
-		}))
+		}, rbac.PermAPIRead))
 		api.Post("/apis/{id}/lock", jsonEP(h, nil, "", -1, func(r *http.Request, a *store.AccountRecord, _ struct{}) (any, error) {
 			return h.gov.AcquireEditLock(r.Context(), a, chi.URLParam(r, "id"))
 		}))
@@ -271,17 +265,13 @@ func (h *Handler) Mount(r chi.Router) {
 				Params: req.Params, RequestedFields: req.Fields, MaxRows: req.MaxRows, TimeoutMs: req.TimeoutMs, DefinitionOverride: req.Definition,
 			})
 		}))
-		api.Get("/apis/{id}/releases", h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
-			if !h.hasAnyPerm(r.Context(), actor, rbac.PermAPIRead) {
-				httpx.WriteError(w, r, berr.New(berr.CodeForbidden, "api:read permission required"))
-				return
-			}
+		api.Get("/apis/{id}/releases", h.requireAnyPermActor("api:read permission required", func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
 			items, err := h.store.ListReleases(r.Context(), chi.URLParam(r, "id"), r.URL.Query().Get("env"))
 			if err == nil && !h.canInspectDefinitions(r.Context(), actor) {
 				items = redactReleaseDefinitions(items)
 			}
 			writeList(w, r, items, err)
-		}))
+		}, rbac.PermAPIRead))
 		api.Post("/apis/{id}/cache/purge", jsonPermEP(h, rbac.PermAPIEdit, "api:edit permission required to purge API cache", -1, func(r *http.Request, actor *store.AccountRecord, _ struct{}) (any, error) {
 			apiID := chi.URLParam(r, "id")
 			purged := 0
@@ -309,17 +299,13 @@ func (h *Handler) Mount(r chi.Router) {
 			return rel, err
 		}))
 
-		api.Get("/candidates", h.requireActor(func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
-			if !h.hasAnyPerm(r.Context(), actor, rbac.PermAPIRead) {
-				httpx.WriteError(w, r, berr.New(berr.CodeForbidden, "api:read permission required"))
-				return
-			}
+		api.Get("/candidates", h.requireAnyPermActor("api:read permission required", func(w http.ResponseWriter, r *http.Request, actor *store.AccountRecord) {
 			items, err := h.store.ListCandidates(r.Context(), r.URL.Query().Get("apiId"))
 			if err == nil && !h.canInspectDefinitions(r.Context(), actor) {
 				items = redactCandidateDefinitions(items)
 			}
 			writeList(w, r, items, err)
-		}))
+		}, rbac.PermAPIRead))
 		api.Post("/candidates", jsonEP(h, nil, "", 0, func(r *http.Request, actor *store.AccountRecord, req struct {
 			APIID           string                      `json:"apiId"`
 			Environment     string                      `json:"environment"`

@@ -142,6 +142,5 @@ type WorkbenchStore interface {
 	LatestGrantReviews(context.Context, string) (map[string]GrantReview, error)
 	SaveGrantReviews(context.Context, []GrantReview, []GrantNotice) error
 	CreateGrantNotice(context.Context, GrantNotice) (bool, error)
-	GrantNotices(context.Context, string, string) ([]GrantNotice, error)
 	GrantNoticesByConsumers(context.Context, []string, string) (map[string][]GrantNotice, error)
 }

@@ -55,10 +55,6 @@ func scanConsumerCredential(r rowScanner) (store.ConsumerCredentialRecord, error
 	return cr, err
 }
 
-func (s *Store) ListConsumerCredentials(ctx context.Context, consumerID string) ([]store.ConsumerCredentialRecord, error) {
-	return queryAll(ctx, s.ro(), s.q(`SELECT id, consumer_id, name, prefix, revoked_at, expires_at, created_at FROM consumer_credentials WHERE consumer_id = ? ORDER BY created_at DESC`),
-		scanConsumerCredential, consumerID)
-}
 func (s *Store) ListAllConsumerCredentials(ctx context.Context) ([]store.ConsumerCredentialRecord, error) {
 	return queryAll(ctx, s.ro(), `SELECT id, consumer_id, name, prefix, revoked_at, expires_at, created_at FROM consumer_credentials ORDER BY created_at DESC`,
 		scanConsumerCredential)

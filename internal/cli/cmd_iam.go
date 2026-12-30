@@ -67,21 +67,9 @@ func newUserCmd(opts *cliOpts) *cobra.Command {
 	createCmd.Flags().StringVar(&password, "password", "", "Optional interactive login password")
 
 	statusCmd := func(use, short, targetStatus string) *cobra.Command {
-		return &cobra.Command{
-			Use:   use + " <account-id>",
-			Short: short,
-			Args:  cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				c := newAPIClient(opts)
-				var res store.AccountRecord
-				if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/accounts/"+url.PathEscape(args[0])+"/status", map[string]string{"status": targetStatus}, &res); err != nil {
-					return err
-				}
-				return c.render(cmd, res, func(w *tabwriter.Writer) {
-					fmt.Fprintf(w, "Account %s status=%s\n", res.ID, res.Status)
-				})
-			},
-		}
+		return setStatusCmd(opts, use+" <account-id>", short, "/api/v1/accounts/", targetStatus, func(a store.AccountRecord) string {
+			return fmt.Sprintf("Account %s status=%s", a.ID, a.Status)
+		})
 	}
 
 	tokCmd := &cobra.Command{Use: "token", Short: "List, issue, and revoke personal author tokens"}
@@ -140,21 +128,7 @@ func newUserCmd(opts *cliOpts) *cobra.Command {
 	issueTokCmd.Flags().StringVar(&tokName, "name", "cli-token", "Token label")
 	issueTokCmd.Flags().IntVar(&tokDays, "days", 7, "Expiration in days (1-30; omit for the server default of 7 days)")
 
-	revokeTokCmd := &cobra.Command{
-		Use:   "revoke <token-id>",
-		Short: "Revoke a personal author token",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c := newAPIClient(opts)
-			var res map[string]any
-			if _, err := c.do(cmd.Context(), http.MethodDelete, "/api/v1/author-tokens/"+url.PathEscape(args[0]), nil, &res); err != nil {
-				return err
-			}
-			return c.render(cmd, res, func(w *tabwriter.Writer) {
-				fmt.Fprintf(w, "Revoked author token %s\n", args[0])
-			})
-		},
-	}
+	revokeTokCmd := deleteByIDCmd(opts, "revoke <token-id>", "Revoke a personal author token", "/api/v1/author-tokens/", "Revoked author token")
 	tokCmd.AddCommand(lsTokCmd, issueTokCmd, revokeTokCmd)
 
 	cmd.AddCommand(lsCmd, createCmd, statusCmd("disable", "Disable an account", "disabled"), statusCmd("enable", "Enable an account", "active"), tokCmd)
@@ -210,21 +184,7 @@ func newRoleCmd(opts *cliOpts) *cobra.Command {
 	createCmd.Flags().StringVar(&rDesc, "description", "", "Role description")
 	createCmd.Flags().StringVar(&rPerms, "permissions", "", "Comma-separated permission keys")
 
-	delCmd := &cobra.Command{
-		Use:   "delete <role-id>",
-		Short: "Delete a custom RBAC role",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c := newAPIClient(opts)
-			var res map[string]any
-			if _, err := c.do(cmd.Context(), http.MethodDelete, "/api/v1/roles/"+url.PathEscape(args[0]), nil, &res); err != nil {
-				return err
-			}
-			return c.render(cmd, res, func(w *tabwriter.Writer) {
-				fmt.Fprintf(w, "Deleted role %s\n", args[0])
-			})
-		},
-	}
+	delCmd := deleteByIDCmd(opts, "delete <role-id>", "Delete a custom RBAC role", "/api/v1/roles/", "Deleted role")
 
 	cmd.AddCommand(lsCmd, createCmd, delCmd)
 	return cmd
@@ -294,21 +254,9 @@ func newConsumerCmd(opts *cliOpts) *cobra.Command {
 	createCmd.Flags().StringVar(&cCIDRs, "cidrs", "", "Comma-separated IP CIDR allowlist (e.g. 10.0.0.0/8,127.0.0.1/32)")
 
 	consumerStatusCmd := func(use, short, targetStatus string) *cobra.Command {
-		return &cobra.Command{
-			Use:   use + " <consumer-id>",
-			Short: short,
-			Args:  cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				c := newAPIClient(opts)
-				var res store.ConsumerRecord
-				if _, err := c.do(cmd.Context(), http.MethodPost, "/api/v1/consumers/"+url.PathEscape(args[0])+"/status", map[string]string{"status": targetStatus}, &res); err != nil {
-					return err
-				}
-				return c.render(cmd, res, func(w *tabwriter.Writer) {
-					fmt.Fprintf(w, "Consumer %s status=%s\n", res.ID, res.Status)
-				})
-			},
-		}
+		return setStatusCmd(opts, use+" <consumer-id>", short, "/api/v1/consumers/", targetStatus, func(c store.ConsumerRecord) string {
+			return fmt.Sprintf("Consumer %s status=%s", c.ID, c.Status)
+		})
 	}
 
 	keyCmd := &cobra.Command{Use: "key", Short: "Issue and revoke consumer API keys"}
@@ -336,21 +284,7 @@ func newConsumerCmd(opts *cliOpts) *cobra.Command {
 	issueKeyCmd.Flags().StringVar(&kName, "name", "default-key", "Key label")
 	issueKeyCmd.Flags().IntVar(&kDays, "days", 90, "Expiration in days (1-180; omit for the server default of 90 days)")
 
-	revokeKeyCmd := &cobra.Command{
-		Use:   "revoke <credential-id>",
-		Short: "Revoke a consumer API credential",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c := newAPIClient(opts)
-			var res map[string]any
-			if _, err := c.do(cmd.Context(), http.MethodDelete, "/api/v1/credentials/"+url.PathEscape(args[0]), nil, &res); err != nil {
-				return err
-			}
-			return c.render(cmd, res, func(w *tabwriter.Writer) {
-				fmt.Fprintf(w, "Revoked consumer credential %s\n", args[0])
-			})
-		},
-	}
+	revokeKeyCmd := deleteByIDCmd(opts, "revoke <credential-id>", "Revoke a consumer API credential", "/api/v1/credentials/", "Revoked consumer credential")
 	keyCmd.AddCommand(issueKeyCmd, revokeKeyCmd)
 
 	bindCmd := &cobra.Command{Use: "binding", Short: "Manage consumer API access bindings"}
@@ -359,20 +293,7 @@ func newConsumerCmd(opts *cliOpts) *cobra.Command {
 		Use:   "ls",
 		Short: "List consumer API access bindings",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			q := url.Values{}
-			if bLsCons != "" {
-				q.Set("consumerId", bLsCons)
-			}
-			if bLsAPI != "" {
-				q.Set("apiId", bLsAPI)
-			}
-			if bLsEnv != "" {
-				q.Set("environment", bLsEnv)
-			}
-			path := "/api/v1/bindings"
-			if enc := q.Encode(); enc != "" {
-				path += "?" + enc
-			}
+			path := queryPath("/api/v1/bindings", "consumerId", bLsCons, "apiId", bLsAPI, "environment", bLsEnv)
 			c := newAPIClient(opts)
 			var res struct {
 				Items []store.AccessBindingRecord `json:"items"`
@@ -429,21 +350,7 @@ func newConsumerCmd(opts *cliOpts) *cobra.Command {
 	createBindCmd.Flags().StringVar(&bFields, "fields", "", "Comma-separated allowed field names")
 	createBindCmd.Flags().IntVar(&bRate, "rate", 120, "Rate limit per minute")
 
-	revokeBindCmd := &cobra.Command{
-		Use:   "revoke <binding-id>",
-		Short: "Revoke an active access binding",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c := newAPIClient(opts)
-			var res map[string]any
-			if _, err := c.do(cmd.Context(), http.MethodDelete, "/api/v1/bindings/"+url.PathEscape(args[0]), nil, &res); err != nil {
-				return err
-			}
-			return c.render(cmd, res, func(w *tabwriter.Writer) {
-				fmt.Fprintf(w, "Revoked access binding %s\n", args[0])
-			})
-		},
-	}
+	revokeBindCmd := deleteByIDCmd(opts, "revoke <binding-id>", "Revoke an active access binding", "/api/v1/bindings/", "Revoked access binding")
 	bindCmd.AddCommand(lsBindCmd, createBindCmd, revokeBindCmd)
 
 	cmd.AddCommand(

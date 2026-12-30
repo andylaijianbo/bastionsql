@@ -20,6 +20,7 @@ import (
 	"github.com/andylaijianbo/bastionsql/internal/store/migrations"
 	"github.com/andylaijianbo/bastionsql/internal/store/sqlite"
 	"github.com/go-chi/chi/v5"
+	"github.com/pb33f/libopenapi"
 )
 
 func TestControlPlaneAuthCSRFDeviceAndAudit(t *testing.T) {
@@ -207,8 +208,10 @@ func TestControlPlaneCatalogOpenAPIAndAccessRequests(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("/api/v1/catalog/openapi status = %d body=%s", rec.Code, rec.Body.String())
 	}
-	if err := contract.ValidateOpenAPI31(rec.Body.Bytes()); err != nil {
-		t.Fatalf("ValidateOpenAPI31 failed: %v", err)
+	if doc, err := libopenapi.NewDocument(rec.Body.Bytes()); err != nil {
+		t.Fatalf("catalog OpenAPI document did not parse: %v", err)
+	} else if _, err := doc.BuildV3Model(); err != nil {
+		t.Fatalf("catalog OpenAPI 3.1 model validation failed: %v", err)
 	}
 
 	// 1b. Catalog list and detail must agree: api:read alone may not read SQL

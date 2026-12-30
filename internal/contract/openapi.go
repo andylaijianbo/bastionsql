@@ -2,14 +2,11 @@ package contract
 
 import (
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"sort"
 	"strings"
 
-	berr "github.com/andylaijianbo/bastionsql/internal/kernel/errors"
 	"github.com/andylaijianbo/bastionsql/internal/kernel/params"
-	"github.com/pb33f/libopenapi"
 )
 
 const (
@@ -71,17 +68,6 @@ var problemSchema = map[string]any{
 		"details":         map[string]any{"type": "object"},
 		"error":           map[string]any{"type": "object", "description": "Deprecated pre-RFC 9457 envelope with the same fields."},
 	},
-}
-
-func ValidateOpenAPI31(docBytes []byte) error {
-	doc, err := libopenapi.NewDocument(docBytes)
-	if err != nil {
-		return berr.New(berr.CodeValidationFailed, fmt.Sprintf("Invalid OpenAPI 3.1 document: %v", err))
-	}
-	if _, err := doc.BuildV3Model(); err != nil {
-		return berr.New(berr.CodeValidationFailed, fmt.Sprintf("OpenAPI 3.1 model validation failed: %v", err))
-	}
-	return nil
 }
 
 func oapiParam(name, in string, required bool, schema map[string]any) map[string]any {

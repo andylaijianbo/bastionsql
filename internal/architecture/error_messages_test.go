@@ -20,7 +20,6 @@ const kernelErrorsImport = "github.com/andylaijianbo/bastionsql/internal/kernel/
 // sites owned by another change. Keys are "<repo-relative file>:<function>".
 var errorMessageAllowlist = map[string]string{
 	"internal/contract/compiler.go:CompileCapabilityIR":          "validateWorkflow returns author-facing validation messages",
-	"internal/contract/openapi.go:ValidateOpenAPI31":             "validates a client-supplied OpenAPI 3.1 document; parser detail tells the author what to fix",
 	"internal/governance/bundle/bundle.go:Import":                "validates a client-supplied snapshot bundle; the decode error names the malformed release definition",
 	"internal/engine/guardrails/keyset.go:ApplyKeysetPagination": "SQL analysis rejection from sqlast.StripTrailingSemicolon explains the malformed statement",
 	"internal/engine/guardrails/obo.go:ApplyOBORowScope":         "SQL analysis rejection from sqlast.StripTrailingSemicolon explains the malformed statement",

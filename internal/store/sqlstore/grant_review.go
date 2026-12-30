@@ -70,16 +70,6 @@ func (s *Store) insertGrantNotice(ctx context.Context, db sqlWriter, n store.Gra
 func (s *Store) CreateGrantNotice(ctx context.Context, n store.GrantNotice) (bool, error) {
 	return s.insertGrantNotice(ctx, s.db, n)
 }
-func (s *Store) GrantNotices(ctx context.Context, consumerID, env string) ([]store.GrantNotice, error) {
-	return queryAll(ctx, s.ro(), s.q("SELECT id,binding_id,consumer_id,api_id,environment,message,actor,created_at FROM grant_notices WHERE consumer_id=? AND environment=? ORDER BY created_at DESC LIMIT 100"), func(r rowScanner) (store.GrantNotice, error) {
-		var n store.GrantNotice
-		var at flexTime
-		err := r.Scan(&n.ID, &n.BindingID, &n.ConsumerID, &n.APIID, &n.Environment, &n.Message, &n.Actor, &at)
-		n.CreatedAt = at.T
-		return n, err
-	}, consumerID, env)
-}
-
 func (s *Store) GrantNoticesByConsumers(ctx context.Context, consumerIDs []string, env string) (map[string][]store.GrantNotice, error) {
 	out := make(map[string][]store.GrantNotice, len(consumerIDs))
 	if len(consumerIDs) == 0 {

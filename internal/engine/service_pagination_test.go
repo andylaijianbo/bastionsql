@@ -170,7 +170,7 @@ func TestExecuteConsumePrechecksBudgetBeforeExecutor(t *testing.T) {
 	if err := svc.FlushInvocations(ctx); err != nil {
 		t.Fatalf("FlushInvocations: %v", err)
 	}
-	invs, err := st.ListInvocations(ctx, "budget-api", 10)
+	invs, err := st.ListInvocationsByTrace(ctx, "", "budget-api", 10)
 	if err != nil {
 		t.Fatalf("ListInvocations: %v", err)
 	}

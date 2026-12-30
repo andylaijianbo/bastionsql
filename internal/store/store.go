@@ -471,11 +471,8 @@ type LifecycleStore interface {
 	Dialect() string
 	Ping(ctx context.Context) error
 	Close() error
-	// MutationSeq advances on every committed change, DataMutationSeq on
-	// changes that affect the data plane, and the domain counters advance only
-	// when their respective caches must reload.
-	MutationSeq() uint64
-	DataMutationSeq() uint64
+	// The domain counters advance only when their respective caches must
+	// reload.
 	CatalogMutationSeq() uint64
 	AccessMutationSeq() uint64
 	DatasourceMutationSeq() uint64
@@ -542,7 +539,6 @@ type ConsumerStore interface {
 	GetConsumer(ctx context.Context, id string) (*ConsumerRecord, error)
 	ListConsumers(ctx context.Context) ([]ConsumerRecord, error)
 	CreateConsumerCredential(ctx context.Context, cred ConsumerCredentialRecord) error
-	ListConsumerCredentials(ctx context.Context, consumerID string) ([]ConsumerCredentialRecord, error)
 	RevokeConsumerCredential(ctx context.Context, id, actor string) error
 	// ListAllConsumerCredentials returns every credential in one query, for lists that show all consumers.
 	ListAllConsumerCredentials(ctx context.Context) ([]ConsumerCredentialRecord, error)
@@ -604,9 +600,7 @@ type WebhookStore interface {
 }
 
 type InvocationStore interface {
-	RecordInvocation(ctx context.Context, inv InvocationRecord) error
 	RecordInvocationsBatch(ctx context.Context, batch []InvocationRecord) error
-	ListInvocations(ctx context.Context, apiID string, limit int) ([]InvocationRecord, error)
 	ListInvocationsByTrace(ctx context.Context, traceID, apiID string, limit int) ([]InvocationRecord, error)
 	ListRecentConsumers(ctx context.Context, apiID, env string, since time.Time) ([]string, error)
 	// PurgeInvocations deletes at most batch invocation rows older than before
