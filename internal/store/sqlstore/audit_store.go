@@ -185,6 +185,12 @@ func (a *auditTx) commit(ctx context.Context) error {
 }
 
 func (s *Store) AppendAudit(ctx context.Context, ev audit.Event) (audit.Event, error) {
+	// Hash computation decodes one JSON value; without json.Valid, trailing
+	// tokens like {"a":1}{"tampered":true} or invalid text would be stored on
+	// SQLite but excluded from the HMAC hash (or fail insert on PG jsonb).
+	if ev.MetadataJSON != "" && !json.Valid([]byte(ev.MetadataJSON)) {
+		return ev, berr.New(berr.CodeValidationFailed, "Audit metadata must be a single valid JSON value")
+	}
 	tx, err := s.beginAuditTx(ctx)
 	if err != nil {
 		return ev, err

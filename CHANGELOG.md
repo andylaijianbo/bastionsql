@@ -285,6 +285,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bastionsql mcp-stdio` answers JSON-RPC batches with one array line instead
   of dropping them, uses a 120s HTTP timeout, and exits within 2s of stdin
   closing even when a request is still pending.
+### Security
+- Read-only SQL firewall: `--` line comments now end at `CR` as well as `LF` in
+  every lexer path (previously a lone `CR` hid trailing SQL from SQL Server,
+  Oracle and Trino checks and from placeholder rewriting); qualified names can
+  no longer be stripped as CTE names (e.g. a quoted CTE named `"sys.objects"`),
+  and system-table checks run before CTE stripping; SQL Server functions and
+  table functions in `sys` or `master` (such as `sys.dm_exec_sql_text`) are blocked.
+- Native positional placeholders (`$1` on PostgreSQL, `:N` on Oracle) are rejected
+  in favour of named `:param` placeholders so they cannot collide with rewritten
+  parameters or wrapper `LIMIT` binds.
+- OAuth `client_credentials` now only accepts static consumer credentials
+  (`bsql_c_*`) as `client_secret`, never an OAuth access token (`bsql_o_*`).
+- `sql-write`: an approved write ticket's `MaxEstimatedRows` is now the hard
+  row limit even when smaller than the batch threshold; a ticket used by a write
+  that failed and rolled back definitively is returned to unused state; write
+  leases live at least as long as the write timeout plus a 30s margin.
+- JSON request bodies on `/svc/*` are decoded with `json.Number` so integers
+  above 2^53 do not round to the wrong ID; integer coercion rejects int64
+  overflow consistently across amd64 and arm64, and keyset cursors no longer
+  wrap values above `MaxInt64` to negative integers.
+- Audit metadata must be a single valid JSON value so the HMAC chain commits to
+  everything stored; post-commit `audit.Record` no longer loses events when the
+  request context is canceled.
+
+### Fixed
+- Candidate reviews on PostgreSQL lock the candidate row (`FOR UPDATE`) and use
+  a conditional state transition, preventing concurrent votes from overwriting
+  a decided review state.
+- `ExtractClientIP` skips intermediate proxy hops in multi-proxy
+  `X-Forwarded-For` chains instead of attributing requests to the previous proxy.
+
 
 ## [1.0.0] - 2026-12-08
 

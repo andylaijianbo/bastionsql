@@ -247,8 +247,16 @@ func extractRequestParams(w http.ResponseWriter, r *http.Request, q map[string][
 		}
 		if len(bytes.TrimSpace(body)) > 0 {
 			var bodyMap map[string]any
-			if json.Unmarshal(body, &bodyMap) != nil {
+			// UseNumber preserves integer literals >2^53 (e.g. snowflake IDs)
+			// instead of silently rounding through float64.
+			dec := json.NewDecoder(bytes.NewReader(body))
+			dec.UseNumber()
+			if dec.Decode(&bodyMap) != nil {
 				return nil, berr.New(berr.CodeValidationFailed, "Request JSON body must be a JSON object")
+			}
+			var extra any
+			if dec.Decode(&extra) != io.EOF {
+				return nil, berr.New(berr.CodeValidationFailed, "Request JSON body must be a single JSON object")
 			}
 			for k, v := range bodyMap {
 				out[k] = v

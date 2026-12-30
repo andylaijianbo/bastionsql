@@ -237,12 +237,19 @@ func (s *Store) ReviewCandidate(ctx context.Context, a store.ApprovalRecord, req
 	}
 	defer tx.Rollback()
 	var state string
-	if err = tx.QueryRowContext(ctx, s.q("SELECT state FROM candidates WHERE id=?"), a.CandidateID).Scan(&state); err != nil {
+	stateQuery := s.q("SELECT state FROM candidates WHERE id=?")
+	if s.dialect.IsPG() {
+		// Serialize concurrent reviews of the same candidate on PG. SQLite
+		// already serializes write transactions.
+		stateQuery += " FOR UPDATE"
+	}
+	if err = tx.QueryRowContext(ctx, stateQuery, a.CandidateID).Scan(&state); err != nil {
 		return "", err
 	}
 	if state != store.CandidateProposed {
 		return "", berr.New(berr.CodeApprovalStale, "Candidate is no longer open for review")
 	}
+	originalState := state
 	if a.Decision == store.DecisionApproved {
 		var duplicate, votes int
 		err = tx.QueryRowContext(ctx, s.q("SELECT COUNT(DISTINCT reviewer_id), COUNT(CASE WHEN reviewer_id=? THEN 1 END) FROM approvals WHERE candidate_id=? AND decision='"+store.DecisionApproved+"' AND definition_hash=? AND policy_hash=? AND base_release_no=?"), a.ReviewerID, a.CandidateID, a.DefinitionHash, a.PolicyHash, a.BaseReleaseNo).Scan(&votes, &duplicate)
@@ -263,8 +270,12 @@ func (s *Store) ReviewCandidate(ctx context.Context, a store.ApprovalRecord, req
 	if err != nil {
 		return "", err
 	}
-	if _, err = tx.ExecContext(ctx, s.q("UPDATE candidates SET state=?,updated_at=? WHERE id=?"), state, now, a.CandidateID); err != nil {
+	res, err := tx.ExecContext(ctx, s.q("UPDATE candidates SET state=?,updated_at=? WHERE id=? AND state=?"), state, now, a.CandidateID, originalState)
+	if err != nil {
 		return "", err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return "", berr.New(berr.CodeApprovalStale, "Candidate is no longer open for review")
 	}
 	action := store.AuditCandidateReviewed(state)
 	details := map[string]any{"approvalId": a.ID, "candidateId": a.CandidateID, "decision": a.Decision, "definitionHash": a.DefinitionHash, "policyHash": a.PolicyHash, "comment": a.Comment}

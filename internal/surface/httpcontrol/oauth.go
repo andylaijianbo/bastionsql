@@ -444,6 +444,14 @@ func (h *Handler) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 	clientID, clientSecret := oauthClientCredentials(r)
 	switch grantType {
 	case "client_credentials":
+		// Only static consumer credentials (bsql_c_*) may authenticate the
+		// client_credentials grant. Accepting an OAuth access token (bsql_o_*)
+		// would let a narrow, actor-bound, audience-bound token mint a widened,
+		// actor-less and audience-less token for all consumer bindings.
+		if !authn.IsConsumerToken(clientSecret) {
+			writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "client_secret must be a static consumer credential")
+			return
+		}
 		consumer, err := h.execSvc.AuthenticateConsumer(r.Context(), clientSecret)
 		if err != nil || clientID == "" || consumer.ID != clientID {
 			writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "client_id and client_secret do not identify an active consumer")

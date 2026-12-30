@@ -347,20 +347,23 @@ func (a *Analyzer) analyzeReadOnlyDialect(rawSQL, dialect string) Analysis {
 		}
 	}
 
-	stripCTEs(tableSet, cteNames)
-	tables := sortedKeys(tableSet)
-
-	// Block dialect-specific system catalogs, schemas, and dictionary views.
-	for _, table := range tables {
+	// Block dialect-specific system catalogs, schemas, and dictionary views on
+	// every extracted reference BEFORE stripping CTE names, so CTE stripping can
+	// never hide a blocked system object.
+	rawTables := sortedKeys(tableSet)
+	for _, table := range rawTables {
 		if msg := checkBlockedDialectTable(dialect, table); msg != "" {
 			return Analysis{
 				DriverSQL: driverSQL,
 				Bindings:  bindings,
-				Tables:    tables,
+				Tables:    rawTables,
 				Error:     msg,
 			}
 		}
 	}
+
+	stripCTEs(tableSet, cteNames)
+	tables := sortedKeys(tableSet)
 
 	res := Analysis{
 		IsValid:       true,
@@ -714,6 +717,14 @@ func isBlockedDialectFunc(dialect string, parts []string, fullName string) bool 
 		if strings.HasPrefix(last, "xp_") || strings.HasPrefix(last, "sp_oa") {
 			return true
 		}
+		// Functions/TVFs in sys or master (e.g. sys.dm_exec_sql_text) read system
+		// state and bypass FROM table-reference extraction.
+		if len(parts) >= 2 {
+			first := strings.ToLower(parts[0])
+			if first == "sys" || first == "master" {
+				return true
+			}
+		}
 	case "oracle":
 		for _, p := range parts {
 			lp := strings.ToLower(p)
@@ -802,8 +813,8 @@ func lexReadOnlyDialect(sql, dialect string) ([]roToken, error) {
 		}
 		// Line comment: --
 		if ch == '-' && i+1 < n && sql[i+1] == '-' {
-			if j := strings.IndexByte(sql[i+2:], '\n'); j >= 0 {
-				i += 2 + j + 1
+			if j := strings.IndexAny(sql[i+2:], "\r\n"); j >= 0 {
+				i += 2 + j
 			} else {
 				i = n
 			}
