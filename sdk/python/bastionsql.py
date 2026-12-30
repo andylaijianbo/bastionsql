@@ -33,7 +33,8 @@ class BastionError(Exception):
         code: str,
         message: str,
         details: Optional[Dict[str, Any]] = None,
-        remediation: Optional[Dict[str, Any]] = None,
+        action: Optional[str] = None,
+        remediation_hint: Optional[str] = None,
         trace_id: Optional[str] = None,
         retry_after: Optional[float] = None,
         server_retryable: Optional[bool] = None,
@@ -43,9 +44,8 @@ class BastionError(Exception):
         self.code = code or f"HTTP_{status}"
         self.message = message
         self.details = details or {}
-        self.remediation = remediation or {}
-        self.action = self.remediation.get("action")
-        self.remediation_hint = self.remediation.get("hint")
+        self.action = action
+        self.remediation_hint = remediation_hint
         self.trace_id = trace_id
         self.retry_after = retry_after
         self.server_retryable = server_retryable
@@ -69,17 +69,19 @@ def _number(value: Optional[str]) -> Optional[float]:
 
 
 def _problem_payload(body: Any) -> Dict[str, Any]:
-    """Normalize an error body to flat BASTION_* fields.
+    """Normalize a 2.0 error body to flat fields.
 
-    RFC 9457 problem details carry the members at the top level; the deprecated
-    {"error": {...}} envelope repeats them. Top-level fields win.
+    HTTP errors are RFC 9457 problem details with top-level code/detail; OAuth
+    endpoints return RFC 6749 {"error": "<code>", "error_description": ...}.
+    The pre-2.0 {"error": {...}} envelope is no longer read.
     """
     if not isinstance(body, dict):
         return {}
-    legacy = body.get("error") if isinstance(body.get("error"), dict) else {}
+    if isinstance(body.get("error"), str):
+        return {"code": body["error"], "message": body.get("error_description") or body["error"]}
     if body.get("code"):
-        return dict(body, message=body.get("detail") or legacy.get("message"))
-    return legacy
+        return dict(body, message=body.get("detail") or body.get("title"))
+    return {}
 
 
 class BastionClient:
@@ -222,7 +224,8 @@ class BastionClient:
             code=payload.get("code") or f"HTTP_{status}",
             message=payload.get("message") or reason,
             details=payload.get("details"),
-            remediation={"action": payload.get("action"), "hint": payload.get("remediationHint"), "retryable": payload.get("retryable")},
+            action=payload.get("action"),
+            remediation_hint=payload.get("remediationHint"),
             trace_id=payload.get("traceId"),
             retry_after=retry_after,
             server_retryable=payload.get("retryable"),

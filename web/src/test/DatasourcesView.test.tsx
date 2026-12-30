@@ -127,7 +127,7 @@ describe("DatasourcesView", () => {
       const method = requestMethod(init);
       if (method === "GET" && url === "/api/v1/datasources") return jsonResponse({ items: [] });
       if (method === "POST" && url === "/api/v1/datasources") {
-        return jsonResponse({ error: { code: "INVALID_DATASOURCE", message: "Connection refused" } }, 400);
+        return jsonResponse({ code: "INVALID_DATASOURCE", detail: "Connection refused" }, 400);
       }
       return undefined;
     });

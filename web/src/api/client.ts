@@ -31,21 +31,22 @@ function nonEmpty(value: unknown): string | undefined {
 }
 
 /**
- * Flat BASTION_* fields of an error body. RFC 9457 top-level members win; the
- * deprecated {"error": {...}} envelope is the fallback, and an OAuth-style
- * {"error": "invalid_grant"} string becomes the code. Undefined when the body
- * carries none of these.
+ * Flat BASTION_* fields of an error body. RFC 9457 top-level members are read;
+ * OAuth-style {"error": "invalid_grant"} string and JSON-RPC error objects keep
+ * their structured fields. The pre-2.0 {"error": {...}} envelope is not read.
+ * Undefined when the body carries none of these.
  */
 export function errorPayload(body: unknown): Partial<BastionApiErrorPayload> | undefined {
   if (!body || typeof body !== "object" || Array.isArray(body)) return undefined;
   const b = body as Record<string, unknown>;
-  const legacy = b.error && typeof b.error === "object" && !Array.isArray(b.error) ? b.error as Partial<BastionApiErrorPayload> : undefined;
+  if (typeof b.jsonrpc === "string" && b.error && typeof b.error === "object" && !Array.isArray(b.error)) {
+    return b.error as Partial<BastionApiErrorPayload>;
+  }
   const code = nonEmpty(b.code);
   if (code) {
     return {
-      ...legacy,
       code,
-      message: nonEmpty(b.detail) || legacy?.message || nonEmpty(b.title),
+      message: nonEmpty(b.detail) || nonEmpty(b.title),
       ...(typeof b.retryable === "boolean" ? { retryable: b.retryable } : {}),
       ...(nonEmpty(b.action) ? { action: b.action as string } : {}),
       ...(nonEmpty(b.remediationHint) ? { remediationHint: b.remediationHint as string } : {}),
@@ -53,7 +54,6 @@ export function errorPayload(body: unknown): Partial<BastionApiErrorPayload> | u
       ...(b.details && typeof b.details === "object" ? { details: b.details as Record<string, unknown> } : {}),
     };
   }
-  if (legacy) return legacy;
   const oauth = nonEmpty(b.error);
   if (oauth) return { code: oauth, message: nonEmpty(b.error_description) || oauth };
   const detail = nonEmpty(b.detail) || nonEmpty(b.title);

@@ -24,19 +24,19 @@ describe("apiFetch error decoding", () => {
     expect(err.traceId).toBe("tr-p");
   });
 
-  it("prefers top-level members over the legacy envelope", async () => {
+  it("ignores the removed legacy envelope even when top-level members exist", async () => {
     const err = await failure(JSON.stringify({
       code: "BASTION_FORBIDDEN", detail: "top-level detail",
       error: { code: "BASTION_FORBIDDEN", message: "legacy message", traceId: "tr-l" },
     }), 403);
     expect(err.message).toBe("top-level detail");
-    expect(err.traceId).toBe("tr-l");
+    expect(err.traceId).not.toBe("tr-l");
   });
 
-  it("still reads the legacy error envelope", async () => {
+  it("does not read the removed legacy error envelope", async () => {
     const err = await failure(JSON.stringify({ error: { code: "VALIDATION", message: "Reason is required" } }));
-    expect(err.code).toBe("VALIDATION");
-    expect(err.message).toBe("Reason is required");
+    expect(err.code).toBe("HTTP_ERROR");
+    expect(err.message).toBe("HTTP 400");
   });
 
   it("turns an OAuth string error into a readable message", async () => {
@@ -63,5 +63,8 @@ describe("errorPayload", () => {
   it("reads remediationHint from RFC 9457 top-level members", () => {
     expect(errorPayload({ code: "BASTION_OBO_REQUIRED", detail: "needs user", remediationHint: "send X-Delegated-User-Token" }))
       .toMatchObject({ code: "BASTION_OBO_REQUIRED", message: "needs user", remediationHint: "send X-Delegated-User-Token" });
+    expect(errorPayload({ error: { code: "BASTION_FORBIDDEN", message: "legacy" } })).toBeUndefined();
+    expect(errorPayload({ error: "invalid_grant", error_description: "expired" }))
+      .toEqual({ code: "invalid_grant", message: "expired" });
   });
 });

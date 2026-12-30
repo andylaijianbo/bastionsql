@@ -45,7 +45,7 @@ describe("LoginView", () => {
   it("shows a failed sign-in message", async () => {
     stubFetch((url, init) => {
       if (requestMethod(init) === "POST" && url === "/auth/login") {
-        return jsonResponse({ error: { code: "INVALID_CREDENTIALS", message: "Invalid username or password" } }, 401);
+        return jsonResponse({ code: "INVALID_CREDENTIALS", detail: "Invalid username or password" }, 401);
       }
       return undefined;
     });

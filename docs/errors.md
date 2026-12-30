@@ -14,15 +14,14 @@ Every BastionSQL HTTP error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9
   "action": "omit_denied_field",
   "remediationHint": "Remove ssn from fields",
   "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
-  "details": { "field": "ssn" },
-  "error": { "code": "BASTION_FIELD_DENIED", "message": "...", "retryable": false }
+  "details": { "field": "ssn" }
 }
 ```
 
 - `type` is this page plus the lowercase code as anchor. `title` is the HTTP status text and `detail` the client-safe message.
 - `code`, `retryable`, `action`, `remediationHint`, `traceId` and `details` are BastionSQL extension members. Branch on `code`, not on `detail`.
 - `retryable: true` means the same request can succeed later. Honour `Retry-After` when present.
-- `error` repeats the same fields in the envelope used before RFC 9457 support. It is deprecated and will be removed in a future major version.
+- BastionSQL 2.0 removed the deprecated `{"error": {...}}` envelope from HTTP error bodies. Read `code` and `detail` at the top level. OAuth endpoints (`/oauth/*`) still return RFC 6749 `{"error": "<oauth_code>", "error_description": ...}` and SCIM endpoints return RFC 7644 errors.
 - The trace ID is also returned in the `X-Bastion-Trace-Id` header. Give it to an operator to find the server-side log entry; 5xx causes are logged there and never sent to the client.
 - MCP uses the same codes: a failed tool call returns them in `structuredContent.error`, and protocol errors in JSON-RPC `error.data`. See the [MCP guide](guides/mcp-and-obo-integration.md#5-error-responses).
 - OAuth endpoints (`/oauth/*`) use RFC 6749 errors and SCIM endpoints (`/scim/v2/*`) use RFC 7644 errors instead.

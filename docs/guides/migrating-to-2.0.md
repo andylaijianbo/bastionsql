@@ -1,0 +1,45 @@
+# Migrating to BastionSQL 2.0
+
+BastionSQL 2.0 is a breaking major release. This page lists every behavior change and the exact client change needed.
+
+## 1. HTTP error format (RFC 9457 only)
+
+HTTP error responses (`/svc/*`, `/api/v1/*`) no longer contain the `error` object envelope. Read `code` and `detail` at the top level of the `application/problem+json` body.
+
+Before (1.x compatible):
+```json
+{ "code": "BASTION_FORBIDDEN", "detail": "...", "error": { "code": "BASTION_FORBIDDEN", "message": "..." } }
+```
+After (2.0):
+```json
+{ "type": "https://github.com/andylaijianbo/bastionsql/blob/main/docs/errors.md#bastion_forbidden", "title": "Forbidden", "status": 403, "code": "BASTION_FORBIDDEN", "detail": "...", "retryable": false }
+```
+
+Unchanged:
+- OAuth endpoints (`/oauth/token`, `/oauth/authorize`) return RFC 6749 `{"error": "invalid_grant", "error_description": "..."}` (string `error`, per OAuth spec).
+- MCP JSON-RPC protocol errors still use JSON-RPC `{"jsonrpc":"2.0","error":{...}}`, and failed MCP tool calls still put the structured error in `structuredContent.error`.
+
+## 2. SDK changes
+
+- **Python (`sdk/python`)**: `BastionError.remediation` is removed. Use `err.action`, `err.remediation_hint` and `err.retryable`. The `remediation` keyword argument on `BastionError(...)` is replaced by `action=` and `remediation_hint=`.
+- **TypeScript (`sdk/typescript`)**: `BastionError.remediation` is removed. Use `err.action`, `err.remediationHint` and `err.retryable`. `BastionErrorPayload.message` is derived from the RFC 9457 `detail` field.
+
+## 3. MCP resource URIs
+
+- The legacy `bastionsql://contracts/{env}/{apiId}` scheme is removed. Use `bastion://contracts/{env}/{apiId}`.
+- `apiId` in resource URIs is URL path-escaped (e.g. `foo/bar` -> `foo%2Fbar`). Always read URIs from `resources/list` or encode `apiId` with `encodeURIComponent` / `urllib.parse.quote(api_id, safe="")` / Go `url.PathEscape`.
+
+## 4. OAuth audience and `resource` (RFC 8707)
+
+- `GET /oauth/authorize` and `POST /oauth/token` (`client_credentials` grant) now require `resource`. Send `resource=https://<your-data-plane>/mcp` (or the `/mcp` URL advertised in `/.well-known/oauth-protected-resource/mcp`).
+- `authorization_code` exchanges inherit the `resource` from the authorization request; sending a different `resource` at token exchange is rejected with `invalid_target` without burning the code (as in 1.x).
+- Data-plane `/svc/*` and `/mcp` reject access tokens without an audience (`aud`).
+- When `BASTION_DATA_PLANE_URL` is configured, data-plane audience validation only accepts audiences matching that configured origin (not arbitrary request `Host` headers). Configure `BASTION_DATA_PLANE_URL` on data-plane nodes and `BASTION_CONTROL_PLANE_URL` (or `BASTION_PUBLIC_BASE_URL`) on control-plane nodes for stable issuer/resource URLs.
+
+## 5. `role=data` startup requirements
+
+`role=data` replicas no longer run database migrations, create a bootstrap admin or run background webhook/retention workers. Start a `role=control` or `role=all` replica first so migrations run, or run `bastionsql store migrate`. A `role=data` node started against an un-migrated schema exits with a clear startup error.
+
+## 6. Release activation (from 1.x follow-ups)
+
+Activating an API release fails with `409 BASTION_COMPATIBILITY_BLOCKED` if its MCP tool name (or API ID) collides with another active API's tool name in the same environment (for example `foo-bar` vs `foo_bar`).

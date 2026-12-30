@@ -275,7 +275,7 @@ describe("StudioView error prompts", () => {
     stubFetch(
       createStudioHandler({
         saveDraft: () =>
-          jsonResponse({ error: { code: "POLICY_REJECTED", message: "draft rejected by policy" } }, 422),
+          jsonResponse({ code: "POLICY_REJECTED", detail: "draft rejected by policy" }, 422),
       })
     );
     const user = userEvent.setup();

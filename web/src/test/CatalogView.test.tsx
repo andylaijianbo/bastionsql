@@ -121,7 +121,7 @@ describe("CatalogView", () => {
 
   it("keeps the request sheet open and shows the error when the request is rejected", async () => {
     stubFetch(baseHandler({
-      onSubmitAccessRequest: () => jsonResponse({ error: { code: "VALIDATION", message: "Reason is required" } }, 400),
+      onSubmitAccessRequest: () => jsonResponse({ code: "VALIDATION", detail: "Reason is required" }, 400),
     }));
     const user = userEvent.setup();
     renderCatalog();

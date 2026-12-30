@@ -20,12 +20,19 @@ import (
 )
 
 type Handler struct {
-	execSvc    *engine.ExecutionService
-	serverURL  string
-	trustProxy bool
+	execSvc        *engine.ExecutionService
+	serverURL      string
+	publicAudience string
+	trustProxy     bool
 }
 
 func (h *Handler) SetTrustProxy(trust bool) { h.trustProxy = trust }
+
+// SetPublicAudienceURL sets the configured external data-plane origin accepted
+// for OAuth token audience checks (BASTION_DATA_PLANE_URL).
+func (h *Handler) SetPublicAudienceURL(u string) {
+	h.publicAudience = strings.TrimRight(strings.TrimSpace(u), "/")
+}
 
 func NewHandler(execSvc *engine.ExecutionService, dataPlaneURL string) *Handler {
 	return &Handler{execSvc: execSvc, serverURL: strings.TrimRight(strings.TrimSpace(dataPlaneURL), "/")}
@@ -40,7 +47,7 @@ func (h *Handler) Mount(r chi.Router) {
 // Discovery and OpenAPI must project current grants on every request.
 // Routes and bindings are cached independently of the request origin.
 func (h *Handler) discover(r *http.Request, env string) (string, []contract.EffectiveContract, []string, error) {
-	cons, scopes, err := h.execSvc.AuthorizeConsumerForResource(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy), httpx.ResourceAudiences(r, h.trustProxy, h.serverURL))
+	cons, scopes, err := h.execSvc.AuthorizeConsumerForResource(r.Context(), httpx.ExtractBearerToken(r), httpx.ExtractClientIP(r, h.trustProxy), httpx.ResourceAudiences(r, h.trustProxy, h.publicAudience))
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -101,7 +108,7 @@ func (h *Handler) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleInvoke(w http.ResponseWriter, r *http.Request) {
 	token, subPath := httpx.ExtractBearerToken(r), text.FirstNonEmpty(strings.TrimPrefix(r.URL.Path, "/svc"), "/")
 	clientIP := httpx.ExtractClientIP(r, h.trustProxy)
-	cons, scopes, err := h.execSvc.AuthorizeConsumerForResource(r.Context(), token, clientIP, httpx.ResourceAudiences(r, h.trustProxy, h.serverURL))
+	cons, scopes, err := h.execSvc.AuthorizeConsumerForResource(r.Context(), token, clientIP, httpx.ResourceAudiences(r, h.trustProxy, h.publicAudience))
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return

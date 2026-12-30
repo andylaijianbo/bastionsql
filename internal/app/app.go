@@ -242,6 +242,7 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 	mcpHandler.SetTrustedOrigins(text.SplitCSV(cfg.CORSOrigins))
 	httpHandler := httpconsumer.NewHandler(execSvc, dpBaseURL)
 	httpHandler.SetTrustProxy(cfg.TrustProxy)
+	httpHandler.SetPublicAudienceURL(cfg.DataPlaneURL)
 	govSvc.SetAcceptanceRunner(&inProcessAcceptanceRunner{execSvc: execSvc, mcpConsumer: mcpHandler})
 
 	r := chi.NewRouter()
@@ -262,6 +263,11 @@ func Build(ctx context.Context, cfg config.Config, assets Assets) (*App, error) 
 		a.control = httpcontrol.NewHandler(st, govSvc, execSvc, dsReg, a, limiter)
 		a.control.SetWebhookDispatcher(whDisp)
 		a.control.SetTrustProxy(cfg.TrustProxy)
+		oauthBase := strings.TrimSpace(cfg.ControlPlaneURL)
+		if oauthBase == "" {
+			oauthBase = strings.TrimSpace(cfg.PublicBaseURL)
+		}
+		a.control.SetOAuthBaseURL(oauthBase)
 		if strings.TrimSpace(cfg.OIDCClientID) != "" {
 			groupRoles := map[string]string{}
 			if raw := strings.TrimSpace(cfg.OIDCGroupRoleMap); raw != "" {

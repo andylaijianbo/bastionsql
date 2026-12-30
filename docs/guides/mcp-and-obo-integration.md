@@ -24,7 +24,7 @@ Both endpoints are served by the official [MCP Go SDK](https://github.com/modelc
 ### Resources
 
 - `bastion://catalog/summary` — all authorized APIs for the consumer.
-- `bastion://contracts/{env}/{apiId}` — one API contract (also listed as a resource template). The previous `bastionsql://contracts/...` URIs still resolve.
+- `bastion://contracts/{env}/{apiId}` — one API contract (also listed as a resource template). `apiId` is URL path-escaped (`url.PathEscape`), so IDs containing `/`, `%`, `#` or `?` round-trip unambiguously. BastionSQL 2.0 removed the old `bastionsql://contracts/...` scheme.
 
 ---
 

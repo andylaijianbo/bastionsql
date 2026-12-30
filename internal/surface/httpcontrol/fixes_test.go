@@ -130,25 +130,23 @@ func TestWebhookTestEndpointReportsUpstreamStatusWithRetries(t *testing.T) {
 		t.Fatalf("expected 500 for upstream failure, got %d body=%s", rec.Code, raw)
 	}
 	var resp struct {
-		Error struct {
-			Code    string         `json:"code"`
-			Message string         `json:"message"`
-			Details map[string]any `json:"details"`
-		} `json:"error"`
+		Code    string         `json:"code"`
+		Detail  string         `json:"detail"`
+		Details map[string]any `json:"details"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		t.Fatalf("decode response: %v (%s)", err, raw)
 	}
-	if resp.Error.Code != "BASTION_EXECUTION_FAILED" {
-		t.Fatalf("expected BASTION_EXECUTION_FAILED, got %q", resp.Error.Code)
+	if resp.Code != "BASTION_EXECUTION_FAILED" {
+		t.Fatalf("expected BASTION_EXECUTION_FAILED, got %q", resp.Code)
 	}
-	if resp.Error.Message == "Internal server error" || !strings.Contains(resp.Error.Message, "HTTP 500") {
-		t.Fatalf("expected message to name the upstream status, got %q", resp.Error.Message)
+	if resp.Detail == "Internal server error" || !strings.Contains(resp.Detail, "HTTP 500") {
+		t.Fatalf("expected detail to name the upstream status, got %q", resp.Detail)
 	}
-	if got := resp.Error.Details["upstreamStatus"]; got != float64(http.StatusInternalServerError) {
+	if got := resp.Details["upstreamStatus"]; got != float64(http.StatusInternalServerError) {
 		t.Fatalf("expected details.upstreamStatus=500, got %v", got)
 	}
-	if got := resp.Error.Details["attempts"]; got != float64(governance.WebhookMaxAttempts) {
+	if got := resp.Details["attempts"]; got != float64(governance.WebhookMaxAttempts) {
 		t.Fatalf("expected details.attempts=%d, got %v", governance.WebhookMaxAttempts, got)
 	}
 	if n := hits.Load(); n != governance.WebhookMaxAttempts {

@@ -130,10 +130,13 @@ func TestConsumerMCPProgressiveDiscoveryAndResources(t *testing.T) {
 	if body := read.Contents[0].Text; strings.Contains(body, "SELECT order_id") || strings.Contains(body, "demo-db") {
 		t.Fatalf("resources/read leaked internal SQL/datasource details: %s", body)
 	}
-	for _, uri := range []string{"bastion://contracts/prod/commerce-orders", "bastionsql://contracts/prod/commerce-orders"} {
+	for _, uri := range []string{"bastion://contracts/prod/commerce-orders"} {
 		if got, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri}); err != nil || !strings.Contains(got.Contents[0].Text, `"apiId": "commerce-orders"`) {
 			t.Fatalf("resources/read %s: err=%v result=%+v", uri, err, got)
 		}
+	}
+	if _, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "bastionsql://contracts/prod/commerce-orders"}); err == nil {
+		t.Fatal("legacy bastionsql:// scheme must be rejected in 2.0")
 	}
 
 	direct := connectMCP(t, r, secret, "?mode=direct")
