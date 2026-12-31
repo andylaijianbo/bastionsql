@@ -37,9 +37,14 @@ func main() {
 	}
 }
 
-func parseOptions() (options, error) {
+// minSeedRows is the smallest --seed-rows: afterID pages over
+// seedRows-pageRows*4 starting ids, which must be positive.
+const minSeedRows = pageRows*4 + 1
+
+func parseOptions(args []string) (options, error) {
 	var o options
 	var replicas string
+	flag := flag.NewFlagSet("bench", flag.ContinueOnError)
 	flag.StringVar(&o.bin, "bin", "./bench-bin/bastionsql", "path to the bastionsql binary")
 	flag.StringVar(&o.pgDSN, "pg-dsn", "", "PostgreSQL URL (postgres://user:pass@host:port/db?sslmode=disable) used for metadata schemas and the orders table")
 	flag.StringVar(&o.outDir, "out-dir", "bench-results", "directory for results.json and benchmarks.md")
@@ -49,13 +54,18 @@ func parseOptions() (options, error) {
 	flag.IntVar(&o.concurrency, "concurrency", 16, "concurrent client workers per case")
 	flag.DurationVar(&o.warmup, "warmup", 3*time.Second, "unmeasured warm-up per case")
 	flag.DurationVar(&o.duration, "duration", 12*time.Second, "measured window per case")
-	flag.IntVar(&o.seedRows, "seed-rows", 2000, "rows seeded into bench_orders")
-	flag.Parse()
+	flag.IntVar(&o.seedRows, "seed-rows", 2000, "rows seeded into bench_orders (minimum "+strconv.Itoa(minSeedRows)+")")
+	if err := flag.Parse(args); err != nil {
+		return o, err
+	}
 	if o.pgDSN == "" {
 		return o, errors.New("--pg-dsn is required")
 	}
-	if o.concurrency < 1 || o.duration <= 0 || o.seedRows < 100 {
-		return o, errors.New("--concurrency, --duration and --seed-rows must be positive (seed-rows >= 100)")
+	if o.concurrency < 1 || o.duration <= 0 {
+		return o, errors.New("--concurrency and --duration must be positive")
+	}
+	if o.seedRows < minSeedRows {
+		return o, fmt.Errorf("--seed-rows must be at least %d (more than 4 pages of %d rows)", minSeedRows, pageRows)
 	}
 	for _, f := range strings.Split(replicas, ",") {
 		n, err := strconv.Atoi(strings.TrimSpace(f))
@@ -75,7 +85,7 @@ func parseOptions() (options, error) {
 }
 
 func run() error {
-	o, err := parseOptions()
+	o, err := parseOptions(os.Args[1:])
 	if err != nil {
 		return err
 	}

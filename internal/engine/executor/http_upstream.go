@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -100,13 +101,17 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 		}
 	}
 	cbKey := parsedURL.Scheme + "://" + parsedURL.Host
-	if err := e.cb.Allow(cbKey); err != nil {
+	cbToken, err := e.cb.AllowToken(cbKey)
+	if err != nil {
 		return ExecutionOutcome{}, err
 	}
+	// A call that ends without a recorded outcome (including caller
+	// cancellation) only releases its half-open probe; it never counts as an
+	// upstream failure.
 	cbHandled := false
 	defer func() {
 		if !cbHandled {
-			e.cb.ReleaseProbe(cbKey)
+			e.cb.ReleaseProbeToken(cbKey, cbToken)
 		}
 	}()
 	timeoutMs := contract.EffectiveTimeoutMs(execCtx.TimeoutMs)
@@ -135,15 +140,18 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 	}
 	resp, err := e.client.Do(req)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ExecutionOutcome{}, errUpstreamCanceled()
+		}
 		if be, ok := berr.AsBastionError(err); ok {
 			if be.Code == berr.CodeDatasourceUnavailable || be.Code == berr.CodeTimeout {
 				cbHandled = true
-				e.cb.RecordFailure(cbKey)
+				e.cb.RecordFailureToken(cbKey, cbToken)
 			}
 			return ExecutionOutcome{}, be
 		}
 		cbHandled = true
-		e.cb.RecordFailure(cbKey)
+		e.cb.RecordFailureToken(cbKey, cbToken)
 		if reqCtx.Err() != nil {
 			return ExecutionOutcome{}, berr.New(berr.CodeTimeout, fmt.Sprintf("Upstream HTTP call timed out after %d ms", timeoutMs), map[string]any{"retry": true})
 		}
@@ -152,8 +160,11 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 	defer func() { _ = resp.Body.Close() }()
 	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamResponseBytes+1))
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ExecutionOutcome{}, errUpstreamCanceled()
+		}
 		cbHandled = true
-		e.cb.RecordFailure(cbKey)
+		e.cb.RecordFailureToken(cbKey, cbToken)
 		return ExecutionOutcome{}, berr.Internal(berr.CodeExecutionFailed, "Read upstream response failed", err)
 	}
 	if len(bodyBytes) > maxUpstreamResponseBytes {
@@ -161,11 +172,11 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 	}
 	if resp.StatusCode >= 500 {
 		cbHandled = true
-		e.cb.RecordFailure(cbKey)
+		e.cb.RecordFailureToken(cbKey, cbToken)
 		return ExecutionOutcome{}, berr.New(berr.CodeDatasourceUnavailable, fmt.Sprintf("Upstream returned HTTP %d", resp.StatusCode), map[string]any{"retry": true})
 	}
 	cbHandled = true
-	e.cb.RecordSuccess(cbKey)
+	e.cb.RecordSuccessToken(cbKey, cbToken)
 	if resp.StatusCode >= 400 {
 		return ExecutionOutcome{}, berr.New(berr.CodeExecutionFailed, fmt.Sprintf("Upstream returned HTTP %d", resp.StatusCode))
 	}
@@ -175,6 +186,13 @@ func (e *HTTPUpstreamExecutor) Execute(ctx context.Context, execCtx ExecutionCon
 	}
 	rows, truncated := decodeUpstreamRows(decoded, maxRows)
 	return ExecutionOutcome{Rows: rows, RowCount: len(rows), Truncated: truncated}, nil
+}
+
+// errUpstreamCanceled reports that the caller abandoned the request. It is
+// neither a timeout nor an upstream failure, so it is not retried and is not
+// recorded against the circuit.
+func errUpstreamCanceled() error {
+	return berr.New(berr.CodeExecutionFailed, "Upstream HTTP request canceled by caller", map[string]any{"retry": false})
 }
 
 func decodeUpstreamRows(decoded any, maxRows int) ([]map[string]any, bool) {

@@ -368,7 +368,7 @@ func TestBridgeIgnoresUnknownOrMalformedCancellation(t *testing.T) {
 
 func TestReadSSE(t *testing.T) {
 	var got []string
-	err := readSSE(strings.NewReader(": c\nid: 1\ndata:a\ndata: b\nretry: 5\n\n\n\ndata: {\"x\":1}\r\n\r\ndata:  two spaces\n"), func(m []byte) { got = append(got, string(m)) })
+	err := readSSE(strings.NewReader(": c\nid: 1\ndata:a\ndata: b\nretry: 5\n\n\n\ndata: {\"x\":1}\r\n\r\ndata:  two spaces\n"), func(m []byte) bool { got = append(got, string(m)); return true })
 	want := []string{"a\nb", `{"x":1}`, " two spaces"}
 	if err != nil || strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("got %q, %v; want %q", got, err, want)
