@@ -148,7 +148,10 @@ func canReceiveSSEEvent(evType string, canAdmin, canEdit, canDS bool) bool {
 		strings.HasPrefix(evType, "role."), strings.HasPrefix(evType, "webhook."),
 		strings.HasPrefix(evType, "scim."):
 		return canAdmin
+	// "consumer_credential." is the pre-2.0 spelling of consumer.credential_created;
+	// events persisted or replayed under it must not reach viewers either.
 	case strings.HasPrefix(evType, "consumer."), strings.HasPrefix(evType, "credential."),
+		strings.HasPrefix(evType, "consumer_credential."),
 		strings.HasPrefix(evType, "write_ticket."):
 		return canEdit
 	case strings.HasPrefix(evType, "datasource."):

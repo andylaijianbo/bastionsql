@@ -528,7 +528,10 @@ func (h *Handler) callTool(ctx context.Context, consumer *store.ConsumerRecord, 
 		if err != nil {
 			return mcptransport.ToolError(ctx, err, true)
 		}
-		if eff, ok := h.execSvc.Catalog().VisibleContract(ctx, consumer.ID, rt); ok {
+		// The token's OAuth scopes narrow the binding set exactly as in
+		// discover and invoke; an out-of-scope API reads as unauthorized.
+		if eff, ok := h.execSvc.Catalog().VisibleContract(ctx, consumer.ID, rt); ok &&
+			engine.ScopeAllows(consumerScopesFromContext(ctx), eff.IR.APIID, eff.Environment, eff.IR.SideEffect) {
 			return mcptransport.ToolOK(toConsumerContractDTO(eff))
 		}
 		return mcptransport.ToolError(ctx, berr.New(berr.CodeForbidden, fmt.Sprintf("API %q is not authorized or does not exist", apiID)), true)

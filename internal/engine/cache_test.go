@@ -29,8 +29,8 @@ func TestResponseCacheTenantIsolationSingleflightAndPurge(t *testing.T) {
 		return ConsumeResponse{RawData: json.RawMessage(`[{"id":1}]`)}, nil
 	}
 
-	kA := buildResponseCacheKey("api1", "prod", 1, "h1", "p1", "alice", "sales", "cn-east", true, nil, []string{"id:Allowed:"}, nil, 10, 0)
-	kB := buildResponseCacheKey("api1", "prod", 1, "h1", "p1", "bob", "finance", "us-west", true, nil, []string{"id:Allowed:"}, nil, 10, 0)
+	kA := buildResponseCacheKey("api1", "prod", 1, "h1", "p1", "alice", "sales", "cn-east", true, nil, []string{"id:Allowed:"}, nil, 10, 100, 0)
+	kB := buildResponseCacheKey("api1", "prod", 1, "h1", "p1", "bob", "finance", "us-west", true, nil, []string{"id:Allowed:"}, nil, 10, 100, 0)
 	if kA == kB {
 		t.Fatalf("expected distinct cache keys for distinct OBO identities")
 	}

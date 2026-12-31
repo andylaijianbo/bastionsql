@@ -109,10 +109,17 @@ type cachedBinding struct {
 }
 
 type CompiledCatalog struct {
-	store         store.Store
-	snap          atomic.Pointer[catalogSnapshot]
-	buildMu       sync.Mutex
-	forceGen      atomic.Uint64
+	store    store.Store
+	snap     atomic.Pointer[catalogSnapshot]
+	buildMu  sync.Mutex
+	forceGen atomic.Uint64
+	// accessGen invalidates the access caches (consumers, credentials, accounts,
+	// bindings, OBO identities) on access events. AccessMutationSeq only counts
+	// this process's writes, so revocations made on another replica reach
+	// these caches through events alone; without a generation bump an
+	// in-flight read would write its pre-revocation result back under the
+	// unchanged stamp.
+	accessGen     atomic.Uint64
 	consumerCache cacheMap[string, cachedConsumer]
 	consByIDCache cacheMap[string, *store.ConsumerRecord]
 	accountCache  cacheMap[string, *store.AccountRecord]
@@ -168,6 +175,14 @@ func (c *CompiledCatalog) Close() error {
 func (c *CompiledCatalog) storeSeq() uint64  { return c.store.CatalogMutationSeq() }
 func (c *CompiledCatalog) accessSeq() uint64 { return c.store.AccessMutationSeq() }
 
+// accessStamp is the (seq, gen) pair access cache entries are validated
+// against. Readers take it before querying the store and store their result
+// under it, so an invalidation that lands mid-query makes the entry dead on
+// arrival. Both counters only grow, so their sum changes whenever either does.
+func (c *CompiledCatalog) accessStamp() (seq, gen uint64) {
+	return c.accessSeq(), c.forceGen.Load() + c.accessGen.Load()
+}
+
 func (c *CompiledCatalog) handleEvent(ev store.DomainEvent) {
 	t := ev.Type
 	switch {
@@ -175,16 +190,19 @@ func (c *CompiledCatalog) handleEvent(ev store.DomainEvent) {
 		strings.HasPrefix(t, "rate_limit."), strings.HasPrefix(t, "candidate."), t == "grant.expiring", t == "usage.anomaly":
 		return
 	case strings.HasPrefix(t, "account."), strings.HasPrefix(t, "author_token."):
+		c.accessGen.Add(1)
 		c.oboCache.clear()
 		c.accountCache.clear()
 		return
 	case strings.HasPrefix(t, "consumer."), strings.HasPrefix(t, "credential."):
+		c.accessGen.Add(1)
 		c.consumerCache.clear()
 		c.consByIDCache.clear()
 		c.bindingCache.clear()
 		c.bindingLists.clear()
 		return
 	case strings.HasPrefix(t, "binding."):
+		c.accessGen.Add(1)
 		c.bindingCache.clear()
 		c.bindingLists.clear()
 		if ev.APIID != "" {
@@ -431,9 +449,10 @@ func (c *CompiledCatalog) VisibleContracts(ctx context.Context, consumerID, env 
 	if c.store != nil {
 		// One query for the consumer's bindings, then one route lookup per
 		// binding: the work follows the consumer's grants, not the catalog.
+		seq, gen := c.accessStamp()
 		bindings, bErr := c.store.ListBindings(ctx, store.BindingFilter{ConsumerID: consumerID, Environment: env})
 		if bErr == nil {
-			return c.visibleFromBindings(s, consumerID, env, bindings), nil
+			return c.visibleFromBindings(s, consumerID, env, bindings, seq, gen), nil
 		}
 	}
 	out := make([]contract.EffectiveContract, 0, min(len(s.routes), 64))
@@ -448,8 +467,8 @@ func (c *CompiledCatalog) VisibleContracts(ctx context.Context, consumerID, env 
 	return out, nil
 }
 
-func (c *CompiledCatalog) visibleFromBindings(s *catalogSnapshot, consumerID, env string, bindings []store.AccessBindingRecord) []contract.EffectiveContract {
-	now, seq, gen := time.Now(), c.accessSeq(), c.forceGen.Load()
+func (c *CompiledCatalog) visibleFromBindings(s *catalogSnapshot, consumerID, env string, bindings []store.AccessBindingRecord, seq, gen uint64) []contract.EffectiveContract {
+	now := time.Now()
 	byKey := make(map[bindingKey]*store.AccessBindingRecord, len(bindings))
 	for i := range bindings {
 		b := &bindings[i]
@@ -556,7 +575,8 @@ func (c *CompiledCatalog) GetDialectHint(ctx context.Context, dsID string) (stri
 }
 
 func (c *CompiledCatalog) authenticateConsumerCached(ctx context.Context, secretHash string) (cachedConsumer, error) {
-	now, seq, gen := time.Now().UnixNano(), c.accessSeq(), c.forceGen.Load()
+	now := time.Now().UnixNano()
+	seq, gen := c.accessStamp()
 	if ent, ok := c.consumerCache.get(secretHash, now, seq, gen); ok {
 		if ent.CredExpiresAt != nil && !ent.CredExpiresAt.After(time.Now().UTC()) {
 			c.consumerCache.mu.Lock()
@@ -576,7 +596,8 @@ func (c *CompiledCatalog) authenticateConsumerCached(ctx context.Context, secret
 }
 
 func (c *CompiledCatalog) getConsumerByIDCached(ctx context.Context, consumerID string) (*store.ConsumerRecord, error) {
-	now, seq, gen := time.Now().UnixNano(), c.accessSeq(), c.forceGen.Load()
+	now := time.Now().UnixNano()
+	seq, gen := c.accessStamp()
 	if ent, ok := c.consByIDCache.get(consumerID, now, seq, gen); ok {
 		return ent, nil
 	}
@@ -589,7 +610,8 @@ func (c *CompiledCatalog) getConsumerByIDCached(ctx context.Context, consumerID 
 }
 
 func (c *CompiledCatalog) getAccountCached(ctx context.Context, accountID string) (*store.AccountRecord, error) {
-	now, seq, gen := time.Now().UnixNano(), c.accessSeq(), c.forceGen.Load()
+	now := time.Now().UnixNano()
+	seq, gen := c.accessStamp()
 	if ent, ok := c.accountCache.get(accountID, now, seq, gen); ok {
 		return ent, nil
 	}
@@ -603,7 +625,8 @@ func (c *CompiledCatalog) getAccountCached(ctx context.Context, accountID string
 
 func (c *CompiledCatalog) getBindingCached(ctx context.Context, consumerID, apiID, env string) (*store.AccessBindingRecord, error) {
 	env = environment.Default(env)
-	key, now, seq, gen := bindingKey{consumerID: consumerID, apiID: apiID, env: env}, time.Now().UnixNano(), c.accessSeq(), c.forceGen.Load()
+	key, now := bindingKey{consumerID: consumerID, apiID: apiID, env: env}, time.Now().UnixNano()
+	seq, gen := c.accessStamp()
 	if ent, ok := c.bindingCache.get(key, now, seq, gen); ok {
 		if !ent.found || ent.binding == nil {
 			return nil, nil
@@ -631,14 +654,21 @@ func (c *CompiledCatalog) getBindingCached(ctx context.Context, consumerID, apiI
 	return b, nil
 }
 
-func (c *CompiledCatalog) GetOBOAuthorCached(tokenHash string) (*guardrails.OBOIdentity, bool) {
-	return c.oboCache.get(tokenHash, time.Now().UnixNano(), c.accessSeq(), c.forceGen.Load())
-}
-
-func (c *CompiledCatalog) SetOBOAuthorCached(tokenHash string, ident *guardrails.OBOIdentity) {
-	if ident == nil {
-		return
+// oboAuthorCached returns the cached OBO identity of an author token, or
+// calls resolve and caches its result. The stamp is taken before resolve
+// runs, so a revocation event that lands while resolve queries the store
+// leaves the written entry stale instead of reviving the old identity.
+func (c *CompiledCatalog) oboAuthorCached(tokenHash string, resolve func() (*guardrails.OBOIdentity, error)) (*guardrails.OBOIdentity, error) {
+	now := time.Now().UnixNano()
+	seq, gen := c.accessStamp()
+	if ident, ok := c.oboCache.get(tokenHash, now, seq, gen); ok && ident != nil {
+		return ident, nil
+	}
+	ident, err := resolve()
+	if err != nil || ident == nil {
+		return ident, err
 	}
 	cp := *ident
-	c.oboCache.set(tokenHash, &cp, time.Now().UnixNano(), c.accessSeq(), c.forceGen.Load())
+	c.oboCache.set(tokenHash, &cp, now, seq, gen)
+	return ident, nil
 }

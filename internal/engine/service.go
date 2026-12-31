@@ -375,7 +375,7 @@ func (s *ExecutionService) ExecuteConsume(ctx context.Context, req ConsumeReques
 		if obo != nil {
 			oboID, oboDept, oboReg = obo.AccountID, obo.Department, obo.Region
 		}
-		cKey := buildResponseCacheKey(req.APIID, env, rel.ReleaseNo, rel.DefinitionHash, paramHash, oboID, oboDept, oboReg, eff.ExplicitFields, binding.AllowedFields, effNames, req.RequestedFields, req.PageSize, req.MaxResponseBytes)
+		cKey := buildResponseCacheKey(req.APIID, env, rel.ReleaseNo, rel.DefinitionHash, paramHash, oboID, oboDept, oboReg, eff.ExplicitFields, binding.AllowedFields, effNames, req.RequestedFields, req.PageSize, maxRows, req.MaxResponseBytes)
 		var hit bool
 		var ageSec int
 		execTimeout := time.Duration(contract.EffectiveTimeoutMs(ir.Limits.TimeoutMs)) * time.Millisecond
@@ -670,18 +670,9 @@ func (s *ExecutionService) resolveOBO(ctx context.Context, req ConsumeRequest, i
 	}
 	tok := strings.TrimSpace(req.DelegatedUserToken)
 	if tok != "" && authn.IsAuthorToken(tok) {
-		tokHash := authn.HashToken(tok)
-		if ident, ok := s.catalog.GetOBOAuthorCached(tokHash); ok && ident != nil {
-			return ident, nil
-		}
-		ident, err := guardrails.ResolveOBOWithOIDC(ctx, s.store, ir.Agentic, tok, s.oidc)
-		if err != nil {
-			return nil, err
-		}
-		if ident != nil {
-			s.catalog.SetOBOAuthorCached(tokHash, ident)
-		}
-		return ident, nil
+		return s.catalog.oboAuthorCached(authn.HashToken(tok), func() (*guardrails.OBOIdentity, error) {
+			return guardrails.ResolveOBOWithOIDC(ctx, s.store, ir.Agentic, tok, s.oidc)
+		})
 	}
 	return guardrails.ResolveOBOWithOIDC(ctx, s.store, ir.Agentic, req.DelegatedUserToken, s.oidc)
 }

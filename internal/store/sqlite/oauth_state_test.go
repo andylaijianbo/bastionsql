@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -96,8 +98,15 @@ func TestOAuthCodesConsentsAndOIDCStateAtomicity(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("PutOAuthCode(expired): %v", err)
 	}
-	if got, err := st.ConsumeOAuthCode(ctx, "ch_expired", "", "", now); err != nil || got != nil {
+	if got, err := st.ConsumeOAuthCode(ctx, "ch_expired", "cid", "https://example.com/cb", now); err != nil || got != nil {
 		t.Fatalf("expected expired code nil, got=(%+v, %v)", got, err)
+	}
+	// A valid code presented by the wrong client or redirect URI is refused
+	// without being burned: the rightful client can still redeem it.
+	for _, wrong := range [][2]string{{"other-client", "https://example.com/cb"}, {"cid", "https://evil.example.com/cb"}} {
+		if got, err := st.ConsumeOAuthCode(ctx, "ch_active", wrong[0], wrong[1], now); err != nil || got != nil {
+			t.Fatalf("ConsumeOAuthCode(client=%q, redirect=%q) = (%+v, %v), want nil", wrong[0], wrong[1], got, err)
+		}
 	}
 	gotCode, err := st.ConsumeOAuthCode(ctx, "ch_active", "cid", "https://example.com/cb", now)
 	if err != nil || gotCode == nil || gotCode.AccountID != "alice" || len(gotCode.Scopes) != 1 {
@@ -171,8 +180,10 @@ func TestOAuthCodesConsentsAndOIDCStateAtomicity(t *testing.T) {
 	if got, _ := st.GetOAuthClient(ctx, "p_keep", now.Add(2*time.Minute)); got == nil {
 		t.Fatal("expected p_keep preserved")
 	}
-	if got, _ := st.ConsumeOAuthCode(ctx, "pc_exp", "", "", now); got != nil {
-		t.Fatal("expected pc_exp purged")
+	// At `now` the code has not expired yet, so a nil result proves the row was
+	// deleted rather than filtered out by expiry or a client mismatch.
+	if got, err := st.ConsumeOAuthCode(ctx, "pc_exp", "c", "r", now); err != nil || got != nil {
+		t.Fatalf("expected pc_exp purged, got=(%+v, %v)", got, err)
 	}
 	if got, _ := st.ConsumeOAuthConsent(ctx, "pt_exp", "a", now); got != nil {
 		t.Fatal("expected pt_exp purged")
@@ -235,5 +246,44 @@ func TestRevokeAccountAccessAndUpsertPreservation(t *testing.T) {
 	}
 	if err := st.RevokeAccountAccess(ctx, "missing", "admin", revokeAt); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound for unknown account, got %v", err)
+	}
+}
+
+// TestOAuthCodeConcurrentRedemptionSucceedsOnce redeems one valid code from
+// many goroutines at once: exactly one gets the grant, the rest get nil.
+func TestOAuthCodeConcurrentRedemptionSucceedsOnce(t *testing.T) {
+	ctx := context.Background()
+	st := newRuntimeStateStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := st.PutOAuthCode(ctx, store.OAuthCodeRecord{
+		CodeHash: "ch_race", ClientID: "cid", ConsumerID: "cons1", AccountID: "alice", RedirectURI: "https://example.com/cb",
+		Challenge: "chal", CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute),
+	}); err != nil {
+		t.Fatalf("PutOAuthCode: %v", err)
+	}
+
+	const workers = 16
+	var wg sync.WaitGroup
+	var winners atomic.Int32
+	start := make(chan struct{})
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			got, err := st.ConsumeOAuthCode(ctx, "ch_race", "cid", "https://example.com/cb", now)
+			if err != nil {
+				t.Errorf("ConsumeOAuthCode: %v", err)
+				return
+			}
+			if got != nil {
+				winners.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if n := winners.Load(); n != 1 {
+		t.Fatalf("code redeemed %d times, want exactly once", n)
 	}
 }
