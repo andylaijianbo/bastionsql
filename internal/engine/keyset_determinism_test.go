@@ -26,17 +26,20 @@ func keysetTestEff(fields ...contract.FieldDef) contract.EffectiveContract {
 	return contract.EffectiveContract{EffectiveFields: fields, ExplicitFields: true}
 }
 
-func TestFinalizeResponseKeysetNullSortValueReturnsError(t *testing.T) {
+func TestFinalizeResponseKeysetNullSortValueEmitsCursor(t *testing.T) {
 	svc := &ExecutionService{paramKey: []byte("test-param-hash-key-0123456789")}
 	pg := &contract.PaginationConfig{Mode: "keyset", OrderBy: []contract.OrderBySpec{{Column: "created_at", Direction: "DESC"}}}
 	outcome := executor.ExecutionOutcome{
 		Rows:      []map[string]any{{"id": int64(1), "created_at": "2026-12-30"}, {"id": int64(2), "created_at": nil}},
 		Truncated: true,
 	}
-	_, err := svc.finalizeResponse(outcome, keysetTestEff(), nil, 0, pg, &store.ReleaseRecord{ReleaseNo: 1}, "orders", "prod", "trace", false)
-	be, ok := berr.AsBastionError(err)
-	if !ok || be.Code != berr.CodeValidationFailed {
-		t.Fatalf("expected BASTION_VALIDATION_FAILED for null boundary sort value, got %v", err)
+	resp, err := svc.finalizeResponse(outcome, keysetTestEff(), nil, 0, pg, &store.ReleaseRecord{ReleaseNo: 1}, "orders", "prod", "trace", false)
+	if err != nil {
+		t.Fatalf("expected null boundary sort value to emit a cursor, got %v", err)
+	}
+	cur, err := guardrails.DecodeKeysetCursor(svc.paramKey, resp.Meta.NextCursor, "orders", 1, "")
+	if err != nil || len(cur.Values) != 1 || cur.Values[0] != nil {
+		t.Fatalf("decoded cursor = (%+v, %v), want single nil sort value", cur, err)
 	}
 }
 

@@ -558,7 +558,7 @@ func (s *ExecutionService) finalizeSelected(outcome executor.ExecutionOutcome, e
 			vals, ok = guardrails.ExtractNextCursorValues(outcome.Rows[keptCount-1], pg)
 		}
 		if !ok {
-			return ConsumeResponse{}, berr.New(berr.CodeValidationFailed, "Keyset pagination cannot emit a cursor because an orderBy/keyColumns value is null or missing", map[string]any{"field": "pagination.orderBy"})
+			return ConsumeResponse{}, berr.New(berr.CodeValidationFailed, "Keyset pagination cannot emit a cursor because an orderBy/keyColumns column is missing", map[string]any{"field": "pagination.orderBy"})
 		}
 		nextCursor, _ = guardrails.EncodeKeysetCursor(s.paramKey, guardrails.KeysetCursor{APIID: apiID, Environment: env, ReleaseNo: rel.ReleaseNo, DefinitionHash: rel.DefinitionHash, Values: vals})
 	}
