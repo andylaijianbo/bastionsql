@@ -257,6 +257,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     [docs/guides/mcp-and-obo-integration.md](docs/guides/mcp-and-obo-integration.md#5-error-responses).
 
 ### Security
+- Access and response-cache isolation fixes (multi-replica revocations and OAuth scope narrowing):
+  - `bastion_describe_api` now enforces the OAuth token's scopes (`ScopeAllows`) like `bastion_discover_apis`, `resources/read` and `bastion_invoke_api`, so a narrowed-scope token can no longer read contracts of APIs outside its granted scopes.
+  - `ResponseCache` keys now include the effective `maxRows` (after `binding.maxRowsPerRequest` tightening), preventing a consumer with a looser row cap from reading a cached response wider than its binding allows.
+  - Access-cache invalidation events (`account.*`, `author_token.*`, `consumer.*`, `credential.*`, `binding.*`) bump an `accessGen` generation and all access caches stamp `(seq, gen)` before querying the store (including OBO identities and `VisibleContracts` binding lists), closing a multi-replica race where an in-flight read could re-cache revoked credentials or bindings for up to 15s.
+  - `CreateConsumerCredential` now publishes `consumer.credential_created` instead of `consumer_credential.created`, which previously bypassed the SSE viewer permission filter (`default: allow`), skipped `AccessMutationSeq` and flushed all cached responses. `canReceiveSSEEvent` also restricts the legacy `consumer_credential.` prefix to editors.
 - Hand-written SQL analyzer hardening (SQL Server, Oracle, Trino), each fix with a regression test that fails without it:
   - SQL Server block comments nest in T-SQL; nested comments are now rejected and placeholder rewriting follows engine nesting, closing an injection bypass where `/* /* */ ' */ … ; DELETE …` desynchronized the analyzer from the engine.
   - SQL Server statement-starter keywords that need no semicolon (`SHUTDOWN`, `WAITFOR`, `DBCC`, `DECLARE`, `KILL`, `BACKUP`, `DENY`, and similar) are rejected in read-only SQL (`USE` stays allowed for `OPTION (USE HINT …)`).
@@ -385,6 +390,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - k6 load and soak scripts for `/svc/*` and `/mcp`.
 
 ### Changed
+- Cancellation and circuit-breaker semantics: cancelling a read query or HTTP upstream call (closing the client connection or sending MCP `notifications/cancelled`) no longer counts as a timeout or a circuit-breaker failure. Canceled read queries return `BASTION_EXECUTION_FAILED` with message `"Query canceled by the caller"` instead of `BASTION_TIMEOUT` (write calls that are canceled after dispatch keep their `UNCERTAIN` idempotency semantics). Half-open circuit probes are now tracked by permit tokens so stale in-flight calls cannot release or close another probe.
+- Keyset pagination supports `NULL` values in sort/tie-break columns with null-safe predicates and explicit `NULLS FIRST`/`NULLS LAST` where the dialect supports them (ClickHouse uses its matching defaults). On SQLite, keyset comparisons on normalized UTC timestamps use `julianday` so text timestamps stored with a space separator are compared as instants.
+- SQL Server derived-table wrappers used by `query` filters, OBO row scopes and keyset pagination hoist top-level `WITH` CTEs above the outer `SELECT` (instead of generating syntax errors for CTEs inside derived tables) and fail closed with `BASTION_SQL_REJECTED` for `FOR XML`/`FOR JSON`/`OPTION` queries.
+- Write API responses now return the caller's original idempotency key in `metadata.idempotencyKey` rather than the internal consumer/API-scoped key (which contained a `\x1f` separator).
+- Event type for consumer credential creation is now `consumer.credential_created` (was `consumer_credential.created`).
 - Default write approval ticket prefix is `bsql_wtk_`; the default store
   verifier validates approval state and consumes tickets exactly once.
 - Write approval tickets follow `BASTION_ALLOW_SELF_APPROVAL`, matching
@@ -398,6 +408,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   server-side; error codes and HTTP statuses are unchanged.
 
 ### Fixed
+- Circuit-breaker stability and SQL row limiting:
+  - Trino `BoundRowLimit` only matches `LIMIT`/`FETCH` clauses at the end of the statement, no longer mistaking non-reserved column identifiers like `t.fetch` or `limit` for limit clauses (which could corrupt literal values or skip tightening `LIMIT`).
+  - SQL Server `BoundRowLimit` no longer wraps unordered set operations or parenthesized queries into unnamed derived tables (avoiding `Msg 8155`/`8156` on unnamed or duplicate columns; client-side row cap still applies). MySQL and ClickHouse bounded reads apply top-level `LIMIT` where safely parseable instead of derived-table wrappers that could drop inner `ORDER BY`.
+- Datasource driver and connection-pool hygiene:
+  - MySQL reads restore `max_execution_time` (`= DEFAULT`) on the connection afterwards (discarding the connection if reset fails) so pool reuse does not leak a short timeout into schema introspection or write pre-checks, and close `rows` before committing.
+  - Non-`roDB` SQLite read timeouts report the actual timeout in ms instead of `0 ms`.
+  - Deterministic SQLite write errors (`CONSTRAINT`, `ERROR`, `MISMATCH`, `RANGE` primary codes) are classified as definite failures rather than `UNCERTAIN`, releasing write tickets and aborting the idempotency lease so callers can retry safely.
+  - Trino custom driver clients get unique registration keys and are deregistered when a pool closes; `datasource.Registry` rejects newly built pools after `Close()` instead of leaking them.
+- MCP transport and `mcp-stdio` bridge hardening:
+  - `mcp-stdio` no longer blocks reading stdin when all 8 in-flight slots are busy (previously blocking `notifications/cancelled` behind a full queue); requests queue in a bounded buffer and overloads are rejected immediately with `-32603`.
+  - `mcp-stdio` honors per-request `_meta["io.modelcontextprotocol/protocolVersion"]` and `server/discover` for protocol `2026-07-28` (sending matching `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers without caching `_meta` versions).
+  - `mcp-stdio` emits at most one JSON-RPC response per request (stops reading on non-JSON frames instead of writing duplicate responses), rejects oversized responses (>32 MiB, configurable via `Options.MaxResponseBytes`) with an explicit error instead of dispatching truncated events, parses `Content-Type` case-insensitively, ignores `null`/non-message frames, and replaces the 120s whole-body timeout with a 150s response-header and resettable idle timeout for streamed calls.
+  - HTTP upstream calls cancelled by the caller no longer count as upstream circuit failures.
+  - `ToolError` now populates `structuredContent.error.traceId` consistently for all MCP tools, not only `bastion_invoke_api`.
+  - Load benchmark tool rejects `--seed-rows <= 200` up front instead of dividing by zero (`seedRows - pageRows*4`).
+- OAuth code tests now pass matching `clientID`/`redirectURI` when asserting expiry and purge (previously the empty strings made the assertions pass for the wrong reason), and OIDC verifier tests explicitly assert rejection of wrong `iss` and wrong `aud`.
+
+### Fixed (earlier Unreleased items)
 - SQL write idempotency leases now renew in the background (heartbeat every
   `min(ttl/3, 5s)`, clamped to 20ms minimum) from claim acquisition until the
   terminal `Complete`/`Abort`/`MarkUncertain` transition, so a slow write with
