@@ -1,12 +1,14 @@
 package guardrails_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
 	"github.com/andylaijianbo/bastionsql/v2/internal/engine/guardrails"
 	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
+	"github.com/andylaijianbo/bastionsql/v2/internal/kernel/sqlast"
 )
 
 const sqlServerCTE = "WITH recent AS (SELECT id, dept, region, created_at FROM dbo.orders WHERE created_at > :since) SELECT id, dept, region, created_at FROM recent"
@@ -133,5 +135,43 @@ func TestKeysetNullSafePredicatesPerDialect(t *testing.T) {
 	}
 	if vals, ok := guardrails.ExtractNextCursorValues(map[string]any{"v": nil, "id": int64(3)}, cfg); !ok || vals[0] != nil || vals[1] != int64(3) {
 		t.Fatalf("NULL sort value must yield a cursor: %v %v", vals, ok)
+	}
+}
+
+func TestKeysetSQLPassesDialectReadOnlyAnalyzers(t *testing.T) {
+	a, err := sqlast.NewAnalyzer(32, 1)
+	if err != nil {
+		t.Fatalf("NewAnalyzer: %v", err)
+	}
+	cfg := &contract.PaginationConfig{
+		Mode:       "keyset",
+		OrderBy:    []contract.OrderBySpec{{Column: "v", Direction: "DESC"}},
+		KeyColumns: []string{"id"},
+	}
+	for _, dialect := range []string{"postgresql", "mysql", "sqlite", "oracle", "trino", "clickhouse", "sqlserver"} {
+		for _, vals := range [][]any{{"2026-01-01", int64(3)}, {nil, int64(3)}, {nil, nil}} {
+			q, _, params, err := guardrails.ApplyKeysetPagination("SELECT id, v FROM orders WHERE status = :status", dialect, cfg, &guardrails.KeysetCursor{Values: vals}, 5, map[string]any{"status": "paid"})
+			if err != nil {
+				t.Fatalf("%s %v: %v", dialect, vals, err)
+			}
+			for k, v := range params {
+				q = strings.ReplaceAll(q, ":"+k, sqlLiteralForTest(v))
+			}
+			if _, err := a.ValidateReadOnly(q, dialect); err != nil {
+				t.Fatalf("%s %v analyzer rejected keyset SQL %q: %v", dialect, vals, q, err)
+			}
+		}
+	}
+}
+
+func sqlLiteralForTest(v any) string {
+	if v == nil {
+		return "NULL"
+	}
+	switch x := v.(type) {
+	case string:
+		return "'" + x + "'"
+	default:
+		return fmt.Sprint(x)
 	}
 }

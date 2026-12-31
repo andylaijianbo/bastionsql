@@ -231,13 +231,17 @@ func ApplyKeysetPagination(rawSQL, dialect string, cfg *contract.PaginationConfi
 
 // keysetNullOrder reports whether the dialect's keyset ORDER BY sorts NULL as
 // the largest value, and whether it spells that out with NULLS FIRST/LAST.
-// PostgreSQL and Oracle already sort NULL largest; Trino and ClickHouse need
-// the explicit clause to match. MySQL, SQLite and SQL Server sort NULL
-// smallest and the first and last have no NULLS clause.
+// PostgreSQL and Oracle already sort NULL largest and spell it out safely;
+// Trino also accepts the explicit clause. ClickHouse defaults to the same
+// order (NULL largest) but its AST parser rejects NULLS FIRST/LAST syntax, so
+// it relies on the default. MySQL, SQLite and SQL Server sort NULL smallest
+// and the first and last have no NULLS clause.
 func keysetNullOrder(dialect string) (nullsLarge, explicit bool) {
 	switch sqlast.NormalizeDialect(dialect) {
-	case "postgresql", "oracle", "trino", "clickhouse":
+	case "postgresql", "oracle", "trino":
 		return true, true
+	case "clickhouse":
+		return true, false
 	}
 	return false, false
 }
