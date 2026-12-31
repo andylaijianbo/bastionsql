@@ -173,7 +173,7 @@ jobs:
         run: |
           if [ -f bench-results/benchmarks.md ]; then cat bench-results/benchmarks.md >> "$GITHUB_STEP_SUMMARY"; fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: bench-results
