@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -31,6 +32,11 @@ import (
 const dsCacheTTL = 15 * time.Second
 
 var dialerSeq atomic.Uint64
+
+// trinoClientSeq keeps Trino custom-client keys unique per pool. The driver
+// registry is process-global, so two registries (or a replaced pool) must not
+// overwrite each other's HTTP client.
+var trinoClientSeq atomic.Uint64
 
 var networkSQLDrivers = []string{"postgresql", "mysql", "starrocks", "clickhouse", "trino", "sqlserver", "oracle"}
 
@@ -72,11 +78,17 @@ type sqlDBEntry struct {
 	db        *sql.DB
 	pool      *pgxpool.Pool
 	httpTrans *http.Transport
+	// trinoClient is the key this pool's HTTP client is registered under in
+	// the Trino driver, removed again on close.
+	trinoClient string
 }
 
 func (e *sqlDBEntry) close() {
 	if e.db != nil {
 		_ = e.db.Close()
+	}
+	if e.trinoClient != "" {
+		trinodriver.DeregisterCustomClient(e.trinoClient)
 	}
 	if e.pool != nil {
 		e.pool.Close()
@@ -108,6 +120,13 @@ type Registry struct {
 	sqliteDBs      map[string]*sqliteEntry
 	dialNetKey     string
 	dialOnce       sync.Once
+	// closed is set by Close under mu; pools built afterwards are closed
+	// instead of being stored.
+	closed bool
+}
+
+func errRegistryClosed() error {
+	return berr.New(berr.CodeDatasourceUnavailable, "Datasource registry is shut down", map[string]any{"retry": true})
 }
 
 func NewRegistry(metadataStore store.Store, netGuard *NetGuard) *Registry {
@@ -158,6 +177,7 @@ func (r *Registry) Close() error {
 	clear(r.dsCache)
 	r.dsMu.Unlock()
 	r.mu.Lock()
+	r.closed = true
 	dbs, sqs := r.sqlDBs, r.sqliteDBs
 	r.sqlDBs, r.sqliteDBs = make(map[string]*sqlDBEntry), make(map[string]*sqliteEntry)
 	r.mu.Unlock()
@@ -270,27 +290,42 @@ func (r *Registry) prepareSQL(ctx context.Context, dsID, driverSQL string, check
 	return ent, cleanSQL, nil
 }
 
+// withCircuit runs one datasource call under the circuit breaker. Only
+// datasource-side failures (unavailable, timeout) count against the target. A
+// call its caller canceled, a panic and any other error release the half-open
+// probe without a verdict, so one consumer aborting slow queries cannot open
+// the circuit shared by every consumer of the datasource. The permit token
+// keeps a call admitted before the circuit opened from releasing or closing a
+// later probe.
 func (r *Registry) withCircuit(dsID string, run func() (QueryResult, error)) (QueryResult, error) {
-	if err := r.cb.Allow(dsID); err != nil {
+	token, err := r.cb.AllowToken(dsID)
+	if err != nil {
 		return QueryResult{}, err
 	}
-	// A panic must release a half-open probe without recording success.
 	completed := false
 	defer func() {
 		if !completed {
-			r.cb.ReleaseProbe(dsID)
+			r.cb.ReleaseProbeToken(dsID, token)
 		}
 	}()
 	result, err := run()
-	if err == nil {
-		r.cb.RecordSuccess(dsID)
-	} else if be, ok := berr.AsBastionError(err); ok && (be.Code == berr.CodeDatasourceUnavailable || be.Code == berr.CodeTimeout) {
-		r.cb.RecordFailure(dsID)
-	} else {
-		r.cb.ReleaseProbe(dsID)
+	switch {
+	case err == nil:
+		r.cb.RecordSuccessToken(dsID, token)
+	case errors.Is(err, context.Canceled):
+		r.cb.ReleaseProbeToken(dsID, token)
+	case isCircuitFailure(err):
+		r.cb.RecordFailureToken(dsID, token)
+	default:
+		r.cb.ReleaseProbeToken(dsID, token)
 	}
 	completed = true
 	return result, err
+}
+
+func isCircuitFailure(err error) bool {
+	be, ok := berr.AsBastionError(err)
+	return ok && (be.Code == berr.CodeDatasourceUnavailable || be.Code == berr.CodeTimeout)
 }
 
 func (r *Registry) getNetworkSQLDB(ctx context.Context, dialect, dsID string, conn store.DatasourceConnection) (*sql.DB, error) {
@@ -304,6 +339,10 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, driver, dsID strin
 	key := driver + ":" + dsID
 	sfKey := key + ":" + fp
 	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil, errRegistryClosed()
+	}
 	if cur, ok := r.sqlDBs[key]; ok && cur.fp == fp {
 		r.mu.Unlock()
 		return cur.db, nil
@@ -477,7 +516,7 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, driver, dsID strin
 			initErr = err
 			return nil, initErr
 		}
-		clientKey := "bastion_trino_" + dsID
+		clientKey := fmt.Sprintf("bastion_trino_%s_%d", dsID, trinoClientSeq.Add(1))
 		transport := &http.Transport{
 			DialContext:           r.netGuard.DialContext,
 			MaxIdleConnsPerHost:   16,
@@ -507,15 +546,22 @@ func (r *Registry) getNetworkSQLDBWithFP(ctx context.Context, driver, dsID strin
 		dsn = withQueryParam(dsn, "custom_client", clientKey)
 		db, err := sql.Open("trino", dsn)
 		if err != nil {
+			trinodriver.DeregisterCustomClient(clientKey)
 			transport.CloseIdleConnections()
 			initErr = berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Cannot open Trino pool for %q", dsID), err, map[string]any{"retry": true})
 			return nil, initErr
 		}
 		db.SetMaxOpenConns(10)
 		db.SetConnMaxIdleTime(2 * time.Minute)
-		entry = &sqlDBEntry{fp: fp, db: db, httpTrans: transport}
+		entry = &sqlDBEntry{fp: fp, db: db, httpTrans: transport, trinoClient: clientKey}
 	}
 	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		entry.close()
+		entry, initErr = nil, errRegistryClosed()
+		return nil, initErr
+	}
 	if cur, ok := r.sqlDBs[key]; ok && cur.fp == fp {
 		r.mu.Unlock()
 		entry.close()

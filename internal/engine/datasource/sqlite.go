@@ -191,6 +191,14 @@ func (r *Registry) getSQLiteEntry(dsID string, conn store.DatasourceConnection) 
 		}
 	}
 	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		_ = opened.Close()
+		if roOpened != nil {
+			_ = roOpened.Close()
+		}
+		return nil, errRegistryClosed()
+	}
 	if e := r.sqliteDBs[dsID]; e != nil && (!e.owned || e.dsn == dsn) {
 		r.mu.Unlock()
 		_ = opened.Close()
@@ -233,6 +241,9 @@ func (r *Registry) execSQLiteReadOnly(ctx context.Context, dsID string, conn sto
 		}
 		c, err := entry.db.Conn(ctx)
 		if err != nil {
+			if ctx.Err() != nil {
+				return wrapQueryErr(ctx, err, timeoutMs, "")
+			}
 			return berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Checkout SQLite connection %q", dsID), err)
 		}
 		if _, err := c.ExecContext(ctx, `PRAGMA query_only = ON;`); err != nil {
@@ -266,7 +277,7 @@ func (r *Registry) execSQLiteReadOnly(ctx context.Context, dsID string, conn sto
 			stmt, err = entry.roConn.PrepareContext(ctx, boundedSQL)
 		}
 		if err != nil {
-			return QueryResult{}, wrapQueryErr(ctx, err, 0, "SQLite query failed")
+			return QueryResult{}, wrapQueryErr(ctx, err, timeoutMs, "SQLite query failed")
 		}
 		entry.roStmts[boundedSQL] = stmt
 	}
@@ -274,7 +285,7 @@ func (r *Registry) execSQLiteReadOnly(ctx context.Context, dsID string, conn sto
 	if err != nil {
 		_ = stmt.Close()
 		delete(entry.roStmts, boundedSQL)
-		return QueryResult{}, wrapQueryErr(ctx, err, 0, "SQLite query failed")
+		return QueryResult{}, wrapQueryErr(ctx, err, timeoutMs, "SQLite query failed")
 	}
 	defer func() { _ = rows.Close() }()
 	return collectSQLRows(rows, maxRows, boundedSQL)

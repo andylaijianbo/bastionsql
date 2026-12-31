@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
 	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
@@ -133,6 +134,8 @@ func ApplyKeysetPagination(rawSQL, dialect string, cfg *contract.PaginationConfi
 		return "", 0, nil, berr.New(berr.CodeSQLRejected, err.Error())
 	}
 	quotedCols, orderParts := make([]string, len(effOrderBy)), make([]string, len(effOrderBy))
+	nullsLarge, explicitNulls := keysetNullOrder(dialect)
+	desc := make([]bool, len(effOrderBy))
 	for i, ob := range effOrderBy {
 		if !validSQLIdentRe.MatchString(ob.Column) {
 			return "", 0, nil, berr.New(berr.CodeValidationFailed, fmt.Sprintf("Invalid keyset orderBy column %q", ob.Column))
@@ -141,11 +144,19 @@ func ApplyKeysetPagination(rawSQL, dialect string, cfg *contract.PaginationConfi
 		if err != nil {
 			return "", 0, nil, err
 		}
+		desc[i] = strings.EqualFold(ob.Direction, "DESC")
 		dir := "ASC"
-		if strings.EqualFold(ob.Direction, "DESC") {
+		if desc[i] {
 			dir = "DESC"
 		}
 		quotedCols[i], orderParts[i] = q, q+" "+dir
+		if explicitNulls {
+			if nullsLarge != desc[i] {
+				orderParts[i] += " NULLS LAST"
+			} else {
+				orderParts[i] += " NULLS FIRST"
+			}
+		}
 	}
 	outParams = make(map[string]any, len(params)+len(effOrderBy))
 	for k, v := range params {
@@ -156,36 +167,94 @@ func ApplyKeysetPagination(rawSQL, dialect string, cfg *contract.PaginationConfi
 		if len(cursor.Values) != len(effOrderBy) {
 			return "", 0, nil, berr.New(berr.CodeValidationFailed, "Cursor tuple arity mismatch")
 		}
-		conds := make([]string, len(effOrderBy))
-		for i := range effOrderBy {
-			if cursor.Values[i] == nil {
-				return "", 0, nil, berr.New(berr.CodeValidationFailed, "Keyset cursor values must not be null")
+		sqlite := sqlast.NormalizeDialect(dialect) == "sqlite"
+		eqs := make([]string, 0, len(effOrderBy))
+		var conds []string
+		for i, v := range cursor.Values {
+			q := quotedCols[i]
+			// NULL sorts after every value in this column's order when the
+			// dialect treats NULL as largest and the column is ascending, or
+			// as smallest and the column is descending.
+			nullsAfter := nullsLarge != desc[i]
+			var after, eq string
+			if v == nil {
+				eq = q + " IS NULL"
+				if !nullsAfter {
+					after = q + " IS NOT NULL"
+				}
+			} else {
+				param := fmt.Sprintf(":__bastion_ks_%d", i)
+				outParams[param[1:]] = v
+				col := q
+				if sqlite && isNormalizedTimestamp(v) {
+					// SQLite stores DATETIME as text ("2026-01-01 08:00:00")
+					// while the driver reports it as time.Time, which the
+					// cursor carries as RFC 3339 ("2026-01-01T08:00:00Z").
+					// Compare both as instants instead of as text.
+					col, param = "julianday("+q+")", "julianday("+param+")"
+				}
+				op := ">"
+				if desc[i] {
+					op = "<"
+				}
+				eq = col + " = " + param
+				after = col + " " + op + " " + param
+				if nullsAfter {
+					after = "(" + after + " OR " + q + " IS NULL)"
+				}
 			}
-			outParams[fmt.Sprintf("__bastion_ks_%d", i)] = cursor.Values[i]
-			op := ">"
-			if strings.EqualFold(effOrderBy[i].Direction, "DESC") {
-				op = "<"
+			if after != "" {
+				if len(eqs) == 0 {
+					conds = append(conds, after)
+				} else {
+					conds = append(conds, "("+strings.Join(eqs, " AND ")+" AND "+after+")")
+				}
 			}
-			cmp := fmt.Sprintf("%s %s :__bastion_ks_%d", quotedCols[i], op, i)
-			if i == 0 {
-				conds[i] = cmp
-				continue
-			}
-			eqs := make([]string, i)
-			for j := 0; j < i; j++ {
-				eqs[j] = fmt.Sprintf("%s = :__bastion_ks_%d", quotedCols[j], j)
-			}
-			conds[i] = "(" + strings.Join(eqs, " AND ") + " AND " + cmp + ")"
+			eqs = append(eqs, eq)
 		}
-		if len(conds) == 1 {
+		switch len(conds) {
+		case 0:
+			// The cursor sits on the last possible tuple: nothing follows it.
+			whereClause = "WHERE 1 = 0"
+		case 1:
 			whereClause = "WHERE " + conds[0]
-		} else {
+		default:
 			whereClause = "WHERE (" + strings.Join(conds, " OR ") + ")"
 		}
 	}
-	return fmt.Sprintf("SELECT * FROM (\n%s\n) %s %s ORDER BY %s", cleanSQL, sqlast.DerivedTableAlias(dialect, "bastion_ks"), whereClause, strings.Join(orderParts, ", ")), pageSize, outParams, nil
+	wrapped, err := sqlast.WrapDerivedTable(cleanSQL, dialect, sqlast.DerivedTableAlias(dialect, "bastion_ks"), " "+whereClause+" ORDER BY "+strings.Join(orderParts, ", "), true)
+	if err != nil {
+		return "", 0, nil, berr.Internal(berr.CodeSQLRejected, "Keyset pagination cannot wrap this SQL statement", err)
+	}
+	return wrapped, pageSize, outParams, nil
 }
 
+// keysetNullOrder reports whether the dialect's keyset ORDER BY sorts NULL as
+// the largest value, and whether it spells that out with NULLS FIRST/LAST.
+// PostgreSQL and Oracle already sort NULL largest; Trino and ClickHouse need
+// the explicit clause to match. MySQL, SQLite and SQL Server sort NULL
+// smallest and the first and last have no NULLS clause.
+func keysetNullOrder(dialect string) (nullsLarge, explicit bool) {
+	switch sqlast.NormalizeDialect(dialect) {
+	case "postgresql", "oracle", "trino", "clickhouse":
+		return true, true
+	}
+	return false, false
+}
+
+// isNormalizedTimestamp reports whether v is a time value as the datasource
+// layer renders it into rows (UTC, RFC 3339 with nanoseconds).
+func isNormalizedTimestamp(v any) bool {
+	s, ok := v.(string)
+	if !ok || !strings.HasSuffix(s, "Z") {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339Nano, s)
+	return err == nil && t.UTC().Format(time.RFC3339Nano) == s
+}
+
+// ExtractNextCursorValues reads the keyset sort values of the last returned
+// row. A NULL sort value is a valid position; a missing column is not.
 func ExtractNextCursorValues(lastRow map[string]any, cfg *contract.PaginationConfig) ([]any, bool) {
 	effOrderBy := EffectiveKeysetOrderBy(cfg)
 	if lastRow == nil || len(effOrderBy) == 0 {
@@ -202,7 +271,7 @@ func ExtractNextCursorValues(lastRow map[string]any, cfg *contract.PaginationCon
 				}
 			}
 		}
-		if !ok || v == nil {
+		if !ok {
 			return nil, false
 		}
 		vals[i] = v

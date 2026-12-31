@@ -7,8 +7,10 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	berr "github.com/andylaijianbo/bastionsql/v2/internal/kernel/errors"
 	"github.com/andylaijianbo/bastionsql/v2/internal/store"
@@ -20,6 +22,7 @@ type recordingDriver struct {
 	mu      sync.Mutex
 	events  []string
 	failSet bool
+	opens   int
 }
 
 func (d *recordingDriver) record(ev string) {
@@ -34,7 +37,18 @@ func (d *recordingDriver) snapshot() []string {
 	return append([]string(nil), d.events...)
 }
 
-func (d *recordingDriver) Open(string) (driver.Conn, error) { return &recordingConn{d: d}, nil }
+func (d *recordingDriver) Open(string) (driver.Conn, error) {
+	d.mu.Lock()
+	d.opens++
+	d.mu.Unlock()
+	return &recordingConn{d: d}, nil
+}
+
+func (d *recordingDriver) reset() {
+	d.mu.Lock()
+	d.events = nil
+	d.mu.Unlock()
+}
 
 type recordingConn struct{ d *recordingDriver }
 
@@ -63,8 +77,15 @@ func (c *recordingConn) ExecContext(_ context.Context, query string, _ []driver.
 	return driver.RowsAffected(0), nil
 }
 
-func (c *recordingConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+func (c *recordingConn) QueryContext(ctx context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
 	c.d.record("query:" + query)
+	switch {
+	case strings.Contains(query, "missing_col"):
+		return nil, errors.New("ORA-00904: invalid identifier")
+	case strings.Contains(query, "slow_table"):
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	return &recordingRows{}, nil
 }
 
@@ -137,5 +158,68 @@ func TestOracleBoundedSQLShape(t *testing.T) {
 	want := "SELECT * FROM (\nSELECT a FROM t\n) bastion_bounded WHERE ROWNUM <= 6"
 	if got != want {
 		t.Fatalf("oracleBoundedSQL = %q, want %q", got, want)
+	}
+}
+
+// With one pooled connection every call reuses the same session, so each
+// call must open its own read-only transaction and end it, whether the query
+// succeeds, fails or is canceled, before the next call starts.
+func TestOracleReadOnlySingleConnectionHygiene(t *testing.T) {
+	reg, drv := newOracleRecordingRegistry(t, false)
+	reg.mu.Lock()
+	reg.sqlDBs["oracle:ds-ora"].db.SetMaxOpenConns(1)
+	reg.mu.Unlock()
+	run := func(ctx context.Context, q string) error {
+		_, err := reg.execOracleReadOnly(ctx, "ds-ora", store.DatasourceConnection{}, "fp", q, nil, 1000, 10)
+		return err
+	}
+	ok := "SELECT 7 AS id FROM dual"
+	steps := []struct {
+		name, sql string
+		cancel    bool
+		wantErr   bool
+		end       string
+	}{
+		{"success", ok, false, false, "commit"},
+		{"query error", "SELECT missing_col FROM dual", false, true, "rollback"},
+		{"after error", ok, false, false, "commit"},
+		{"canceled", "SELECT id FROM slow_table", true, true, "rollback"},
+		{"after cancel", ok, false, false, "commit"},
+	}
+	for _, st := range steps {
+		drv.reset()
+		ctx, cancel := context.WithCancel(context.Background())
+		if st.cancel {
+			go func() { time.Sleep(20 * time.Millisecond); cancel() }()
+		}
+		err := run(ctx, st.sql)
+		cancel()
+		if (err != nil) != st.wantErr {
+			t.Fatalf("%s: err = %v", st.name, err)
+		}
+		if st.cancel && !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s: cancellation not reported as such: %v", st.name, err)
+		}
+		// database/sql rolls back a canceled transaction asynchronously.
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			got := drv.snapshot()
+			if len(got) > 0 && got[len(got)-1] == st.end || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		got := drv.snapshot()
+		want := []string{"begin", "exec:" + oracleReadOnlyTxSQL, "query:" + oracleBoundedSQL(st.sql, 10), st.end}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: sequence = %q, want %q", st.name, got, want)
+		}
+	}
+	drv.mu.Lock()
+	opens := drv.opens
+	drv.mu.Unlock()
+	// The canceled call may discard its connection; every other call reuses one.
+	if opens < 1 || opens > 2 {
+		t.Fatalf("physical connections opened = %d, want 1 (2 if the canceled one was discarded)", opens)
 	}
 }

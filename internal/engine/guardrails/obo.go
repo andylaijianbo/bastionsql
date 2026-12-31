@@ -87,5 +87,9 @@ func ApplyOBORowScope(rawSQL, dialect string, cfg *contract.AgenticConfig, obo *
 	if len(preds) == 0 {
 		return rawSQL, params, nil
 	}
-	return fmt.Sprintf("SELECT * FROM (\n%s\n) %s WHERE %s", cleanSQL, sqlast.DerivedTableAlias(dialect, "bastion_obo"), strings.Join(preds, " AND ")), outParams, nil
+	wrapped, err := sqlast.WrapDerivedTable(cleanSQL, dialect, sqlast.DerivedTableAlias(dialect, "bastion_obo"), " WHERE "+strings.Join(preds, " AND "), false)
+	if err != nil {
+		return "", nil, berr.Internal(berr.CodeSQLRejected, "OBO row scope cannot wrap this SQL statement", err)
+	}
+	return wrapped, outParams, nil
 }

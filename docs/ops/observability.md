@@ -69,7 +69,9 @@ as closed with zero counts. Counters reset when the process restarts and are
 per instance, so aggregate with `sum by (datasource)` across replicas.
 
 The circuit breaker opens after 5 consecutive timeout or unavailable errors on
-a datasource and stays open for 15 seconds before allowing one probe. Only SQL
+a datasource and stays open for 15 seconds before allowing one probe. A call
+the client canceled is not a datasource error: it neither counts toward
+opening the circuit nor ends a half-open probe with a verdict. Only SQL
 datasource calls are covered. HTTP-upstream APIs have their own breaker keyed
 by upstream host, which these metrics do not report.
 

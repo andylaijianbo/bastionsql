@@ -253,6 +253,80 @@ func runConnectorSuite(t *testing.T, spec engineSpec, dsn string, analyzer *sqla
 		})
 	}
 
+	// A set operation of unnamed or duplicate columns cannot sit in a
+	// derived table on SQL Server (Msg 8155/8156); it runs unbounded at the
+	// top level and is capped client-side.
+	t.Run("UnionOfUnnamedColumns", func(t *testing.T) {
+		q := fmt.Sprintf("SELECT COUNT(*), MAX(id) FROM %s UNION ALL SELECT COUNT(*), MAX(id) FROM %s", fullTable, fullTable)
+		res := execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, q, nil, 1)
+		if res.RowCount != 1 || !res.Truncated {
+			t.Fatalf("expected 1 row truncated, got rowCount=%d truncated=%v", res.RowCount, res.Truncated)
+		}
+	})
+
+	if spec.name == "trino" {
+		// limit and fetch are non-reserved in Trino. Only the clause that ends
+		// the statement may be treated as the row limit.
+		t.Run("NonReservedLimitAndFetchIdentifiers", func(t *testing.T) {
+			q := fmt.Sprintf("SELECT id, amount_cents AS limit, 100 AS fetch FROM %s ORDER BY id LIMIT 1000", fullTable)
+			res := execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, q, nil, 2)
+			if !res.Truncated || !strings.HasSuffix(res.DriverSQL, "LIMIT 3") {
+				t.Fatalf("trailing LIMIT not tightened: truncated=%v sql=%q", res.Truncated, res.DriverSQL)
+			}
+			assertIDs(t, res.Rows, []int64{1, 2})
+			q = fmt.Sprintf("SELECT t.id, 100 AS fetch FROM %s t ORDER BY t.id", fullTable)
+			res = execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, q, nil, 2)
+			assertIDs(t, res.Rows, []int64{1, 2})
+		})
+	}
+
+	// Guardrail wrappers over a CTE must hoist it (SQL Server rejects a CTE
+	// inside a derived table) and keep the keyset order on every engine.
+	t.Run("CTEKeysetWrapping", func(t *testing.T) {
+		cte := fmt.Sprintf("WITH base AS (SELECT id, department, region FROM %s) SELECT id, department, region FROM base", fullTable)
+		cfg := &contract.PaginationConfig{Mode: "keyset", OrderBy: []contract.OrderBySpec{{Column: "id", Direction: "DESC"}}, DefaultPageSize: 2, MaxPageSize: 10}
+		page1SQL, size, params, err := guardrails.ApplyKeysetPagination(cte, spec.dialect, cfg, nil, 2, nil)
+		if err != nil {
+			t.Fatalf("ApplyKeysetPagination: %v", err)
+		}
+		assertIDs(t, execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, page1SQL, params, size).Rows, []int64{5, 4})
+		page2SQL, size, params, err := guardrails.ApplyKeysetPagination(cte, spec.dialect, cfg, &guardrails.KeysetCursor{Values: []any{int64(4)}}, 2, nil)
+		if err != nil {
+			t.Fatalf("ApplyKeysetPagination page 2: %v", err)
+		}
+		assertIDs(t, execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, page2SQL, params, size).Rows, []int64{3, 2})
+	})
+
+	// Keyset pages over a nullable sort key return every row once, with NULL
+	// placed where the dialect's keyset ORDER BY puts it.
+	t.Run("KeysetNullableSortKey", func(t *testing.T) {
+		base := fmt.Sprintf("SELECT id, CASE WHEN id IN (2, 4) THEN NULL ELSE amount_cents END AS v FROM %s", fullTable)
+		cfg := &contract.PaginationConfig{Mode: "keyset", OrderBy: []contract.OrderBySpec{{Column: "v", Direction: "ASC"}}, KeyColumns: []string{"id"}, DefaultPageSize: 2, MaxPageSize: 10}
+		want := []int64{1, 3, 5, 2, 4} // NULL sorts last ascending
+		if spec.name == "sqlserver" {
+			want = []int64{2, 4, 1, 3, 5} // SQL Server sorts NULL first
+		}
+		var got []map[string]any
+		var cur *guardrails.KeysetCursor
+		for page := 0; page < 10; page++ {
+			pageSQL, size, params, err := guardrails.ApplyKeysetPagination(base, spec.dialect, cfg, cur, 2, nil)
+			if err != nil {
+				t.Fatalf("ApplyKeysetPagination: %v", err)
+			}
+			res := execAnalyzed(t, ctx, analyzer, reg, dsID, spec.dialect, pageSQL, params, size)
+			got = append(got, res.Rows...)
+			if !res.Truncated {
+				break
+			}
+			vals, ok := guardrails.ExtractNextCursorValues(res.Rows[len(res.Rows)-1], cfg)
+			if !ok {
+				t.Fatalf("no cursor from %#v", res.Rows[len(res.Rows)-1])
+			}
+			cur = &guardrails.KeysetCursor{Values: normalizeCursorValues(vals)}
+		}
+		assertIDs(t, got, want)
+	})
+
 	t.Run("OBODerivedTableWrapping", func(t *testing.T) {
 		oboCfg := &contract.AgenticConfig{
 			OBOEnabled: true,
@@ -472,4 +546,19 @@ func toInt64(v any) (int64, error) {
 	default:
 		return 0, fmt.Errorf("unsupported numeric type %T", v)
 	}
+}
+
+// normalizeCursorValues sends cursor values through the signed cursor
+// encoding, as a client round trip does.
+func normalizeCursorValues(vals []any) []any {
+	key := []byte("connectors-integration-cursor-key")
+	tok, err := guardrails.EncodeKeysetCursor(key, guardrails.KeysetCursor{APIID: "it", ReleaseNo: 1, DefinitionHash: "h", Values: vals})
+	if err != nil {
+		panic(err)
+	}
+	cur, err := guardrails.DecodeKeysetCursor(key, tok, "it", 1, "h")
+	if err != nil {
+		panic(err)
+	}
+	return cur.Values
 }

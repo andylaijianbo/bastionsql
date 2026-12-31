@@ -3,6 +3,8 @@ package datasource
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
 	"time"
 
@@ -55,7 +57,10 @@ func (r *Registry) executeReadOnlyInner(ctx context.Context, dsID, driverSQL str
 		// StarRocks and Doris do not expose MySQL's read-only transaction
 		// semantics. The AST firewall still restricts the statement to SELECT
 		// and the datasource account should be read-only.
-		boundedSQL := fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT %d", cleanSQL, maxRows+1)
+		boundedSQL, err := boundedTopLevelSQL(cleanSQL, "mysql", maxRows)
+		if err != nil {
+			return QueryResult{}, err
+		}
 		rows, err := db.QueryContext(qCtx, boundedSQL, driverArgs...)
 		if err != nil {
 			return QueryResult{}, wrapQueryErr(qCtx, err, timeoutMs, "Database query execution failed")
@@ -63,28 +68,54 @@ func (r *Registry) executeReadOnlyInner(ctx context.Context, dsID, driverSQL str
 		defer func() { _ = rows.Close() }()
 		return collectSQLRows(rows, maxRows, boundedSQL)
 	}
-	tx, err := db.BeginTx(qCtx, &sql.TxOptions{ReadOnly: true})
+	if ent.driver == "postgresql" {
+		return r.execPostgresReadOnly(qCtx, dsID, db, cleanSQL, driverArgs, timeoutMs, maxRows)
+	}
+	return r.execMySQLReadOnly(qCtx, dsID, db, cleanSQL, driverArgs, timeoutMs, maxRows)
+}
+
+func (r *Registry) execPostgresReadOnly(ctx context.Context, dsID string, db *sql.DB, cleanSQL string, driverArgs []any, timeoutMs, maxRows int) (QueryResult, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return QueryResult{}, berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to open read-only transaction on datasource %q", dsID), err, map[string]any{"retry": true})
+		return QueryResult{}, openTxErr(ctx, err, timeoutMs, dsID)
 	}
 	defer func() { _ = tx.Rollback() }()
-	var boundedSQL string
-	if ent.driver == "postgresql" {
-		if _, err := tx.ExecContext(qCtx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs)); err != nil {
-			return QueryResult{}, berr.Internal(berr.CodeExecutionFailed, "Set statement_timeout on read-only transaction", err)
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs)); err != nil {
+		if ctx.Err() != nil {
+			return QueryResult{}, wrapQueryErr(ctx, err, timeoutMs, "Set statement_timeout on read-only transaction")
 		}
-		boundedSQL = fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT $%d", cleanSQL, len(driverArgs)+1)
-	} else {
-		_, _ = tx.ExecContext(qCtx, fmt.Sprintf(`SET SESSION max_execution_time = %d`, timeoutMs))
-		boundedSQL = fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT ?", cleanSQL)
+		return QueryResult{}, berr.Internal(berr.CodeExecutionFailed, "Set statement_timeout on read-only transaction", err)
 	}
-	args := appendArg(driverArgs, maxRows+1)
-	rows, err := tx.QueryContext(qCtx, boundedSQL, args...)
+	boundedSQL := fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT $%d", cleanSQL, len(driverArgs)+1)
+	return collectTxRows(ctx, tx, dsID, boundedSQL, appendArg(driverArgs, maxRows+1), timeoutMs, maxRows)
+}
+
+func (r *Registry) execMySQLReadOnly(ctx context.Context, dsID string, db *sql.DB, cleanSQL string, driverArgs []any, timeoutMs, maxRows int) (QueryResult, error) {
+	boundedSQL, err := boundedTopLevelSQL(cleanSQL, "mysql", maxRows)
 	if err != nil {
-		return QueryResult{}, wrapQueryErr(qCtx, err, timeoutMs, "Database query execution failed")
+		return QueryResult{}, err
 	}
-	defer func() { _ = rows.Close() }()
+	conn, release, err := mysqlTimedConn(ctx, db, timeoutMs, dsID)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	defer release()
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return QueryResult{}, openTxErr(ctx, err, timeoutMs, dsID)
+	}
+	defer func() { _ = tx.Rollback() }()
+	return collectTxRows(ctx, tx, dsID, boundedSQL, driverArgs, timeoutMs, maxRows)
+}
+
+// collectTxRows runs a bounded read inside tx, closes its rows and commits.
+func collectTxRows(ctx context.Context, tx *sql.Tx, dsID, boundedSQL string, args []any, timeoutMs, maxRows int) (QueryResult, error) {
+	rows, err := tx.QueryContext(ctx, boundedSQL, args...)
+	if err != nil {
+		return QueryResult{}, wrapQueryErr(ctx, err, timeoutMs, "Database query execution failed")
+	}
 	res, err := collectSQLRows(rows, maxRows, boundedSQL)
+	_ = rows.Close()
 	if err != nil {
 		return QueryResult{}, err
 	}
@@ -94,6 +125,32 @@ func (r *Registry) executeReadOnlyInner(ctx context.Context, dsID, driverSQL str
 	return res, nil
 }
 
+// mysqlTimedConn pins one pooled connection and sets the session
+// max_execution_time on it. The session variable outlives the transaction, so
+// release restores the server default before the connection goes back to the
+// pool, and discards the connection when that restore fails; later EXPLAIN and
+// schema calls must not inherit another request's limit. Servers without the
+// variable (MariaDB) skip both statements.
+func mysqlTimedConn(ctx context.Context, db *sql.DB, timeoutMs int, dsID string) (*sql.Conn, func(), error) {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, nil, openTxErr(ctx, err, timeoutMs, dsID)
+	}
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf(`SET SESSION max_execution_time = %d`, timeoutMs)); err != nil {
+		return conn, func() { _ = conn.Close() }, nil
+	}
+	return conn, func() {
+		resetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		if _, err := conn.ExecContext(resetCtx, mysqlResetExecutionTimeSQL); err != nil {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+		_ = conn.Close()
+	}, nil
+}
+
+const mysqlResetExecutionTimeSQL = "SET SESSION max_execution_time = DEFAULT"
+
 func (r *Registry) execClickHouseReadOnly(ctx context.Context, dsID string, conn store.DatasourceConnection, fp, cleanSQL string, driverArgs []any, timeoutMs, maxRows int) (QueryResult, error) {
 	db, err := r.getNetworkSQLDBWithFP(ctx, "clickhouse", dsID, conn, fp)
 	if err != nil {
@@ -101,7 +158,10 @@ func (r *Registry) execClickHouseReadOnly(ctx context.Context, dsID string, conn
 	}
 	// ClickHouse has no MySQL-style transaction here, and the SQL is already
 	// restricted to SELECT by the AST firewall.
-	boundedSQL := fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT %d", cleanSQL, maxRows+1)
+	boundedSQL, err := boundedTopLevelSQL(cleanSQL, "clickhouse", maxRows)
+	if err != nil {
+		return QueryResult{}, err
+	}
 	rows, err := db.QueryContext(ctx, boundedSQL, driverArgs...)
 	if err != nil {
 		return QueryResult{}, wrapQueryErr(ctx, err, timeoutMs, "ClickHouse query execution failed")
@@ -117,7 +177,7 @@ func (r *Registry) execTrinoReadOnly(ctx context.Context, dsID string, conn stor
 	}
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return QueryResult{}, berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to open read-only transaction on datasource %q", dsID), err, map[string]any{"retry": true})
+		return QueryResult{}, openTxErr(ctx, err, timeoutMs, dsID)
 	}
 	defer func() { _ = tx.Rollback() }()
 	boundedSQL, err := boundedTopLevelSQL(cleanSQL, "trino", maxRows)
@@ -167,7 +227,7 @@ func (r *Registry) execOracleReadOnly(ctx context.Context, dsID string, conn sto
 	// to an unguarded query.
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{})
 	if err != nil {
-		return QueryResult{}, berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to open read-only transaction on datasource %q", dsID), err, map[string]any{"retry": true})
+		return QueryResult{}, openTxErr(ctx, err, timeoutMs, dsID)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, oracleReadOnlyTxSQL); err != nil {
@@ -199,10 +259,10 @@ func oracleBoundedSQL(cleanSQL string, maxRows int) string {
 	return fmt.Sprintf("SELECT * FROM (\n%s\n) bastion_bounded WHERE ROWNUM <= %d", cleanSQL, maxRows+1)
 }
 
-// boundedTopLevelSQL limits a SQL Server or Trino query to maxRows+1 rows at
-// its own top level, which keeps ORDER BY and CTEs intact (a derived-table
-// wrapper drops or rejects them). collectSQLRows still caps the rows read when
-// the query keeps a limit that cannot be tightened.
+// boundedTopLevelSQL limits a SQL Server, Trino, MySQL-family or ClickHouse
+// query to maxRows+1 rows at its own top level, which keeps ORDER BY and CTEs
+// intact (a derived-table wrapper drops or rejects them). collectSQLRows still
+// caps the rows read when the query keeps a limit that cannot be tightened.
 func boundedTopLevelSQL(cleanSQL, dialect string, maxRows int) (string, error) {
 	bounded, err := sqlast.BoundRowLimit(cleanSQL, dialect, maxRows+1)
 	if err != nil {
@@ -261,6 +321,9 @@ func collectRows(rows *sql.Rows, maxRows, countCap int, driverSQL string) (Query
 		outRows = append(outRows, rm)
 	}
 	if err := rows.Err(); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return QueryResult{}, queryCanceledErr(err)
+		}
 		return QueryResult{}, berr.Internal(berr.CodeExecutionFailed, "SQL row iteration failed", err)
 	}
 	rowCount := len(outRows)
@@ -288,9 +351,33 @@ func normalizeSQLValue(v any) any {
 	}
 }
 
+// wrapQueryErr maps a driver error. When the query context ended, the cause is
+// the context and not the database: a caller cancellation becomes
+// queryCanceledErr (never a timeout, never a circuit failure), and an expired
+// deadline becomes BASTION_TIMEOUT.
 func wrapQueryErr(ctx context.Context, err error, timeoutMs int, msg string) error {
-	if ctx.Err() != nil {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if errors.Is(ctxErr, context.Canceled) {
+			return queryCanceledErr(err)
+		}
 		return berr.New(berr.CodeTimeout, fmt.Sprintf("Query execution exceeded timeout limit of %d ms", timeoutMs), map[string]any{"retry": true})
 	}
 	return berr.Internal(berr.CodeExecutionFailed, msg, err)
+}
+
+// queryCanceledErr reports a call its caller canceled. It wraps
+// context.Canceled so withCircuit can tell it apart from a datasource
+// failure; the driver detail stays in the cause, off the wire.
+func queryCanceledErr(cause error) error {
+	return berr.Internal(berr.CodeExecutionFailed, "Query canceled by the caller", errors.Join(context.Canceled, cause))
+}
+
+// openTxErr maps a failure to check out a connection or open a transaction.
+// Only a failure while the context is still live means the datasource is
+// unavailable.
+func openTxErr(ctx context.Context, err error, timeoutMs int, dsID string) error {
+	if ctx.Err() != nil {
+		return wrapQueryErr(ctx, err, timeoutMs, "")
+	}
+	return berr.Internal(berr.CodeDatasourceUnavailable, fmt.Sprintf("Failed to open read-only transaction on datasource %q", dsID), err, map[string]any{"retry": true})
 }
