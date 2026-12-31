@@ -43,7 +43,7 @@ func (s *Store) ListConsumers(ctx context.Context) ([]store.ConsumerRecord, erro
 	return queryAll(ctx, s.ro(), `SELECT `+s.consumerCols()+` FROM consumers ORDER BY id ASC`, scanConsumer)
 }
 func (s *Store) CreateConsumerCredential(ctx context.Context, c store.ConsumerCredentialRecord) error {
-	return s.execBump(ctx, "consumer_credential.created", "", c.ConsumerID, "",
+	return s.execBump(ctx, "consumer.credential_created", "", c.ConsumerID, "",
 		`INSERT INTO consumer_credentials (id, consumer_id, name, prefix, secret_hash, revoked_at, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.ConsumerID, c.Name, c.Prefix, c.SecretHash, s.nullTimeArg(c.RevokedAt), s.nullTimeArg(c.ExpiresAt), s.timeArg(time.Now().UTC()))
 }

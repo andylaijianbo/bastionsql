@@ -228,7 +228,7 @@ func (rc *ResponseCache) DoContext(ctx context.Context, key, apiID string, ttl t
 	}
 }
 
-func buildResponseCacheKey(apiID, env string, releaseNo int, defHash, paramHash, oboID, oboDept, oboRegion string, explicitFields bool, allowedFields []string, effFields []string, reqFields []string, pageSize, maxBytes int) string {
+func buildResponseCacheKey(apiID, env string, releaseNo int, defHash, paramHash, oboID, oboDept, oboRegion string, explicitFields bool, allowedFields []string, effFields []string, reqFields []string, pageSize, maxRows, maxBytes int) string {
 	h := sha256.New()
 	write := func(s string) {
 		_, _ = h.Write([]byte(s))
@@ -251,6 +251,7 @@ func buildResponseCacheKey(apiID, env string, releaseNo int, defHash, paramHash,
 	write(strings.Join(effFields, ","))
 	write(strings.Join(reqFields, ","))
 	write(strconv.Itoa(pageSize))
+	write("maxRows:" + strconv.Itoa(maxRows))
 	write(strconv.Itoa(maxBytes))
 	return hex.EncodeToString(h.Sum(nil))
 }

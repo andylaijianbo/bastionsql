@@ -5,9 +5,9 @@
 BastionSQL is engineered as a governed zero-trust boundary between AI agents, human developers, and enterprise databases or internal APIs. Core security controls include:
 
 1. **Control / Data Plane & Token Isolation (`--role=control|data|all`)**
-   - Control Plane (`/api/v1/*`, `/auth/*`, `/mcp-author`, static workbench) accepts human cookie+CSRF sessions or author bearer tokens (`bsql_a_*`) and explicitly rejects consumer credentials (`bsql_c_*`) with `403`.
+   - Control Plane (`/api/v1/*`, `/api/v2/*`, `/auth/*`, `/mcp-author`, static workbench) accepts human cookie+CSRF sessions or author bearer tokens (`bsql_a_*`) and explicitly rejects consumer credentials (`bsql_c_*`) with `403`.
    - Data Plane (`/svc/*`, `/mcp`) accepts scoped consumer credentials (`bsql_c_*`) and rejects author tokens (`bsql_a_*`) with `401`.
-   - Authoring MCP (`/mcp-author`) exposes strictly 6 authoring tools and refuses `approve`, `activate`, and `rollback` with `BASTION_FORBIDDEN` (`403`).
+   - Authoring MCP (`/mcp-author`) exposes six authoring tools: list datasources, introspect schema, save draft, debug run, propose candidate and run acceptance. Every other tool name, including any `approve`, `reject`, `activate`, `rollback`, `publish` or `delete_release` tool, is refused in-band with `BASTION_FORBIDDEN`; release approval and activation stay with a human reviewer in the Control Plane.
 
 2. **Governance, RBAC & Separation of Duties**
    - Built-in RBAC (`platform-admin`, `security-admin`, `api-admin`, `reviewer`, `author`, `viewer`) plus custom DB roles that cannot shadow built-ins. Service (`kind: service`) accounts cannot hold `iam:manage` or `api:approve`.
@@ -17,7 +17,7 @@ BastionSQL is engineered as a governed zero-trust boundary between AI agents, hu
 3. **SSRF, SQL AST, OBO & Runtime Guardrails**
    - **SSRF DNS Pinning (`internal/engine/datasource/netpin.go`)**: Validates and pins resolved IPs at dial time, blocking metadata/link-local addresses (`169.254.169.254`, `fd00:ec2::254`) and unallowlisted private IPs/hostnames across datasources, webhooks, OIDC JWKS, and HTTP upstreams.
    - **WASM SQL AST Firewall (`internal/kernel/sqlast/`)**: Validates SQL using `wasilibs/go-pgquery` (PostgreSQL/SQLite) and `tidb/pkg/parser` (MySQL), blocking multi-statements, locking clauses (`FOR UPDATE`/`SHARE`), `SELECT INTO`, data-modifying CTEs, side-effect functions, and writes lacking `WHERE` (or tautological `WHERE 1=1`).
-   - **Read-only analyzer for SQL Server, Oracle and Trino**: these dialects use a hand-written tokenizer, not a full parser. It rejects writes, system catalogs (`sys` at any qualifier, `V$`/`V_$`/`X$`/`DBA_`/`CDB_` views, `system.*`), SQL Server linked-server names and locking hints, Oracle database links, and Trino pass-through table functions. Deploy these datasources with a read-only account ([docs/ops/deployment.md](docs/ops/deployment.md#datasource-accounts)); the analyzer is defence in depth for them.
+   - **Read-only analyzer for SQL Server, Oracle and Trino**: these dialects use a hand-written tokenizer, not a full parser. It rejects writes, system catalogs (`sys` at any qualifier, `V$`/`V_$`/`X$`/`DBA_`/`CDB_` views, `system.*`), SQL Server linked-server names and locking hints, Oracle database links, and Trino pass-through table functions. Deploy these datasources with a read-only account ([docs/ops/deployment.md](docs/ops/deployment.md#datasource-accounts)); the analyzer is defence in depth for them. Where the driver allows it, reads also run in a read-only transaction (PostgreSQL, MySQL, Trino, Oracle) or connection (SQLite), and SQL Server and Trino reads are row-bounded at the query's top level; the same section lists which dialects lack a runtime guard.
    - **On-Behalf-Of (OBO) Row-Level Isolation & OIDC**: Rejects caller-supplied `__actor_*` / `__bastion_obo_*` / `__bastion_ks_*` parameter spoofing, enforces `X-Delegated-User-Token` (`bsql_a_*` or OIDC RS256/ES256 JWT verified via coalesced JWKS), and injects server-owned row predicates.
    - **Field Masking, CIDRs & Rate Limiting**: `Denied` fields are omitted from OpenAPI/MCP schemas and execution output (`BASTION_FIELD_DENIED` if requested). Consumer CIDR allowlists support trusted-proxy right-to-left `X-Forwarded-For` verification when `--trust-proxy` is enabled.
 
@@ -35,7 +35,8 @@ BastionSQL is engineered as a governed zero-trust boundary between AI agents, hu
 
 | Version / Branch | Status | Security Support |
 |---|---|---|
-| `1.x` (`main`) | Active | Supported — receives security fixes and supply-chain updates |
+| `2.x` (`main`, upcoming 2.0) | Active | Supported — receives security fixes and supply-chain updates |
+| `1.x` (`v1.0.0`) | Superseded | No maintenance branch; security fixes land on `main` only. Upgrade to 2.0 ([migration guide](docs/guides/migrating-to-2.0.md)) |
 
 ## Reporting a Vulnerability
 

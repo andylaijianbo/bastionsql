@@ -318,3 +318,61 @@ func TestControlAPIV2ActionsAndReadsStay200(t *testing.T) {
 		}
 	}
 }
+
+// TestControlAPIV2RevokeAccountTokenMatrix pins who may revoke which author
+// token through DELETE /api/v2/accounts/{id}/tokens/{tokenId}: a token is
+// only revoked when it belongs to the path account and the caller is that
+// account or holds iam:manage. Every refused request leaves the token usable.
+func TestControlAPIV2RevokeAccountTokenMatrix(t *testing.T) {
+	f := newV2Fixture(t, "file:ctrl_v2_revoke_matrix?mode=memory&cache=shared")
+	issue := func(account string) (id, raw string) {
+		t.Helper()
+		rec, body := f.do(http.MethodPost, "/api/v2/accounts/"+account+"/tokens", "admin", map[string]any{"name": "t"})
+		var out struct {
+			TokenID string `json:"tokenId"`
+			Token   string `json:"token"`
+		}
+		if err := json.Unmarshal(body, &out); err != nil || rec.Code != http.StatusCreated || out.TokenID == "" {
+			t.Fatalf("issue token for %s = %d body=%s", account, rec.Code, body)
+		}
+		return out.TokenID, out.Token
+	}
+	usable := func(raw string) bool {
+		rec, _ := doControlReq(f.r, http.MethodGet, "/api/v2/whoami", raw, nil)
+		return rec.Code == http.StatusOK
+	}
+	revoke := func(caller, pathAccount, tokenID string, want int) {
+		t.Helper()
+		rec, body := f.do(http.MethodDelete, "/api/v2/accounts/"+pathAccount+"/tokens/"+tokenID, caller, nil)
+		if rec.Code != want {
+			t.Fatalf("%s revoking %s via /accounts/%s = %d, want %d body=%s", caller, tokenID, pathAccount, rec.Code, want, body)
+		}
+	}
+
+	// dev1 and viewer are ordinary accounts; admin holds iam:manage.
+	otherTok, otherRaw := issue("viewer")
+
+	revoke("dev1", "dev1", otherTok, http.StatusNotFound) // own path, someone else's token
+	if !usable(otherRaw) {
+		t.Fatal("another account's token was revoked through the caller's own path")
+	}
+	revoke("dev1", "viewer", otherTok, http.StatusForbidden) // someone else's path and token
+	if !usable(otherRaw) {
+		t.Fatal("a non-admin revoked another account's token")
+	}
+
+	ownTok, ownRaw := issue("dev1")
+	revoke("dev1", "dev1", ownTok, http.StatusOK)
+	if usable(ownRaw) {
+		t.Fatal("owner-revoked token still authenticates")
+	}
+
+	revoke("admin", "dev1", otherTok, http.StatusNotFound) // admin, path and token disagree
+	if !usable(otherRaw) {
+		t.Fatal("admin revoked a token through an account it does not belong to")
+	}
+	revoke("admin", "viewer", otherTok, http.StatusOK)
+	if usable(otherRaw) {
+		t.Fatal("admin-revoked token still authenticates")
+	}
+}

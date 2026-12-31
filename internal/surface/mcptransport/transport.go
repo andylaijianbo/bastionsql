@@ -58,6 +58,7 @@ func ToolError(ctx context.Context, err error, includeTrace bool) map[string]any
 		return map[string]any{
 			"content":     []map[string]any{{"type": "text", "text": fmt.Sprintf("%s: %s (Trace: %s)", be.Code, be.Message, be.TraceID)}},
 			"isError":     true,
+			"traceId":     be.TraceID,
 			"remediation": map[string]any{"code": be.Code, "retryable": be.Retryable, "action": be.Action, "remediationHint": be.RemediationHint, "details": be.Details},
 		}
 	}
