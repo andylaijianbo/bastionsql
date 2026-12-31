@@ -109,7 +109,17 @@ func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string
 		return QueryResult{}, err
 	}
 
-	tx, err := db.BeginTx(qCtx, nil)
+	var tx *sql.Tx
+	if ent.driver == "mysql" {
+		conn, release, cErr := mysqlTimedConn(qCtx, db, timeoutMs, dsID)
+		if cErr != nil {
+			return QueryResult{}, cErr
+		}
+		defer release()
+		tx, err = conn.BeginTx(qCtx, nil)
+	} else {
+		tx, err = db.BeginTx(qCtx, nil)
+	}
 	if err != nil {
 		return QueryResult{}, berr.Internal(berr.CodeDatasourceUnavailable, "Open write transaction", err, map[string]any{"retry": true})
 	}
@@ -118,8 +128,6 @@ func (r *Registry) executeWriteInner(ctx context.Context, dsID, driverSQL string
 		if _, err := tx.ExecContext(qCtx, fmt.Sprintf(`SET LOCAL statement_timeout = %d`, timeoutMs)); err != nil {
 			return QueryResult{}, berr.Internal(berr.CodeExecutionFailed, "Set write statement_timeout", err)
 		}
-	} else if ent.driver == "mysql" {
-		_, _ = tx.ExecContext(qCtx, fmt.Sprintf(`SET SESSION max_execution_time = %d`, timeoutMs))
 	}
 
 	var outRows []map[string]any

@@ -45,8 +45,14 @@ func TestApplyKeysetPaginationWithKeyColumnsSQLAndCursor(t *testing.T) {
 	if _, _, _, err := guardrails.ApplyKeysetPagination("SELECT id FROM orders", "sqlite", cfg, &guardrails.KeysetCursor{Values: vals[:1]}, 2, nil); err == nil || !strings.Contains(err.Error(), "Cursor tuple arity mismatch") {
 		t.Fatalf("expected arity mismatch for 1-value cursor against 2-column effective order, got %v", err)
 	}
-	if _, _, _, err := guardrails.ApplyKeysetPagination("SELECT id FROM orders", "sqlite", cfg, &guardrails.KeysetCursor{Values: []any{vals[0], nil}}, 2, nil); err == nil {
-		t.Fatal("expected nil tie-breaker cursor value to be rejected")
+	// A NULL sort value is a position like any other: it compares with IS NULL
+	// and is not bound as a parameter.
+	nullSQL, _, nullParams, err := guardrails.ApplyKeysetPagination("SELECT id FROM orders", "sqlite", cfg, &guardrails.KeysetCursor{Values: []any{int64(3), nil}}, 2, nil)
+	if err != nil || !strings.Contains(nullSQL, `"created_at" = :__bastion_ks_0 AND "id" IS NOT NULL`) {
+		t.Fatalf("NULL tie-breaker cursor value: sql=%s err=%v", nullSQL, err)
+	}
+	if _, bound := nullParams["__bastion_ks_1"]; bound {
+		t.Fatalf("NULL cursor value must not be bound: %#v", nullParams)
 	}
 	key := []byte("keyset-tiebreak-hmac-key-0123456789")
 	tok, err := guardrails.EncodeKeysetCursor(key, guardrails.KeysetCursor{APIID: "orders", ReleaseNo: 1, DefinitionHash: "h1", Values: vals})
@@ -61,7 +67,8 @@ func TestApplyKeysetPaginationWithKeyColumnsSQLAndCursor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyKeysetPagination page 2: %v", err)
 	}
-	if !strings.Contains(sql2, `"created_at" < :__bastion_ks_0`) || !strings.Contains(sql2, `"created_at" = :__bastion_ks_0 AND "id" > :__bastion_ks_1`) {
+	// SQLite compares the RFC 3339 cursor timestamp as an instant, not as text.
+	if !strings.Contains(sql2, `(julianday("created_at") < julianday(:__bastion_ks_0) OR "created_at" IS NULL)`) || !strings.Contains(sql2, `julianday("created_at") = julianday(:__bastion_ks_0) AND "id" > :__bastion_ks_1`) {
 		t.Fatalf("expected disjunctive keyset tuple predicate comparing id as second element, got: %s", sql2)
 	}
 	if params2["__bastion_ks_0"] != "2026-12-30T00:00:00Z" || params2["__bastion_ks_1"] != int64(7) {

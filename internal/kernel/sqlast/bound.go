@@ -4,35 +4,55 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
+
+	chparser "github.com/AfterShip/clickhouse-sql-parser/parser"
+	"github.com/pingcap/tidb/pkg/parser"
+	"github.com/pingcap/tidb/pkg/parser/ast"
 )
 
-// BoundRowLimit rewrites an analyzer-accepted SQL Server or Trino read-only
-// query so the engine returns at most limit rows, without wrapping it in a
-// derived table. A derived table drops the query's ORDER BY (Trino ignores it,
-// SQL Server rejects it) and cannot hold a T-SQL CTE, so the limit is applied
-// to the query's own top level instead:
+// BoundRowLimit rewrites an analyzer-accepted read-only query so the engine
+// returns at most limit rows while the query's own top-level ORDER BY stays in
+// force. A derived-table wrapper may drop that ORDER BY (Trino, MySQL 8,
+// StarRocks and ClickHouse do not have to honor it, SQL Server rejects it) and
+// cannot hold a T-SQL CTE, so the limit goes on the query's own top level:
 //
-//   - Trino: append LIMIT, or tighten an existing numeric LIMIT / FETCH FIRST.
+//   - Trino: append LIMIT, or tighten the trailing numeric LIMIT / FETCH FIRST
+//     clause. Only a clause that ends the statement counts as a limit, so
+//     non-reserved identifiers named limit or fetch are never rewritten.
+//   - MySQL family and ClickHouse: append LIMIT when the parsed top-level query
+//     has none. A query that keeps its own top-level LIMIT (or, on ClickHouse,
+//     a set operation, TOP, SETTINGS or FORMAT clause), or that the parser
+//     cannot read, is bounded as SELECT * FROM (...) AS bastion_bounded LIMIT n.
 //   - SQL Server with a top-level ORDER BY: append OFFSET 0 ROWS FETCH NEXT n
 //     ROWS ONLY, or tighten an existing numeric FETCH or TOP.
 //   - SQL Server single SELECT without ORDER BY: inject or tighten TOP (n).
-//   - SQL Server set operations without ORDER BY: wrap the query (after any
-//     CTE list) in SELECT TOP (n) * FROM (...) AS bastion_bounded.
+//   - SQL Server set operations or parenthesized queries without ORDER BY:
+//     returned unchanged, because a derived table fails on unnamed or
+//     duplicate column names (Msg 8155/8156).
 //
-// When a query already carries its own limit that cannot be tightened safely
-// (a placeholder, PERCENT, WITH TIES), it is returned unchanged and the caller
-// must still cap rows client-side. Placeholders are never added or reordered.
+// When a query is returned unchanged, or keeps a limit that cannot be
+// tightened safely (a placeholder, PERCENT, WITH TIES), the caller must still
+// cap rows client-side. Placeholders are never added or reordered.
 //
-// The query is re-lexed with the analyzer's tokenizer and must be a single
-// SELECT/WITH statement; anything else fails closed. Appended text starts on a
-// new line so a trailing -- comment cannot swallow it.
+// The query must be a single SELECT/WITH statement; anything else fails
+// closed. Appended text starts on a new line so a trailing -- comment cannot
+// swallow it.
 func BoundRowLimit(sql, dialect string, limit int) (string, error) {
 	norm := NormalizeDialect(dialect)
-	if norm != "sqlserver" && norm != "trino" {
+	switch norm {
+	case "sqlserver", "trino", "mysql", "clickhouse":
+	default:
 		return "", fmt.Errorf("row-limit rewrite is not supported for dialect %q", dialect)
 	}
 	if limit <= 0 {
 		return "", errors.New("row limit must be positive")
+	}
+	switch norm {
+	case "mysql":
+		return boundMySQL(sql, limit)
+	case "clickhouse":
+		return boundClickHouse(sql, limit)
 	}
 	tokens, err := lexReadOnlyDialect(sql, norm)
 	if err != nil {
@@ -55,6 +75,66 @@ func BoundRowLimit(sql, dialect string, limit int) (string, error) {
 		return b.trino(), nil
 	}
 	return b.sqlServer()
+}
+
+var mysqlBoundParsers = sync.Pool{New: func() any { return parser.New() }}
+
+func appendLimit(sql string, limit int) string {
+	return sql + "\nLIMIT " + strconv.Itoa(limit)
+}
+
+func derivedLimit(sql string, limit int) string {
+	return fmt.Sprintf("SELECT * FROM (\n%s\n) AS bastion_bounded LIMIT %d", sql, limit)
+}
+
+// boundMySQL appends LIMIT to a MySQL-family query without a top-level LIMIT.
+// SQL the TiDB parser cannot read (StarRocks extensions) keeps the
+// derived-table bound; an inner LIMIT keeps its own ORDER BY there.
+func boundMySQL(sql string, limit int) (string, error) {
+	p := mysqlBoundParsers.Get().(*parser.Parser)
+	stmts, _, err := p.Parse(sql, "", "")
+	mysqlBoundParsers.Put(p)
+	if err != nil {
+		return derivedLimit(sql, limit), nil
+	}
+	if len(stmts) != 1 {
+		return "", errors.New("row-limit rewrite requires a single statement")
+	}
+	switch s := stmts[0].(type) {
+	case *ast.SelectStmt:
+		if s.Limit == nil && s.LockInfo == nil && s.SelectIntoOpt == nil && !s.IsInBraces {
+			return appendLimit(sql, limit), nil
+		}
+	case *ast.SetOprStmt:
+		if s.Limit == nil && !s.IsInBraces {
+			return appendLimit(sql, limit), nil
+		}
+	default:
+		return "", errors.New("row-limit rewrite requires a SELECT or WITH statement")
+	}
+	return derivedLimit(sql, limit), nil
+}
+
+// boundClickHouse appends LIMIT to a single ClickHouse SELECT that has no
+// LIMIT, TOP, SETTINGS, FORMAT or set operation. After a set operation a
+// trailing LIMIT binds only the last branch, so those keep the derived table.
+func boundClickHouse(sql string, limit int) (string, error) {
+	stmts, err := chparser.NewParser(sql).ParseStmts()
+	if err != nil {
+		return derivedLimit(sql, limit), nil
+	}
+	if len(stmts) != 1 {
+		return "", errors.New("row-limit rewrite requires a single statement")
+	}
+	q, ok := stmts[0].(*chparser.SelectQuery)
+	if !ok {
+		return "", errors.New("row-limit rewrite requires a SELECT or WITH statement")
+	}
+	if q.InnerQuery == nil && q.Union == nil && q.Except == nil && q.Intersect == nil && q.Top == nil &&
+		q.Limit == nil && q.Settings == nil && q.Format == nil && q.IntoOutfile == nil {
+		return appendLimit(sql, limit), nil
+	}
+	return derivedLimit(sql, limit), nil
 }
 
 type boundQuery struct {
@@ -112,33 +192,73 @@ func (b boundQuery) tightenNumber(idx int) (string, bool) {
 	return b.sql[:t.pos] + strconv.Itoa(b.limit) + b.sql[t.end:], true
 }
 
-func (b boundQuery) trino() string {
-	if i := b.topLevel(0, "LIMIT"); i >= 0 && i+1 < len(b.tokens) {
-		next := b.tokens[i+1]
-		if next.isKeyword("ALL") {
-			return b.sql[:next.pos] + strconv.Itoa(b.limit) + b.sql[next.end:]
-		}
-		out, _ := b.tightenNumber(i + 1)
-		return out
+// tok returns the token at i, or the zero token when i is out of range.
+func (b boundQuery) tok(i int) roToken {
+	if i < 0 || i >= len(b.tokens) {
+		return roToken{}
 	}
-	if i := b.topLevel(0, "FETCH"); i >= 0 {
-		// FETCH {FIRST|NEXT} [n] {ROW|ROWS} {ONLY|WITH TIES}
-		if i+2 < len(b.tokens) && b.tokens[i+2].kind == roTokNumber && !b.topLevelWithTies(i) {
-			out, _ := b.tightenNumber(i + 2)
+	return b.tokens[i]
+}
+
+// clauseKeyword reports whether token i is the top-level keyword kw and not
+// the column of a qualified name such as t.limit.
+func (b boundQuery) clauseKeyword(i int, kw string) bool {
+	t := b.tok(i)
+	return t.depth == 0 && t.isKeyword(kw) && b.tok(i-1).kind != roTokDot
+}
+
+// trino bounds a Trino query. LIMIT and FETCH always end a Trino query, so a
+// clause only counts when it runs to the last token.
+func (b boundQuery) trino() string {
+	last := len(b.tokens) - 1
+	if b.clauseKeyword(last-1, "LIMIT") {
+		switch t := b.tokens[last]; {
+		case t.isKeyword("ALL"):
+			return b.sql[:t.pos] + strconv.Itoa(b.limit) + b.sql[t.end:]
+		case t.kind == roTokNumber:
+			out, _ := b.tightenNumber(last)
+			return out
+		case t.kind == roTokQuestion:
+			return b.sql
+		}
+	}
+	if fetch, count, ties := b.trailingFetch(); fetch >= 0 {
+		// FETCH FIRST ROW ONLY, a placeholder count and WITH TIES stay as they
+		// are: a LIMIT after FETCH is a syntax error.
+		if count >= 0 && !ties {
+			out, _ := b.tightenNumber(count)
 			return out
 		}
 		return b.sql
 	}
-	return b.sql + "\nLIMIT " + strconv.Itoa(b.limit)
+	return appendLimit(b.sql, b.limit)
 }
 
-func (b boundQuery) topLevelWithTies(from int) bool {
-	for i := from; i+1 < len(b.tokens); i++ {
-		if b.tokens[i].depth == 0 && b.tokens[i].isKeyword("WITH") && b.tokens[i+1].isKeyword("TIES") {
-			return true
-		}
+// trailingFetch matches FETCH {FIRST|NEXT} [count] {ROW|ROWS} {ONLY|WITH TIES}
+// ending the statement. It returns the FETCH index (-1 when there is none),
+// the count index (-1 when absent) and whether the clause ends WITH TIES.
+func (b boundQuery) trailingFetch() (fetch, count int, ties bool) {
+	i := len(b.tokens) - 1
+	switch {
+	case b.clauseKeyword(i, "TIES") && b.clauseKeyword(i-1, "WITH"):
+		ties, i = true, i-2
+	case b.clauseKeyword(i, "ONLY"):
+		i--
+	default:
+		return -1, -1, false
 	}
-	return false
+	if !b.clauseKeyword(i, "ROW") && !b.clauseKeyword(i, "ROWS") {
+		return -1, -1, false
+	}
+	i--
+	count = -1
+	if t := b.tok(i); t.depth == 0 && (t.kind == roTokNumber || t.kind == roTokQuestion) {
+		count, i = i, i-1
+	}
+	if !b.clauseKeyword(i, "FIRST") && !b.clauseKeyword(i, "NEXT") || !b.clauseKeyword(i-1, "FETCH") {
+		return -1, -1, false
+	}
+	return i - 1, count, ties
 }
 
 func (b boundQuery) sqlServer() (string, error) {
@@ -164,10 +284,10 @@ func (b boundQuery) sqlServer() (string, error) {
 	if !b.hasTopLevelSetOperator(mainStart) && b.tokens[mainStart].isKeyword("SELECT") {
 		return b.sqlServerTop(mainStart), nil
 	}
-	// A set operation (or parenthesized query) without ORDER BY: bound it as a
-	// derived table, which is valid once any CTE list stays in front.
-	start := b.tokens[mainStart].pos
-	return b.sql[:start] + fmt.Sprintf("SELECT TOP (%d) * FROM (\n", b.limit) + b.sql[start:] + "\n) AS bastion_bounded", nil
+	// A set operation (or parenthesized query) without ORDER BY has no top
+	// level to bound, and a derived table fails on unnamed or duplicate
+	// columns (SELECT COUNT(*) ... UNION ALL ...). The caller caps rows.
+	return b.sql, nil
 }
 
 // sqlServerOrdered bounds a query with a top-level ORDER BY.

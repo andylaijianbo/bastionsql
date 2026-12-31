@@ -15,6 +15,8 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/andylaijianbo/bastionsql/v2/internal/contract"
 	"github.com/andylaijianbo/bastionsql/v2/internal/engine/datasource"
@@ -237,7 +239,7 @@ func (e *SQLWriteExecutor) Execute(ctx context.Context, execCtx ExecutionContext
 	}
 	outcome := ExecutionOutcome{
 		Rows: wRes.Rows, RowCount: wRes.RowCount, Truncated: wRes.Truncated, DriverSQL: wRes.DriverSQL,
-		Metadata: map[string]any{"affectedRows": wRes.RowCount, "idempotencyKey": idemKey, "approvalTicketId": ticketID, "replayed": false},
+		Metadata: map[string]any{"affectedRows": wRes.RowCount, "idempotencyKey": clientKey, "approvalTicketId": ticketID, "replayed": false},
 	}
 	if e.onAfterCommit != nil {
 		if hookErr := e.onAfterCommit(); hookErr != nil {
@@ -342,6 +344,17 @@ func isUncertainWriteError(err error) bool {
 			return true
 		}
 		return false
+	}
+	var liteErr *sqlite.Error
+	if errors.As(err, &liteErr) {
+		// Code may carry an extended result code; the low byte is the primary.
+		switch liteErr.Code() & 0xff {
+		case sqlite3.SQLITE_CONSTRAINT, sqlite3.SQLITE_ERROR, sqlite3.SQLITE_MISMATCH, sqlite3.SQLITE_RANGE:
+			// The statement was rejected and rolled back: a definite failure.
+			return false
+		}
+		// BUSY, LOCKED, IOERR, FULL and the rest leave the outcome unknown.
+		return true
 	}
 	if be, ok := berr.AsBastionError(err); ok {
 		if be.Code == berr.CodeTimeout || be.Code == berr.CodeIdempotencyUncertain {

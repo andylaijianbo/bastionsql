@@ -47,20 +47,20 @@ func ApplyDeclaredQuery(rawSQL, dialect string, cfg *contract.QueryConfig, reque
 	if err != nil {
 		return "", nil, berr.New(berr.CodeSQLRejected, "Query filters and sorting require a single read-only SQL statement")
 	}
-	var b strings.Builder
-	b.WriteString("SELECT * FROM (\n")
-	b.WriteString(cleanSQL)
-	b.WriteString("\n) ")
-	b.WriteString(sqlast.DerivedTableAlias(dialect, "bastion_query"))
+	var tail strings.Builder
 	if len(preds) > 0 {
-		b.WriteString(" WHERE ")
-		b.WriteString(strings.Join(preds, " AND "))
+		tail.WriteString(" WHERE ")
+		tail.WriteString(strings.Join(preds, " AND "))
 	}
 	if orderBy != "" {
-		b.WriteString(" ORDER BY ")
-		b.WriteString(orderBy)
+		tail.WriteString(" ORDER BY ")
+		tail.WriteString(orderBy)
 	}
-	return b.String(), outParams, nil
+	wrapped, err := sqlast.WrapDerivedTable(cleanSQL, dialect, sqlast.DerivedTableAlias(dialect, "bastion_query"), tail.String(), orderBy != "")
+	if err != nil {
+		return "", nil, berr.Internal(berr.CodeSQLRejected, "Query filters and sorting cannot wrap this SQL statement", err)
+	}
+	return wrapped, outParams, nil
 }
 
 func buildFilterPredicates(f contract.FilterField, idx int, request map[string]any, dialect string, outParams map[string]any) ([]string, error) {

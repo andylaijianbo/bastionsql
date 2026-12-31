@@ -132,6 +132,75 @@ func TestOracleReadOnlyTransactionIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("SingleSessionHygiene", func(t *testing.T) {
+		// A fresh registry used strictly sequentially keeps one physical
+		// connection in its pool, so every call below runs on the same Oracle
+		// session (asserted through its SID). A transaction left open there
+		// would fail the next SET TRANSACTION READ ONLY (ORA-01453) or pin the
+		// session to an old read-only snapshot that misses later commits.
+		seq := newIntegrationRegistry(t, ctx, "it-oracle-ro-seq", "oracle", dsn)
+		sidOf := func(label string) string {
+			t.Helper()
+			res, err := seq.ExecuteReadOnly(ctx, "it-oracle-ro-seq", "SELECT SYS_CONTEXT('USERENV', 'SID') AS sid FROM dual", nil, 15000, 10)
+			if err != nil {
+				t.Fatalf("%s: SID query: %v (cause: %v)", label, err, errors.Unwrap(err))
+			}
+			v, ok := lookupCaseInsensitive(res.Rows[0], "sid")
+			if !ok {
+				t.Fatalf("%s: no SID column in %#v", label, res.Rows[0])
+			}
+			return fmt.Sprint(v)
+		}
+		readIDs := func(label string, want []int64) {
+			t.Helper()
+			res, err := seq.ExecuteReadOnly(ctx, "it-oracle-ro-seq", selectSQL, nil, 15000, 10)
+			if err != nil {
+				t.Fatalf("%s: %v (cause: %v)", label, err, errors.Unwrap(err))
+			}
+			assertIDs(t, res.Rows, want)
+		}
+		sid := sidOf("first read")
+		readIDs("first read", []int64{1})
+
+		// (a) A write committed on another session after the read must be
+		// visible: the read-only transaction ended with the call.
+		if _, err := raw.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s (id, note) VALUES (10, 'seq')", table)); err != nil {
+			t.Fatalf("insert through the direct connection: %v", err)
+		}
+		t.Cleanup(func() {
+			c, cc := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cc()
+			_, _ = raw.ExecContext(c, fmt.Sprintf("DELETE FROM %s WHERE id = 10", table))
+		})
+		readIDs("read after external write", []int64{1, 10})
+		if got := sidOf("after external write"); got != sid {
+			t.Fatalf("session changed (%s -> %s); the test no longer reuses one connection", sid, got)
+		}
+
+		// (b) A failing statement rolls its transaction back.
+		if _, err := seq.ExecuteReadOnly(ctx, "it-oracle-ro-seq", "SELECT missing_col FROM "+table, nil, 15000, 10); err == nil {
+			t.Fatal("expected invalid column query to fail")
+		}
+		readIDs("read after failed query", []int64{1, 10})
+		if got := sidOf("after failed query"); got != sid {
+			t.Fatalf("session changed after a SQL error (%s -> %s)", sid, got)
+		}
+
+		// (c) A caller cancellation mid-query leaves a usable pool; go-ora may
+		// discard the canceled session, so only the next read is asserted.
+		cctx, ccancel := context.WithCancel(ctx)
+		time.AfterFunc(300*time.Millisecond, ccancel)
+		_, err := seq.ExecuteReadOnly(cctx, "it-oracle-ro-seq", "SELECT COUNT(*) AS n FROM all_objects a, all_objects b, all_objects c", nil, 60000, 10)
+		ccancel()
+		if err == nil {
+			t.Log("slow query finished before the cancellation; cancel path not exercised")
+		} else if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled query: want a cancellation error, got %v", err)
+		}
+		readIDs("read after canceled query", []int64{1, 10})
+		t.Logf("session after cancellation: %s (before: %s)", sidOf("after cancel"), sid)
+	})
+
 	t.Run("PoolHygiene", func(t *testing.T) {
 		// A transaction left open on a pooled connection makes the next
 		// SET TRANSACTION READ ONLY fail (ORA-01453), so repeated, concurrent
